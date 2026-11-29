@@ -236,6 +236,16 @@ typedef struct AnvilHost {
      * declare (or a module handle as `self`), DISABLED for a module the player
      * turned off: then *out is NULL and the module's code should not run. */
     AnvilResult (*module)(AnvilPlugin *self, const char *module, AnvilPlugin **out);
+
+    /* --- innermost function hook (appended in 1.28.0; docs/design.md §8.2) ---
+     * As hook_function, but the link sits at the inner end of the chain, after
+     * every hook_function link of any plugin, whatever the load order; among
+     * innermost links the load order holds. `next` is then the game's function
+     * (or a later plugin's innermost link). For a detour that answers some
+     * calls itself without passing on, such as a faster copy of the function,
+     * while every other plugin's hook still sees each call. */
+    AnvilResult (*hook_function_innermost)(AnvilPlugin *self, AnvilSymbol fn, void *detour, void **next,
+                                           AnvilChange **out);
 } AnvilHost;
 
 /* Nonzero when the host provides `field`. */

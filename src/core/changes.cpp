@@ -514,6 +514,7 @@ struct ChangeRegistry::Change {
     uint32_t span = 0;           // block: its size, owned from the site's address
     ChangeKind kind = ChangeKind::BytePatch;
     LinkState state = LinkState::Staged;
+    bool innermost = false;      // function hook: after every other link at its site (design §8.2)
     uintptr_t detour = 0;        // chain kinds: where this link goes; mid hook, block: the callback
     uint8_t* next = nullptr;     // chain kinds but pointer swaps: this link's own next stub
     void** previous = nullptr;   // pointer swap: the plugin's cell for the next value, or none
@@ -1018,10 +1019,12 @@ bool ChangeRegistry::relink(Site& site) {
 
 ChangeStatus ChangeRegistry::add_link(OwnerId owner, Site& site, ChangeKind kind, uintptr_t detour,
                                       std::unique_ptr<uint8_t[]> bytes, const std::string& label, void** next,
-                                      ChangeId* out, void* user, uintptr_t resume, size_t span, const char* symbol) {
+                                      ChangeId* out, void* user, uintptr_t resume, size_t span, const char* symbol,
+                                      bool innermost) {
     auto change = std::make_unique<Change>();
     change->id = changes_.size() + 1;
     change->owner = owner;
+    change->innermost = innermost;
     change->site = &site;
     change->kind = kind;
     change->detour = detour;
@@ -1062,8 +1065,10 @@ ChangeStatus ChangeRegistry::add_link(OwnerId owner, Site& site, ChangeKind kind
         if (change->next == nullptr) return refuse(owner, ChangeStatus::OutOfMemory, label + ": no stub memory");
     }
     Change* link = change.get();
+    // Innermost links after all others, then load order; the same owner's
+    // later requests sit further in.
     const auto position = std::find_if(site.links.begin(), site.links.end(), [&](const Change* c) {
-        return c->owner > owner;  // same owner: later requests sit further in
+        return c->innermost != innermost ? c->innermost : c->owner > owner;
     });
     site.links.insert(position, link);
     changes_.push_back(std::move(change));
@@ -1311,14 +1316,15 @@ uint8_t* ChangeRegistry::context_stub(const uint8_t* from) {
 }
 
 ChangeStatus ChangeRegistry::hook_function(OwnerId owner, const ChangeTarget& target, void* detour, void** next,
-                                           ChangeId* out) {
+                                           ChangeId* out, bool innermost) {
     if (detour == nullptr || next == nullptr) return ChangeStatus::InvalidArgument;
     if (!plugin_target_readable(target) || !plugin_cell_writable(next) || !plugin_handle_writable(out)) {
         return ChangeStatus::InvalidArgument;
     }
     std::lock_guard lock(mutex_);
     if (const ChangeStatus s = check_requester(owner); s != ChangeStatus::Ok) return s;
-    const std::string label = "function hook " + where(target.address);
+    const std::string label = std::string(innermost ? "innermost function hook " : "function hook ") +
+                              where(target.address);
     // At least the 5 bytes of the jump; the exact stolen length follows below.
     if (const ChangeStatus s = check_target(owner, target, 5, "function hook"); s != ChangeStatus::Ok) return s;
     Site* site = nullptr;
@@ -1326,7 +1332,7 @@ ChangeStatus ChangeRegistry::hook_function(OwnerId owner, const ChangeTarget& ta
         return s;
     }
     return add_link(owner, *site, ChangeKind::FunctionHook, reinterpret_cast<uintptr_t>(detour), {}, label, next, out,
-                    nullptr, 0, 0, target.symbol);
+                    nullptr, 0, 0, target.symbol, innermost);
 }
 
 ChangeStatus ChangeRegistry::mid_hook(OwnerId owner, const ChangeTarget& target, AnvilCpuCallback callback,

@@ -256,6 +256,51 @@ void change_tests() {
         CHECK(traced(f, 1) == 2);
     });
 
+    run("changes: an innermost function hook sits after every other hook, whatever the load order", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kAddOne);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b"), c = reg.add_owner("c");
+        ChangeId ha = 0, hb = 0, hc = 0, ha2 = 0;
+        // a loads first, so a plain hook of a's would be outermost; innermost, it
+        // is inside b and c, and its next is the function itself.
+        CHECK(reg.hook_function(a, in_image(s.at(0x40), kAddOne), reinterpret_cast<void*>(&detour_a), slot(g_next_a),
+                                &ha, true) == ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 102 && g_trace == "a");
+        CHECK(reg.hook_function(c, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_c), slot(g_next_c), &hc) ==
+              ChangeStatus::Ok);
+        CHECK(reg.hook_function(b, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_b), slot(g_next_b), &hb) ==
+              ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 224 && g_trace == "bca");  // ((1 + 1 + 100) + 10) * 2
+        CHECK((reg.chain_at(s.at(0x40)) == std::vector<OwnerId>{b, c, a}));
+        CHECK(traced(g_next_a, 1) == 2 && g_trace.empty());
+        // Among innermost links the load order holds: a's second one, requested
+        // later, sits further in; a later owner's would too.
+        CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a2), slot(g_next_a2), &ha2,
+                                true) == ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 2224 && g_trace == "bcaA");
+        CHECK((reg.chain_at(s.at(0x40)) == std::vector<OwnerId>{b, c, a, a}));
+        const std::vector<std::string> described = reg.describe(a);
+        CHECK(described.size() == 2 && described[0].starts_with("innermost function hook "));
+
+        // Suspended, the innermost link is skipped and the chain goes on.
+        CHECK(reg.suspend(a) == ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 24 && g_trace == "bc");
+        CHECK(reg.resume(a) == ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 2224 && g_trace == "bcaA");
+
+        // Removed in any order.
+        CHECK(reg.remove(a, ha) == ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 2024 && g_trace == "bcA");
+        CHECK(reg.remove(b, hb) == ChangeStatus::Ok);
+        CHECK(reg.remove(a, ha2) == ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 12 && g_trace == "c");
+        CHECK(reg.remove(c, hc) == ChangeStatus::Ok);
+        CHECK(std::memcmp(s.base + 0x40, kAddOne.data(), kAddOne.size()) == 0);
+        CHECK(reg.chain_at(s.at(0x40)).empty());
+    });
+
     run("changes: function hooks check the original prologue and refuse unsafe sites", [] {
         Scratch s(0x1000);
         s.put(0x40, kAddOne);

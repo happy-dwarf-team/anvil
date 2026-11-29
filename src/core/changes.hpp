@@ -162,8 +162,13 @@ public:
     // --- requests: `next` receives the link's own next (never null on Ok);
     // `out` (optional) the handle. In an open group the change is staged and
     // `next` already leads to the rest of the chain.
+    // innermost: the link sits after every other function hook at the address,
+    // whatever the load order, so its next is the original (or another
+    // innermost link of a later owner). For a detour that answers some calls
+    // itself without passing on, while the hooks of other plugins still see
+    // every call (design §8.2).
     ChangeStatus hook_function(OwnerId owner, const ChangeTarget& target, void* detour, void** next,
-                               ChangeId* out = nullptr);
+                               ChangeId* out = nullptr, bool innermost = false);
     // callback(cpu, user) runs when the game reaches target.address, before
     // the code there (or the block replacement / function hooks / redirected
     // call at the same address). Registers written to `cpu` are loaded on the
@@ -239,7 +244,8 @@ public:
     size_t count(OwnerId owner) const;
     size_t staged_count(OwnerId owner) const;
     size_t suspended_count(OwnerId owner) const;
-    // Owners of the acting links at `address` in chain order (outermost first).
+    // Owners of the acting links at `address` in chain order (outermost first,
+    // innermost function hooks last).
     std::vector<OwnerId> chain_at(uintptr_t address) const;
     // The counted changes in request order, removed ones only if they saw a
     // call. With wait = false (at process exit, where a killed thread may hold
@@ -288,7 +294,8 @@ private:
     bool add_call_stub(Site& code, const Site* call);
     ChangeStatus add_link(OwnerId owner, Site& site, ChangeKind kind, uintptr_t detour,
                           std::unique_ptr<uint8_t[]> bytes, const std::string& label, void** next, ChangeId* out,
-                          void* user = nullptr, uintptr_t resume = 0, size_t span = 0, const char* symbol = nullptr);
+                          void* user = nullptr, uintptr_t resume = 0, size_t span = 0, const char* symbol = nullptr,
+                          bool innermost = false);
     ChangeStatus enable(std::vector<ChangeId> ids);
     ChangeStatus move_links(OwnerId owner, bool suspend);
     bool relink(Site& site);

@@ -458,6 +458,46 @@ impl Host {
         unsafe { self.hook(hook, symbol.id(), detour) }
     }
 
+    /// An innermost function hook (Anvil 1.28.0, design §8.2): as
+    /// [`hook`](Self::hook), but the link sits after every other plugin's
+    /// hook at the address, whatever the load order, so `next` is the game's
+    /// function and the other hooks still see every call, also the ones the
+    /// detour answers itself. [`Error`] with `ANVIL_ERROR_UNSUPPORTED` on an
+    /// older Anvil.
+    ///
+    /// # Safety
+    /// As for [`hook`](Self::hook).
+    pub unsafe fn hook_innermost<F: FnPtr>(
+        &self,
+        hook: &'static FunctionHook<F>,
+        symbol: AnvilSymbol,
+        detour: F,
+    ) -> Result<()> {
+        let _gate = crate::change::request_gate();
+        let call = function!(self.table, AnvilHost, hook_function_innermost)?;
+        let claim = hook.claim("hook_function_innermost")?;
+        let mut change: *mut AnvilChange = ptr::null_mut();
+        let mut next: *mut c_void = ptr::null_mut();
+        let cell = hook.next_cell(&mut next, self.restores_next());
+        // SAFETY: as in `hook`.
+        let result = unsafe { call(self.plugin, symbol, detour.into_raw(), cell, &mut change) };
+        check(result, || format!("hook_function_innermost symbol {symbol}"))?;
+        hook.finish(claim, cell, next, change, self.plugin);
+        Ok(())
+    }
+
+    /// [`hook_innermost`](Self::hook_innermost) without `unsafe`, as
+    /// [`hook_symbol`](Self::hook_symbol) is for [`hook`](Self::hook).
+    pub fn hook_symbol_innermost<F: FnPtr>(
+        &self,
+        hook: &'static FunctionHook<F>,
+        symbol: FnSymbol<F>,
+        detour: F,
+    ) -> Result<()> {
+        // SAFETY: as in `hook_symbol`.
+        unsafe { self.hook_innermost(hook, symbol.id(), detour) }
+    }
+
     /// A mid hook: `callback` runs when the game reaches the site (a function
     /// or site symbol with at least 5 declared bytes), before the code there.
     /// It may run on several game threads at once. A panic in it is logged
