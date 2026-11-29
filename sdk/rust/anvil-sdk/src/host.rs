@@ -462,7 +462,7 @@ impl Host {
     /// [`hook`](Self::hook), but the link sits after every other plugin's
     /// hook at the address, whatever the load order, so `next` is the game's
     /// function and the other hooks still see every call, also the ones the
-    /// detour answers itself. [`Error`] with `ANVIL_ERROR_UNSUPPORTED` on an
+    /// detour answers itself. [`ErrorCode::Unsupported`](crate::ErrorCode::Unsupported) on an
     /// older Anvil.
     ///
     /// # Safety
