@@ -481,7 +481,9 @@ impl Host {
         let cell = hook.next_cell(&mut next, self.restores_next());
         // SAFETY: as in `hook`.
         let result = unsafe { call(self.plugin, symbol, detour.into_raw(), cell, &mut change) };
-        check(result, || format!("hook_function_innermost symbol {symbol}"))?;
+        check(result, || {
+            format!("hook_function_innermost symbol {symbol}")
+        })?;
         hook.finish(claim, cell, next, change, self.plugin);
         Ok(())
     }
