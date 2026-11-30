@@ -3106,3 +3106,30 @@ const _: () = {
         "Offset of field: AnvilLogMessagesService::read",
     ][::core::mem::offset_of!(AnvilLogMessagesService, read) - 24usize];
 };
+pub const ANVIL_MODSET_SERVICE: &[u8; 13] = b"anvil.modset\0";
+pub const ANVIL_MODSET_SERVICE_VERSION: u32 = 1;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilMod {
+    pub descriptor: *const core::ffi::c_char,
+    pub name: *const core::ffi::c_char,
+    pub version: *const core::ffi::c_char,
+    pub workshop_id: *const core::ffi::c_char,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilModsetProfile {
+    pub selected: *const core::ffi::c_char,
+    pub resolved: *const core::ffi::c_char,
+    pub automatic: *const core::ffi::c_char,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilModsetService {
+    pub size: u32,
+    pub count: ::core::option::Option<unsafe extern "C" fn() -> u32>,
+    pub get: ::core::option::Option<unsafe extern "C" fn(index: u32, out: *mut AnvilMod) -> AnvilResult>,
+    pub profile: ::core::option::Option<
+        unsafe extern "C" fn(self_: *mut AnvilPlugin, out: *mut AnvilModsetProfile) -> AnvilResult,
+    >,
+}
