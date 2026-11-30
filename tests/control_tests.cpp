@@ -1015,6 +1015,112 @@ affects_gameplay = false
         fs::remove_all(dir);
     });
 
+    run("control: a settings profile, its module switches and the switch to Custom (ADR 0015)", [] {
+        const fs::path dir = fresh_dir("anvil-control-profiles");
+        TestStart start;
+        add_plugin(start, "anvil-game", true, "", dir / "data");
+        add_plugin(start, "anvil-overlay", true, "[[dependencies]]\nid = \"anvil-game\"\nversion = \"^1\"\noptional = true\n",
+                   dir / "data", nullptr, "early");
+        constexpr const char* kLodeSettings = R"toml([setting.profile]
+type = "profile"
+label = "Settings profile"
+restart = true
+
+[setting.x]
+type = "int"
+default = 1
+min = 0
+max = 9
+label = "X"
+module = "a"
+
+[profile.default]
+label = "Default"
+
+[profile.fast]
+label = "Fast"
+match = [{ workshop_id = "1" }]
+modules = { b = true }
+values = { x = 5 }
+)toml";
+        ResolvedPlugin& lode = add_plugin(start, "lode", true, R"([[modules]]
+id = "a"
+name = "A"
+affects_gameplay = false
+
+[[modules]]
+id = "b"
+name = "B"
+affects_gameplay = false
+default = false
+)",
+                                          dir / "data", kLodeSettings);
+        ProfileResolution resolution;
+        resolution.selected = "auto";
+        resolution.resolved = "fast";
+        resolution.automatic = "fast";
+        resolution.mod_name = "Fast mod";
+        resolution.mod_version = "2";
+        lode.profile = resolution;
+        lode.modules_on = {true, true};
+        start.make();
+        const fs::path toml = dir / "anvil" / "anvil.toml";
+        write_file(toml, "# mine\n");
+        ControlSources sources;
+        sources.anvil_dir = dir / "anvil";
+        sources.plugins = &start.set();
+        sources.last_start = "format = 1\n";
+        Control control(sources);
+        control.loading_done();
+        const AnvilControlService& svc = *control.service();
+        CHECK(svc.size >= offsetof(AnvilControlService, profile_to_custom) + sizeof(svc.profile_to_custom));
+
+        AnvilControlProfile profile{};
+        profile.size = sizeof(profile);
+        CHECK(svc.profile("anvil-game", &profile) == 0 && svc.profile("nope", &profile) == 0);
+        CHECK(svc.profile("lode", &profile) == 1 && std::string(profile.setting) == "profile" &&
+              std::string(profile.resolved) == "fast" && std::string(profile.automatic) == "fast" &&
+              std::string(profile.mod_name) == "Fast mod" && std::string(profile.mod_version) == "2" &&
+              profile.has_custom_set == 0);
+        const auto state = [&](const char* key) {
+            AnvilControlSwitch st{};
+            st.size = sizeof(st);
+            svc.switch_state(key, ANVIL_CONTROL_SWITCH_ON, &st);
+            return st;
+        };
+        const auto saved = [&](AnvilSetting id) {
+            Text text;
+            svc.setting_value("lode", id, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &text);
+            return text.value;
+        };
+        // Under the profile its switches and values count, not anvil.toml's.
+        CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 1);
+        CHECK(saved(0) == "auto" && saved(1) == "5");
+
+        // Turning b off switches to Custom from the profile (point 11).
+        AnvilControlResult result{};
+        result.size = sizeof(result);
+        CHECK(svc.switch_set("lode.b", ANVIL_CONTROL_SWITCH_ON, 0, nullptr, &result) == ANVIL_OK);
+        CHECK(saved(0) == "custom" && saved(1) == "5");
+        CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 0 && state("lode.a").next_start == 1);
+        const fs::path player = dir / "data" / "lode" / "settings.toml";
+        CHECK(contains_text(read_file(player), "profile = \"custom\"") && contains_text(read_file(player), "x = 5"));
+        CHECK(svc.profile("lode", &profile) == 1 && profile.has_custom_set == 1);
+
+        // Back to Automatic: the profile again, the custom set kept (point 12).
+        CHECK(svc.setting_set_text("lode", 0, "auto", &result) == ANVIL_OK);
+        CHECK(saved(1) == "5" && state("lode.b").next_start == 1);
+        CHECK(contains_text(read_file(player), "x = 5"));
+        // A setting changed under it switches to Custom and writes the profile's modules.
+        CHECK(svc.setting_set_text("lode", 1, "7", &result) == ANVIL_OK);
+        CHECK(saved(0) == "custom" && saved(1) == "7" && state("lode.b").next_start == 1);
+        CHECK(contains_text(read_file(toml), "enabled_modules = [\"lode.b\"]"));
+        // profile_to_custom under Custom changes nothing.
+        CHECK(svc.profile_to_custom("lode", &result) == ANVIL_OK && saved(1) == "7");
+        CHECK(svc.profile_to_custom("nope", &result) == ANVIL_ERROR_NOT_FOUND);
+        fs::remove_all(dir);
+    });
+
     run("control: modules, settings and dependencies of a plugin that is off at this start (ADR 0013)", [] {
         const fs::path dir = fresh_dir("anvil-control-off");
         TestStart start;

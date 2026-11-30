@@ -123,6 +123,10 @@ public:
     // the plugin reads now changes. Without a selector, or under Custom
     // already, it changes nothing.
     Change to_custom();
+    // The profile the next start uses as the player's file has it now: a
+    // profile id (Automatic resolved for this start's mod set), or nullopt
+    // under Custom and without a selector.
+    std::optional<std::string> next_profile() const;
 
 private:
     struct Slot {

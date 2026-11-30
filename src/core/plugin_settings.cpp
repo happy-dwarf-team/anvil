@@ -314,6 +314,17 @@ bool PluginSettings::custom_values_locked() const {
     return false;
 }
 
+std::optional<std::string> PluginSettings::next_profile() const {
+    const Setting* selector = schema_.selector();
+    if (selector == nullptr) return std::nullopt;
+    const std::lock_guard lock(mutex_);
+    const auto index = static_cast<size_t>(saved_.empty() ? 0 : saved_[selector->id].integer);
+    const std::string& name = index < selector->options.size() ? selector->options[index].name : std::string(kProfileAuto);
+    if (name == kProfileCustom) return std::nullopt;
+    if (name == kProfileAuto) return profile_ ? profile_->automatic : std::string(kProfileDefault);
+    return name;
+}
+
 PluginSettings::Change PluginSettings::to_custom() {
     Change change;
     const Setting* selector = schema_.selector();

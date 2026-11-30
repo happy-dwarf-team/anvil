@@ -319,6 +319,19 @@ typedef struct AnvilControlCrash {
     int is_new;
 } AnvilControlCrash;
 
+/* A plugin's settings profile (appended in 1.28, ADR 0015). Strings are
+ * valid for the process. */
+typedef struct AnvilControlProfile {
+    uint32_t size;
+    const char *setting;     /* the selector's name, for setting_value and setting_set */
+    const char *resolved;    /* this start's profile id, or "custom" */
+    const char *automatic;   /* the profile Automatic gives for this start's mod set */
+    const char *mod_name;    /* the mod that chose `automatic`; "" when none did (the default) */
+    const char *mod_version; /* its version; "" when it has none */
+    /* The player's files hold a custom set (a value away from its default or
+     * a module switch in anvil.toml): choosing Custom returns to it. */
+    int has_custom_set;
+} AnvilControlProfile;
 typedef struct AnvilControlService {
     uint32_t size; /* sizeof(AnvilControlService) as known by the core */
 
@@ -474,6 +487,21 @@ typedef struct AnvilControlService {
      * handle without a plugin. The core calls the note only while the
      * plugin is loaded or loading, after the report is first written. */
     AnvilResult (*set_crash_note)(AnvilPlugin *self, AnvilControlCrashNote note, void *context);
+    /* --- settings profiles (appended in 1.28, ADR 0015) --- */
+    /* The profile selector of a plugin of this start; 0 for an unknown id or
+     * a plugin without one. The selector is an enum setting whose options are
+     * "auto", the profiles and "custom". Under a profile, setting_value gives
+     * the profile's values, and switch_state the profile's module switches
+     * (this_start: this start's profile, next_start: the one the player's
+     * file chose). */
+    int (*profile)(const char *plugin_id, AnvilControlProfile *out);
+    /* Switches to Custom from the profile the player's file chose (ADR 0015,
+     * point 11): its module switches go into anvil.toml, its values into the
+     * player's file, and the selector to "custom". ANVIL_OK also when it was
+     * Custom. setting_set, setting_reset and switch_set of a module switch to
+     * Custom this way first when they change something a profile sets. Only
+     * on the player's request. */
+    AnvilResult (*profile_to_custom)(const char *plugin_id, AnvilControlResult *out);
 } AnvilControlService;
 
 #ifdef __cplusplus
