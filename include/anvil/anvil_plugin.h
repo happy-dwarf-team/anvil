@@ -243,7 +243,9 @@ typedef struct AnvilHost {
      * innermost links the load order holds. `next` is then the game's function
      * (or a later plugin's innermost link). For a detour that answers some
      * calls itself without passing on, such as a faster copy of the function,
-     * while every other plugin's hook still sees each call. */
+     * while every other function hook of that function still sees each call
+     * (changes inside its body and hooks of the functions it calls do not run
+     * for the calls the detour answers). */
     AnvilResult (*hook_function_innermost)(AnvilPlugin *self, AnvilSymbol fn, void *detour, void **next,
                                            AnvilChange **out);
 } AnvilHost;

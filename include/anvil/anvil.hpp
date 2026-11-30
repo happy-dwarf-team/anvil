@@ -652,10 +652,13 @@ public:
     }
 
     // Innermost function hook (Anvil 1.28.0; design §8.2): as hook, but the
-    // link sits after every other plugin's hook at the address, so `next` is
-    // the game's function and the other hooks still see every call, also the
-    // ones this detour answers itself. anvil::Error (ANVIL_ERROR_UNSUPPORTED)
-    // on an older Anvil.
+    // link sits after every plain function hook at the address, whatever the
+    // load order. `next` is the game's function, or the next innermost link
+    // (among innermost links the load order holds). The other function hooks
+    // of this function still see every call, also the ones this detour
+    // answers itself; changes inside the function's body and hooks of the
+    // functions it calls do not run for those. anvil::Error
+    // (ANVIL_ERROR_UNSUPPORTED) on an older Anvil.
     template <class Sig, class S, class D> void hook_innermost(FunctionHook<Sig>& hook, const S& fn, D detour) const {
         static_assert(FunctionSymbol<S>, "anvil::Host::hook_innermost needs a function symbol (one with a "
                                          "`signature` in symbols.toml); the symbol is named in the note below");

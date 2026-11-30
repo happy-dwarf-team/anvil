@@ -577,7 +577,7 @@ struct ChangeRegistry::Site {
     uintptr_t address = 0;
     size_t footprint = 0;           // bytes this site owns: stolen bytes, call, slot, patch
     OriginalBytes original;         // those bytes as the game shipped them
-    uintptr_t terminal = 0;         // where the innermost next leads: trampoline (or call stub), callee, pointer
+    uintptr_t terminal = 0;         // where the last link's next leads: trampoline (or call stub), callee, pointer
     uint8_t* entry = nullptr;       // code site, redirect: the stub the game jumps to first
     std::unique_ptr<safetyhook::InlineHook> hook;  // code site
     std::unique_ptr<CpuStub> cpu;   // code site with mid hooks or a block replacement (once)

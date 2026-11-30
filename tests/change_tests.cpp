@@ -52,11 +52,12 @@ ChangeTarget outside(uintptr_t address, const std::vector<uint8_t>& expected = {
 
 // Detours: each records itself and passes on through its own next.
 std::string g_trace;
-Fn g_next_a = nullptr, g_next_b = nullptr, g_next_c = nullptr, g_next_a2 = nullptr;
+Fn g_next_a = nullptr, g_next_b = nullptr, g_next_c = nullptr, g_next_a2 = nullptr, g_next_d = nullptr;
 int detour_a(int x) { g_trace += 'a'; return g_next_a(x) + 100; }
 int detour_a2(int x) { g_trace += 'A'; return g_next_a2(x) + 1000; }
 int detour_b(int x) { g_trace += 'b'; return g_next_b(x) * 2; }
 int detour_c(int x) { g_trace += 'c'; return g_next_c(x) + 10; }
+int detour_d(int x) { g_trace += 'd'; return g_next_d(x) * 3; }
 
 int traced(Fn f, int x) {
     g_trace.clear();
@@ -299,6 +300,43 @@ void change_tests() {
         CHECK(reg.remove(c, hc) == ChangeStatus::Ok);
         CHECK(std::memcmp(s.base + 0x40, kAddOne.data(), kAddOne.size()) == 0);
         CHECK(reg.chain_at(s.at(0x40)).empty());
+    });
+
+    run("changes: innermost hooks of two owners keep the load order, also staged in a group", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kAddOne);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b"), d = reg.add_owner("d");
+        ChangeId ha = 0, hb = 0, hd = 0;
+        // d (later in the load order) asks first; a's innermost link still goes outside d's.
+        CHECK(reg.hook_function(d, in_image(s.at(0x40), kAddOne), reinterpret_cast<void*>(&detour_d), slot(g_next_d),
+                                &hd, true) == ChangeStatus::Ok);
+        CHECK(reg.begin_group(a) == ChangeStatus::Ok);
+        CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a), &ha,
+                                true) == ChangeStatus::Ok);
+        // Staged, not yet in the chain.
+        CHECK(traced(f, 1) == 6 && g_trace == "d");
+        CHECK(reg.commit_group(a) == ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 106 && g_trace == "ad");  // (1 + 1) * 3 + 100
+        CHECK(reg.hook_function(b, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_b), slot(g_next_b), &hb) ==
+              ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 212 && g_trace == "bad");
+        CHECK((reg.chain_at(s.at(0x40)) == std::vector<OwnerId>{b, a, d}));
+        CHECK(traced(g_next_a, 1) == 6 && g_trace == "d");
+        CHECK(traced(g_next_d, 1) == 2 && g_trace.empty());
+        // An aborted group drops its staged innermost link.
+        ChangeId hd2 = 0;
+        Fn next_d2 = nullptr;
+        CHECK(reg.begin_group(d) == ChangeStatus::Ok);
+        CHECK(reg.hook_function(d, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_c), slot(next_d2), &hd2,
+                                true) == ChangeStatus::Ok);
+        reg.abort_group(d);
+        CHECK(traced(f, 1) == 212 && g_trace == "bad");
+        CHECK(reg.remove(a, ha) == ChangeStatus::Ok);
+        CHECK(reg.remove(d, hd) == ChangeStatus::Ok);
+        CHECK(reg.remove(b, hb) == ChangeStatus::Ok);
+        CHECK(std::memcmp(s.base + 0x40, kAddOne.data(), kAddOne.size()) == 0);
     });
 
     run("changes: function hooks check the original prologue and refuse unsafe sites", [] {

@@ -459,10 +459,13 @@ impl Host {
     }
 
     /// An innermost function hook (Anvil 1.28.0, design §8.2): as
-    /// [`hook`](Self::hook), but the link sits after every other plugin's
-    /// hook at the address, whatever the load order, so `next` is the game's
-    /// function and the other hooks still see every call, also the ones the
-    /// detour answers itself. [`ErrorCode::Unsupported`](crate::ErrorCode::Unsupported) on an
+    /// [`hook`](Self::hook), but the link sits after every plain function hook
+    /// at the address, whatever the load order. `next` is the game's
+    /// function, or the next innermost link (among innermost links the load
+    /// order holds). The other function hooks of this function still see
+    /// every call, also the ones the detour answers itself; changes inside the
+    /// function's body and hooks of the functions it calls do not run for
+    /// those. [`ErrorCode::Unsupported`](crate::ErrorCode::Unsupported) on an
     /// older Anvil.
     ///
     /// # Safety
