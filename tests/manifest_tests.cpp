@@ -269,11 +269,21 @@ default = false
               "plugin.toml: [[modules]] #2: module 'a' is declared twice");
         CHECK(fails(plugin_toml("smithy", "modules = []\n")));
         CHECK(fails(plugin_toml("smithy", "modules = \"a\"\n")));
-        std::string many;
-        for (int i = 0; i <= 32; ++i) {
-            many += "[[modules]]\nid = \"m" + std::to_string(i) + "\"\nname = \"M\"\naffects_gameplay = false\n";
+        // Up to 64 modules (32 up to 1.27): 33 and 64 load, 65 are refused.
+        const auto modules = [](int count) {
+            std::string text;
+            for (int i = 0; i < count; ++i) {
+                text += "[[modules]]\nid = \"m" + std::to_string(i) + "\"\nname = \"M\"\naffects_gameplay = false\n";
+            }
+            return text;
+        };
+        for (int count : {33, 64}) {
+            const auto loaded = parse_manifest_text(plugin_toml("smithy", modules(count)), L"C:\\p");
+            CHECK(loaded.manifest.has_value());
+            CHECK(loaded.manifest && loaded.manifest->modules.size() == static_cast<size_t>(count));
+            CHECK(loaded.manifest && loaded.manifest->modules.back().id == "m" + std::to_string(count - 1));
         }
-        CHECK(error_of(plugin_toml("smithy", many)) == "plugin.toml: more than 32 [[modules]]");
+        CHECK(error_of(plugin_toml("smithy", modules(65))) == "plugin.toml: more than 64 [[modules]]");
     });
 
     run("manifest v2: the hello examples", [] {
