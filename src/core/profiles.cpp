@@ -230,6 +230,23 @@ std::vector<bool> profile_modules_on(const SettingsFile& schema, const Manifest&
     return on;
 }
 
+std::vector<SettingValue> next_start_values(const SettingsFile& schema, const std::vector<SettingValue>& file_values,
+                                            std::string_view automatic) {
+    const Setting* selector = schema.selector();
+    if (selector == nullptr || selector->id >= file_values.size()) return file_values;
+    const auto index = static_cast<size_t>(file_values[selector->id].integer);
+    const std::string name = index < selector->options.size() ? selector->options[index].name : std::string(kProfileAuto);
+    if (name == kProfileCustom) return file_values;
+    return profile_values(schema, name == kProfileAuto ? automatic : std::string_view(name), name);
+}
+
+std::vector<SettingValue> custom_from_profile(const SettingsFile& schema, const std::vector<SettingValue>& file_values,
+                                              std::string_view automatic) {
+    std::vector<SettingValue> values = next_start_values(schema, file_values, automatic);
+    if (const Setting* selector = schema.selector()) values[selector->id].integer = static_cast<int64_t>(selector->options.size() - 1);
+    return values;
+}
+
 std::optional<int64_t> selector_index(const Setting& selector, std::string_view value) {
     for (size_t i = 0; i < selector.options.size(); ++i) {
         if (selector.options[i].name == value) return static_cast<int64_t>(i);

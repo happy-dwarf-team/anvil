@@ -1,5 +1,7 @@
 #include "plugins_snapshot.hpp"
 
+#include "core/profiles.hpp"
+
 #include "i18n/message.hpp"
 #include "i18n/translate.hpp"
 
@@ -110,7 +112,67 @@ void fill_settings(mui::PluginSnap& p, PluginSource& source, const fs::path& gam
     }
 }
 
+// ADR 0015: the selector, the profile's values and module switches as the
+// next start has them, and what Automatic gives for the mod set.
+void fill_profile(mui::PluginSnap& p, PluginSource& source, const PlannedPlugin* planned, const AnvilSettings& toml,
+                  const PluginText& text) {
+    if (!source.schema || !source.manifest) return;
+    const Setting* selector = source.schema->selector();
+    if (selector == nullptr) return;
+    const Manifest& m = *source.manifest;
+    const ProfileResolution* resolution = planned != nullptr && planned->profile ? &*planned->profile : nullptr;
+    source.automatic = resolution != nullptr ? resolution->automatic : std::string(kProfileDefault);
+    p.profile.setting = selector->name;
+    p.profile.automatic = source.automatic;
+    const Profile* automatic = source.schema->find_profile(source.automatic);
+    p.profile.automatic_label = automatic != nullptr ? text(m.folder, automatic->label) : source.automatic;
+    if (resolution != nullptr && !resolution->mod_name.empty()) {
+        const std::string mod = resolution->mod_version.empty() ? resolution->mod_name
+                                                                : resolution->mod_name + " " + resolution->mod_version;
+        p.profile.reason = i18n::trf("Automatic chose it for the mod {0}.", {mod});
+    } else {
+        p.profile.reason = i18n::tr("No profile matches the enabled mods, so Automatic uses the default.");
+    }
+    bool custom_set = false;
+    for (const Setting& s : source.schema->settings) {
+        if (!s.profile_selector && source.values[s.id] != s.default_value) custom_set = true;
+    }
+    for (const Module& mod : m.modules) {
+        const std::string key = module_key(m, mod);
+        if (listed(toml.enabled_modules, key) || listed(toml.disabled_modules, key)) custom_set = true;
+    }
+    p.profile.has_custom_set = custom_set;
+    const std::vector<SettingValue> next = next_values(source);
+    const bool by_profile = next[selector->id].integer != static_cast<int64_t>(selector->options.size() - 1);
+    for (const Setting& s : source.schema->settings) {
+        mui::SettingSnap& snap = p.settings[s.id];
+        snap.saved = value_text(s, next[s.id]);
+        snap.in_effect = snap.saved;
+        snap.selector = s.profile_selector;
+        snap.by_profile = by_profile && !s.profile_selector;
+    }
+    if (by_profile) {
+        const std::string& chosen = selector->options[static_cast<size_t>(source.values[selector->id].integer)].name;
+        const std::vector<bool> on = profile_modules_on(*source.schema, m, chosen == kProfileAuto ? source.automatic : chosen);
+        for (size_t k = 0; k < p.modules.size() && k < on.size(); ++k) {
+            p.modules[k].saved.on = on[k];
+            p.modules[k].in_effect.on = on[k];
+            p.modules[k].by_profile = true;
+        }
+    }
+}
+
 }  // namespace
+
+std::vector<SettingValue> next_values(const PluginSource& source) {
+    if (!source.schema) return source.values;
+    return next_start_values(*source.schema, source.values, source.automatic);
+}
+
+void to_custom(PluginSource& source) {
+    if (!source.schema || source.schema->selector() == nullptr) return;
+    source.values = custom_from_profile(*source.schema, source.values, source.automatic);
+}
 
 std::string value_text(const Setting& setting, const SettingValue& value) { return setting_toml(setting, value); }
 
@@ -131,6 +193,7 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
             source.standard = listed(standard_plugins, planned->id);
             p.origin = source.standard ? mui::Origin::WithAnvil : mui::Origin::Own;
             fill_settings(p, source, game_dir, text);
+            fill_profile(p, source, planned, toml, text);
         } else {
             // A folder whose plugin.toml cannot be read: an entry that cannot load.
             p.id = plugin.folder;
@@ -155,6 +218,7 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         if (manifest) {
             fill_from_manifest(p, source, *manifest, toml, text);
             fill_settings(p, source, game_dir, text);
+            fill_profile(p, source, planned, toml, text);
         } else {
             p.id = mod.id;
             p.name = mod.id;
@@ -201,6 +265,14 @@ void apply_last_start(PluginsSnapshot& snapshot, const LastStart& last) {
             const std::string key = p.id + "." + m.id;
             m.in_effect = {module_enabled(lists, key, m.default_on), listed(lists.allow_ironman, key), listed(lists.allow_multiplayer, key)};
         }
+        // ADR 0015: under a profile the last start's modules were the profile's.
+        const auto profile = last.profiles.find(p.id);
+        const PluginSource* source = i < snapshot.sources.size() ? &snapshot.sources[i] : nullptr;
+        if (profile != last.profiles.end() && profile->second.resolved != kProfileCustom && source != nullptr &&
+            source->schema && source->manifest) {
+            const std::vector<bool> on = profile_modules_on(*source->schema, *source->manifest, profile->second.resolved);
+            for (size_t k = 0; k < p.modules.size() && k < on.size(); ++k) p.modules[k].in_effect.on = on[k];
+        }
         // The record has the values of each plugin that resolved; one that did not keeps its own.
         const auto values = last.settings.find(p.id);
         for (mui::SettingSnap& s : p.settings) {
@@ -219,8 +291,15 @@ bool apply_setting_edit(PluginSource& source, const mui::Edit& edit, std::string
         error = i18n::tr("the plugin has no settings");
         return false;
     }
+    if (edit.kind == mui::Edit::Kind::ToCustom) {
+        to_custom(source);
+        return true;
+    }
     for (const Setting& setting : source.schema->settings) {
         if (setting.name != edit.setting) continue;
+        // ADR 0015, point 11: an option changed under a profile switches to
+        // Custom from the profile's values first, as the core does.
+        if (const Setting* selector = source.schema->selector(); selector != nullptr && !setting.profile_selector) to_custom(source);
         SettingValue& value = source.values[setting.id];
         if (value_text(setting, setting.default_value) == edit.value) {
             value = setting.default_value;

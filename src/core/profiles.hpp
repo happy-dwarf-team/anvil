@@ -74,6 +74,16 @@ std::vector<SettingValue> profile_values(const SettingsFile& schema, std::string
 // the module's `default`.
 std::vector<bool> profile_modules_on(const SettingsFile& schema, const Manifest& manifest, std::string_view profile);
 
+// The values the next start reads from the player's file values (by id,
+// the selector as the file holds it): the file's under Custom, else the
+// profile's (Automatic: `automatic`). Without a selector, the file's.
+std::vector<SettingValue> next_start_values(const SettingsFile& schema, const std::vector<SettingValue>& file_values,
+                                            std::string_view automatic);
+// The file's values after switching to Custom from the profile (point 11):
+// next_start_values with the selector `custom`.
+std::vector<SettingValue> custom_from_profile(const SettingsFile& schema, const std::vector<SettingValue>& file_values,
+                                              std::string_view automatic);
+
 // The option index of a selector value ("auto", an id, "custom"); nullopt for none.
 std::optional<int64_t> selector_index(const Setting& selector, std::string_view value);
 
