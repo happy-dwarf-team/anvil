@@ -159,7 +159,12 @@ std::vector<std::string> plugin_texts(const Manifest& manifest, const SettingsFi
             add(s.label);
             add(s.description);
             add(s.group);
-            for (const SettingOption& o : s.options) add(o.label);
+            for (const SettingOption& o : s.options) {
+                // ADR 0015: a profile selector's Automatic and Custom are Anvil's
+                // words, which its own catalogs translate; the profiles' labels are the plugin's.
+                if (s.profile_selector && (o.name == kProfileAuto || o.name == kProfileCustom)) continue;
+                add(o.label);
+            }
         }
     }
     return out;
