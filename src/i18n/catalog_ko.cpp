@@ -1516,6 +1516,22 @@ extern const Translation kKorean[] = {
      "{0}: {2} (현재 {1})"},
     {"{0}; the approved {1} is gone (no approved copy)",
      "{0}; 승인된 {1}이(가) 없습니다(승인된 사본 없음)"},
+    {"Automatic ({0})",
+     "자동 ({0})"},
+    {"Automatic chose it for the mod {0}.",
+     "모드 {0}에 따라 자동으로 선택했습니다."},
+    {"Changing any option switches to Custom.",
+     "옵션을 변경하면 사용자 지정으로 전환됩니다."},
+    {"Custom",
+     "사용자 지정"},
+    {"No profile matches the enabled mods, so Automatic uses the default.",
+     "활성화된 모드와 일치하는 프로필이 없어 자동은 기본 프로필을 사용합니다."},
+    {"Settings profile",
+     "설정 프로필"},
+    {"set by profile · default: {0}",
+     "프로필 값 · 기본값: {0}"},
+    {"this Anvil has no settings profiles",
+     "이 Anvil에는 설정 프로필이 없습니다"},
 };
 extern const size_t kKoreanSize = std::size(kKorean);
 

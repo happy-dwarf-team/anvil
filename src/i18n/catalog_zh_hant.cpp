@@ -1516,6 +1516,22 @@ extern const Translation kTraditionalChinese[] = {
      "{0}：{2}（目前 {1}）"},
     {"{0}; the approved {1} is gone (no approved copy)",
      "{0}；已核准的 {1} 已不存在（沒有已核准的副本）"},
+    {"Automatic ({0})",
+     "自動（{0}）"},
+    {"Automatic chose it for the mod {0}.",
+     "自動依模組 {0} 選擇了它。"},
+    {"Changing any option switches to Custom.",
+     "變更任何選項都會切換到自訂。"},
+    {"Custom",
+     "自訂"},
+    {"No profile matches the enabled mods, so Automatic uses the default.",
+     "沒有與已啟用模組相符的設定檔，因此自動使用預設設定檔。"},
+    {"Settings profile",
+     "設定檔"},
+    {"set by profile · default: {0}",
+     "由設定檔設定 · 預設：{0}"},
+    {"this Anvil has no settings profiles",
+     "此版本的 Anvil 沒有設定檔"},
 };
 extern const size_t kTraditionalChineseSize = std::size(kTraditionalChinese);
 

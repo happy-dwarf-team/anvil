@@ -1515,6 +1515,22 @@ extern const Translation kGerman[] = {
      "{0}: {2} (jetzt {1})"},
     {"{0}; the approved {1} is gone (no approved copy)",
      "{0}; die freigegebene Version {1} ist nicht mehr da (keine freigegebene Kopie)"},
+    {"Automatic ({0})",
+     "Automatisch ({0})"},
+    {"Automatic chose it for the mod {0}.",
+     "Automatisch hat es für die Mod {0} gewählt."},
+    {"Changing any option switches to Custom.",
+     "Jede geänderte Option wechselt zu Eigene."},
+    {"Custom",
+     "Eigene"},
+    {"No profile matches the enabled mods, so Automatic uses the default.",
+     "Kein Profil passt zu den aktiven Mods, daher nimmt Automatisch das Standardprofil."},
+    {"Settings profile",
+     "Einstellungsprofil"},
+    {"set by profile · default: {0}",
+     "vom Profil gesetzt · Standard: {0}"},
+    {"this Anvil has no settings profiles",
+     "dieses Anvil kennt keine Einstellungsprofile"},
 };
 extern const size_t kGermanSize = std::size(kGerman);
 

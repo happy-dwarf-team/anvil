@@ -1515,6 +1515,22 @@ extern const Translation kFrench[] = {
      "{0} : {2} (actuellement {1})"},
     {"{0}; the approved {1} is gone (no approved copy)",
      "{0} ; la version approuvée {1} a disparu (pas de copie approuvée)"},
+    {"Automatic ({0})",
+     "Automatique ({0})"},
+    {"Automatic chose it for the mod {0}.",
+     "Automatique l’a choisi pour le mod {0}."},
+    {"Changing any option switches to Custom.",
+     "Modifier une option passe à Personnalisé."},
+    {"Custom",
+     "Personnalisé"},
+    {"No profile matches the enabled mods, so Automatic uses the default.",
+     "Aucun profil ne correspond aux mods activés : Automatique utilise celui par défaut."},
+    {"Settings profile",
+     "Profil de paramètres"},
+    {"set by profile · default: {0}",
+     "défini par le profil · par défaut : {0}"},
+    {"this Anvil has no settings profiles",
+     "cette version d’Anvil n’a pas de profils de paramètres"},
 };
 extern const size_t kFrenchSize = std::size(kFrench);
 

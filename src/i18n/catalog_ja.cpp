@@ -1516,6 +1516,22 @@ extern const Translation kJapanese[] = {
      "{0}: {2}（現在 {1}）"},
     {"{0}; the approved {1} is gone (no approved copy)",
      "{0}。承認済みの {1} がありません（承認済みのコピーなし）"},
+    {"Automatic ({0})",
+     "自動 ({0})"},
+    {"Automatic chose it for the mod {0}.",
+     "MOD {0} に合わせて自動で選ばれました。"},
+    {"Changing any option switches to Custom.",
+     "設定を変更するとカスタムになります。"},
+    {"Custom",
+     "カスタム"},
+    {"No profile matches the enabled mods, so Automatic uses the default.",
+     "有効な MOD に合うプロファイルがないため、自動は既定のプロファイルを使います。"},
+    {"Settings profile",
+     "設定プロファイル"},
+    {"set by profile · default: {0}",
+     "プロファイルの値 · 既定値: {0}"},
+    {"this Anvil has no settings profiles",
+     "この Anvil には設定プロファイルがありません"},
 };
 extern const size_t kJapaneseSize = std::size(kJapanese);
 
