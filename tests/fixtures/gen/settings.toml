@@ -44,3 +44,17 @@ type = "key"
 default = "Ctrl+Shift+F12"
 label = "Panel key"
 restart = false
+
+# A profile selector (ADR 0015): "auto" and "default" are C++ keywords, which
+# the C++ header writes with a trailing underscore.
+[setting.profile]
+type = "profile"
+label = "Settings profile"
+
+[profile.default]
+label = "Default"
+
+[profile.fast]
+label = "Fast"
+match = [{ workshop_id = "1" }]
+values = { scale = 2 }

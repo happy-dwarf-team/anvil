@@ -51,6 +51,10 @@ static_assert(cfg::panel_key.default_value == anvil::Key{0x37B} && cfg::panel_ke
               cfg::panel_key.default_value.shift() && !cfg::panel_key.default_value.alt() &&
               cfg::panel_key.default_value.vk() == 0x7B);
 static_assert(std::string_view(cfg::Types::panel_key::setting_name) == "panel_key");
+// ADR 0015: a profile selector's options, the keywords with a trailing underscore.
+static_assert(std::is_same_v<decltype(cfg::profile)::Value, cfg::Types::profile_value> && cfg::profile.restart);
+static_assert(cfg::profile.default_value == cfg::profile.auto_ && static_cast<int>(cfg::profile.default_) == 1 &&
+              static_cast<int>(cfg::profile.fast) == 2 && static_cast<int>(cfg::profile.custom) == 3);
 
 extern "C" int c_last_symbol();   // gen_compile.c
 extern "C" int c_last_setting();  // gen_compile.c
