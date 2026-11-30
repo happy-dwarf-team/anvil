@@ -62,6 +62,14 @@ _Avoid_: discovery (one part of taking it), plugin list, installed plugins
 What one start would do with the plugins of a game folder: which load, in what order and with which modules on, and which do not load and why. The loader carries it out; `anvil check --game` and the Manager show it for the next start.
 _Avoid_: resolution (the resolver is one part of it), load order (one part of it), outcome (what happened)
 
+**Mod set**:
+The mods enabled in the playset a start reads, each with its descriptor, name, version and Workshop id, in the playset's order (ADR 0015).
+_Avoid_: playset (the game's file and its whole list), mod list, load order
+
+**Settings profile**:
+A set of module switches and setting values that a plugin declares in its `settings.toml` with the mods it suits; under Automatic the start plan picks the first whose `match` holds for the mod set, and Custom is the player's own set (ADR 0015).
+_Avoid_: preset, configuration, access profile (Bellows' learned file lists)
+
 **Plugin catalog**:
 The list of the team's plugins that the Manager offers to install, each pinned to one release zip by its size and SHA-256 (`catalog/plugins.json`).
 _Avoid_: store, marketplace, plugin registry
