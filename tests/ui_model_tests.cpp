@@ -592,15 +592,15 @@ void line_break_tests() {
 
 // ADR 0015: a plugin with a profile selector `profile`, under Automatic
 // (profile "default"), with a module and a setting the profile sets.
-PluginSnap profiled(const std::string& selector_value = std::string(kProfileAutoValue)) {
+PluginSnap profiled(const std::string& selector_value = std::string("\"auto\"")) {
     PluginSnap p = plugin("p");
     p.modules = {module("m"), module("n", false)};
     p.modules[0].by_profile = true;
     p.modules[1].by_profile = true;
-    SettingSnap selector = setting("profile", selector_value, std::string(kProfileAutoValue));
+    SettingSnap selector = setting("profile", selector_value, std::string("\"auto\""));
     selector.selector = true;
     p.settings = {selector, setting("x", "2", "1", "m")};
-    p.settings[1].by_profile = selector_value != kProfileCustomValue;
+    p.settings[1].by_profile = selector_value != std::string_view("\"custom\"");
     p.profile.setting = "profile";
     p.profile.automatic = "default";
     p.profile.automatic_label = "Default";
@@ -614,7 +614,7 @@ void selector_tests() {
         CHECK(!setting_changed(p.settings[1]));
         CHECK(reset_setting(p, "x").empty() && reset_module_settings(p, "m").empty());
         CHECK(changed_module_settings(p, "m") == 0);
-        CHECK(!under_profile(profiled(std::string(kProfileCustomValue))) && !under_profile(plugin("q")));
+        CHECK(!under_profile(profiled(std::string("\"custom\""))) && !under_profile(plugin("q")));
     });
     run("profiles: a setting changed under a profile switches to Custom from it first", [] {
         const PluginSnap p = profiled();
@@ -638,24 +638,24 @@ void selector_tests() {
         const std::vector<Edit> to_profile = set_setting(p, "profile", "\"mt3\"");
         CHECK(to_profile.size() == 1 && to_profile[0].setting == "profile");
         // No custom set yet: Custom starts from the profile (ADR 0015, point 12).
-        const std::vector<Edit> fresh = set_setting(p, "profile", std::string(kProfileCustomValue));
+        const std::vector<Edit> fresh = set_setting(p, "profile", std::string("\"custom\""));
         CHECK(fresh.size() == 3 && fresh[2].kind == Edit::Kind::ToCustom);
         p.profile.has_custom_set = true;
-        const std::vector<Edit> back = set_setting(p, "profile", std::string(kProfileCustomValue));
-        CHECK(back.size() == 1 && back[0].kind == Edit::Kind::Setting && back[0].value == kProfileCustomValue);
+        const std::vector<Edit> back = set_setting(p, "profile", std::string("\"custom\""));
+        CHECK(back.size() == 1 && back[0].kind == Edit::Kind::Setting && back[0].value == std::string_view("\"custom\""));
         // Under Custom, changes are the player's as before.
-        const PluginSnap c = profiled(std::string(kProfileCustomValue));
+        const PluginSnap c = profiled(std::string("\"custom\""));
         const std::vector<Edit> plain = set_setting(c, "x", "5");
         CHECK(plain.size() == 1 && plain[0].setting == "x");
         CHECK(to_custom(c).empty());
     });
     run("profiles: undo back to a profile leaves out the module and setting edits", [] {
-        PluginSnap p = profiled(std::string(kProfileCustomValue));
-        p.settings[0].in_effect = std::string(kProfileAutoValue);  // the game ran under Automatic
+        PluginSnap p = profiled(std::string("\"custom\""));
+        p.settings[0].in_effect = std::string("\"auto\"");  // the game ran under Automatic
         p.settings[1].in_effect = "9";
         p.modules[1].in_effect.on = true;
         const std::vector<Edit> undo = undo_pending(p);
-        CHECK(undo.size() == 1 && undo[0].setting == "profile" && undo[0].value == kProfileAutoValue);
+        CHECK(undo.size() == 1 && undo[0].setting == "profile" && undo[0].value == std::string_view("\"auto\""));
     });
 }
 

@@ -72,10 +72,14 @@ struct ModuleSnap {
 };
 
 // ADR 0015: a plugin's settings profile. The selector itself is one of the
-// plugin's settings (`selector`), whose values are "\"auto\"", a profile's id
-// and "\"custom\"" as settings.toml writes them.
+// plugin's settings (`selector`), whose values are Automatic, a profile's id
+// and Custom as the app writes them: "\"auto\"" and "\"custom\"" in the
+// Manager (settings.toml's text), "auto" and "custom" in the overlay (option
+// names, as anvil.control's setting_value gives them).
 struct ProfileSnap {
     std::string setting;          // the selector's name; "" for a plugin without one
+    std::string auto_value = "\"auto\"";
+    std::string custom_value = "\"custom\"";
     std::string automatic;        // the profile Automatic gives for the mod set (its id)
     std::string automatic_label;  // ... in the player's language
     std::string reason;           // why, in the player's language: the mod that chose it, or none
@@ -277,9 +281,7 @@ std::vector<Edit> set_where(const PluginSnap& plugin, std::string_view module, W
 std::vector<Edit> set_switch(const PluginSnap& plugin, std::string_view module, Which which, bool on);
 std::vector<Edit> set_setting(const PluginSnap& plugin, std::string_view setting, std::string_view value);
 
-// ADR 0015. The selector's values as the snapshot holds them.
-inline constexpr std::string_view kProfileAutoValue = "\"auto\"";
-inline constexpr std::string_view kProfileCustomValue = "\"custom\"";
+// ADR 0015.
 const SettingSnap* profile_selector(const PluginSnap& plugin);
 // The plugin has a selector and it is not saved as Custom: its modules and
 // settings follow a profile at the next start.

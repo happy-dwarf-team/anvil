@@ -1097,9 +1097,15 @@ default = false
         CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 1);
         CHECK(saved(0) == "auto" && saved(1) == "5");
 
-        // Turning b off switches to Custom from the profile (point 11).
+        // Custom with no custom set starts from the profile, its module switches too (point 12).
         AnvilControlResult result{};
         result.size = sizeof(result);
+        CHECK(svc.setting_set_text("lode", 0, "custom", &result) == ANVIL_OK);
+        CHECK(saved(0) == "custom" && saved(1) == "5" && state("lode.b").next_start == 1);
+        CHECK(contains_text(read_file(toml), "enabled_modules = [\"lode.b\"]"));
+        CHECK(svc.setting_set_text("lode", 0, "auto", &result) == ANVIL_OK && saved(0) == "auto");
+
+        // Turning b off switches to Custom from the profile (point 11).
         CHECK(svc.switch_set("lode.b", ANVIL_CONTROL_SWITCH_ON, 0, nullptr, &result) == ANVIL_OK);
         CHECK(saved(0) == "custom" && saved(1) == "5");
         CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 0 && state("lode.a").next_start == 1);

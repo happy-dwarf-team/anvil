@@ -255,7 +255,7 @@ const SettingSnap* profile_selector(const PluginSnap& plugin) {
 
 bool under_profile(const PluginSnap& plugin) {
     const SettingSnap* s = profile_selector(plugin);
-    return s != nullptr && s->saved != kProfileCustomValue;
+    return s != nullptr && s->saved != plugin.profile.custom_value;
 }
 
 std::vector<Edit> to_custom(const PluginSnap& plugin) {
@@ -294,7 +294,7 @@ std::vector<Edit> follow_profile(const PluginSnap& plugin, std::vector<Edit> edi
     for (const Edit& e : edits) {
         if (e.kind == Edit::Kind::Setting && e.setting == selector->name) final_value = e.value;
     }
-    if (final_value == kProfileCustomValue) return edits;
+    if (final_value == plugin.profile.custom_value) return edits;
     std::vector<Edit> out;
     for (Edit& e : edits) {
         const bool follows = (e.kind == Edit::Kind::Switch && !e.module.empty() && e.which == Which::On) ||
@@ -326,7 +326,7 @@ std::vector<Edit> set_switch(const PluginSnap& plugin, std::string_view module, 
 std::vector<Edit> set_setting(const PluginSnap& plugin, std::string_view setting, std::string_view value) {
     std::vector<Edit> out;
     const SettingSnap* selector = profile_selector(plugin);
-    if (selector != nullptr && selector->name == setting && value == kProfileCustomValue && selector->saved != value &&
+    if (selector != nullptr && selector->name == setting && value == plugin.profile.custom_value && selector->saved != value &&
         !plugin.profile.has_custom_set) {
         // Custom with no custom set starts from the profile (point 12).
         return to_custom(plugin);

@@ -155,6 +155,33 @@ AnvilResult leave_profile(const char* plugin_id, AnvilSetting setting, AnvilCont
     return r;
 }
 
+// Point 12: choosing Custom with no custom set starts from the profile, its
+// module switches too. True when the selector `setting` is set to Custom so.
+bool starts_custom(const char* plugin_id, AnvilSetting setting, bool to_custom) {
+    if (!to_custom) return false;
+    const PluginSettings* s = settings_of(plugin_id);
+    const Setting* selector = s != nullptr ? s->schema().selector() : nullptr;
+    if (selector == nullptr || selector->id != setting || !s->next_profile()) return false;
+    AnvilControlProfile p{};
+    p.size = sizeof(p);
+    return g_control->profile(plugin_id, p) && p.has_custom_set == 0;
+}
+
+bool is_custom_index(const PluginSettings& s, AnvilSetting setting, int64_t index) {
+    const Setting* selector = s.schema().selector();
+    return selector != nullptr && selector->id == setting && index == static_cast<int64_t>(selector->options.size() - 1);
+}
+
+AnvilResult custom_from_profile(const char* plugin_id, AnvilControlResult* out) {
+    std::string error;
+    const AnvilResult r = g_control->profile_to_custom(plugin_id, error);
+    if (out != nullptr) {
+        out->saved = r == ANVIL_OK ? 1 : 0;
+        copy_error(out, error);
+    }
+    return r;
+}
+
 AnvilResult svc_setting_set(const char* plugin_id, AnvilSetting setting, const AnvilControlValue* value,
                             AnvilControlResult* out) {
     reset_result(out);
@@ -169,6 +196,7 @@ AnvilResult svc_setting_set(const char* plugin_id, AnvilSetting setting, const A
     v.integer = value->integer;
     v.real = value->real;
     if (value->text != nullptr) v.text = value->text;
+    if (starts_custom(plugin_id, setting, is_custom_index(*s, setting, v.integer))) return custom_from_profile(plugin_id, out);
     if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
     return finish_change(s->set(setting, v), out);
 }
@@ -183,6 +211,7 @@ AnvilResult svc_setting_set_text(const char* plugin_id, AnvilSetting setting, co
     }
     if (text == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     if (g_control->setting_locked(plugin_id, setting)) return locked(out);
+    if (starts_custom(plugin_id, setting, std::string_view(text) == kProfileCustom)) return custom_from_profile(plugin_id, out);
     if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
     return finish_change(s->set_text(setting, text), out);
 }
@@ -341,13 +370,7 @@ int svc_profile(const char* plugin_id, AnvilControlProfile* out) {
 AnvilResult svc_profile_to_custom(const char* plugin_id, AnvilControlResult* out) {
     reset_result(out);
     if (g_control == nullptr || plugin_id == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    std::string error;
-    const AnvilResult r = g_control->profile_to_custom(plugin_id, error);
-    if (out != nullptr) {
-        out->saved = r == ANVIL_OK ? 1 : 0;
-        copy_error(out, error);
-    }
-    return r;
+    return custom_from_profile(plugin_id, out);
 }
 
 const AnvilControlService kService{

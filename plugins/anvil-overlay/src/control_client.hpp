@@ -97,6 +97,15 @@ struct NextStartRow {
     std::string reason_text() const { return why_message.empty() ? reason : anvil::i18n::text(why_message); }
 };
 
+// A plugin's settings profile (ADR 0015, Anvil 1.28).
+struct ProfileRow {
+    std::string setting;    // the selector's name
+    std::string resolved;   // this start's profile id, or "custom"
+    std::string automatic;  // what Automatic gives for this start's mod set
+    std::string mod_name, mod_version;  // the mod that chose it; "" for none
+    bool has_custom_set = false;
+};
+
 struct CrashInfo {
     std::string name, level, summary, issues, report;
     std::vector<std::string> plugins;
@@ -162,6 +171,11 @@ public:
     bool has_next_start() const;
     std::optional<NextStartRow> next_start(const std::string& plugin) const;
     std::optional<NextStartRow> mod_plugin_next_start(uint32_t index) const;
+    // Anvil 1.28 (ADR 0015): a plugin's settings profile; nullopt from an
+    // older core or for a plugin without a selector.
+    bool has_profiles() const;
+    std::optional<ProfileRow> profile(const std::string& plugin) const;
+    std::string profile_to_custom(const std::string& plugin) const;  // "" on success, otherwise why
 
 private:
     const AnvilControlService* service_;

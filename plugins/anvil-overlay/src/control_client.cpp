@@ -375,6 +375,32 @@ std::optional<NextStartRow> ControlClient::mod_plugin_next_start(uint32_t index)
     return next_start_row(n);
 }
 
+bool ControlClient::has_profiles() const {
+    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, profile_to_custom) + sizeof(void*);
+}
+
+std::optional<ProfileRow> ControlClient::profile(const std::string& plugin) const {
+    if (!has_profiles()) return std::nullopt;
+    AnvilControlProfile p{};
+    p.size = sizeof(p);
+    if (service_->profile(plugin.c_str(), &p) == 0) return std::nullopt;
+    ProfileRow row;
+    row.setting = p.setting != nullptr ? p.setting : "";
+    row.resolved = p.resolved != nullptr ? p.resolved : "";
+    row.automatic = p.automatic != nullptr ? p.automatic : "";
+    row.mod_name = p.mod_name != nullptr ? p.mod_name : "";
+    row.mod_version = p.mod_version != nullptr ? p.mod_version : "";
+    row.has_custom_set = p.has_custom_set != 0;
+    return row;
+}
+
+std::string ControlClient::profile_to_custom(const std::string& plugin) const {
+    if (!has_profiles()) return anvil::i18n::tr("this Anvil has no settings profiles");
+    AnvilControlResult out{};
+    out.size = sizeof(out);
+    return result_text(service_->profile_to_custom(plugin.c_str(), &out), out);
+}
+
 std::vector<std::string> split_list(const std::string& text) {
     std::vector<std::string> items;
     size_t at = 0;

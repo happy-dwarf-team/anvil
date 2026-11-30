@@ -499,8 +499,9 @@ typedef struct AnvilControlService {
      * point 11): its module switches go into anvil.toml, its values into the
      * player's file, and the selector to "custom". ANVIL_OK also when it was
      * Custom. setting_set, setting_reset and switch_set of a module switch to
-     * Custom this way first when they change something a profile sets. Only
-     * on the player's request. */
+     * Custom this way first when they change something a profile sets, and
+     * setting_set of the selector to "custom" is this call while the player's
+     * files hold no custom set (point 12). Only on the player's request. */
     AnvilResult (*profile_to_custom)(const char *plugin_id, AnvilControlResult *out);
 } AnvilControlService;
 
