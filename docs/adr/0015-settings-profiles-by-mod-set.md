@@ -62,7 +62,7 @@ How to read the evidence. **[code]**: read in this repository or a team plugin. 
 ## Compatibility
 
 - **Older Anvil.** `type = "profile"` and `[profile.*]` are unknown there, so an older Anvil skips the plugin (design §5.3). A plugin with a selector declares `anvil = ">=<the release with profiles>"`, as for any added key (CONTRIBUTING).
-- **API 2.** No host function changes. `anvil.modset` v1 is a new service of the core, with its header added to the Rust bindings and `anvil-sdk` (Rust parity, CONTRIBUTING). `setting_string` reads the selector as the profile in effect (`"mt3"`, `"default"` or `"custom"`), never `"auto"`; `setting_int` reads its index among the declared profiles, with `custom` after the last.
+- **API 2.** No host function changes. `anvil.modset` v1 is a new service of the core, with its header added to the Rust bindings and `anvil-sdk` (Rust parity, CONTRIBUTING). The selector reads as an enum whose options are `auto`, the profiles in file order and `custom`, so the generated accessors and the editors treat it as one. `setting_string` reads it as the profile in effect (`"mt3"`, `"default"` or `"custom"`), never `"auto"`; `setting_int` reads that option's index (the profiles from 1, `custom` last).
 - **`anvil.control`.** Appended fields (the selector's resolved profile and its reason; the plugin's profiles); the overlay checks the table's size and, with an older core, draws no selector. It is private (ADR 0001).
 - **Files.** `anvil.toml` and `trust.toml` are unchanged. The player's file may hold `profile`; `last-start.toml` gets a `[profiles]` table, which an older Anvil ignores (unknown keys are ignored there).
 - **Plugins without a selector** see nothing new: their settings and module switches apply as today.
