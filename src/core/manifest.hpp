@@ -48,8 +48,9 @@ struct Module {
     bool enabled_by_default = true;  // `default`
 };
 
-// The most modules one plugin.toml declares.
-inline constexpr size_t kMaxModules = 32;
+// The most modules one plugin.toml declares (32 up to 1.27; ADR 0011, amendment of 2026-11-30). Nothing else in
+// the core, the control API, the overlay or the Manager is sized by it: modules are kept in vectors.
+inline constexpr size_t kMaxModules = 128;
 
 struct Manifest {
     std::string id;

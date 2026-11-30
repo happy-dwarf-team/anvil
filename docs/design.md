@@ -144,7 +144,7 @@ optional = false
 id = "other-text-renderer"
 version = "<2"
 
-[[modules]]                         # optional, at most 32 (ADR 0011)
+[[modules]]                         # optional, at most 128 (ADR 0011; 32 up to 1.27)
 id = "drill_all"                    # [a-z][a-z0-9_]*, max 32, unique in the plugin
 name = "Drill all selected armies"
 description = "..."                 # optional

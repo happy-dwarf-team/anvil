@@ -8,7 +8,7 @@ How to read the evidence. **[code]**: read in this repository or a team plugin. 
 
 ## Decision
 
-1. **`plugin.toml` may list modules** in `[[modules]]`: `id` (`[a-z][a-z0-9_]*`, at most 32 characters, unique in the plugin), `name`, an optional `description`, `affects_gameplay` (required, as for the plugin), `allow_ironman` and `allow_multiplayer` (`false` or `"opt-in"`, default `false`) and `default` (whether the module is on until the player chooses, default `true`). At most 32 modules. A module that does not affect gameplay must not offer an opt-in.
+1. **`plugin.toml` may list modules** in `[[modules]]`: `id` (`[a-z][a-z0-9_]*`, at most 32 characters, unique in the plugin), `name`, an optional `description`, `affects_gameplay` (required, as for the plugin), `allow_ironman` and `allow_multiplayer` (`false` or `"opt-in"`, default `false`) and `default` (whether the module is on until the player chooses, default `true`). At most 128 modules (32 up to Anvil 1.27; see the amendment below). A module that does not affect gameplay must not offer an opt-in.
 2. **The plugin acts through a module's handle.** A new host function, the first after the "end of API 2.0" line, `module(self, "drill_all", &out)` gives an `AnvilPlugin *` for that module. Every host call takes it where it takes `self`. Changes requested through it belong to the module; settings, symbols, folders and the plugin's services stay the plugin's. A module the player turned off answers `ANVIL_ERROR_DISABLED` (a new result code) and gives no handle, so its code never runs; an undeclared one answers `ANVIL_ERROR_NOT_DECLARED`.
 3. **Each module is an owner of the change registry** (design §8), right after its plugin in load order. The gameplay policy (§13) holds an entry for the plugin's own handle and one per module, and suspends each by its own flags. `anvil.suspended` and `anvil.resumed` go to the subscriptions made through that handle. Services that check their caller (`anvil-game.commands`, `anvil-script`) ask `anvil.control` about the handle they got, so they see the module's flags and whether it is suspended.
 4. **The player names a module `<plugin>.<module>`** in `anvil.toml`: `allow_ironman = ["smithy.drill_all"]`, `allow_multiplayer = […]`, and two new lists, `enabled_modules` (turns on a module whose `default` is `false`) and `disabled_modules` (turns one off). A choice applies at the next start.
@@ -90,3 +90,15 @@ A setting's value is not in the hash, for a module as for a plugin today. A game
 - The implementation in this pull request covers the manifest, the host function, the registry owners, the policy, the hash, `plugin_of`, the two `anvil.toml` lists and `Host::module` in `anvil-sdk`, with unit tests [test]. The Manager, the overlay, the approval prompt, `anvil check` output and the catalog are described above and not built: until they are, a player edits `anvil.toml` by hand to choose modules and opt-ins.
 - `bindings.rs` was edited by hand to what bindgen gives for the two additions (one constant, one field and its offset check), because the machine of this change has no libclang; CI's `regen-bindings.ps1 -Check` decides.
 - Tried in the game (lab run, 2026-11-12, Steam 1.37.5, single player; eu4-engine-lab `docs/anvil-modules-game-test.md`): `disabled_modules` and `enabled_modules`, `ANVIL_ERROR_DISABLED` and `NOT_DECLARED` from `module()`, per-module change counts, a module's DRILL posted in a normal game, the same module suspended in ironman without its opt-in (`ANVIL_ERROR_SUSPENDED` from `anvil-game.commands`, `anvil.suspended` to that module only, interface modules untouched) and acting with it. Not seen in the game: multiplayer and its hash lines (unit tests only), GOG.
+
+## Amendment: at most 128 modules (2026-11-30)
+
+The first plugin to use modules for every feature reached 32 modules, with more planned. Folding unrelated
+features into one module would give the player one switch for several things and mix their suspension and
+multiplayer hash lines, which point 1 set out to keep apart. The limit only guards against a runaway manifest:
+the core, `anvil.control`, the multiplayer hash, the overlay and the Manager keep modules in vectors and lists,
+and nothing is sized by the count. So from the release after 1.27 a `plugin.toml` may declare up to 128 modules: 64 was set first and raised
+to 128 the same day, before any release shipped 64, so that a growing plugin needs one `anvil` requirement
+bump rather than two.
+An older Anvil still refuses a manifest with more than 32 (`more than 32 [[modules]]`), so a plugin that declares
+more raises its `anvil = ">=…"` requirement to that release.
