@@ -39,6 +39,9 @@ StartUserDir start_user_dir(const std::filesystem::path& game_dir, std::wstring_
 struct PlaysetMod {
     std::string descriptor;  // as dlc_load.json lists it, e.g. "mod/ugc_123.mod": the mod's identity in trust.toml
     std::string name;        // `name`; the descriptor's file name when it has none
+    // `version` as the descriptor writes it ("v3.0", "1"); "" without one
+    // (ADR 0015: settings profiles match it against a range).
+    std::string version;
     // The Steam Workshop item, when the mod's folder is the Workshop's
     // content/236850/<id>; "" for a local mod (also one whose descriptor got
     // a remote_file_id from an upload).

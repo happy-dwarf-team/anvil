@@ -699,7 +699,7 @@ void settings_tests() {
     run("settings: the schema refuses what it does not know", [] {
         CHECK(fails("type = \"int\"\ndefault = 1\nlabel = \"X\"\ncolour = 1\n", "setting x: unknown key 'colour'", 5));
         CHECK(fails("default = 1\nlabel = \"X\"\n", "missing 'type'", 1));
-        CHECK(fails("type = \"number\"\ndefault = 1\nlabel = \"X\"\n", "type must be bool, int, float, enum, string or key", 2));
+        CHECK(fails("type = \"number\"\ndefault = 1\nlabel = \"X\"\n", "type must be bool, int, float, enum, string, key or profile", 2));
         CHECK(fails("type = \"int\"\nlabel = \"X\"\n", "missing 'default'", 1));
         CHECK(fails("type = \"int\"\ndefault = 1\n", "missing 'label'", 1));
         CHECK(fails("type = \"int\"\ndefault = 1\nlabel = \"\"\n", "label must not be empty", 4));

@@ -6,6 +6,7 @@
 #include "manifest.hpp"
 #include "mod_plugins.hpp"
 #include "plugin_inventory.hpp"
+#include "profiles.hpp"
 #include "resolver.hpp"
 #include "retired_move.hpp"
 #include "safe_mode.hpp"
@@ -55,6 +56,9 @@ struct StartConditions {
     // The host the plugins are checked against: this Anvil.
     unsigned host_api = kManifestApi;
     std::optional<Version> host_version = Version::parse(ANVIL_VERSION);
+    // ADR 0015: ANVIL_<ID>_<NAME> of a plugin's profile selector, by plugin
+    // id (the loader reads the environment; other readers leave it empty).
+    std::map<std::string, std::string> profiles;
 };
 
 // Why a plugin does not load at a start, as the player reads it (the
@@ -85,8 +89,12 @@ struct PlannedPlugin {
     // implies (add_implied_dependencies) and `folder` as above; empty when
     // it does not parse.
     std::optional<Manifest> manifest;
-    // By [[modules]] entry: on or off at this start (the plan's lists).
+    // By [[modules]] entry: on or off at this start (the plan's lists, or
+    // the settings profile in effect).
     std::vector<bool> modules_on;
+    // A plugin with a profile selector (ADR 0015): the profile chosen and
+    // the one in effect, resolved against the mod set.
+    std::optional<ProfileResolution> profile;
     std::string approved_hash;  // a mod's plugin: the approved copy's hash
     bool makes_copy = false;    // the start makes its approved copy first (StartWrites::copies)
 

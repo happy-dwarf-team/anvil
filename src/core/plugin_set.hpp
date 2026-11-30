@@ -132,6 +132,8 @@ struct ResolvedPlugin {
     Manifest manifest;                     // its folder is the plugin's folder
     PluginSymbols symbols;                 // symbols.toml, verified against the game
     std::optional<SettingsFile> settings;  // settings.toml, parsed
+    // ADR 0015: the start plan's settings profile (nullopt without a selector).
+    std::optional<ProfileResolution> profile;
     std::filesystem::path data_dir;        // anvil/data/<id>; its settings.toml holds the player's values
     std::string approved_hash;             // a plugin from a mod: its approved copy's hash
     // The start could not prepare it (its approved copy could not be made):

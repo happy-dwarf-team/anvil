@@ -1,6 +1,7 @@
 #include "runtime.hpp"
 
 #include "benchmark.hpp"
+#include "modset.hpp"
 #include "benchmark_record.hpp"
 #include "discovery.hpp"
 #include "files.hpp"
@@ -73,6 +74,7 @@ struct Runtime {
     std::unique_ptr<PluginInventory> inventory;
     std::unique_ptr<Control> control;  // anvil.control, the overlay's view of the core (design §15)
     std::unique_ptr<Benchmark> benchmark;  // anvil.benchmark (docs/spec/benchmark-v1.md §5)
+    std::unique_ptr<Modset> modset;        // anvil.modset (ADR 0015)
     LARGE_INTEGER start{};
     LARGE_INTEGER frequency{};
     uint64_t entry_filetime = 0;  // the system time at `start`
@@ -113,6 +115,16 @@ double elapsed_ms() {
 double ms_since_entry(LARGE_INTEGER at) {
     return static_cast<double>(at.QuadPart - g_runtime->start.QuadPart) * 1000.0 /
            static_cast<double>(g_runtime->frequency.QuadPart ? g_runtime->frequency.QuadPart : 1);
+}
+
+// An environment variable as UTF-8; nullopt when it is not set.
+std::optional<std::string> environment_text(const std::string& name) {
+    const std::wstring wide(name.begin(), name.end());  // ASCII: ANVIL_<ID>_<NAME>
+    const DWORD size = GetEnvironmentVariableW(wide.c_str(), nullptr, 0);
+    if (size == 0) return std::nullopt;
+    std::wstring value(size, L'\0');
+    value.resize(GetEnvironmentVariableW(wide.c_str(), value.data(), size));
+    return narrow(value);
 }
 
 std::string fmt_ms(double ms) {
@@ -519,6 +531,23 @@ void startup_impl(const std::filesystem::path& game_dir) {
     conditions.crashes = safe_mode_reports;
     conditions.benchmark = arm;
     conditions.host_version = Version::parse(kAnvilVersion);
+    // ADR 0015: ANVIL_<ID>_<NAME> of a profile selector chooses the profile for this start.
+    for (const InventoryPlugin& p : inventory.local) {
+        if (!p.check.settings_fit || !p.check.settings) continue;
+        if (const Setting* selector = p.check.settings->selector()) {
+            if (auto value = environment_text(setting_environment_name(p.id, selector->name))) {
+                conditions.profiles.emplace(p.id, std::move(*value));
+            }
+        }
+    }
+    for (const InventoryModPlugin& p : inventory.mods) {
+        if (!p.check.settings_fit || !p.check.settings) continue;
+        if (const Setting* selector = p.check.settings->selector()) {
+            if (auto value = environment_text(setting_environment_name(p.found.id, selector->name))) {
+                conditions.profiles.emplace(p.found.id, std::move(*value));
+            }
+        }
+    }
     const StartPlan plan = plan_start(inventory, choices, conditions);
     for (const auto& w : plan.warnings) log_warning(w);
     g_runtime->mods.playset = inventory.playset;
@@ -581,6 +610,19 @@ void startup_impl(const std::filesystem::path& game_dir) {
                  std::to_string(inventory.playset.mods.size()) + " enabled mod(s) at " + fmt_ms(elapsed_ms()));
     }
     for (const PlannedPlugin& s : plan.skipped) log_warning(s.id + ": skipped — " + s.reason);
+    // The settings profiles (ADR 0015) of the plugins that load.
+    for (const PlannedPlugin& p : plan.load) {
+        if (!p.profile) continue;
+        const PluginCheck* check = check_of(inventory, plan, p);
+        if (check == nullptr || !check->settings) continue;
+        if (!p.profile->warning.empty()) log_warning(p.id + ": settings profile: " + p.profile->warning);
+        log_info(p.id + ": " + profile_log_line(*check->settings, *p.profile));
+        if (p.profile->selected == kProfileAuto && p.profile->resolved == kProfileDefault) {
+            for (const std::string& line : p.profile->outside) {
+                log_info(p.id + ": " + line + "; Automatic uses '" + std::string(kProfileDefault) + "'");
+            }
+        }
+    }
     log_info("resolved " + std::to_string(plan.load.size()) + " plugin(s) to load at " + fmt_ms(elapsed_ms()));
     // The overlay speaks the language of EU4's settings, or with Mei, which
     // shows a translation mod's Chinese, Japanese or Korean, Steam's or
@@ -608,6 +650,7 @@ void startup_impl(const std::filesystem::path& game_dir) {
         r.approved_hash = p.approved_hash;
         r.data_dir = g_runtime->anvil_dir / "data" / p.id;
         r.modules_on = p.modules_on;
+        r.profile = p.profile;
         if (const auto failed = copy_errors.find(p.mod); failed != copy_errors.end()) {
             r.cannot_load = i18n::Message("copy_failed", {failed->second});
         }
@@ -635,6 +678,7 @@ void startup_impl(const std::filesystem::path& game_dir) {
             s.data_dir = g_runtime->anvil_dir / "data" / p.id;
             const PluginCheck& check = inventory.local[static_cast<size_t>(p.local)].check;
             if (check.settings_fit) s.settings = check.settings;
+            s.profile = p.profile;
         }
         skipped.push_back(std::move(s));
     }
@@ -672,6 +716,7 @@ void startup_impl(const std::filesystem::path& game_dir) {
             for (const Setting& s : values.schema().settings) {
                 if (const auto v = values.saved(s.id)) out[s.name] = setting_toml(s, *v);
             }
+            if (const auto& profile = values.profile()) last.profiles[p.id()] = {profile->selected, profile->resolved};
         }
         g_runtime->last_start = last_start_text(last);
         std::string error;
@@ -754,6 +799,15 @@ void startup_impl(const std::filesystem::path& game_dir) {
     if (g_runtime->bus.register_service("anvil", ANVIL_BENCHMARK_SERVICE, ANVIL_BENCHMARK_SERVICE_VERSION,
                                         g_runtime->benchmark->service()) != ANVIL_OK) {
         log_warning("cannot register " ANVIL_BENCHMARK_SERVICE);
+    }
+    // anvil.modset (ADR 0015): the mod set this start read, and each plugin's settings profile.
+    g_runtime->modset = std::make_unique<Modset>(g_runtime->inventory->playset.mods, [](AnvilPlugin* self) {
+        return self->record != nullptr ? self->record->settings().profile() ? &*self->record->settings().profile() : nullptr
+                                       : nullptr;
+    });
+    if (g_runtime->bus.register_service("anvil", ANVIL_MODSET_SERVICE, ANVIL_MODSET_SERVICE_VERSION,
+                                        g_runtime->modset->service()) != ANVIL_OK) {
+        log_warning("cannot register " ANVIL_MODSET_SERVICE);
     }
 
     // Early plugins: here, before the game's runtime starts.

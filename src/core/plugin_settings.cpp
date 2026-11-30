@@ -56,13 +56,16 @@ SharedVariables shared_environment_names(const std::vector<PluginSchema>& plugin
 
 std::vector<PluginSettings::Note> PluginSettings::init(SettingsFile schema, const std::filesystem::path& player_file,
                                                        std::string_view plugin_id, const Environment& environment,
-                                                       const SharedVariables& shared) {
+                                                       const SharedVariables& shared,
+                                                       std::optional<ProfileResolution> profile) {
     std::vector<Note> notes;
     schema_ = std::move(schema);
     player_file_ = player_file;
+    if (schema_.selector() != nullptr) profile_ = std::move(profile);
     const size_t count = schema_.settings.size();
     current_.resize(count);
     saved_.resize(count);
+    custom_.resize(count);
     slots_.clear();
     for (size_t i = 0; i < count; ++i) slots_.push_back(std::make_unique<Slot>());
 
@@ -72,9 +75,23 @@ std::vector<PluginSettings::Note> PluginSettings::init(SettingsFile schema, cons
         warnings_.push_back(where + ", " + w);
         notes.push_back({ANVIL_LOG_WARNING, warnings_.back()});
     }
+    for (const auto& s : schema_.settings) custom_[s.id] = normalized(s, player.values[s.id].value_or(s.default_value));
+    saved_ = custom_;
+    current_ = custom_;
+    if (const Setting* selector = schema_.selector()) {
+        // ADR 0015: the next start's values follow the file's selector; this
+        // start's follow the plan's resolution (an override of it included).
+        saved_ = next_values(custom_[selector->id]);
+        const std::string in_effect = profile_ ? profile_->resolved : std::string(kProfileDefault);
+        if (in_effect != kProfileCustom) current_ = profile_values(schema_, in_effect, in_effect);
+        current_[selector->id].integer = selector_index(*selector, in_effect).value_or(0);
+    }
     for (const auto& s : schema_.settings) {
-        saved_[s.id] = normalized(s, player.values[s.id].value_or(s.default_value));
-        current_[s.id] = saved_[s.id];
+        if (s.profile_selector) {
+            // Its variable chose the profile in the plan, which logs it.
+            store(s, *slots_[s.id], current_[s.id]);
+            continue;
+        }
         const std::string variable = setting_environment_name(plugin_id, s.name);
         const auto text = environment ? environment(variable) : process_environment(variable);
         if (text && shared.contains(variable)) {
@@ -203,8 +220,26 @@ PluginSettings::Change PluginSettings::set(AnvilSetting id, const SettingValue& 
     std::vector<Slot::Subscriber> notify;
     {
         const std::lock_guard lock(mutex_);
-        saved_[id] = v;
-        if (!player_file_.empty()) change.saved = write_player_settings(schema_, saved_, player_file_, change.error);
+        if (const Setting* selector = schema_.selector()) {
+            const int64_t custom = static_cast<int64_t>(selector->options.size() - 1);
+            if (s->profile_selector) {
+                // ADR 0015, point 12: the custom set stays in the file whatever is chosen.
+                saved_ = next_values(v);
+                if (v.integer == custom) custom_ = saved_;
+                else custom_[id] = v;
+            } else {
+                // Point 11: an option changed under a profile switches to Custom,
+                // starting from that profile's values.
+                if (saved_[selector->id].integer != custom) custom_ = saved_;
+                custom_[selector->id].integer = custom;
+                custom_[id] = v;
+                saved_ = custom_;
+            }
+            if (!player_file_.empty()) change.saved = write_player_settings(schema_, custom_, player_file_, change.error);
+        } else {
+            saved_[id] = v;
+            if (!player_file_.empty()) change.saved = write_player_settings(schema_, saved_, player_file_, change.error);
+        }
         if (!s->restart && !save_only_) {
             current_[id] = v;
             store(*s, *slots_[id], v);
@@ -234,6 +269,63 @@ PluginSettings::Change PluginSettings::set_text(AnvilSetting id, std::string_vie
 PluginSettings::Change PluginSettings::reset(AnvilSetting id) {
     const Setting* s = schema_.get(id);
     return set(id, s != nullptr ? s->default_value : SettingValue{});
+}
+
+std::vector<SettingValue> PluginSettings::next_values(const SettingValue& selector_value) const {
+    const Setting* selector = schema_.selector();
+    if (selector == nullptr) return custom_;
+    const std::string& name = selector->options[static_cast<size_t>(selector_value.integer)].name;
+    if (name == kProfileCustom) {
+        // Choosing Custom returns to the custom set; with none yet, it starts
+        // from the profile the file chose so far (point 12).
+        std::vector<SettingValue> values = custom_;
+        if (!custom_values_locked()) {
+            const std::string& before = selector->options[static_cast<size_t>(saved_.empty() ? 0 : saved_[selector->id].integer)].name;
+            if (before != kProfileCustom) {
+                const std::string target = before == kProfileAuto ? (profile_ ? profile_->automatic : std::string(kProfileDefault)) : before;
+                values = profile_values(schema_, target, kProfileCustom);
+            }
+        }
+        values[selector->id] = selector_value;
+        return values;
+    }
+    const std::string target = name == kProfileAuto ? (profile_ ? profile_->automatic : std::string(kProfileDefault)) : name;
+    std::vector<SettingValue> values = profile_values(schema_, target, name);
+    for (const Setting& s : schema_.settings) values[s.id] = normalized(s, values[s.id]);
+    return values;
+}
+
+std::vector<SettingValue> PluginSettings::custom_set() const {
+    const std::lock_guard lock(mutex_);
+    return custom_;
+}
+
+bool PluginSettings::has_custom_values() const {
+    const std::lock_guard lock(mutex_);
+    return custom_values_locked();
+}
+
+bool PluginSettings::custom_values_locked() const {
+    for (const Setting& s : schema_.settings) {
+        if (!s.profile_selector && s.id < custom_.size() && normalized(s, custom_[s.id]) != normalized(s, s.default_value)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+PluginSettings::Change PluginSettings::to_custom() {
+    Change change;
+    const Setting* selector = schema_.selector();
+    if (selector == nullptr) return change;
+    const std::lock_guard lock(mutex_);
+    const int64_t custom = static_cast<int64_t>(selector->options.size() - 1);
+    if (saved_[selector->id].integer == custom) return change;
+    custom_ = saved_;
+    custom_[selector->id].integer = custom;
+    saved_ = custom_;
+    if (!player_file_.empty()) change.saved = write_player_settings(schema_, custom_, player_file_, change.error);
+    return change;
 }
 
 }  // namespace anvil

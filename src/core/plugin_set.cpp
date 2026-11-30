@@ -116,7 +116,7 @@ PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> 
         // The player's values and the ANVIL_<ID>_<NAME> overrides, before any plugin loads.
         if (r.settings) {
             const auto notes = p.settings_.init(std::move(*r.settings), r.data_dir / "settings.toml", p.manifest_.id,
-                                                deps_.environment, shared);
+                                                deps_.environment, shared, r.profile);
             for (const auto& note : notes) log(note.level, p.manifest_.id, note.message);
         }
         deps_.policy->add(p.manifest_, handle->owner);
@@ -143,7 +143,11 @@ PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> 
                 slot.handle = module.get();
                 p.module_handles_.push_back(std::move(module));
             } else {
-                log(ANVIL_LOG_INFO, "anvil", slot.key + ": module off at this start (anvil.toml)");
+                log(ANVIL_LOG_INFO, "anvil",
+                    slot.key + ": module off at this start (" +
+                        (r.profile && !r.profile->custom() ? "settings profile '" + r.profile->resolved + "'"
+                                                           : std::string("anvil.toml")) +
+                        ")");
             }
             p.modules_.push_back(std::move(slot));
         }
@@ -168,7 +172,7 @@ PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> 
             }
             if (s.settings) {
                 p.settings_.init(std::move(*s.settings), s.data_dir / "settings.toml", p.manifest_.id, deps_.environment,
-                                 shared);
+                                 shared, s.profile);
                 p.settings_.save_only();
             }
         } else {

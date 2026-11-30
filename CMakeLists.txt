@@ -107,6 +107,7 @@ add_library(anvil_core STATIC
     src/core/pe_image.cpp
     src/core/platform.cpp
     src/core/playset.cpp
+    src/core/profiles.cpp
     src/core/plugin_check.cpp
     src/core/plugin_hash.cpp
     src/core/plugin_inventory.cpp
@@ -133,6 +134,7 @@ endif()
 # Linked into version.dll and the tests, never into anvil.exe.
 add_library(anvil_loader STATIC
     src/core/benchmark.cpp
+    src/core/modset.cpp
     src/core/benchmark_record.cpp
     src/core/changes.cpp
     src/core/control.cpp
@@ -289,7 +291,7 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_tests tests/test_main.cpp tests/manifest_tests.cpp tests/resolver_tests.cpp
         tests/change_tests.cpp tests/gameplay_tests.cpp tests/settings_tests.cpp tests/control_tests.cpp
         tests/benchmark_tests.cpp tests/translation_tests.cpp tests/plugin_set_tests.cpp
-        tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp)
+        tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp tests/profile_tests.cpp)
     target_link_libraries(anvil_tests PRIVATE anvil_loader)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_tests version_dll)
