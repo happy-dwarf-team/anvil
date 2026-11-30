@@ -293,6 +293,11 @@ jobs:
                 '--screenshot', "manager-screenshots/$lang-$scale", '--game', "`"$game`"",
                 '--build', 'eu4-1.37.5-steam-win64', '--lang', $lang, '--scale', $scale, '--select', 'tuning')
               if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot $lang $scale failed ($($manager.ExitCode))" }
+              # A plugin with a settings profile (ADR 0015).
+              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+                '--screenshot', "manager-screenshots/$lang-$scale-profile", '--game', "`"$game`"",
+                '--build', 'eu4-1.37.5-steam-win64', '--lang', $lang, '--scale', $scale, '--tab', 'Plugins', '--select', 'pacing')
+              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot $lang $scale profile failed ($($manager.ExitCode))" }
             }
           }
           # A narrow window: the sidebar folds to its rail of icons.
