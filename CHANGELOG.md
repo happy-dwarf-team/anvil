@@ -9,7 +9,6 @@
 * **api:** innermost function hooks ([#629](https://github.com/happy-dwarf-team/anvil/issues/629)) ([77404cf](https://github.com/happy-dwarf-team/anvil/commit/77404cf5b9706264d18f50c6f6725a52465edcad))
 * **cli:** `anvil check <plugin> --exe <eu4.exe> --dump-bytes <file>` writes the bytes of each symbol that verified to a file of your own outside the plugin folder, for porting or writing a symbol; it holds the game's code, so keep it out of Git ([#616](https://github.com/happy-dwarf-team/anvil/issues/616)) ([255c2bf](https://github.com/happy-dwarf-team/anvil/commit/255c2bf67fa93388a0f1d470491c1d4c0adb6c2d))
 * **core:** allow up to 128 modules in one plugin.toml ([#634](https://github.com/happy-dwarf-team/anvil/issues/634)) ([9e3bcbf](https://github.com/happy-dwarf-team/anvil/commit/9e3bcbf9a69847bbe938f162e973f08c9590f1ef))
-* **core:** let a plugin declare up to 64 modules ([#631](https://github.com/happy-dwarf-team/anvil/issues/631)) ([13e8a50](https://github.com/happy-dwarf-team/anvil/commit/13e8a5006ab67961dcc4d1b2dc0c7640d057a616))
 * **core:** settings profiles that follow the mod set ([#633](https://github.com/happy-dwarf-team/anvil/issues/633)) ([faa5dd4](https://github.com/happy-dwarf-team/anvil/commit/faa5dd4ebf56c9e12eedac7e601c3c6d5d3be458))
 * **sdk:** Rust plugins: `anvil-sdk` 0.4.1 names every mission `world::Mission` can read, such as `PATROL`, `BLOCKADE` and `EXPLORE_LAND` ([#622](https://github.com/happy-dwarf-team/anvil/issues/622)) ([64dec0e](https://github.com/happy-dwarf-team/anvil/commit/64dec0ee91504abaa2efe3aa39541229e479016f))
 
