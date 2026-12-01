@@ -52,6 +52,10 @@ struct SettingSnap {
     std::string in_effect;    // the running game's value, else the last start's
     std::string overridden;   // in the game: the value in effect when an environment
                               // variable overrides the saved one; "" for none
+    // ADR 0015: the plugin's profile selector, or a setting whose saved value
+    // a profile gives (it is "set by profile", never "changed").
+    bool selector = false;
+    bool by_profile = false;
 };
 
 struct ModuleSnap {
@@ -64,6 +68,25 @@ struct ModuleSnap {
     Offers offers;
     Switches saved;      // `on` resolved from the default and anvil.toml's lists
     Switches in_effect;  // as the running game or the last start had it
+    bool by_profile = false;  // ADR 0015: `saved.on` is the profile's
+};
+
+// ADR 0015: a plugin's settings profile. The selector itself is one of the
+// plugin's settings (`selector`), whose values are Automatic, a profile's id
+// and Custom as the app writes them: "\"auto\"" and "\"custom\"" in the
+// Manager (settings.toml's text), "auto" and "custom" in the overlay (option
+// names, as anvil.control's setting_value gives them).
+struct ProfileSnap {
+    std::string setting;          // the selector's name; "" for a plugin without one
+    std::string auto_value = "\"auto\"";
+    std::string custom_value = "\"custom\"";
+    std::string automatic;        // the profile Automatic gives for the mod set (its id)
+    std::string automatic_label;  // ... in the player's language
+    std::string reason;           // why, in the player's language: the mod that chose it, or none
+    // The player's files hold a custom set (a value or a module switch of the
+    // plugin's own): choosing Custom returns to it.
+    bool has_custom_set = false;
+    bool active() const { return !setting.empty(); }
 };
 
 enum class Origin { Own, FromMod, WithAnvil };
@@ -99,6 +122,7 @@ struct PluginSnap {
     std::vector<std::string> requires_ids;  // plugin ids
     std::vector<ModuleSnap> modules;
     std::vector<SettingSnap> settings;
+    ProfileSnap profile;  // ADR 0015
     // The next start's plan of the plugin (ADR 0014).
     LoadState next;
     // The overlay's game: the plugin loaded at this start, or it failed (its
@@ -128,9 +152,11 @@ struct Snapshot {
 enum class Which { On, Ironman, Multiplayer };
 
 // One change for the app to write. A switch edit names `key` as the plugin id
-// or "<plugin>.<module>", as anvil.control's switch calls take it.
+// or "<plugin>.<module>", as anvil.control's switch calls take it. ToCustom
+// (ADR 0015, point 11) makes the profile's values the plugin's custom set and
+// its selector "custom"; the model sends the profile's module switches before it.
 struct Edit {
-    enum class Kind { Switch, Setting } kind = Kind::Switch;
+    enum class Kind { Switch, Setting, ToCustom } kind = Kind::Switch;
     std::string plugin;
     std::string module;   // Switch: "" for the plugin's own switch
     Which which = Which::On;
@@ -254,6 +280,17 @@ std::vector<Edit> set_where(const PluginSnap& plugin, std::string_view module, W
 // The switch edit, or nothing when it is already so.
 std::vector<Edit> set_switch(const PluginSnap& plugin, std::string_view module, Which which, bool on);
 std::vector<Edit> set_setting(const PluginSnap& plugin, std::string_view setting, std::string_view value);
+
+// ADR 0015.
+const SettingSnap* profile_selector(const PluginSnap& plugin);
+// The plugin has a selector and it is not saved as Custom: its modules and
+// settings follow a profile at the next start.
+bool under_profile(const PluginSnap& plugin);
+// The edits that switch to Custom from the profile (point 11): each module's
+// switch as the profile has it, then ToCustom. None when not under a profile.
+// set_switch and set_setting put them before a change of a module's switch or
+// a setting under a profile, and a choice of Custom with no custom set is them.
+std::vector<Edit> to_custom(const PluginSnap& plugin);
 
 // Turning on a plugin whose dependencies are off: the plugins it turns on,
 // dependencies first, each with the plugin that needs it. `missing` lists

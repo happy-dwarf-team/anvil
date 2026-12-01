@@ -107,6 +107,7 @@ add_library(anvil_core STATIC
     src/core/pe_image.cpp
     src/core/platform.cpp
     src/core/playset.cpp
+    src/core/profiles.cpp
     src/core/plugin_check.cpp
     src/core/plugin_hash.cpp
     src/core/plugin_inventory.cpp
@@ -133,6 +134,7 @@ endif()
 # Linked into version.dll and the tests, never into anvil.exe.
 add_library(anvil_loader STATIC
     src/core/benchmark.cpp
+    src/core/modset.cpp
     src/core/benchmark_record.cpp
     src/core/changes.cpp
     src/core/control.cpp
@@ -289,7 +291,7 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_tests tests/test_main.cpp tests/manifest_tests.cpp tests/resolver_tests.cpp
         tests/change_tests.cpp tests/gameplay_tests.cpp tests/settings_tests.cpp tests/control_tests.cpp
         tests/benchmark_tests.cpp tests/translation_tests.cpp tests/plugin_set_tests.cpp
-        tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp)
+        tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp tests/profile_tests.cpp)
     target_link_libraries(anvil_tests PRIVATE anvil_loader)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_tests version_dll)
@@ -674,7 +676,7 @@ write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/sdk/AnvilPluginConf
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)
 install(FILES include/anvil/anvil_plugin.h include/anvil/anvil_panel.h include/anvil/anvil_input.h include/anvil/anvil.hpp include/anvil/anvil_symbols.hpp
     include/anvil/anvil_game.h include/anvil/anvil_map.h include/anvil/anvil_script.h include/anvil/anvil_log_throttle.h
-    include/anvil/anvil_benchmark.h include/anvil/anvil_benchmark.hpp
+    include/anvil/anvil_benchmark.h include/anvil/anvil_benchmark.hpp include/anvil/anvil_modset.h
     DESTINATION include/anvil COMPONENT sdk)
 install(TARGETS anvil RUNTIME DESTINATION bin COMPONENT sdk)
 install(FILES sdk/cmake/AnvilPluginConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/sdk/AnvilPluginConfigVersion.cmake

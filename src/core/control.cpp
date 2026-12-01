@@ -146,6 +146,42 @@ int svc_setting_value(const char* plugin_id, AnvilSetting setting, uint32_t whic
     return 1;
 }
 
+// ADR 0015, point 11: a change a profile would override switches to Custom first.
+AnvilResult leave_profile(const char* plugin_id, AnvilSetting setting, AnvilControlResult* out) {
+    if (!g_control->leaves_profile(plugin_id, setting)) return ANVIL_OK;
+    std::string error;
+    const AnvilResult r = g_control->profile_to_custom(plugin_id, error);
+    if (r != ANVIL_OK) copy_error(out, error);
+    return r;
+}
+
+// Point 12: choosing Custom with no custom set starts from the profile, its
+// module switches too. True when the selector `setting` is set to Custom so.
+bool starts_custom(const char* plugin_id, AnvilSetting setting, bool to_custom) {
+    if (!to_custom) return false;
+    const PluginSettings* s = settings_of(plugin_id);
+    const Setting* selector = s != nullptr ? s->schema().selector() : nullptr;
+    if (selector == nullptr || selector->id != setting || !s->next_profile()) return false;
+    AnvilControlProfile p{};
+    p.size = sizeof(p);
+    return g_control->profile(plugin_id, p) && p.has_custom_set == 0;
+}
+
+bool is_custom_index(const PluginSettings& s, AnvilSetting setting, int64_t index) {
+    const Setting* selector = s.schema().selector();
+    return selector != nullptr && selector->id == setting && index == static_cast<int64_t>(selector->options.size() - 1);
+}
+
+AnvilResult custom_from_profile(const char* plugin_id, AnvilControlResult* out) {
+    std::string error;
+    const AnvilResult r = g_control->profile_to_custom(plugin_id, error);
+    if (out != nullptr) {
+        out->saved = r == ANVIL_OK ? 1 : 0;
+        copy_error(out, error);
+    }
+    return r;
+}
+
 AnvilResult svc_setting_set(const char* plugin_id, AnvilSetting setting, const AnvilControlValue* value,
                             AnvilControlResult* out) {
     reset_result(out);
@@ -160,6 +196,8 @@ AnvilResult svc_setting_set(const char* plugin_id, AnvilSetting setting, const A
     v.integer = value->integer;
     v.real = value->real;
     if (value->text != nullptr) v.text = value->text;
+    if (starts_custom(plugin_id, setting, is_custom_index(*s, setting, v.integer))) return custom_from_profile(plugin_id, out);
+    if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
     return finish_change(s->set(setting, v), out);
 }
 
@@ -173,6 +211,8 @@ AnvilResult svc_setting_set_text(const char* plugin_id, AnvilSetting setting, co
     }
     if (text == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     if (g_control->setting_locked(plugin_id, setting)) return locked(out);
+    if (starts_custom(plugin_id, setting, std::string_view(text) == kProfileCustom)) return custom_from_profile(plugin_id, out);
+    if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
     return finish_change(s->set_text(setting, text), out);
 }
 
@@ -184,6 +224,7 @@ AnvilResult svc_setting_reset(const char* plugin_id, AnvilSetting setting, Anvil
         return ANVIL_ERROR_NOT_FOUND;
     }
     if (g_control->setting_locked(plugin_id, setting)) return locked(out);
+    if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
     return finish_change(s->reset(setting), out);
 }
 
@@ -321,6 +362,17 @@ AnvilResult svc_set_crash_note(AnvilPlugin* self, AnvilControlCrashNote note, vo
     return crash::set_note(self, note, context) ? ANVIL_OK : ANVIL_ERROR_ALREADY_EXISTS;
 }
 
+int svc_profile(const char* plugin_id, AnvilControlProfile* out) {
+    if (g_control == nullptr || plugin_id == nullptr) return 0;
+    return fill_sized(out, [&](AnvilControlProfile& full) { return g_control->profile(plugin_id, full); });
+}
+
+AnvilResult svc_profile_to_custom(const char* plugin_id, AnvilControlResult* out) {
+    reset_result(out);
+    if (g_control == nullptr || plugin_id == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    return custom_from_profile(plugin_id, out);
+}
+
 const AnvilControlService kService{
     sizeof(AnvilControlService),
     c_api<svc_status>,
@@ -356,6 +408,8 @@ const AnvilControlService kService{
     c_api<svc_next_start>,
     c_api<svc_mod_plugin_next_start>,
     c_api<svc_set_crash_note>,
+    c_api<svc_profile>,
+    c_api<svc_profile_to_custom>,
 };
 
 // The reason as a message for the overlay (i18n::serialize).
@@ -913,6 +967,10 @@ bool Control::state_of(const Target& t, uint32_t which, AnvilControlSwitch& out)
             };
             out.this_start = on(start_);
             out.next_start = on(next_);
+            // ADR 0015: under a profile its switches are the profile's.
+            const size_t index = static_cast<size_t>(t.module - t.plugin->manifest().modules.data());
+            if (const auto now = profile_modules(*t.plugin, false); now && index < now->size()) out.this_start = (*now)[index];
+            if (const auto next = profile_modules(*t.plugin, true); next && index < next->size()) out.next_start = (*next)[index];
             out.can_set = 1;
         }
         return true;
@@ -953,6 +1011,10 @@ AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, s
         return ANVIL_ERROR_INVALID_ARGUMENT;
     }
     if ((now.next_start != 0) == on) return ANVIL_OK;
+    // ADR 0015, point 11: switching a module under a profile switches to Custom first.
+    if (which == ANVIL_CONTROL_SWITCH_ON && t->module != nullptr && profile_modules(*t->plugin, true)) {
+        if (const AnvilResult r = to_custom_locked(*t->plugin, error); r != ANVIL_OK) return r;
+    }
     if (!now.can_set) {
         if (std::string_view(now.refusal) == kNeeded) {
             error = "the overlay needs " + t->key + "; turn it off in Anvil Manager";
@@ -991,6 +1053,93 @@ AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, s
     }
     next_plan_.reset();
     Log::instance().write(ANVIL_LOG_INFO, "anvil", t->key + " " + what + " (anvil.toml)");
+    return ANVIL_OK;
+}
+
+std::optional<std::vector<bool>> Control::profile_modules(const PluginRecord& plugin, bool next) const {
+    const PluginSettings& settings = plugin.settings();
+    if (settings.schema().selector() == nullptr) return std::nullopt;
+    std::string id;
+    if (next) {
+        const auto chosen = settings.next_profile();
+        if (!chosen) return std::nullopt;
+        id = *chosen;
+    } else {
+        id = settings.profile() ? settings.profile()->resolved : std::string(kProfileDefault);
+        if (id == kProfileCustom) return std::nullopt;
+    }
+    return profile_modules_on(settings.schema(), plugin.manifest(), id);
+}
+
+bool Control::leaves_profile(std::string_view plugin_id, AnvilSetting setting) const {
+    const PluginRecord* p = declared(plugin_id);
+    if (p == nullptr) return false;
+    const Setting* selector = p->settings().schema().selector();
+    if (selector == nullptr || selector->id == setting) return false;
+    return p->settings().next_profile().has_value();
+}
+
+bool Control::profile(std::string_view plugin_id, AnvilControlProfile& out) const {
+    const PluginRecord* p = declared(plugin_id);
+    if (p == nullptr) return false;
+    const PluginSettings& settings = p->settings();
+    const Setting* selector = settings.schema().selector();
+    if (selector == nullptr) return false;
+    static const std::string kDefault(kProfileDefault);
+    const auto& r = settings.profile();
+    out = AnvilControlProfile{};
+    out.size = sizeof(out);
+    out.setting = selector->name.c_str();
+    out.resolved = r ? r->resolved.c_str() : kDefault.c_str();
+    out.automatic = r ? r->automatic.c_str() : kDefault.c_str();
+    out.mod_name = r ? r->mod_name.c_str() : "";
+    out.mod_version = r ? r->mod_version.c_str() : "";
+    bool custom_set = settings.has_custom_values();
+    std::lock_guard lock(mutex_);
+    for (const Module& m : p->manifest().modules) {
+        const std::string key = p->manifest().id + "." + m.id;
+        if (next_.enabled_modules.contains(key) || next_.disabled_modules.contains(key)) custom_set = true;
+    }
+    out.has_custom_set = custom_set ? 1 : 0;
+    return true;
+}
+
+AnvilResult Control::profile_to_custom(std::string_view plugin_id, std::string& error) {
+    const PluginRecord* p = declared(plugin_id);
+    if (p == nullptr) {
+        error = "no such plugin";
+        return ANVIL_ERROR_NOT_FOUND;
+    }
+    std::lock_guard lock(mutex_);
+    return to_custom_locked(*p, error);
+}
+
+AnvilResult Control::to_custom_locked(const PluginRecord& plugin, std::string& error) {
+    const auto on = profile_modules(plugin, true);
+    if (!on) return ANVIL_OK;  // Custom already, or no selector
+    const Manifest& m = plugin.manifest();
+    std::vector<ListEdit> edits;
+    for (size_t k = 0; k < m.modules.size() && k < on->size(); ++k) {
+        const auto e = module_switch_edits(m.id + "." + m.modules[k].id, (*on)[k], m.modules[k].enabled_by_default);
+        edits.insert(edits.end(), e.begin(), e.end());
+    }
+    const std::filesystem::path file = sources_.anvil_dir / "anvil.toml";
+    if (!edits.empty() && !set_listed(file, edits, error)) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot write " + m.id + "'s modules to anvil.toml: " + error);
+        return ANVIL_ERROR_INTERNAL;
+    }
+    for (const ListEdit& e : edits) {
+        auto* list = e.key == "enabled_modules" ? &next_.enabled_modules : &next_.disabled_modules;
+        if (e.listed) list->insert(e.id);
+        else if (const auto it = list->find(e.id); it != list->end()) list->erase(it);
+    }
+    const PluginSettings::Change change = plugin.settings().to_custom();
+    if (!change.error.empty()) {
+        error = change.error;
+        return ANVIL_ERROR_INTERNAL;
+    }
+    next_plan_.reset();
+    Log::instance().write(ANVIL_LOG_INFO, "anvil", m.id + " switches to the Custom settings profile from the next start");
     return ANVIL_OK;
 }
 

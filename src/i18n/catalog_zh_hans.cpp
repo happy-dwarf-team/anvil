@@ -1516,6 +1516,22 @@ extern const Translation kSimplifiedChinese[] = {
      "{0}：{2}（当前 {1}）"},
     {"{0}; the approved {1} is gone (no approved copy)",
      "{0}；已批准的 {1} 已不存在（没有已批准的副本）"},
+    {"Automatic ({0})",
+     "自动（{0}）"},
+    {"Automatic chose it for the mod {0}.",
+     "自动为模组 {0} 选择了它。"},
+    {"Changing any option switches to Custom.",
+     "更改任何选项都会切换到自定设置。"},
+    {"Custom",
+     "自定设置"},
+    {"No profile matches the enabled mods, so Automatic uses the default.",
+     "没有与已启用模组匹配的配置，因此自动使用默认配置。"},
+    {"Settings profile",
+     "设置配置"},
+    {"set by profile · default: {0}",
+     "由配置设定 · 默认：{0}"},
+    {"this Anvil has no settings profiles",
+     "此版本的 Anvil 没有设置配置"},
 };
 extern const size_t kSimplifiedChineseSize = std::size(kSimplifiedChinese);
 

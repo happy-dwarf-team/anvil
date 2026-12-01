@@ -3,6 +3,7 @@
 #include "files.hpp"
 #include "log.hpp"
 #include "manifest.hpp"
+#include "profiles.hpp"
 
 #include <toml++/toml.hpp>
 
@@ -18,12 +19,16 @@
 namespace anvil {
 namespace {
 
-const std::set<std::string_view> kTopKeys = {"setting", "retired"};
+const std::set<std::string_view> kTopKeys = {"setting", "retired", "profile"};
 const std::set<std::string_view> kSettingKeys = {"type",  "default", "min",    "max",      "step",
                                                  "values", "label",  "description", "group", "restart",
                                                  "module", "advanced", "affects_gameplay"};
 const std::set<std::string_view> kRetiredKeys = {"module", "off", "on", "ironman", "multiplayer"};
 const std::set<std::string_view> kOptionKeys = {"name", "label"};
+// ADR 0015: the selector takes fewer keys than other settings, and a profile its own.
+const std::set<std::string_view> kSelectorKeys = {"type", "label", "description", "group", "restart", "affects_gameplay"};
+const std::set<std::string_view> kProfileKeys = {"label", "description", "match", "modules", "values"};
+const std::set<std::string_view> kMatchKeys = {"workshop_id", "name", "version"};
 
 struct Fail {
     std::string message;
@@ -233,7 +238,7 @@ Setting parse_setting(const std::string& name, const toml::node& node, uint32_t 
     };
     // The type decides how the other keys read, and enum options how the default does.
     const Entry* type = entry("type");
-    if (type == nullptr) throw Fail{"missing 'type' (bool, int, float, enum, string or key)", table_line};
+    if (type == nullptr) throw Fail{"missing 'type' (bool, int, float, enum, string, key or profile)", table_line};
     at_line(type->line, [&] {
         const std::string text = get_string(*type->node, "type", false);
         if (text == "bool") s.type = SettingType::Bool;
@@ -242,14 +247,23 @@ Setting parse_setting(const std::string& name, const toml::node& node, uint32_t 
         else if (text == "enum") s.type = SettingType::Enum;
         else if (text == "string") s.type = SettingType::String;
         else if (text == "key") s.type = SettingType::Key;
-        else throw Fail{"type must be bool, int, float, enum, string or key, not \"" + text + "\""};
+        else if (text == "profile") s.type = SettingType::Enum, s.profile_selector = true;
+        else throw Fail{"type must be bool, int, float, enum, string, key or profile, not \"" + text + "\""};
     });
+    if (s.profile_selector) {
+        // ADR 0015: the options are the profiles, filled in once they are read;
+        // the default is always Automatic, and a new profile applies at the next start.
+        for (const auto& e : entries) {
+            if (!kSelectorKeys.contains(e.key)) throw Fail{"a profile setting does not take '" + e.key + "'", e.line};
+        }
+        s.options = {{std::string(kProfileAuto), "Automatic"}, {std::string(kProfileCustom), "Custom"}};
+    }
     if (const Entry* values = entry("values")) {
         at_line(values->line, [&] {
             if (s.type != SettingType::Enum) throw Fail{"values apply only to enum settings"};
             s.options = parse_options(*values->node);
         });
-    } else if (s.type == SettingType::Enum) {
+    } else if (s.type == SettingType::Enum && !s.profile_selector) {
         throw Fail{"an enum setting needs 'values'", table_line};
     }
     bool has_default = false, has_label = false;
@@ -283,6 +297,11 @@ Setting parse_setting(const std::string& name, const toml::node& node, uint32_t 
                 s.module_line = line;
             }
         });
+    }
+    if (s.profile_selector) {
+        if (!s.restart) throw Fail{"a profile setting applies at the next start: restart must be true", entry("restart")->line};
+        if (!has_label) throw Fail{"missing 'label'", table_line};
+        return s;
     }
     if (!has_default) throw Fail{"missing 'default'", table_line};
     if (!has_label) throw Fail{"missing 'label'", table_line};
@@ -464,6 +483,20 @@ const RetiredSetting* SettingsFile::find_retired(std::string_view name) const {
     return nullptr;
 }
 
+const Profile* SettingsFile::find_profile(std::string_view id) const {
+    for (const auto& p : profiles) {
+        if (p.id == id) return &p;
+    }
+    return nullptr;
+}
+
+const Setting* SettingsFile::selector() const {
+    for (const auto& s : settings) {
+        if (s.profile_selector) return &s;
+    }
+    return nullptr;
+}
+
 std::string settings_module_error(const SettingsFile& file, const Manifest& manifest, uint32_t& line) {
     const auto declared = [&](const std::string& id) {
         return std::any_of(manifest.modules.begin(), manifest.modules.end(), [&](const Module& m) { return m.id == id; });
@@ -490,6 +523,14 @@ std::string settings_module_error(const SettingsFile& file, const Manifest& mani
                 line = r.line;
                 return "settings.toml: retired " + r.name + ": " + key + " needs module '" + r.module +
                        "' to offer allow_" + key + " = \"opt-in\" in plugin.toml";
+            }
+        }
+    }
+    for (const auto& p : file.profiles) {
+        for (size_t i = 0; i < p.modules.size(); ++i) {
+            if (!declared(p.modules[i].first)) {
+                line = p.module_lines[i];
+                return problem("profile " + p.id + ": modules", p.modules[i].first);
             }
         }
     }
@@ -624,6 +665,132 @@ std::string setting_toml(const Setting& s, const SettingValue& v) {
     return {};
 }
 
+namespace {
+
+// [profile.<id>] tables and the selector's options (ADR 0015). Runs after the
+// settings are read, since a profile's values are checked against them.
+void parse_profiles(const toml::table& table, SettingsFile& file, std::string& where) {
+    Setting* selector = nullptr;
+    for (Setting& s : file.settings) {
+        if (!s.profile_selector) continue;
+        if (selector != nullptr) throw Fail{"setting " + s.name + ": a plugin has at most one setting of type profile", s.line};
+        selector = &s;
+    }
+    const auto* node = table.get("profile");
+    if (node == nullptr) {
+        if (selector != nullptr) {
+            throw Fail{"setting " + selector->name + ": a profile setting needs [profile.default], the profile Automatic falls back to",
+                       selector->line};
+        }
+        return;
+    }
+    const auto* profiles = node->as_table();
+    if (profiles == nullptr) throw Fail{"profile must be a table of [profile.<id>] tables", line_of(node->source())};
+    if (selector == nullptr) {
+        throw Fail{"[profile.<id>] tables need a setting of type = \"profile\" to choose between them", line_of(node->source())};
+    }
+    for (const auto& [id, item, table_line] : in_file_order(*profiles)) {
+        where = "profile " + id + ": ";
+        Profile p;
+        p.id = id;
+        p.line = table_line;
+        at_line(table_line, [&] {
+            if (!valid_name(id)) throw Fail{"the id must match [a-z][a-z0-9_]* (max 64 characters)"};
+            if (id == kProfileAuto || id == kProfileCustom) throw Fail{"'" + id + "' is a choice of the selector, not a profile's id"};
+            const auto* t = item->as_table();
+            if (t == nullptr) throw Fail{"must be a table"};
+            bool has_label = false;
+            for (const auto& [key, value, line] : in_file_order(*t)) {
+                at_line(line, [&] {
+                    if (!kProfileKeys.contains(key)) throw Fail{"unknown key '" + key + "'"};
+                    if (key == "label") {
+                        p.label = get_string(*value, key, false);
+                        has_label = true;
+                    } else if (key == "description") {
+                        p.description = get_string(*value, key, true);
+                    } else if (key == "match") {
+                        const auto* array = value->as_array();
+                        if (array == nullptr || array->empty()) {
+                            throw Fail{"match must be a non-empty array such as [{ workshop_id = \"123\" }]"};
+                        }
+                        for (const auto& entry : *array) {
+                            ProfileMatch m;
+                            m.line = line_of(entry.source());
+                            const auto* et = entry.as_table();
+                            if (et == nullptr) throw Fail{"each of match must be a table such as { workshop_id = \"123\" }", m.line};
+                            for (const auto& [mkey, mvalue, mline] : in_file_order(*et)) {
+                                at_line(mline, [&] {
+                                    if (!kMatchKeys.contains(mkey)) throw Fail{"match: unknown key '" + mkey + "'"};
+                                    const std::string text = get_string(*mvalue, "match." + mkey, false);
+                                    if (mkey == "workshop_id") {
+                                        if (!std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+                                            throw Fail{"match.workshop_id must be the Workshop item's number, such as \"2630437525\""};
+                                        }
+                                        m.workshop_id = text;
+                                    } else if (mkey == "name") {
+                                        m.name = text;
+                                    } else {
+                                        std::string error;
+                                        if (!parse_version_range(text, error)) throw Fail{"match.version: " + error};
+                                        m.version = text;
+                                    }
+                                });
+                            }
+                            if (m.workshop_id.empty() && m.name.empty()) {
+                                throw Fail{"match: an entry needs workshop_id or name", m.line};
+                            }
+                            p.match.push_back(std::move(m));
+                        }
+                    } else if (key == "modules") {
+                        const auto* mt = value->as_table();
+                        if (mt == nullptr) throw Fail{"modules must be a table such as { variable_read = true }"};
+                        for (const auto& [module, on, mline] : in_file_order(*mt)) {
+                            at_line(mline, [&] {
+                                const auto* b = on->as_boolean();
+                                if (b == nullptr) throw Fail{"modules." + module + " must be true or false"};
+                                p.modules.emplace_back(module, b->get());
+                                p.module_lines.push_back(mline);
+                            });
+                        }
+                    } else if (key == "values") {
+                        const auto* vt = value->as_table();
+                        if (vt == nullptr) throw Fail{"values must be a table such as { budget_mb = 2048 }"};
+                        for (const auto& [name, v, vline] : in_file_order(*vt)) {
+                            at_line(vline, [&] {
+                                const Setting* s = file.find(name);
+                                if (s == nullptr) throw Fail{"values: '" + name + "' is not a setting of this plugin"};
+                                if (s->profile_selector) throw Fail{"values: a profile does not set the selector"};
+                                SettingValue sv = value_from_node(*s, *v, "values." + name);
+                                if (const std::string problem = check_setting_value(*s, sv); !problem.empty()) {
+                                    throw Fail{"values." + name + ": " + problem};
+                                }
+                                p.values.emplace_back(s->id, std::move(sv));
+                            });
+                        }
+                    }
+                });
+            }
+            if (!has_label) throw Fail{"missing 'label'"};
+            if (id == kProfileDefault && !p.match.empty()) {
+                throw Fail{"the default profile is the fallback of Automatic and takes no 'match'"};
+            }
+            if (id != kProfileDefault && p.match.empty()) throw Fail{"missing 'match': the mods this profile suits"};
+        });
+        file.profiles.push_back(std::move(p));
+    }
+    where.clear();
+    if (file.find_profile(kProfileDefault) == nullptr) {
+        throw Fail{"setting " + selector->name + ": a profile setting needs [profile.default], the profile Automatic falls back to",
+                   selector->line};
+    }
+    std::vector<SettingOption> options{selector->options.front()};
+    for (const Profile& p : file.profiles) options.push_back({p.id, p.label});
+    options.push_back(selector->options.back());
+    selector->options = std::move(options);
+}
+
+}  // namespace
+
 SettingsFileResult parse_settings_text(std::string_view text) {
     SettingsFileResult result;
     toml::table table;
@@ -679,6 +846,8 @@ SettingsFileResult parse_settings_text(std::string_view text) {
                 file.retired.push_back(std::move(r));
             }
         }
+        where.clear();
+        parse_profiles(table, file, where);
     } catch (const Fail& f) {
         result.error = "settings.toml: " + where + f.message;
         result.line = f.line;

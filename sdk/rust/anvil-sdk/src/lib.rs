@@ -16,8 +16,9 @@
 //!   [`world`] (`anvil-game.world`), [`camera`] (`anvil-game.camera`),
 //!   [`panel`] (`anvil-overlay.panel`),
 //!   [`benchmark`] (`anvil.benchmark`), [`map`] (`anvil-map.modes`),
-//!   [`script`] (`anvil-script.effects`, `anvil-script.day_end`) and
-//!   [`log_throttle`] (`anvil-log-throttle.messages`).
+//!   [`script`] (`anvil-script.effects`, `anvil-script.day_end`),
+//!   [`log_throttle`] (`anvil-log-throttle.messages`) and [`modset`]
+//!   (`anvil.modset`).
 //!
 //! # Where `unsafe` stays
 //!
@@ -115,6 +116,7 @@ pub mod game;
 pub mod input;
 pub mod log_throttle;
 pub mod map;
+pub mod modset;
 pub mod panel;
 pub mod script;
 pub mod world;

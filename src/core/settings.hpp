@@ -59,6 +59,37 @@ struct Setting {
     bool advanced = false;     // folded behind "Advanced (n)"
     // As declared; setting_counts gives the rule in effect.
     std::optional<bool> affects_gameplay;
+    // ADR 0015: the plugin's profile selector, declared `type = "profile"`.
+    // It reads as an enum whose options are `auto` (the default), each
+    // [profile.<id>] in file order, then `custom`.
+    bool profile_selector = false;
+};
+
+// ADR 0015: the names of the selector's first and last options.
+inline constexpr std::string_view kProfileAuto = "auto";
+inline constexpr std::string_view kProfileCustom = "custom";
+inline constexpr std::string_view kProfileDefault = "default";  // the fallback profile
+
+// One entry of a profile's `match`: a mod with every key it names. `version`
+// is a range such as ">=3.0, <3.1" ("" for any version).
+struct ProfileMatch {
+    std::string workshop_id;
+    std::string name;
+    std::string version;
+    uint32_t line = 0;
+};
+
+// [profile.<id>] (ADR 0015): module switches and setting values that differ
+// from the plugin's defaults, and the mods the profile suits.
+struct Profile {
+    std::string id;
+    std::string label;
+    std::string description;
+    std::vector<ProfileMatch> match;  // empty: only `default`, the fallback
+    std::vector<std::pair<std::string, bool>> modules;  // module id, on; in file order
+    std::vector<uint32_t> module_lines;                 // by entry of `modules`
+    std::vector<std::pair<uint32_t, SettingValue>> values;  // setting id, value; in file order
+    uint32_t line = 0;
 };
 
 // A value of a retired setting's lists (`off`, `on`, `ironman`, `multiplayer`), as TOML wrote it.
@@ -89,10 +120,14 @@ struct RetiredSetting {
 struct SettingsFile {
     std::vector<Setting> settings;  // in declaration order (index == id)
     std::vector<RetiredSetting> retired;  // in file order
+    std::vector<Profile> profiles;        // in file order; none without a selector (ADR 0015)
 
     const Setting* find(std::string_view name) const;
     const Setting* get(uint32_t id) const { return id < settings.size() ? &settings[id] : nullptr; }
     const RetiredSetting* find_retired(std::string_view name) const;
+    const Profile* find_profile(std::string_view id) const;
+    // The `type = "profile"` setting; nullptr when the plugin has none.
+    const Setting* selector() const;
 };
 
 struct SettingsFileResult {

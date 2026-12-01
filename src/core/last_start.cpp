@@ -66,6 +66,13 @@ std::string last_start_text(const LastStart& r) {
         out += "\n[settings." + toml_string(plugin) + "]\n";
         for (const auto& [name, value] : values) out += name + " = " + value + "\n";
     }
+    if (!r.profiles.empty()) {
+        out += "\n[profiles]\n";
+        for (const auto& [plugin, p] : r.profiles) {
+            out += toml_string(plugin) + " = { selected = " + toml_string(p.selected) + ", resolved = " +
+                   toml_string(p.resolved) + " }\n";
+        }
+    }
     return out;
 }
 
@@ -112,6 +119,14 @@ std::optional<LastStart> parse_last_start(std::string_view text, std::string& er
             for (const auto& [name, value] : *values) {
                 if (auto v = value_text(value)) out[std::string(name.str())] = *v;
             }
+        }
+    }
+    if (const auto* profiles = t["profiles"].as_table()) {
+        for (const auto& [plugin, node] : *profiles) {
+            const auto* p = node.as_table();
+            if (p == nullptr) continue;
+            r.profiles[std::string(plugin.str())] = {(*p)["selected"].value_or<std::string>(""),
+                                                     (*p)["resolved"].value_or<std::string>("")};
         }
     }
     return r;

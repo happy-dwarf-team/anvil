@@ -1155,6 +1155,7 @@ void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal
                                                                           : ANVIL_CONTROL_SWITCH_MULTIPLAYER;
             return control.switch_set(e.key(), which, e.on);
         }
+        if (e.kind == anvil::ui::Edit::Kind::ToCustom) return control.profile_to_custom(e.plugin);
         std::string error;
         const auto& plugins = u.model->model.plugins;
         for (size_t i = 0; i < plugins.size(); ++i) {
@@ -1230,12 +1231,19 @@ void setting_control(size_t i, size_t s) {
         for (size_t k = 0; k < o.options.size(); ++k) {
             if (o.options[k].first == saved) selected = static_cast<int>(k);
         }
+        // ADR 0015: the selector's options read "Automatic (<profile>)", the profiles' labels, "Custom".
+        const anvil::ui::PluginSnap& snap = u.model->model.plugins[i];
+        const bool selector = u.model->model.plugins[i].settings[s].selector;
+        const auto option = [&](size_t k) {
+            return selector ? anvil::ui::profile_option_label(snap, o.options[k].first, o.options[k].second) : o.options[k].second;
+        };
         ImGui::SetNextItemWidth(width);
-        if (ImGui::BeginCombo(label, selected >= 0 ? o.options[static_cast<size_t>(selected)].second.c_str() : saved.c_str())) {
+        if (ImGui::BeginCombo(label, selected >= 0 ? option(static_cast<size_t>(selected)).c_str() : saved.c_str())) {
             for (size_t k = 0; k < o.options.size(); ++k) {
-                if (ImGui::Selectable(o.options[k].second.c_str(), static_cast<int>(k) == selected)) {
+                if (ImGui::Selectable(option(k).c_str(), static_cast<int>(k) == selected)) {
                     AnvilControlValue v{static_cast<int64_t>(k), 0.0, nullptr};
                     report(control.set(plugin, id, v));
+                    u.model_stale = true;  // a profile changes the other values and the modules' switches
                 }
             }
             ImGui::EndCombo();
@@ -1298,7 +1306,10 @@ struct OverlayHost final : anvil::ui::PluginsHost {
     void draw_setting_control(size_t i, size_t s, bool /*disabled*/) override { setting_control(i, s); }
     std::string shown_value(size_t i, size_t s, const std::string& value) const override {
         const OverlaySource& src = source(i);
-        return s < src.settings.size() ? shown_setting_value(src.settings[s], value) : value;
+        if (s >= src.settings.size()) return value;
+        const std::string shown = shown_setting_value(src.settings[s], value);
+        // ADR 0015: "Automatic (<profile>)" and "Custom" for the selector.
+        return plugin(i).settings[s].selector ? anvil::ui::profile_option_label(plugin(i), value, shown) : shown;
     }
     bool in_game() const override { return true; }
 

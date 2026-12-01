@@ -103,6 +103,37 @@ void fill_settings(const ControlClient& control, mui::PluginSnap& p, OverlaySour
     }
 }
 
+// ADR 0015: the selector and what Automatic gives; under a profile the
+// module switches and values are the profile's (switch_state, setting_value).
+void fill_profile(const ControlClient& control, mui::PluginSnap& p, const OverlaySource& source) {
+    const auto row = control.profile(p.id);
+    if (!row) return;
+    p.profile.setting = row->setting;
+    p.profile.auto_value = "auto";
+    p.profile.custom_value = "custom";
+    p.profile.automatic = row->automatic;
+    p.profile.automatic_label = row->automatic;
+    p.profile.has_custom_set = row->has_custom_set;
+    for (size_t s = 0; s < p.settings.size() && s < source.settings.size(); ++s) {
+        if (p.settings[s].name != row->setting) continue;
+        p.settings[s].selector = true;
+        // Profile labels: the selector's options are (id, label).
+        for (const auto& [name, label] : source.settings[s].options) {
+            if (name == row->automatic) p.profile.automatic_label = label;
+        }
+    }
+    if (!row->mod_name.empty()) {
+        const std::string mod = row->mod_version.empty() ? row->mod_name : row->mod_name + " " + row->mod_version;
+        p.profile.reason = anvil::i18n::trf("Automatic chose it for the mod {0}.", {mod});
+    } else {
+        p.profile.reason = anvil::i18n::tr("No profile matches the enabled mods, so Automatic uses the default.");
+    }
+    const mui::SettingSnap* selector = mui::profile_selector(p);
+    const bool by_profile = selector != nullptr && selector->saved != p.profile.custom_value;
+    for (mui::SettingSnap& s : p.settings) s.by_profile = by_profile && !s.selector;
+    for (mui::ModuleSnap& m : p.modules) m.by_profile = by_profile;
+}
+
 std::vector<std::string> required(const ControlClient& control, const std::string& id) {
     std::vector<std::string> ids;
     for (const Requirement& r : control.requirements(id)) {
@@ -193,6 +224,7 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         p.requires_ids = required(control, row.id);
         fill_modules(control, p, row.modules);
         fill_settings(control, p, source, row.modules);
+        fill_profile(control, p, source);
         const auto next = control.next_start(row.id);
         p.next = next ? next_state(*next) : next_state_of_row(row, source.known);
         fill_outcome(p, row);
@@ -224,6 +256,7 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
             // A loaded plugin's modules carry their state; one waiting for approval has them as declared.
             fill_modules(control, p, row->modules.empty() ? m.modules : row->modules);
             fill_settings(control, p, source, row->modules);
+            fill_profile(control, p, source);
         } else {
             fill_modules(control, p, m.modules);
         }

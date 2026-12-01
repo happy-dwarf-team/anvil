@@ -62,7 +62,7 @@ Core:
 - build identity (the core's only game knowledge);
 - symbol verification;
 - the registry of changes and the chains;
-- services and events, and its own services `anvil.control` (§15) and `anvil.benchmark` (the start-up benchmark, [docs/spec/benchmark-v1.md](spec/benchmark-v1.md) §5);
+- services and events, and its own services `anvil.control` (§15), `anvil.benchmark` (the start-up benchmark, [docs/spec/benchmark-v1.md](spec/benchmark-v1.md) §5) and `anvil.modset` (the enabled mods and a plugin's settings profile, §11);
 - the approval decision for plugins from mods;
 - crash capture and attribution;
 - suspending gameplay plugins (§13);
@@ -265,7 +265,7 @@ Decided in [Plugin configuration convention and the overlay settings panel](http
 
 ```toml
 [setting.ram_prefetch_budget_mb]
-type = "int"                  # bool | int | float | enum | string | key
+type = "int"                  # bool | int | float | enum | string | key | profile
 default = 1024
 min = 64
 max = 8192
@@ -300,9 +300,23 @@ off = ["off", false]              # the player's values that meant the module wa
 on = ["on", "verify"]             # ... on (optional, like every list)
 # ironman = [true]                # ... allowed in ironman (the module offers the opt-in)
 # multiplayer = [true]            # ... allowed in multiplayer
+
+[setting.profile]                 # 1.28.0 (ADR 0015): the profile selector, at most one
+type = "profile"
+label = "Settings profile"
+
+[profile.default]                 # required, no `match`: today's defaults
+label = "Default"
+
+[profile.mt3]
+label = "M&T 3.0"
+match = [{ workshop_id = "2630437525", version = ">=3.0, <4" }]
+modules = { flows = false }       # module switches the profile sets
+values = { flip_ratio = 1.2 }     # setting values the profile sets
 ```
 
 - **Schema:** unknown keys are errors, as in the other files. Names match `[a-z][a-z0-9_]*` (max 64; they become identifiers in generated headers), and a setting's id (`AnvilSetting`) is its position in the file. `type`, `default` and `label` are required; `description` and `group` (empty: ungrouped) are optional, and `restart` defaults to `true`, the safe choice for a plugin that reads a value once. The overlay and the Manager show the ungrouped settings first, then each group once under its name, the groups in the order of their first setting in the file and the settings of a group in file order, so a group's settings need not stand together in the file.
+- **Settings profiles** ([ADR 0015](adr/0015-settings-profiles-by-mod-set.md), 1.28.0; a plugin that uses them declares `anvil = ">=1.28.0"`): one setting may have `type = "profile"`, the **profile selector**, with only `label`, `description`, `group`, `affects_gameplay` and `restart` (which must stay `true`). Its options are `auto` ("Automatic"), the profiles in file order and `custom` ("Custom"); it reads as an enum (`setting_int` gives the option's index, `anvil gen` writes `CFG_<NAME>_AUTO`, ..., and in C++ `auto_` and `default_` for the keywords), and its default is `auto`. With a selector the file has `[profile.<id>]` tables: `label`, `description`, `match` (an array of `{ workshop_id, name, version }`, each with `workshop_id` or `name`; `version` a range of comparators such as `">=3.0, <4"` over dotted numbers with an optional `v`), `modules` (`{ <module> = bool }`) and `values` (`{ <setting> = value }`, not the selector). `default` is required and has no `match`; every other profile has one; ids are not `auto` or `custom`. Unknown keys, modules and settings are schema errors.
 - **Settings of modules** ([ADR 0013](adr/0013-module-settings-and-overlay-writes.md), 1.23.0; a plugin that uses these keys declares `anvil = ">=1.23.0"`, since an older Anvil skips it for the unknown key):
   - `module = "<id>"` names a module of the plugin's `[[modules]]`; any other id is a schema error, which skips the plugin and which `anvil check` reports at its line. The overlay and the Manager draw a module's settings under the module and the rest under the plugin; `group` stays a subheading inside either.
   - `advanced = true` (default `false`) folds the setting behind "Advanced (n)" under its module or plugin: author and lab options.
@@ -445,7 +459,7 @@ The C ABI is [`include/anvil/anvil_plugin.h`](../include/anvil/anvil_plugin.h) (
   - `Change` is a move-only handle: destroying it removes the change, `release()` keeps it.
 - **Rust** ([Rust SDK tier and timing](https://github.com/happy-dwarf-team/anvil/issues/22), [the safe crate](https://github.com/happy-dwarf-team/anvil/issues/159)): `anvil-sys` (the raw API and the service headers), `anvil gen --lang rust`, the safe crate `anvil-sdk` and two Rust examples in CI.
   - **`anvil-sys`** (`sdk/rust/anvil-sys`, `no_std`, no dependencies, `rust-version` 1.82, which CI does not test: it builds with 1.99.1):
-    - `src/bindings.rs` is bindgen's output for [`anvil_plugin.h`](../include/anvil/anvil_plugin.h) and the headers of the services Anvil ships, `anvil_game.h`, `anvil_panel.h`, `anvil_input.h`, `anvil_benchmark.h`, `anvil_map.h`, `anvil_script.h` and `anvil_log_throttle.h` (`sdk/rust/bindings.h` includes them), committed. `sdk/rust/regen-bindings.ps1` writes it (pinned bindgen, target `x86_64-pc-windows-msvc`, bindgen's own formatter, so the output does not depend on the machine); CI runs it with `-Check` and fails when the file differs, so a change of a header comes with its bindings.
+    - `src/bindings.rs` is bindgen's output for [`anvil_plugin.h`](../include/anvil/anvil_plugin.h) and the headers of the services Anvil ships, `anvil_game.h`, `anvil_panel.h`, `anvil_input.h`, `anvil_benchmark.h`, `anvil_map.h`, `anvil_script.h`, `anvil_log_throttle.h` and `anvil_modset.h` (`sdk/rust/bindings.h` includes them), committed. `sdk/rust/regen-bindings.ps1` writes it (pinned bindgen, target `x86_64-pc-windows-msvc`, bindgen's own formatter, so the output does not depend on the machine); CI runs it with `-Check` and fails when the file differs, so a change of a header comes with its bindings.
     - C enums are integer constants (`AnvilResult`, `ANVIL_OK`), not Rust enums: a value the host sends is never invalid. Host table fields are `Option<unsafe extern "C" fn>`; `ANVIL_HOST_HAS` is a C macro, so a Rust plugin that needs a field added after API 2.0 compares `size` with `offset_of!` itself.
     - `AnvilCpuContext` is `#[repr(C)]`; the crate asserts at compile time its size (408), alignment, the offsets of `rflags`, `rax`, `rsp` and `rip`, and `ANVIL_API_VERSION`. `AnvilPluginLoadFn` is the type of the one function a plugin exports; the crate declares no extern functions.
     - Its version is Anvil's (release-please updates it with `version.txt`), and the release workflow publishes it to crates.io with the `CARGO_REGISTRY_TOKEN` secret. Without the secret the step only warns; the release is then published by hand at its tag.
@@ -511,7 +525,7 @@ The C ABI is [`include/anvil/anvil_plugin.h`](../include/anvil/anvil_plugin.h) (
 - For `restart = false` settings plugins can subscribe to changes (`subscribe_setting`, or `anvil::Host::subscribe_setting(cfg::<name>, handler)`, which does not compile for a `restart = true` setting). The host refuses an unknown setting with `ANVIL_ERROR_NOT_DECLARED` and a `restart = true` one with `ANVIL_ERROR_WRONG_KIND`. Callbacks run synchronously on the thread that made the change, after the new value is in place; a plugin whose load fails loses its subscriptions.
 - **Changing a value while the game runs** (the overlay, 1.1): the core holds each resolved plugin's settings in a `PluginSettings` (`src/core/plugin_settings.hpp`), found by `anvil::plugin_settings(id)` (`runtime.hpp`). `set(id, value)` (or `set_text`, `reset`) checks the value, saves the player's file (atomically, through a temporary file; with only defaults it is removed), and for a `restart = false` setting makes it the current value and runs the callbacks; a `restart = true` setting keeps its current value until the next start (`current` and `saved` tell the editor whether to show "applies at the next start"). A change replaces an environment override for the rest of the session. The overlay, a plugin itself, reaches these calls through the core's private service `anvil.control` (§15); the warnings of the start-up are in `warnings()`.
 - **Outside the game** (the Manager, 1.2): `anvil_core` has the same rules without the running game: `load_settings`, `load_player_settings` and `write_player_settings` (`src/core/settings.hpp`), `parse_setting_text` and `setting_toml` for text, `check_setting_value`. Edits are safe only while the game is closed: a running game rewrites the file on the next change in the overlay.
-- Settings are global per plugin; there are no per-playset or per-save profiles (§21).
+- **Settings profiles** ([ADR 0015](adr/0015-settings-profiles-by-mod-set.md), 1.28.0): for a plugin with a profile selector (§5.3), the start plan resolves the profile from the player's file (or `ANVIL_<ID>_<SELECTOR>`) and the **mod set**, the mods enabled in the playset (§14) with their descriptors' `name`, `version` and Workshop id. Automatic takes the first profile in file order with an entry of its `match` that an enabled mod meets, else `default`; a mod whose version is outside every range of the profile falls back the same way, and `anvil.log` names the mod, its version and the range. The log says, per plugin, which profile is in effect and why. Under a profile its `values` and the defaults are the plugin's settings and its `modules` (else each module's `default`) are the modules' switches; the player's file and `anvil.toml`'s module lists are the **custom set**, kept for Custom and not used. Under Custom they apply as before. Changing an option or a module's switch under a profile switches to Custom, starting from that profile's values and switches (the overlay and the Manager write them; `anvil.control` does too), and choosing Custom with no custom set starts from the profile. A profile changes no opt-in: `allow_ironman` and `allow_multiplayer` apply under every profile. `last-start.toml` records each plugin's choice and resolved profile (`[profiles]`). Plugins read the mod set and their profile through `anvil.modset` v1 ([`anvil_modset.h`](../include/anvil/anvil_modset.h)). Settings are global per plugin otherwise; there are no per-save profiles (§21).
 - **The record of the last start** ([ADR 0013](adr/0013-module-settings-and-overlay-writes.md), point 8, 1.23.0): at each start that loads plugins, after the retired settings moved and the plugins' settings were read, the core writes `anvil/data/anvil/last-start.toml` (`src/core/last_start.hpp`, format 1): the lists of `anvil.toml` (`disabled_plugins`, `allow_ironman`, `allow_multiplayer`, `enabled_modules`, `disabled_modules`) as that start read them, the approvals of `trust.toml` (id, mod, version, hash) and, for every plugin that resolved, each declared setting's value as that start read it from the player's file or the default (not an `ANVIL_<ID>_<NAME>` override), written as `setting_toml` writes it. The Manager compares the files with it to mark what changes at the next start and to undo, also while the game is closed; `read_last_start` gives nothing for a missing or unreadable record, and then nothing is marked. A start with `ANVIL_DISABLE=1` or `enabled = false` loads nothing and leaves the record as it was.
 
 ## 12. Crash capture and attribution
@@ -656,7 +670,7 @@ Decided in [Workshop discovery and trust](https://github.com/happy-dwarf-team/an
 - **The playset**
   - In the game, EU4's user folder is the one `-userdir=<path>` names on its command line, as for the game itself. A `-userdir` folder that does not exist yet (the first start of a new private profile) is still that start's folder: its playset is empty, so no plugin from a mod loads, and `anvil.log` says so. Anvil never falls back to `userdir.txt` or Documents then, whose playset may hold mods this game does not load. Otherwise, and for the Manager and `anvil check`, it is the path in `<EU4>/userdir.txt` when that file names one; otherwise it is `Documents\Paradox Interactive\Europa Universalis IV` (`SHGetFolderPathW`, which eu4.exe imports), or `Europa Universalis IV GOG` in a GOG install: GOG's eu4.exe adds " GOG" to the name, and the Paradox launcher's `gameDataPath` names the same folder, so the mods and settings of a GOG game are not Steam's.
   - Anvil reads the `enabled_mods` of `dlc_load.json` there, in order.
-  - Each entry names a descriptor (`mod/ugc_123.mod`). Anvil reads only its top-level `name`, `path` and `archive`; blocks such as `tags = { … }` and comments are skipped. A relative `path` is in the user folder.
+  - Each entry names a descriptor (`mod/ugc_123.mod`). Anvil reads only its top-level `name`, `version` (for settings profiles, §11), `path` and `archive`; blocks such as `tags = { … }` and comments are skipped. A relative `path` is in the user folder.
   - A zipped mod (`archive` without `path`) cannot carry plugins and is skipped without a warning. A descriptor that cannot be read is a warning. A `dlc_load.json` that does not parse means no plugins from mods.
   - A mod is a Workshop item only when its folder is `…/workshop/content/236850/<id>`. A local mod whose descriptor got a `remote_file_id` from an upload stays local.
   - Disabling a mod stops its plugins and keeps their approvals.
@@ -1027,7 +1041,7 @@ The fog of the map ([#12](https://github.com/happy-dwarf-team/anvil/issues/12)) 
 - A shared address library: the builds Anvil supports no longer change, and every plugin verifies its own bytes, so plugins share knowledge of the game through the services of library plugins (`anvil-game` today) instead of shared addresses. With the GOG build, each plugin's `symbols.toml` lists its own per-build addresses (§5.2); the question comes back if several plugins need the same tables ([#160](https://github.com/happy-dwarf-team/anvil/issues/160)).
 - A vcpkg port: the SDK is headers and a host tool that `FetchContent` with a hash already delivers, and a port would build `anvil.exe` from source instead of the attested release binary (research on `research/vcpkg-port`, now in the team's private archive). It comes back as an issue when an author asks.
 - OpenGL in the overlay: Direct3D 9 is EU4's default renderer on Windows, and everything the overlay shows is also in the Manager.
-- Setting profiles per playset or save: nobody has asked, and `restart = false` settings change in the overlay while the game runs.
+- Setting profiles per save: `restart = false` settings change in the overlay while the game runs, and profiles by mod set ([ADR 0015](adr/0015-settings-profiles-by-mod-set.md), §11) cover the case players asked about.
 - Automatic exchange of the gameplay plugin-set hash between multiplayer peers: gameplay plugins are suspended in multiplayer unless the player opts in, the hash compared by hand covers that, and a channel in the game's netcode risks desyncs.
 - The Microsoft Store and Epic builds: the Store's `eu4.exe` is encrypted on disk, so its bytes cannot be verified, and nothing is known about Epic's.
 - The Paradox forum's Workshop rules (E3): read, and recorded in §14 with the conflict between their rule 4 and open-source license notices.

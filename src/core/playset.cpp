@@ -250,6 +250,7 @@ PlaysetMod parse_mod_descriptor(std::string_view text) {
             const std::string& key = list[i].text;
             const std::string& value = list[i + 2].text;
             if (key == "name") mod.name = value;
+            else if (key == "version") mod.version = value;
             else if (key == "path") path = value;
             else if (key == "archive") archive = value;
             i += 2;

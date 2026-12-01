@@ -1,5 +1,6 @@
 #pragma once
 
+#include "profiles.hpp"
 #include "settings.hpp"
 
 #include <anvil/anvil_plugin.h>
@@ -52,8 +53,22 @@ public:
     // `environment`: the process environment); a variable in `shared` is
     // ignored with a warning. Returns what to log: every warning and every
     // override. Called once.
+    //
+    // With `profile` (ADR 0015, the start plan's resolution) and a profile in
+    // effect, the values are the profile's instead, and the player's file is
+    // the custom set, kept for Custom; the selector's own variable was read
+    // by the plan.
     std::vector<Note> init(SettingsFile schema, const std::filesystem::path& player_file, std::string_view plugin_id,
-                           const Environment& environment = {}, const SharedVariables& shared = {});
+                           const Environment& environment = {}, const SharedVariables& shared = {},
+                           std::optional<ProfileResolution> profile = std::nullopt);
+
+    // ADR 0015. The resolution of this start (nullopt without a selector).
+    const std::optional<ProfileResolution>& profile() const { return profile_; }
+    // The values the player's file holds (by id): the custom set, with the
+    // selector as chosen.
+    std::vector<SettingValue> custom_set() const;
+    // Whether the custom set holds a value away from its default (besides the selector).
+    bool has_custom_values() const;
 
     // A plugin that is off at this start (ADR 0013): from here on a change
     // only saves the player's file (`applied` false), as for restart = true.
@@ -103,6 +118,15 @@ public:
     Change set(AnvilSetting id, const SettingValue& value);
     Change set_text(AnvilSetting id, std::string_view text);  // as parse_setting_text reads it
     Change reset(AnvilSetting id);                              // to the default
+    // Switches to Custom from the profile saved for the next start (point 11):
+    // its values become the custom set, and the selector `custom`. Nothing
+    // the plugin reads now changes. Without a selector, or under Custom
+    // already, it changes nothing.
+    Change to_custom();
+    // The profile the next start uses as the player's file has it now: a
+    // profile id (Automatic resolved for this start's mod set), or nullopt
+    // under Custom and without a selector.
+    std::optional<std::string> next_profile() const;
 
 private:
     struct Slot {
@@ -123,7 +147,13 @@ private:
     std::filesystem::path player_file_;
     std::vector<std::unique_ptr<Slot>> slots_;  // by id
     std::vector<SettingValue> current_;         // by id, under mutex_
-    std::vector<SettingValue> saved_;           // by id, under mutex_
+    std::vector<SettingValue> saved_;           // by id, under mutex_: the next start's values
+    std::vector<SettingValue> custom_;          // by id, under mutex_: the player's file (ADR 0015)
+    std::optional<ProfileResolution> profile_;
+    SettingValue resolved_selector_;            // the selector's slot: the profile this start resolved
+    // The next start's values for a selector value; under mutex_.
+    std::vector<SettingValue> next_values(const SettingValue& selector) const;
+    bool custom_values_locked() const;
     std::vector<std::string> warnings_;
     bool save_only_ = false;
     mutable std::mutex mutex_;

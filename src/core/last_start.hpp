@@ -41,6 +41,14 @@ struct LastStart {
     // TOML value (setting_toml: true, 1024, 0.5, "on", "Ctrl+F12"). Every
     // declared setting of each plugin that resolved; none of a skipped one.
     std::map<std::string, std::map<std::string, std::string>> settings;
+    // ADR 0015: by plugin id, the settings profile chosen ("auto", an id,
+    // "custom") and the one in effect, of each plugin with a selector.
+    struct Profile {
+        std::string selected;
+        std::string resolved;
+        bool operator==(const Profile&) const = default;
+    };
+    std::map<std::string, Profile> profiles;
 
     bool operator==(const LastStart&) const = default;
 };

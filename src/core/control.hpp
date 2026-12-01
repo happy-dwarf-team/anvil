@@ -143,6 +143,13 @@ public:
     // anvil-overlay and the plugins it needs, by id: the overlay does not
     // turn them off.
     bool needed_by_overlay(std::string_view plugin_id) const { return needed_.contains(plugin_id); }
+    // Settings profiles (ADR 0015). profile_to_custom writes the profile's
+    // module switches into anvil.toml and makes its values the player's file.
+    bool profile(std::string_view plugin_id, AnvilControlProfile& out) const;
+    AnvilResult profile_to_custom(std::string_view plugin_id, std::string& error);
+    // A change of `setting` would leave the profile the player's file chose
+    // (any setting but the selector, under a profile).
+    bool leaves_profile(std::string_view plugin_id, AnvilSetting setting) const;
 
 private:
     struct CrashCache {
@@ -167,6 +174,10 @@ private:
         std::string key;
     };
     std::optional<Target> target(std::string_view key) const;
+    // ADR 0015: the module switches of a plugin's profile, at this start and
+    // as the player's file chose for the next; nullopt under Custom.
+    std::optional<std::vector<bool>> profile_modules(const PluginRecord& plugin, bool next) const;
+    AnvilResult to_custom_locked(const PluginRecord& plugin, std::string& error);
     // The lists of anvil.toml: as this start read them, and now.
     struct Lists {
         std::set<std::string, std::less<>> ironman, multiplayer, enabled_modules, disabled_modules;

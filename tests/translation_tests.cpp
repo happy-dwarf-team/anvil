@@ -112,6 +112,11 @@ void translation_tests() {
         m.modules.clear();
         m.description.clear();
         CHECK(plugin_texts(m, nullptr).empty());
+        // ADR 0015: a profile selector's Automatic and Custom are Anvil's to translate, its profiles' labels the plugin's.
+        const auto profiled = parse_settings_text("[setting.profile]\ntype = \"profile\"\nlabel = \"Profile\"\n"
+                                                  "[profile.default]\nlabel = \"Default\"\n"
+                                                  "[profile.mt]\nlabel = \"M&T\"\nmatch = [{ workshop_id = \"1\" }]\n");
+        CHECK(profiled.file && plugin_texts(m, &*profiled.file) == (std::vector<std::string>{"Profile", "Default", "M&T"}));
     });
 
     run("translations: loading by language code", [] {

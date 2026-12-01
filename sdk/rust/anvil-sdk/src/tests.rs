@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::sys::*;
 use crate::{
-    camera, commands, game, input, log_throttle, map, panel, script, world, Change, ErrorCode,
-    FunctionHook, Host, Payload, Plugin, PointerSwap, Tag,
+    camera, commands, game, input, log_throttle, map, modset, panel, script, world, Change,
+    ErrorCode, FunctionHook, Host, Payload, Plugin, PointerSwap, Tag,
 };
 
 /// One test at a time: the host is global to the crate, as in a plugin DLL.
@@ -172,6 +172,7 @@ unsafe extern "C" fn fake_get_service(
         ("anvil-game.commands", 1..=3) => ptr::from_ref(&*FAKE_COMMANDS).cast(),
         ("anvil-log-throttle.messages", 1) => ptr::from_ref(&*FAKE_LOG_MESSAGES).cast(),
         ("anvil-game.camera", 1) => ptr::from_ref(&*FAKE_CAMERA).cast(),
+        ("anvil.modset", 1) => ptr::from_ref(&*FAKE_MODSET).cast(),
         _ => ptr::null(),
     }
 }
@@ -343,6 +344,55 @@ static FAKE_LOG_MESSAGES: Shared<AnvilLogMessagesService> = Shared(AnvilLogMessa
     keep: Some(log_keep),
     totals: Some(log_totals),
     read: Some(log_read),
+});
+
+// --- a fake modset service ------------------------------------------------------
+
+unsafe extern "C" fn modset_count() -> u32 {
+    2
+}
+
+unsafe extern "C" fn modset_get(index: u32, out: *mut AnvilMod) -> AnvilResult {
+    if index >= 2 || out.is_null() {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    let out = unsafe { &mut *out };
+    if index == 0 {
+        out.descriptor = c"mod/ugc_2630437525.mod".as_ptr();
+        out.name = c"Mod A".as_ptr();
+        out.version = c"v3.0".as_ptr();
+        out.workshop_id = c"2630437525".as_ptr();
+    } else {
+        out.descriptor = c"mod/local.mod".as_ptr();
+        out.name = c"Local".as_ptr();
+        out.version = c"".as_ptr();
+        out.workshop_id = ptr::null();
+    }
+    ANVIL_OK
+}
+
+// A plugin's own handle has a selector; any other (a module's, here) none.
+static MODSET_SELECTOR: AtomicBool = AtomicBool::new(true);
+
+unsafe extern "C" fn modset_profile(
+    _: *mut AnvilPlugin,
+    out: *mut AnvilModsetProfile,
+) -> AnvilResult {
+    if !MODSET_SELECTOR.load(Ordering::Relaxed) {
+        return ANVIL_ERROR_NOT_DECLARED;
+    }
+    let out = unsafe { &mut *out };
+    out.selected = c"auto".as_ptr();
+    out.resolved = c"mt3".as_ptr();
+    out.automatic = c"mt3".as_ptr();
+    ANVIL_OK
+}
+
+static FAKE_MODSET: Shared<AnvilModsetService> = Shared(AnvilModsetService {
+    size: std::mem::size_of::<AnvilModsetService>() as u32,
+    count: Some(modset_count),
+    get: Some(modset_get),
+    profile: Some(modset_profile),
 });
 
 // --- a fake camera service ------------------------------------------------------
@@ -2711,6 +2761,42 @@ fn effects_register_with_the_plugin_and_pass_the_call() {
             .count(),
         1
     );
+}
+
+#[test]
+fn modset_mods_and_the_settings_profile() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    let m = modset::Modset::get(&host).unwrap();
+    let mods = m.mods().unwrap();
+    assert_eq!(mods.len(), 2);
+    assert_eq!(
+        (
+            mods[0].name.as_str(),
+            mods[0].version.as_str(),
+            mods[0].workshop_id.as_str()
+        ),
+        ("Mod A", "v3.0", "2630437525")
+    );
+    assert_eq!(mods[0].descriptor, "mod/ugc_2630437525.mod");
+    assert_eq!(
+        (mods[1].version.as_str(), mods[1].workshop_id.as_str()),
+        ("", "")
+    );
+    MODSET_SELECTOR.store(true, Ordering::Relaxed);
+    let p = m.profile(&host).unwrap().unwrap();
+    assert_eq!(
+        (
+            p.selected.as_str(),
+            p.resolved.as_str(),
+            p.automatic.as_str()
+        ),
+        ("auto", "mt3", "mt3")
+    );
+    MODSET_SELECTOR.store(false, Ordering::Relaxed);
+    assert_eq!(m.profile(&host).unwrap(), None);
+    MODSET_SELECTOR.store(true, Ordering::Relaxed);
 }
 
 #[test]

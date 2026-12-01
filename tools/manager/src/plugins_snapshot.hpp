@@ -30,6 +30,9 @@ struct PluginSource {
     std::filesystem::path player_file;       // anvil/data/<id>/settings.toml
     std::string settings_error;              // the plugin's settings.toml cannot be read
     std::vector<std::string> settings_warnings;  // lines of the player's file that were ignored
+    // ADR 0015: what Automatic gives for the mod set (the start plan's), for
+    // a plugin with a profile selector; `values` are then the custom set.
+    std::string automatic;
 };
 
 struct PluginsSnapshot {
@@ -54,6 +57,11 @@ std::string value_text(const Setting& setting, const SettingValue& value);
 // value is the canonical text of a value (the default, the saved one, or the
 // last start's for Undo), read as the player's settings.toml would hold it.
 bool apply_setting_edit(PluginSource& source, const anvil::ui::Edit& edit, std::string& error);
+
+// ADR 0015: the values the next start reads (`values` under Custom, the
+// profile's otherwise), and the switch to Custom from the profile (point 11).
+std::vector<SettingValue> next_values(const PluginSource& source);
+void to_custom(PluginSource& source);
 
 // Reads `source`'s player file again into its values and `plugin`'s saved
 // values: another entry of the plugin's id wrote it (settings_read_only).

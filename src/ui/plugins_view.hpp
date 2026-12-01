@@ -30,6 +30,9 @@ std::string switch_word(bool on);
 // it wraps under itself where the row needs its first line for the notes.
 void setting_label(const std::string& label);
 std::string allow_word(bool on);
+// ADR 0015: an option of a profile selector as the player reads it:
+// "Automatic (<the profile it gives>)", "Custom", or the profile's `label`.
+std::string profile_option_label(const PluginSnap& plugin, const std::string& name, const std::string& label);
 
 class PluginsHost {
 public:

@@ -1,5 +1,7 @@
 #include "start_plan.hpp"
 
+#include "profiles.hpp"
+
 #include "crash_history.hpp"
 #include "log.hpp"
 
@@ -23,6 +25,13 @@ bool listed(const std::vector<std::string>& list, const std::string& id) {
 // settings.toml parses and fits its plugin.toml.
 const SettingsFile* retiring(const PluginCheck& check) {
     if (!check.manifest.manifest || !check.settings_fit || check.settings->retired.empty()) return nullptr;
+    return &*check.settings;
+}
+
+// A settings.toml with a profile selector (ADR 0015), whose player's file
+// the plan reads for the selector.
+const SettingsFile* choosing(const PluginCheck& check) {
+    if (!check.manifest.manifest || !check.settings_fit || check.settings->selector() == nullptr) return nullptr;
     return &*check.settings;
 }
 
@@ -82,13 +91,13 @@ PlayerChoices read_player_choices(const PluginInventory& inventory, AnvilSetting
         choices.settings_files.emplace(id, std::move(text));
     };
     for (const InventoryPlugin& p : inventory.local) {
-        if (retiring(p.check) != nullptr) settings_file(p.id);
+        if (retiring(p.check) != nullptr || choosing(p.check) != nullptr) settings_file(p.id);
     }
     for (const InventoryModPlugin& p : inventory.mods) {
-        if (retiring(p.check) != nullptr) settings_file(p.found.id);
+        if (retiring(p.check) != nullptr || choosing(p.check) != nullptr) settings_file(p.found.id);
     }
     for (const InventoryCopy& c : inventory.copies) {
-        if (c.check && retiring(*c.check) != nullptr) settings_file(c.id);
+        if (c.check && (retiring(*c.check) != nullptr || choosing(*c.check) != nullptr)) settings_file(c.id);
     }
     return choices;
 }
@@ -401,6 +410,25 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
             for (const Module& mod : p.manifest->modules) {
                 p.modules_on.push_back(module_enabled(plan.lists, module_key(*p.manifest, mod), mod.enabled_by_default));
             }
+        }
+    }
+    // Settings profiles (ADR 0015): the selector as the player's file and the
+    // environment say it, resolved against the mod set. Under a profile its
+    // module switches replace anvil.toml's for this plugin, which stay the
+    // custom set.
+    for (auto* list : {&plan.load, &plan.skipped}) {
+        for (PlannedPlugin& p : *list) {
+            if (!p.manifest) continue;
+            const PluginCheck* check = check_of(inventory, plan, p);
+            const SettingsFile* schema = check != nullptr ? choosing(*check) : nullptr;
+            if (schema == nullptr) continue;
+            const auto text = choices.settings_files.find(p.id);
+            const auto variable = conditions.profiles.find(p.id);
+            p.profile = resolve_profile(*schema, text != choices.settings_files.end() ? text->second : std::nullopt,
+                                        variable != conditions.profiles.end() ? std::optional<std::string>(variable->second)
+                                                                              : std::nullopt,
+                                        inventory.playset.mods);
+            if (!p.profile->custom()) p.modules_on = profile_modules_on(*schema, *p.manifest, p.profile->resolved);
         }
     }
     return plan;

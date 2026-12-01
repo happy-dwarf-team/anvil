@@ -1,6 +1,7 @@
 #pragma once
 
 #include "manifest.hpp"
+#include "profiles.hpp"
 #include "settings.hpp"
 
 #include "i18n/message.hpp"
@@ -50,6 +51,7 @@ struct Skipped {
     // anvil/data/<id>, whose settings.toml holds the player's values.
     std::optional<Manifest> manifest;
     std::optional<SettingsFile> settings;
+    std::optional<ProfileResolution> profile;  // ADR 0015: the start plan's
     std::filesystem::path data_dir;
 };
 

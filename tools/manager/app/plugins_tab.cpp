@@ -90,6 +90,15 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
         const PluginSource& src = source(i);
         if (!src.schema || s >= src.schema->settings.size()) return value;
         const Setting& setting = src.schema->settings[s];
+        if (setting.profile_selector) {
+            const PlayerSettings parsed = parse_player_settings(*src.schema, toml_string(setting.name) + " = " + value + "\n");
+            if (const auto& v = parsed.values[setting.id]) {
+                const std::string& name = setting.options[static_cast<size_t>(v->integer)].name;
+                return mui::profile_option_label(app.plugins_->model.plugins[i], name, app.plugin_text(src.manifest->folder,
+                                                 setting.options[static_cast<size_t>(v->integer)].label));
+            }
+            return mui::profile_option_label(app.plugins_->model.plugins[i], std::string(kProfileAuto), "Automatic");
+        }
         if (value == value_text(setting, setting.default_value)) return manager::shown_value(setting, setting.default_value);
         if (s < src.values.size() && value == value_text(setting, src.values[s])) return manager::shown_value(setting, src.values[s]);
         return value;
@@ -304,7 +313,11 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
     PluginSource& source = plugins_->sources[i];
     if (!source.schema) return;
     const Setting& setting = source.schema->settings[s];
-    SettingValue& value = source.values[s];
+    // ADR 0015: with a profile selector the control shows the next start's
+    // value and a change goes through the model, which switches to Custom.
+    const bool profiled = plugins_->model.plugins[i].profile.active();
+    SettingValue next_value = profiled ? next_values(source)[s] : SettingValue{};
+    SettingValue& value = profiled ? next_value : source.values[s];
     const mui::SettingSnap& snap = plugins_->model.plugins[i].settings[s];
     std::string& text = setting_texts_[plugins_->model.plugins[i].id + "/" + setting.name];
     if (text.empty()) text = setting.type == SettingType::Key ? (value.integer == 0 ? std::string() : key_name(value.integer)) : value.text;
@@ -339,10 +352,15 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
         }
         case SettingType::Enum: {
             const auto index = static_cast<size_t>(value.integer);
-            const std::string current = index < setting.options.size() ? plugin_text(source.manifest->folder, setting.options[index].label) : "?";
+            const auto option_label = [&](size_t k) {
+                if (setting.profile_selector) return mui::profile_option_label(plugins_->model.plugins[i], setting.options[k].name,
+                                                                               plugin_text(source.manifest->folder, setting.options[k].label));
+                return plugin_text(source.manifest->folder, setting.options[k].label);
+            };
+            const std::string current = index < setting.options.size() ? option_label(index) : "?";
             if (ImGui::BeginCombo(snap.label.c_str(), current.c_str())) {
                 for (size_t k = 0; k < setting.options.size(); ++k) {
-                    if (ImGui::Selectable(plugin_text(source.manifest->folder, setting.options[k].label).c_str(), k == index)) {
+                    if (ImGui::Selectable(option_label(k).c_str(), k == index)) {
                         value.integer = static_cast<int64_t>(k);
                         commit = true;
                     }
@@ -375,7 +393,11 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
             }
             break;
     }
-    if (commit) save_plugin_settings(i);
+    if (commit && profiled) {
+        apply_edits(mui::set_setting(plugins_->model.plugins[i], setting.name, value_text(setting, value)), mui::OnRefusal::Stop);
+    } else if (commit) {
+        save_plugin_settings(i);
+    }
 }
 
 void ManagerApp::draw_mod_approval(size_t i) {
@@ -486,10 +508,12 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
             failed(move_failed, error, false);
             break;
         }
-        if (e.kind == mui::Edit::Kind::Setting) {
+        if (e.kind == mui::Edit::Kind::Setting || e.kind == mui::Edit::Kind::ToCustom) {
             ok = apply_setting_edit(plugins_->sources[i], e, error);
             setting_texts_.erase(e.plugin + "/" + e.setting);  // a string or key field shows the new value
             if (ok && std::find(settings.begin(), settings.end(), i) == settings.end()) settings.push_back(i);
+            // ADR 0015: the selector decides the modules' switches too, so the folder is read again.
+            if (plugins_->model.plugins[i].profile.active()) switches = true;
         } else if (e.which != mui::Which::On) {
             switches = true;
             ok = set_plugin_listed(toml, e.which == mui::Which::Ironman ? "allow_ironman" : "allow_multiplayer", e.key(), e.on, error);

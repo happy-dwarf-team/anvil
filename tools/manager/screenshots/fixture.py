@@ -7,9 +7,10 @@ carries (tools/manager/anvil-package.zip) and a few plugins that show the
 Plugins tab's states: modules (one off with a kept multiplayer opt-in), settings with two changed (one a yes/no with a
 long label), a plugin that is off, one that needs it, one whose plugin.toml does
 not parse, a plugin from a mod that waits for approval, a copy of Camera in that
-mod that the local Camera shadows (its settings shown read-only), and a retired setting
+mod that the local Camera shadows (its settings shown read-only), a retired setting
 the next start moves into anvil.toml (ADR 0013, point 4), which turns its module
-off (ADR 0014). <out>/user is EU4's user folder (game/userdir.txt
+off (ADR 0014), and Pacing, whose settings profile Automatic resolves to the
+profile of the enabled Fixture mod 2.4 (ADR 0015; --select pacing). <out>/user is EU4's user folder (game/userdir.txt
 names it).
 
 eu4.exe is a stand-in (the build's anvil.exe), so run the Manager with
@@ -140,6 +141,42 @@ affects_gameplay = false
 id = "ledger-lib"
 version = "*"
 ''')
+plugin(plugins / "pacing", "pacing", "Pacing", '''description = "Steadier frame pacing for heavy mods."
+affects_gameplay = false
+
+[[modules]]
+id = "frame_cap"
+name = "Frame cap"
+description = "Holds each frame to the interval below."
+affects_gameplay = false
+
+[[modules]]
+id = "idle_sleep"
+name = "Idle sleep"
+description = "Sleeps while the game is paused."
+affects_gameplay = false
+default = false
+''', '''[setting.profile]
+type = "profile"
+label = "Settings profile"
+
+[setting.interval_ms]
+type = "int"
+default = 16
+min = 4
+max = 50
+label = "Frame interval (ms)"
+module = "frame_cap"
+
+[profile.default]
+label = "Default"
+
+[profile.fixture]
+label = "Fixture mod 2"
+match = [{ name = "Fixture mod", version = ">=2, <3" }]
+modules = { idle_sleep = true }
+values = { interval_ms = 20 }
+''')
 write(plugins / "broken" / "plugin.toml", 'id = "broken"\nname = "Broken"\nversion = "1.0"\n')
 # Merge fleets in port is off and keeps its multiplayer opt-in: its row names it.
 write(game / "anvil" / "anvil.toml", 'disabled_plugins = ["ledger-lib"]\nallow_ironman = ["tuning.drill_all"]\n'
@@ -189,7 +226,7 @@ default = true
 label = "Move the map at the screen's edge"
 ''')
 write(game / "anvil" / "data" / "camera" / "settings.toml", "zoom_speed = 1.5\n")
-write(user / "mod" / "fixture-mod.mod", 'name="Fixture mod"\npath="mod/fixture-mod"\n')
+write(user / "mod" / "fixture-mod.mod", 'name="Fixture mod"\nversion="2.4"\npath="mod/fixture-mod"\n')
 write(user / "dlc_load.json", '{"enabled_mods":["mod/fixture-mod.mod"],"disabled_dlcs":[]}')
 
 # A kept benchmark report, the receiver's example, for the Benchmark page's list

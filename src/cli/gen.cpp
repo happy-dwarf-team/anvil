@@ -371,6 +371,13 @@ std::string generate_settings_c(const SettingsFile& file, const std::string& sou
     return out;
 }
 
+// An option's C++ name. A profile selector's options are "auto", the
+// profiles' ids and "custom" (ADR 0015), which the plugin cannot rename, so
+// a keyword among them ("auto", "default") gets a trailing underscore.
+std::string cpp_option(const Setting& s, const std::string& name) {
+    return s.profile_selector && kCppKeywords.contains(name) ? name + "_" : name;
+}
+
 std::string cpp_value_type(const Setting& s) {
     switch (s.type) {
     case SettingType::Bool: return "bool";
@@ -388,7 +395,7 @@ std::string cpp_constant(const Setting& s, const SettingValue& v) {
     case SettingType::Bool: return v.integer != 0 ? "true" : "false";
     case SettingType::Int: return int_literal(v.integer);
     case SettingType::Float: return float_literal(v.real);
-    case SettingType::Enum: return s.name + "_value::" + s.options[static_cast<size_t>(v.integer)].name;
+    case SettingType::Enum: return s.name + "_value::" + cpp_option(s, s.options[static_cast<size_t>(v.integer)].name);
     case SettingType::String: return c_string(v.text);
     case SettingType::Key: return "::anvil::Key{" + hex(static_cast<uint64_t>(v.integer)) + "}";
     }
@@ -415,11 +422,12 @@ std::string generate_settings_cpp(const SettingsFile& file, const std::string& s
         claim(s.name + "_value", "the options of setting " + s.name, s.line);
         for (const auto& o : s.options) {
             const std::string owner = "setting " + s.name + ": option " + o.name;
-            if (kCppKeywords.contains(o.name)) throw Fail{owner + ": '" + o.name + "' is a C++ keyword; rename it", s.line};
-            if (kReservedSettingMembers.contains(o.name)) {
-                throw Fail{owner + ": the name would hide the setting's '" + o.name + "' member; rename it", s.line};
+            const std::string name = cpp_option(s, o.name);
+            if (kCppKeywords.contains(name)) throw Fail{owner + ": '" + name + "' is a C++ keyword; rename it", s.line};
+            if (kReservedSettingMembers.contains(name)) {
+                throw Fail{owner + ": the name would hide the setting's '" + name + "' member; rename it", s.line};
             }
-            if (o.name == s.name) throw Fail{owner + ": an option cannot have its setting's name in C++; rename it", s.line};
+            if (name == s.name) throw Fail{owner + ": an option cannot have its setting's name in C++; rename it", s.line};
         }
     }
 
@@ -433,7 +441,7 @@ std::string generate_settings_cpp(const SettingsFile& file, const std::string& s
         if (s.type == SettingType::Enum) {
             out += "enum class " + s.name + "_value : ::std::int64_t {";
             for (size_t i = 0; i < s.options.size(); ++i) {
-                out += std::string(i == 0 ? " " : ", ") + s.options[i].name + " = " + std::to_string(i);
+                out += std::string(i == 0 ? " " : ", ") + cpp_option(s, s.options[i].name) + " = " + std::to_string(i);
             }
             out += " };\n";
         }
@@ -445,7 +453,8 @@ std::string generate_settings_cpp(const SettingsFile& file, const std::string& s
         if (s.min) out += "    static constexpr " + value + " minimum = " + cpp_constant(s, *s.min) + ";\n";
         if (s.max) out += "    static constexpr " + value + " maximum = " + cpp_constant(s, *s.max) + ";\n";
         for (const auto& o : s.options) {
-            out += "    static constexpr " + value + " " + o.name + " = " + value + "::" + o.name + ";  // " +
+            const std::string name = cpp_option(s, o.name);
+            out += "    static constexpr " + value + " " + name + " = " + value + "::" + name + ";  // " +
                    settings_text(o.label, false) + "\n";
         }
         out += "};\n}  // namespace Types\n";

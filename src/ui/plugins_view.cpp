@@ -177,6 +177,12 @@ std::string where_sentence(const Switches& s, const Offers& offers) {
 std::string switch_word(bool on) { return on ? tr("on") : tr("off"); }
 std::string allow_word(bool on) { return on ? tr("allowed") : tr("not allowed"); }
 
+std::string profile_option_label(const PluginSnap& plugin, const std::string& name, const std::string& label) {
+    if (name == "auto") return trf("Automatic ({0})", {plugin.profile.automatic_label});
+    if (name == "custom") return tr("Custom");
+    return label;
+}
+
 // ---- the lines above the list ---------------------------------------------------------
 
 void PluginsTab::draw_waiting(const Snapshot& model) {
@@ -562,6 +568,12 @@ void PluginsTab::draw_detail(const Snapshot& model, size_t i, PluginsHost& host)
         weak_wrapped(trf("Its settings are changed in the first entry of {0}, under \"{1}\".",
                          {p.name, tr(section_name(model.plugins[first].origin))}));
     }
+    // ADR 0015: the settings profile heads the plugin's options.
+    if (const SettingSnap* selector = profile_selector(p)) {
+        ImGui::SeparatorText(tr("Settings profile"));
+        draw_setting(model, i, static_cast<size_t>(selector - p.settings.data()), locked || settings_shown_only, host);
+        weak_wrapped(p.profile.reason + " " + tr("Changing any option switches to Custom."));
+    }
     if (!p.modules.empty()) {
         ImGui::SeparatorText(trf("Modules ({0})", {std::to_string(p.modules.size())}).c_str());
         for (const ModuleGroup& group : module_groups(p)) {
@@ -805,6 +817,10 @@ void PluginsTab::draw_setting(const Snapshot& model, size_t i, size_t s, bool di
         if (pending || !snap.overridden.empty()) now = trf("now: {0}", {host.shown_value(i, s, pending ? snap.in_effect : snap.overridden)});
     }
     if (setting_changed(snap)) changed = trf("changed · default: {0}", {host.shown_value(i, s, snap.default_value)});
+    // ADR 0015: a profile's value is not the player's change, so it has no Reset.
+    if (snap.by_profile && snap.saved != snap.default_value) {
+        note += (note.empty() ? "" : " · ") + trf("set by profile · default: {0}", {host.shown_value(i, s, snap.default_value)});
+    }
     float trailing = gap + text_width("(?)");
     if (!note.empty()) trailing += gap + text_width(note);
     if (!now.empty()) trailing += gap + text_width(now);

@@ -590,6 +590,75 @@ void line_break_tests() {
     });
 }
 
+// ADR 0015: a plugin with a profile selector `profile`, under Automatic
+// (profile "default"), with a module and a setting the profile sets.
+PluginSnap profiled(const std::string& selector_value = std::string("\"auto\"")) {
+    PluginSnap p = plugin("p");
+    p.modules = {module("m"), module("n", false)};
+    p.modules[0].by_profile = true;
+    p.modules[1].by_profile = true;
+    SettingSnap selector = setting("profile", selector_value, std::string("\"auto\""));
+    selector.selector = true;
+    p.settings = {selector, setting("x", "2", "1", "m")};
+    p.settings[1].by_profile = selector_value != std::string_view("\"custom\"");
+    p.profile.setting = "profile";
+    p.profile.automatic = "default";
+    p.profile.automatic_label = "Default";
+    return p;
+}
+
+void selector_tests() {
+    run("profiles: a profile's value is set by profile, not changed, and has no reset", [] {
+        const PluginSnap p = profiled();
+        CHECK(profile_selector(p) == &p.settings[0] && under_profile(p));
+        CHECK(!setting_changed(p.settings[1]));
+        CHECK(reset_setting(p, "x").empty() && reset_module_settings(p, "m").empty());
+        CHECK(changed_module_settings(p, "m") == 0);
+        CHECK(!under_profile(profiled(std::string("\"custom\""))) && !under_profile(plugin("q")));
+    });
+    run("profiles: a setting changed under a profile switches to Custom from it first", [] {
+        const PluginSnap p = profiled();
+        const std::vector<Edit> edits = set_setting(p, "x", "5");
+        // m on, n off as the profile has them; ToCustom; then x.
+        CHECK(edits.size() == 4);
+        CHECK(edits[0].kind == Edit::Kind::Switch && edits[0].key() == "p.m" && edits[0].on);
+        CHECK(edits[1].kind == Edit::Kind::Switch && edits[1].key() == "p.n" && !edits[1].on);
+        CHECK(edits[2].kind == Edit::Kind::ToCustom && edits[2].plugin == "p");
+        CHECK(edits[3].kind == Edit::Kind::Setting && edits[3].setting == "x" && edits[3].value == "5");
+    });
+    run("profiles: a module switched under a profile switches to Custom; ironman does not", [] {
+        const PluginSnap p = profiled();
+        const std::vector<Edit> edits = set_switch(p, "n", Which::On, true);
+        CHECK(edits.size() == 4 && edits[2].kind == Edit::Kind::ToCustom && edits[3].key() == "p.n" && edits[3].on);
+        const std::vector<Edit> ironman = set_switch(p, "m", Which::Ironman, true);
+        CHECK(ironman.size() == 1 && ironman[0].which == Which::Ironman);
+    });
+    run("profiles: choosing a profile or Automatic is one edit, and Custom keeps or starts the custom set", [] {
+        PluginSnap p = profiled();
+        const std::vector<Edit> to_profile = set_setting(p, "profile", "\"mt3\"");
+        CHECK(to_profile.size() == 1 && to_profile[0].setting == "profile");
+        // No custom set yet: Custom starts from the profile (ADR 0015, point 12).
+        const std::vector<Edit> fresh = set_setting(p, "profile", std::string("\"custom\""));
+        CHECK(fresh.size() == 3 && fresh[2].kind == Edit::Kind::ToCustom);
+        p.profile.has_custom_set = true;
+        const std::vector<Edit> back = set_setting(p, "profile", std::string("\"custom\""));
+        CHECK(back.size() == 1 && back[0].kind == Edit::Kind::Setting && back[0].value == std::string_view("\"custom\""));
+        // Under Custom, changes are the player's as before.
+        const PluginSnap c = profiled(std::string("\"custom\""));
+        const std::vector<Edit> plain = set_setting(c, "x", "5");
+        CHECK(plain.size() == 1 && plain[0].setting == "x");
+        CHECK(to_custom(c).empty());
+    });
+    run("profiles: undo back to a profile leaves out the module and setting edits", [] {
+        PluginSnap p = profiled(std::string("\"custom\""));
+        p.settings[0].in_effect = std::string("\"auto\"");  // the game ran under Automatic
+        p.settings[1].in_effect = "9";
+        p.modules[1].in_effect.on = true;
+        const std::vector<Edit> undo = undo_pending(p);
+        CHECK(undo.size() == 1 && undo[0].setting == "profile" && undo[0].value == std::string_view("\"auto\""));
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -603,6 +672,7 @@ int main() {
     find_tests();
     layout_tests();
     line_break_tests();
+    selector_tests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
