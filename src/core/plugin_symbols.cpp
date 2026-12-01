@@ -66,10 +66,10 @@ ChangeStatus hookable(const PluginSymbol* s, bool function_only) {
 }  // namespace
 
 ChangeStatus hook_function(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t fn,
-                           void* detour, void** next, ChangeId* out) {
+                           void* detour, void** next, ChangeId* out, bool innermost) {
     const PluginSymbol* s = symbols.present(fn);
     if (const ChangeStatus status = hookable(s, true); status != ChangeStatus::Ok) return status;
-    return registry.hook_function(owner, target_of(*s), detour, next, out);
+    return registry.hook_function(owner, target_of(*s), detour, next, out, innermost);
 }
 
 ChangeStatus mid_hook(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t site,

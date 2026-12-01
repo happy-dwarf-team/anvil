@@ -359,11 +359,12 @@ The check is one function, `check_plugin_folder` (`src/core/plugin_check.hpp`, [
 
 Decided in [Hook API 2: hook kinds, chaining and conflict policy](https://github.com/happy-dwarf-team/anvil/issues/19) and [API 2 gaps from the paper port](https://github.com/happy-dwarf-team/anvil/issues/32). Facts: [SafetyHook research](https://github.com/happy-dwarf-team/anvil/issues/14).
 
-### 8.1 Seven kinds of change
+### 8.1 Kinds of change
 
 | Kind | Call | Notes |
 | --- | --- | --- |
 | Function hook | `hook_function(sym, detour, &next)` | detour with its own `next` |
+| Innermost function hook | `hook_function_innermost(sym, detour, &next)` (1.28) | a function hook at the inner end of the chain (§8.2) |
 | Mid hook | `mid_hook(sym, callback, user)` | callback gets `AnvilCpuContext`; the original code runs afterwards |
 | Block replacement | `replace_block(sym, callback, user)` | the declared block never runs; resume at `resume` or at the block's end |
 | Call redirect | `redirect_call(sym, target, &next)` | `call rel32` sites |
@@ -388,7 +389,8 @@ Every call that touches `eu4.exe` takes a declared symbol, never a raw RVA. Raw 
 ### 8.2 Chains
 
 - Anvil owns one SafetyHook hook per address and chains the plugins itself.
-- Order follows the load order (dependencies, `load_after`): the earlier plugin is outermost. There are no priorities. A plugin's modules that are on (§5.1) come right after it, in `plugin.toml` order, and the core's own changes (its import replacement of `ExitProcess`) are innermost. The plugin set gives the owners in that order before any plugin's code runs (§8.4).
+- Order follows the load order (dependencies, `load_after`): the earlier plugin is outermost. There are no priorities. A plugin's modules that are on (§5.1) come right after it, in `plugin.toml` order, and the core's own changes (its import replacement of `ExitProcess`) come last. The plugin set gives the owners in that order before any plugin's code runs (§8.4).
+- An innermost function hook (1.28) sits after every plain function hook at its address, whatever the load order, and its `next` is the game's function, or the next innermost link: among innermost hooks the load order holds. It is for a detour that answers some calls itself without passing on (a faster copy of the function), so the other function hooks of that function still see every call. Mid hooks at the address still run first. Changes inside the function's body and hooks of the functions it calls do not run for the calls such a detour answers.
 - Every link has its own `next`. Redirects and pointer swaps chain with `next` being the previous target or value; a pointer swap's `previous` follows the chain as §8.1 describes.
 - Links can be removed in any order. Executable memory (stubs, trampolines) is never freed.
 - At one address, mid hooks run first, then a block replacement or the function-hook chain or the redirected call.

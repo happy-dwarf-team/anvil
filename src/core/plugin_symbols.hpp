@@ -57,7 +57,7 @@ private:
 // Hooks need at least the 5 declared bytes of the jump (UnsafeSite): `anvil
 // check` proves those are whole instructions (design §16).
 ChangeStatus hook_function(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t fn,
-                           void* detour, void** next, ChangeId* out = nullptr);
+                           void* detour, void** next, ChangeId* out = nullptr, bool innermost = false);
 // On a code symbol (a function or a site).
 ChangeStatus mid_hook(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t site,
                       AnvilCpuCallback callback, void* user, ChangeId* out = nullptr);
