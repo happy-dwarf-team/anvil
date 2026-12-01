@@ -84,12 +84,19 @@ std::vector<PluginSettings::Note> PluginSettings::init(SettingsFile schema, cons
         saved_ = next_values(custom_[selector->id]);
         const std::string in_effect = profile_ ? profile_->resolved : std::string(kProfileDefault);
         if (in_effect != kProfileCustom) current_ = profile_values(schema_, in_effect, in_effect);
-        current_[selector->id].integer = selector_index(*selector, in_effect).value_or(0);
+        // The plugin reads the resolved profile; the apps compare the selector's
+        // saved and in-effect values, so Automatic that gave the profile it names
+        // stays Automatic there instead of showing as a change (ADR 0015, point 15).
+        resolved_selector_ = current_[selector->id];
+        resolved_selector_.integer = selector_index(*selector, in_effect).value_or(0);
+        const bool automatic = selector->options[static_cast<size_t>(custom_[selector->id].integer)].name == kProfileAuto &&
+                               profile_ && in_effect == profile_->automatic;
+        current_[selector->id] = automatic ? custom_[selector->id] : resolved_selector_;
     }
     for (const auto& s : schema_.settings) {
         if (s.profile_selector) {
             // Its variable chose the profile in the plan, which logs it.
-            store(s, *slots_[s.id], current_[s.id]);
+            store(s, *slots_[s.id], resolved_selector_);
             continue;
         }
         const std::string variable = setting_environment_name(plugin_id, s.name);

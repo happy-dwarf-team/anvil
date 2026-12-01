@@ -150,6 +150,7 @@ private:
     std::vector<SettingValue> saved_;           // by id, under mutex_: the next start's values
     std::vector<SettingValue> custom_;          // by id, under mutex_: the player's file (ADR 0015)
     std::optional<ProfileResolution> profile_;
+    SettingValue resolved_selector_;            // the selector's slot: the profile this start resolved
     // The next start's values for a selector value; under mutex_.
     std::vector<SettingValue> next_values(const SettingValue& selector) const;
     bool custom_values_locked() const;

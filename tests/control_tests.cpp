@@ -1096,6 +1096,10 @@ default = false
         // Under the profile its switches and values count, not anvil.toml's.
         CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 1);
         CHECK(saved(0) == "auto" && saved(1) == "5");
+        // Automatic that resolved to the profile it names is no pending change: in effect it is Automatic too.
+        Text current;
+        svc.setting_value("lode", 0, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &current);
+        CHECK(current.value == "auto");
 
         // Custom with no custom set starts from the profile, its module switches too (point 12).
         AnvilControlResult result{};
