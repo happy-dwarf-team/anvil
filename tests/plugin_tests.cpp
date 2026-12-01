@@ -507,6 +507,11 @@ int main(int argc, char** argv) {
         auto detour = reinterpret_cast<void*>(+[](int x) { return x; });
         CHECK(h.hook_function(probe, 999, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED && change == nullptr);
         CHECK(h.hook_function(probe, 2 /* triple: a site */, detour, &next, &change) == ANVIL_ERROR_WRONG_KIND);
+        CHECK(h.size >= offsetof(AnvilHost, hook_function_innermost) + sizeof(void*) &&
+              h.hook_function_innermost != nullptr);
+        CHECK(h.hook_function_innermost(probe, 999, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED &&
+              change == nullptr);
+        CHECK(h.hook_function_innermost(probe, 2, detour, &next, &change) == ANVIL_ERROR_WRONG_KIND);
         CHECK(h.swap_pointer(probe, 0 /* add_one */, detour, nullptr, nullptr) == ANVIL_ERROR_WRONG_KIND);
         // Raw addresses inside the image are not declared symbols.
         CHECK(h.hook_function_at(probe, reinterpret_cast<void*>(game.address(0x1000)), nullptr, 0, detour, &next,

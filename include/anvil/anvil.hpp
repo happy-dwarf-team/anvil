@@ -651,6 +651,45 @@ public:
         }
     }
 
+    // Innermost function hook (Anvil 1.28.0; design §8.2): as hook, but the
+    // link sits after every plain function hook at the address, whatever the
+    // load order. `next` is the game's function, or the next innermost link
+    // (among innermost links the load order holds). The other function hooks
+    // of this function still see every call, also the ones this detour
+    // answers itself; changes inside the function's body and hooks of the
+    // functions it calls do not run for those. anvil::Error
+    // (ANVIL_ERROR_UNSUPPORTED) on an older Anvil.
+    template <class Sig, class S, class D> void hook_innermost(FunctionHook<Sig>& hook, const S& fn, D detour) const {
+        static_assert(FunctionSymbol<S>, "anvil::Host::hook_innermost needs a function symbol (one with a "
+                                         "`signature` in symbols.toml); the symbol is named in the note below");
+        if constexpr (FunctionSymbol<S>) {
+            static_assert(std::is_same_v<Sig, typename S::Signature>,
+                          "anvil::Host::hook_innermost: the hook object is not the HookOf<> of this symbol; the "
+                          "symbol is named in the note below");
+            static_assert(std::is_convertible_v<D, typename S::Pointer>,
+                          "anvil::Host::hook_innermost: the detour does not match the signature symbols.toml "
+                          "declares for this symbol; the symbol is named in the note below");
+            if constexpr (std::is_same_v<Sig, typename S::Signature> && std::is_convertible_v<D, typename S::Pointer>) {
+                const AnvilHost& h = c_api();
+                if (!ANVIL_HOST_HAS(&h, hook_function_innermost) || h.hook_function_innermost == nullptr) {
+                    throw Error(ANVIL_ERROR_UNSUPPORTED,
+                                std::format("hook_function_innermost {}: this Anvil has no innermost hooks (1.28.0 "
+                                            "or newer needed)",
+                                            detail::name_of<S>()));
+                }
+                const typename S::Pointer target = detour;
+                std::shared_lock gate(detail::group_records().gate);
+                detail::ChangeSlot::Claim claim(hook.change_, "hook_function_innermost");
+                AnvilChange* handle = nullptr;
+                void* next = nullptr;
+                void** const cell = hook.next_cell(next, detail::restores_next(h));
+                detail::check(h.hook_function_innermost(self(), fn.id, reinterpret_cast<void*>(target), cell, &handle),
+                              "hook_function_innermost", detail::name_of<S>());
+                hook.finish(claim, cell, next, handle, self());
+            }
+        }
+    }
+
     // Mid hook: `callback(anvil::Cpu&)` (or `callback()`) runs before the code
     // at a function or site symbol. It is kept for the process.
     template <class S, class F>

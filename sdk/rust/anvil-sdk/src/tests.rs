@@ -1366,6 +1366,44 @@ fn a_function_hook_gets_next_and_holds_one_change() {
 }
 
 #[test]
+fn an_innermost_hook_uses_its_own_host_call_and_an_older_anvil_refuses_it() {
+    static HOOK: FunctionHook<unsafe extern "C" fn(i32) -> i32> = FunctionHook::new();
+    unsafe extern "C" fn detour(x: i32) -> i32 {
+        unsafe { HOOK.next().unwrap()(x) * 10 }
+    }
+    let (_guard, table) = fake_host();
+    // Anvil before 1.28.0: the table ends before the field.
+    let mut old = *table;
+    old.size = std::mem::offset_of!(AnvilHost, hook_function_innermost) as u32;
+    old.hook_function_innermost = Some(fake_hook_function);
+    assert_eq!(load::<Quiet>(Box::leak(Box::new(old))), ANVIL_OK);
+    let refused = unsafe { Host::current().unwrap().hook_innermost(&HOOK, 1, detour) }.unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::Unsupported);
+    assert!(!HOOK.is_active());
+    // Plain hooks only: the innermost field is not the plain hook's.
+    let mut plain = *table;
+    plain.hook_function_innermost = None;
+    assert_eq!(load::<Quiet>(Box::leak(Box::new(plain))), ANVIL_OK);
+    let refused = unsafe { Host::current().unwrap().hook_innermost(&HOOK, 1, detour) }.unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::Unsupported);
+    // 1.28.0: the request goes through hook_function_innermost and the hook gets its next.
+    let mut new = *table;
+    new.hook_function = None;
+    new.hook_function_innermost = Some(fake_hook_function);
+    assert_eq!(load::<Quiet>(Box::leak(Box::new(new))), ANVIL_OK);
+    let host = Host::current().unwrap();
+    unsafe { host.hook_innermost(&HOOK, 1, detour) }.unwrap();
+    assert!(HOOK.is_active());
+    assert_eq!(unsafe { detour(4) }, 50);
+    let again = unsafe { host.hook_innermost(&HOOK, 1, detour) }.unwrap_err();
+    assert_eq!(again.code(), ErrorCode::InvalidArgument);
+    HOOK.remove().unwrap();
+    let undeclared = unsafe { host.hook_innermost(&HOOK, 99, detour) }.unwrap_err();
+    assert_eq!(undeclared.code(), ErrorCode::NotDeclared);
+    assert!(!HOOK.is_active());
+}
+
+#[test]
 fn a_failed_request_on_a_reused_hook_leaves_next_to_a_thread_still_in_the_old_detour() {
     static HOOK: FunctionHook<unsafe extern "C" fn(i32) -> i32> = FunctionHook::new();
     unsafe extern "C" fn detour(x: i32) -> i32 {

@@ -109,6 +109,15 @@ AnvilResult host_hook_function(AnvilPlugin* self, AnvilSymbol fn, void* detour, 
     return finish_on(self, "hook_function", fn, s, id, out);
 }
 
+AnvilResult host_hook_function_innermost(AnvilPlugin* self, AnvilSymbol fn, void* detour, void** next,
+                                         AnvilChange** out) {
+    if (!valid(self) || detour == nullptr || next == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    ChangeId id = 0;
+    const ChangeStatus s =
+        hook_function(changes_of(self), self->owner, data_of(self).symbols(), fn, detour, next, &id, true);
+    return finish_on(self, "hook_function_innermost", fn, s, id, out);
+}
+
 AnvilResult host_mid_hook(AnvilPlugin* self, AnvilSymbol site, AnvilCpuCallback callback, void* user,
                           AnvilChange** out) {
     if (!valid(self) || callback == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
@@ -408,6 +417,7 @@ AnvilHost make_host(const AnvilGameInfo* game) {
     h.subscribe = c_api<host_subscribe>;
     h.publish = c_api<host_publish>;
     h.module = c_api<host_module>;
+    h.hook_function_innermost = c_api<host_hook_function_innermost>;
     return h;
 }
 

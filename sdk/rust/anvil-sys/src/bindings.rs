@@ -564,10 +564,19 @@ pub struct AnvilHost {
             out: *mut *mut AnvilPlugin,
         ) -> AnvilResult,
     >,
+    pub hook_function_innermost: ::core::option::Option<
+        unsafe extern "C" fn(
+            self_: *mut AnvilPlugin,
+            fn_: AnvilSymbol,
+            detour: *mut core::ffi::c_void,
+            next: *mut *mut core::ffi::c_void,
+            out: *mut *mut AnvilChange,
+        ) -> AnvilResult,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of AnvilHost"][::core::mem::size_of::<AnvilHost>() - 248usize];
+    ["Size of AnvilHost"][::core::mem::size_of::<AnvilHost>() - 256usize];
     ["Alignment of AnvilHost"][::core::mem::align_of::<AnvilHost>() - 8usize];
     [
         "Offset of field: AnvilHost::size",
@@ -665,6 +674,9 @@ const _: () = {
     [
         "Offset of field: AnvilHost::module",
     ][::core::mem::offset_of!(AnvilHost, module) - 240usize];
+    [
+        "Offset of field: AnvilHost::hook_function_innermost",
+    ][::core::mem::offset_of!(AnvilHost, hook_function_innermost) - 248usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
