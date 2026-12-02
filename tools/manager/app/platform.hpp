@@ -4,6 +4,7 @@
 #include "catalog.hpp"
 #include "install.hpp"
 #include "net/release_check.hpp"
+#include "team_list.hpp"
 
 #include <windows.h>
 
@@ -72,11 +73,14 @@ ReleaseCheck fetch_latest_release();
 // The catalog of this build (resource ANVIL_CATALOG, ADR 0002).
 std::optional<Catalog> load_embedded_catalog(std::string& error);
 
-// "Get the current list": GET catalog/plugins.json of main from
-// raw.githubusercontent.com, on the player's click. Runs on a worker thread.
+// "Get the current list", and the release check's read at start: GET
+// catalog/plugins.json of main from raw.githubusercontent.com, then
+// catalog/trusted.json from the same host (ADR 0016 point 27: the same host at
+// the same moment). Runs on a worker thread.
 struct CatalogFetch {
     std::optional<Catalog> catalog;  // set when the reply validated
     std::string error;
+    TeamListFetch list;  // the team's list, still to be offered to the run's copies
 };
 CatalogFetch fetch_catalog();
 

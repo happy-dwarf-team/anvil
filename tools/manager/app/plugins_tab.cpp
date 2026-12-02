@@ -179,6 +179,10 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
     }
     void draw_section_note(mui::Origin origin, const mui::SectionCounts&) override {
         if (origin != mui::Origin::FromMod) return;
+        // The copy of the team's list in use (ADR 0016 point 30, design §15), always shown.
+        const TeamListLine line = team_list_line(app.team_list_, app.shown_now(), ANVIL_VERSION);
+        if (line.warning) colored_wrapped(::anvil::ui::kWarn, line.text);
+        else weak_wrapped(line.text);
         // The header counts what waits and what cannot load (docs/ui-design-system.md,
         // "Section header"); only the playset's warnings are added here.
         const cli::GameReport& report = *app.snapshot_->report;

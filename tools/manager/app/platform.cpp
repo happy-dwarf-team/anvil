@@ -290,8 +290,10 @@ CatalogFetch fetch_catalog() {
     CatalogFetch out;
     const auto body = https_get(kCatalogHost, kCatalogPath, nullptr, kMaxCatalogBytes, net::small_request_timeouts(), "GitHub",
                                 out.error);
-    if (!body) return out;
-    out.catalog = parse_catalog(*body, out.error);
+    if (body) out.catalog = parse_catalog(*body, out.error);
+    // The team's list from the same host, whatever the catalog's answer: each copy stands on its own.
+    out.list.body = net::https_get(kCatalogHost, kTeamListPath, nullptr, kMaxTeamListBytes, net::small_request_timeouts(),
+                                   "GitHub", agent(), out.list.error, &out.list.english_error);
     return out;
 }
 

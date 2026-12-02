@@ -43,6 +43,7 @@ add_library(anvil_manager_core STATIC
     src/plugins_snapshot.cpp
     src/problem_report.cpp
     src/start_menu.cpp
+    src/team_list.cpp
     src/zip.cpp)
 target_include_directories(anvil_manager_core PUBLIC src)
 # wbemuuid, ole32, oleaut32: the antivirus names from Security Center (WMI).

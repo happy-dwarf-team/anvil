@@ -51,6 +51,10 @@ public:
         // withdrawn-security|withdrawn-crash|withdrawn-gameplay|withdrawn-other|withdrawn-crash-kept|blocked),
         // until the team's list's reader fills them; "" for what plugin.toml says.
         std::string origin;
+        // The copy of the team's list the From mods line names (--list fetched|failed); "" for the built-in copy.
+        std::string list;
+        // Draw the release check's question on the Anvil page (--ask-releases).
+        bool ask_releases = false;
     };
 
     ManagerApp(HWND window, std::optional<Package> package, std::string package_error, std::filesystem::path game,
@@ -228,6 +232,19 @@ private:
 
     std::future<ReleaseCheck> release_pending_;
     std::optional<ReleaseCheck> release_;
+
+    // The team's list (ADR 0016): what this run's requests for it brought, for
+    // the From mods line; the copies themselves are trusted::run_copies().
+    TeamListState team_list_;
+    LocalTime shown_now() const;  // the local time the From mods line compares with
+    // Offers a reply to the run's copies, logs the request and, when the copy
+    // in use changed, reads the folder again for its source levels and warnings.
+    void take_list(const TeamListFetch& fetch, TeamListConsent consent);
+    // The Manager's anvil.log lines (ADR 0016 point 30), written into game_'s
+    // anvil/anvil.log only while no game of it runs.
+    FolderLog folder_log_;
+    std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
+    void log_to_folder(AnvilLogLevel level, const std::string& message);
 
     std::string message_title_;
     std::string message_text_;

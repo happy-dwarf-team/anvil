@@ -18,6 +18,9 @@
 #include "plugins_snapshot.hpp"
 #include "net/release_check.hpp"
 #include "start_menu.hpp"
+#include "team_list.hpp"
+#include "core/log_line.hpp"
+#include "core/trusted_list.hpp"
 #include "test_image.hpp"
 #include "test_support.hpp"
 #include "i18n/translate.hpp"
@@ -1451,6 +1454,106 @@ int main(int argc, char** argv) {
         snapshot = build_plugins_snapshot(game, report, {}, text);
         CHECK(report.plan.writes.empty() && snapshot.model.plugins[0].modules[0].saved.on);
         CHECK(report.plan.lists.disabled_modules.empty());
+    });
+
+    run("the team's list read with the catalog: the copy in use, the log line and the From mods line", [] {
+        std::string fixture = read(fs::path(ANVIL_SOURCE_DIR) / "tests" / "fixtures" / "catalog" / "trusted.json");
+        std::erase(fixture, '\r');
+        const std::string url(kTeamListUrl);
+        CHECK(url == "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json");
+        CHECK(std::wstring(kCatalogHost) + kTeamListPath == L"raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json");
+
+        // No answer: the built-in copy stays, the log says why, the From mods line warns.
+        trusted::Copies copies{trusted::List{}};
+        TeamListFetch offline;
+        offline.error = "cannot reach GitHub (error 12007)";
+        offline.english_error = "cannot reach GitHub (error 12007)";
+        TeamListTaken taken = take_team_list(offline, TeamListConsent::ReleaseCheck, copies);
+        CHECK(!taken.replaced && taken.level == ANVIL_LOG_WARNING && taken.error == offline.error);
+        CHECK(taken.log == "team's list: GET " + url + " (release check) -> no list (cannot reach GitHub (error 12007)); "
+                           "the copy in use stays");
+        CHECK(copies.freshest_kind() == trusted::Copies::Kind::BuiltIn);
+        const LocalTime now{2026, 12, 2, 19, 30};
+        TeamListState state;
+        state.error = taken.error;
+        TeamListLine line = team_list_line(state, now, "1.29.0");
+        CHECK(line.warning && line.text == "The team's list: couldn't download it (cannot reach GitHub (error 12007)). "
+                                           "Using the copy from Anvil 1.29.0.");
+
+        // A reply that does not validate, and one of a newer schema: refused, the copy in hand stays.
+        TeamListFetch bad;
+        bad.body = "{\"schema\": 1}";
+        taken = take_team_list(bad, TeamListConsent::GetCurrentList, copies);
+        CHECK(!taken.replaced && taken.level == ANVIL_LOG_WARNING && !taken.error.empty());
+        CHECK(contains(taken.log, "(Get the current list) -> 200, refused: ") && contains(taken.log, "the copy in use stays"));
+        TeamListFetch newer;
+        newer.body = fixture;
+        newer.body->replace(newer.body->find("\"schema\": 1"), 11, "\"schema\": 2");
+        taken = take_team_list(newer, TeamListConsent::ReleaseCheck, copies);
+        CHECK(!taken.replaced && contains(taken.error, "newer than this Anvil reads") && copies.newer_schema_seen());
+        CHECK(copies.freshest_kind() == trusted::Copies::Kind::BuiltIn);
+
+        // A list that validates: the freshest copy, which approves nothing (no opt-in here).
+        TeamListFetch good;
+        good.body = fixture;
+        taken = take_team_list(good, TeamListConsent::ReleaseCheck, copies);
+        const trusted::ParseResult parsed = trusted::parse_list(fixture);
+        size_t versions = 0;
+        for (const trusted::ListedPlugin& p : parsed.list->plugins) versions += p.versions.size();
+        CHECK(taken.replaced && taken.error.empty() && taken.level == ANVIL_LOG_INFO);
+        CHECK(taken.log == "team's list: GET " + url + " (release check) -> 200, " + std::to_string(versions) + " versions of " +
+                               std::to_string(parsed.list->plugins.size()) + " plugins, " +
+                               std::to_string(parsed.list->blocked.size()) + " blocked; it shows and warns, approves nothing");
+        CHECK(copies.freshest_kind() == trusted::Copies::Kind::Fetched && copies.approving() == nullptr);
+        // A later failure keeps the fetched copy in use.
+        taken = take_team_list(offline, TeamListConsent::GetCurrentList, copies);
+        CHECK(!taken.replaced && copies.freshest_kind() == trusted::Copies::Kind::Fetched);
+
+        // The From mods line: fetched today, on another day, or the built-in copy.
+        state = {};
+        state.fetched_at = LocalTime{2026, 12, 2, 18, 2};
+        line = team_list_line(state, now, "1.29.0");
+        CHECK(!line.warning && line.text == "The team's list: from GitHub, today 18:02.");
+        line = team_list_line(state, LocalTime{2026, 12, 3, 0, 5}, "1.29.0");
+        CHECK(!line.warning && line.text == "The team's list: from GitHub, 2026-12-02 18:02.");
+        state.error = "cannot reach GitHub (error 12007)";  // the copy in use is still the one fetched before
+        CHECK(team_list_line(state, now, "1.29.0").text == "The team's list: from GitHub, today 18:02.");
+        line = team_list_line(TeamListState{}, now, "1.29.0");
+        CHECK(!line.warning && line.text == "The team's list: the copy that came with Anvil 1.29.0.");
+        CHECK(contains(team_list_not_requested_log("1.29.0"), "not requested at start (the release check is off)"));
+    });
+
+    run("the Manager's anvil.log lines: appended while the game is not running, never into a folder without anvil/", [] {
+        const std::string line = manager_log_line(ANVIL_LOG_WARNING, 1234.56, "team's list: GET x (release check) -> no list");
+        CHECK(line == "[   1234.6 ms] WARN  [manager] team's list: GET x (release check) -> no list\r\n");
+        CHECK(log_line_level(line) == ANVIL_LOG_WARNING);
+
+        TempDir temp("folder_log");
+        const fs::path game = temp.dir / "game";
+        fs::create_directories(game);
+        FolderLog log;
+        log.add(manager_log_line(ANVIL_LOG_INFO, 1.0, "one"));
+        // No anvil/: the line is dropped and nothing is created.
+        log.flush(game, false);
+        CHECK(log.held().empty() && !fs::exists(game / "anvil"));
+
+        fs::create_directories(game / "anvil");
+        write(game / "anvil" / "anvil.log", "[      0.1 ms] info  [anvil] the game's own line\r\n");
+        log.add(manager_log_line(ANVIL_LOG_INFO, 2.0, "two"));
+        log.add(manager_log_line(ANVIL_LOG_INFO, 3.0, "three"));
+        // While the game runs (or no folder is chosen) the lines wait.
+        log.flush(game, true);
+        log.flush(fs::path(), false);
+        CHECK(log.held().size() == 2 && read(game / "anvil" / "anvil.log") == "[      0.1 ms] info  [anvil] the game's own line\r\n");
+        // Then they are appended after the game's lines, which stay.
+        log.flush(game, false);
+        CHECK(log.held().empty());
+        CHECK(read(game / "anvil" / "anvil.log") == "[      0.1 ms] info  [anvil] the game's own line\r\n"
+                                                    "[      2.0 ms] info  [manager] two\r\n"
+                                                    "[      3.0 ms] info  [manager] three\r\n");
+        // At most kMaxHeld wait; the oldest go first.
+        for (size_t i = 0; i < FolderLog::kMaxHeld + 3; ++i) log.add(std::to_string(i));
+        CHECK(log.held().size() == FolderLog::kMaxHeld && log.held().front() == "3");
     });
 
     manager_benchmark_tests();
