@@ -6,6 +6,7 @@
 #pragma once
 
 #include "control_client.hpp"
+#include "notices.hpp"
 #include "core/trusted_list.hpp"
 #include "ui/list_origin.hpp"
 #include "ui/plugin_model.hpp"
@@ -53,6 +54,10 @@ struct ListFacts {
 OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilControlStatus& status,
                                      const std::vector<PluginRow>& plugins, const std::vector<ModRow>& mods,
                                      const std::vector<std::string>& standard, const ListFacts& lists = {});
+
+// The plugins the team's list warns about (anvil::ui::warned_origin), kept ones
+// included, harmful first, then withdrawn for a security problem, then the rest.
+std::vector<ListWarning> list_warnings(const OverlayPlugins& plugins);
 
 // The ids of the plugins that come with Anvil (the build's plugins/ folders).
 std::vector<std::string> standard_plugin_ids();

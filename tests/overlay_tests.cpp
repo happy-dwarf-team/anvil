@@ -353,6 +353,7 @@ int main() {
         const auto mod_row = [](const std::string& id, const std::string& state, bool can_approve = true) {
             ModRow m;
             m.id = id;
+            m.name = id + " name";
             m.version = "1.0.0";
             m.mod = "Mod " + id;
             m.state = state;
@@ -367,23 +368,109 @@ int main() {
         facts.plugins = {waiting};
         facts.mod_plugins = {mod_row("new", "pending"), mod_row("upd", "update-pending"), mod_row("two", "conflict"),
                              mod_row("ok", "approved", false), mod_row("bad", "invalid", false),
-                             mod_row("local", "shadowed", false)};
+                             mod_row("local", "shadowed", false), mod_row("four", "pending")};
         auto notices = start_notices(facts);
-        const Notice* n = find(notices, "approvals");
-        CHECK(notices.size() == 1 && n != nullptr && n->kind == NoticeKind::Info && !n->lasting);  // not "not loaded"
+        const Notice* n = find(notices, "plugins-look");
+        CHECK(notices.size() == 1 && n != nullptr && n->kind == NoticeKind::Info && n->until_closed);  // not "not loaded"
         if (n == nullptr) return;
-        CHECK(n->title == "3 plugins from mods wait for your approval" && n->lines.size() == 4);
-        CHECK(n->lines[0] == "new 1.0.0 from mod 'Mod new': new");
-        CHECK(n->lines[1] == "upd 1.0.0 from mod 'Mod upd': an update; the approved 0.9.0 runs");
-        CHECK(n->lines[2] == "two 1.0.0 from mod 'Mod two': the same id as a plugin in Other Mod");
-        CHECK(n->lines[3].find("native code") != std::string::npos);
-        CHECK(n->actions.size() == 1 && n->actions[0].type == NoticeAction::Type::OpenPanel);
+        CHECK(n->title == "Anvil · 4 plugins need a look" && n->rows.size() == 1);
+        if (n->rows.size() != 1) return;
+        const NoticeRow& r = n->rows[0];
+        CHECK(r.icon == NoticeRow::Icon::Waits && r.strong == "new name, upd name, two name and 1 more" &&
+              r.weak == "wait for your approval");
+        CHECK(r.action && r.action->type == NoticeAction::Type::OpenPanel && r.action->plugin == "new");
+        CHECK(n->actions.size() == 1 && n->actions[0].type == NoticeAction::Type::Close && n->actions[0].label == "Later");
         // Approved in this game: nothing waits any more.
         for (ModRow& m : facts.mod_plugins) m.approved_next = true;
-        CHECK(find(start_notices(facts), "approvals") == nullptr);
+        CHECK(find(start_notices(facts), "plugins-look") == nullptr);
         // A plugin from a mod that cannot load for another reason is "not loaded".
         facts.plugins[0].awaiting_approval = false;
         CHECK(find(start_notices(facts), "not-loaded") != nullptr);
+    });
+
+    run("notices: the plugins the team's list warns about, grouped; security also without notifications", [] {
+        const auto warning = [](const std::string& id, ListWarning::Kind kind, bool kept = false) {
+            ListWarning w;
+            w.id = id;
+            w.name = id + " name";
+            w.version = "1.0.0";
+            w.hash = std::string(64, 'a');
+            w.kind = kind;
+            w.date = "2026-12-01";
+            w.reason = "Crashes on load.";
+            w.kept = kept;
+            return w;
+        };
+        StartFacts facts;
+        ModRow pending;
+        pending.id = "pending";
+        pending.name = "Pending";
+        pending.state = "pending";
+        pending.can_approve = true;
+        ModRow blocked = pending;  // a first approval with a harmful hash: named by its warning, not invited
+        blocked.id = "blocked";
+        facts.mod_plugins = {pending, blocked};
+        facts.list_warnings = {warning("blocked", ListWarning::Kind::Harmful), warning("sec", ListWarning::Kind::Security),
+                               warning("crash", ListWarning::Kind::Crash), warning("kept", ListWarning::Kind::Gameplay, true)};
+        auto notices = start_notices(facts);
+        const Notice* n = find(notices, "plugins-look");
+        CHECK(n != nullptr && n->kind == NoticeKind::Error && n->until_closed && !n->without_notifications);
+        if (n == nullptr) return;
+        CHECK(n->title == "Anvil · 4 plugins need a look" && n->rows.size() == 2);
+        if (n->rows.size() != 2) return;
+        CHECK(n->rows[0].icon == NoticeRow::Icon::Harmful && n->rows[0].bad && n->rows[0].strong == "3 withdrawn or harmful");
+        CHECK(n->rows[0].weak == "blocked name (harmful), sec name (security problem), crash name (crashes the game)");
+        CHECK(n->rows[0].action && n->rows[0].action->plugin == "blocked");
+        CHECK(n->rows[1].icon == NoticeRow::Icon::Waits && n->rows[1].strong == "Pending" && n->rows[1].weak == "waits for your approval");
+        // With notifications off: only the security problem and the harmful plugin.
+        const Notice* quiet = find(notices, "plugins-look-quiet");
+        CHECK(quiet != nullptr && quiet->without_notifications && quiet->rows.size() == 1 && quiet->weak_lines.size() == 1);
+        if (quiet == nullptr || quiet->rows.empty()) return;
+        CHECK(quiet->title == "Anvil · 2 plugins need a look" && quiet->rows[0].strong == "2 withdrawn or harmful");
+        CHECK(quiet->weak_lines[0] == "Other news is in the Plugins tab.");
+        // A withdrawal for a crash alone: a warning, and nothing without notifications.
+        facts.mod_plugins.clear();
+        facts.list_warnings = {warning("crash", ListWarning::Kind::Crash), warning("kept", ListWarning::Kind::Security, true)};
+        notices = start_notices(facts);
+        n = find(notices, "plugins-look");
+        CHECK(n != nullptr && n->kind == NoticeKind::Warning && n->title == "Anvil · 1 plugin needs a look" && !n->rows[0].bad);
+        CHECK(find(notices, "plugins-look-quiet") == nullptr);
+        // Kept versions only: no notice.
+        facts.list_warnings = {warning("kept", ListWarning::Kind::Security, true)};
+        CHECK(start_notices(facts).empty());
+        // anvil.log: one line each, English.
+        const std::string line = list_warning_log_line(warning("crash", ListWarning::Kind::Crash));
+        CHECK(line == "the team's list: crash 1.0.0 (folder hash aaaaaaaaaaaa) was withdrawn on 2026-12-01 (it crashes the "
+                      "game): Crashes on load.; nothing is revoked or disabled until the player chooses");
+        CHECK(list_warning_log_line(warning("bad", ListWarning::Kind::Harmful, false)).find("is known to be harmful since 2026-12-01") !=
+              std::string::npos);
+        CHECK(list_warning_log_line(warning("k", ListWarning::Kind::Gameplay, true)).ends_with("the player keeps using it"));
+    });
+
+    run("notices: the list's warnings from the overlay's model", [] {
+        OverlayPlugins plugins;
+        anvil::ui::PluginSnap crash;
+        crash.id = "crash";
+        crash.name = "Crash";
+        crash.version = "1.0.0";
+        crash.source.hash = std::string(64, 'b');
+        crash.source.withdrawn = anvil::ui::Withdrawal{"2026-12-01", anvil::ui::WithdrawalKind::Crash, "Crashes.", false};
+        anvil::ui::PluginSnap harmful = crash;
+        harmful.id = "harmful";
+        harmful.source.withdrawn.reset();
+        harmful.source.blocked = anvil::ui::Blocked{"2026-12-02", "Sends files."};
+        anvil::ui::PluginSnap off = crash;  // disabled: it does not load at the next start
+        off.id = "off";
+        off.saved.on = false;
+        anvil::ui::PluginSnap fine = crash;
+        fine.id = "fine";
+        fine.source.withdrawn.reset();
+        plugins.model.plugins = {crash, harmful, off, fine};
+        const std::vector<ListWarning> w = list_warnings(plugins);
+        CHECK(w.size() == 2);
+        if (w.size() != 2) return;
+        CHECK(w[0].id == "harmful" && w[0].kind == ListWarning::Kind::Harmful && w[0].date == "2026-12-02" && w[0].reason == "Sends files.");
+        CHECK(w[1].id == "crash" && w[1].kind == ListWarning::Kind::Crash && w[1].hash == std::string(64, 'b') && !w[1].kept);
     });
 
     run("notices: ironman and multiplayer", [] {

@@ -303,6 +303,40 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
     return out;
 }
 
+std::vector<ListWarning> list_warnings(const OverlayPlugins& plugins) {
+    std::vector<ListWarning> out;
+    for (const mui::PluginSnap& p : plugins.model.plugins) {
+        const mui::OriginFacts* o = mui::warned_origin(p);
+        if (o == nullptr) continue;
+        ListWarning w;
+        w.id = p.id;
+        w.name = p.name;
+        w.version = p.version;  // the approved version while an update waits
+        w.hash = o->hash;
+        if (o->blocked) {
+            w.kind = ListWarning::Kind::Harmful;
+            w.date = o->blocked->date;
+            w.reason = o->blocked->reason;
+        } else {
+            switch (o->withdrawn->kind) {
+            case mui::WithdrawalKind::Security: w.kind = ListWarning::Kind::Security; break;
+            case mui::WithdrawalKind::Crash: w.kind = ListWarning::Kind::Crash; break;
+            case mui::WithdrawalKind::Gameplay: w.kind = ListWarning::Kind::Gameplay; break;
+            case mui::WithdrawalKind::Other: w.kind = ListWarning::Kind::Other; break;
+            }
+            w.date = o->withdrawn->date;
+            w.reason = o->withdrawn->reason;
+            w.kept = o->withdrawn->kept;
+        }
+        out.push_back(std::move(w));
+    }
+    const auto rank = [](const ListWarning& w) {
+        return w.kind == ListWarning::Kind::Harmful ? 0 : w.kind == ListWarning::Kind::Security ? 1 : 2;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const ListWarning& a, const ListWarning& b) { return rank(a) < rank(b); });
+    return out;
+}
+
 std::vector<std::string> standard_plugin_ids() {
 #ifdef ANVIL_OVERLAY_STANDARD_PLUGINS
     return split_list(ANVIL_OVERLAY_STANDARD_PLUGINS);

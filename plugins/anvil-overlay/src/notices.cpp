@@ -9,6 +9,7 @@ namespace {
 using anvil::i18n::N_;
 using anvil::i18n::tr;
 using anvil::i18n::trf;
+using anvil::i18n::trn;
 
 constexpr size_t kMaxListed = 6;
 
@@ -59,6 +60,46 @@ std::string id_list(const std::vector<const PluginRow*>& plugins) {
 
 // "and 3 more" under a list cut at kMaxListed.
 std::string and_more(size_t more) { return trf("and {0} more", {std::to_string(more)}); }
+
+// The grouped notice's rows name three plugins, then "and {n} more".
+constexpr size_t kRowNames = 3;
+
+std::string first_names(const std::vector<std::string>& names) {
+    std::string out;
+    for (size_t i = 0; i < names.size() && i < kRowNames; ++i) out += (i == 0 ? "" : ", ") + names[i];
+    if (names.size() > kRowNames) out = trf("{0} and {1} more", {out, std::to_string(names.size() - kRowNames)});
+    return out;
+}
+
+std::string plugins_look_title(size_t plugins) {
+    return trn(N_("Anvil · {0} plugin needs a look|Anvil · {0} plugins need a look"), static_cast<long long>(plugins),
+               {std::to_string(plugins)});
+}
+
+// "{n} withdrawn or harmful" and the names with their kind: "Map Labels (security problem)".
+NoticeRow warned_row(const std::vector<const ListWarning*>& warned) {
+    std::vector<std::string> names;
+    bool bad = false;
+    for (const ListWarning* w : warned) {
+        const std::string& name = w->name.empty() ? w->id : w->name;
+        switch (w->kind) {
+        case ListWarning::Kind::Security: names.push_back(trf("{0} (security problem)", {name})); break;
+        case ListWarning::Kind::Crash: names.push_back(trf("{0} (crashes the game)", {name})); break;
+        case ListWarning::Kind::Gameplay: names.push_back(trf("{0} (breaks the game)", {name})); break;
+        case ListWarning::Kind::Other: names.push_back(name); break;
+        case ListWarning::Kind::Harmful: names.push_back(trf("{0} (harmful)", {name})); break;
+        }
+        bad = bad || w->kind == ListWarning::Kind::Security || w->kind == ListWarning::Kind::Harmful;
+    }
+    NoticeRow row;
+    row.icon = warned.front()->kind == ListWarning::Kind::Harmful ? NoticeRow::Icon::Harmful : NoticeRow::Icon::Withdrawn;
+    row.bad = bad;
+    row.strong = trn(N_("{0} withdrawn or harmful|{0} withdrawn or harmful"), static_cast<long long>(warned.size()),
+                     {std::to_string(warned.size())});
+    row.weak = first_names(names);
+    row.action = NoticeAction{NoticeAction::Type::OpenPanel, warned.front()->id, tr("Review")};
+    return row;
+}
 
 }  // namespace
 
@@ -193,31 +234,78 @@ std::vector<Notice> start_notices(const StartFacts& facts) {
         notices.push_back(std::move(n));
     }
 
-    // Plugins in mods that wait for the player (design §14): a notice that
-    // leads to the panel; nothing is approved without a click there.
-    std::vector<std::string> waiting;
+    // The plugins that need a look (design §15, "The in-game notice"): one
+    // notice, grouped by kind, that leads to the Plugins tab; nothing is
+    // approved, revoked or kept from the notice.
+    std::vector<const ListWarning*> warned, serious;
+    for (const ListWarning& w : facts.list_warnings) {
+        if (w.kept) continue;  // Keep using it: no reminder at start
+        warned.push_back(&w);
+        if (w.kind == ListWarning::Kind::Security || w.kind == ListWarning::Kind::Harmful) serious.push_back(&w);
+    }
+    // A first approval the list warns about is named by its warning, not invited.
+    std::vector<const ModRow*> waiting;
     for (const ModRow& m : facts.mod_plugins) {
         if (!m.waiting()) continue;
-        const std::string what = m.state == "update-pending" ? trf("an update; the approved {0} runs", {m.approved_version})
-                                 : m.state == "conflict"     ? trf("the same id as a plugin in {0}", {m.others})
-                                                             : std::string(tr("new"));
-        waiting.push_back(trf("{0} from mod '{1}': {2}", {m.id + (m.version.empty() ? "" : " " + m.version), m.mod, what}));
+        if (std::any_of(facts.list_warnings.begin(), facts.list_warnings.end(),
+                        [&](const ListWarning& w) { return w.id == m.id; })) {
+            continue;
+        }
+        waiting.push_back(&m);
     }
-    if (!waiting.empty()) {
+    if (!warned.empty() || !waiting.empty()) {
         Notice n;
-        n.id = "approvals";
-        n.kind = NoticeKind::Info;
-        n.title = trf(waiting.size() == 1 ? N_("{0} plugin from a mod waits for your approval")
-                                          : N_("{0} plugins from mods wait for your approval"),
-                      {std::to_string(waiting.size())});
-        const size_t shown = std::min(waiting.size(), kMaxListed);
-        n.lines.assign(waiting.begin(), waiting.begin() + static_cast<std::ptrdiff_t>(shown));
-        if (waiting.size() > shown) n.lines.push_back(and_more(waiting.size() - shown));
-        n.lines.push_back(tr("Plugins are native code. Approved ones load from the next start."));
-        n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Review")});
+        n.id = "plugins-look";
+        n.kind = !serious.empty() ? NoticeKind::Error : !warned.empty() ? NoticeKind::Warning : NoticeKind::Info;
+        n.until_closed = true;
+        n.title = plugins_look_title(warned.size() + waiting.size());
+        if (!warned.empty()) n.rows.push_back(warned_row(warned));
+        if (!waiting.empty()) {
+            std::vector<std::string> names;
+            for (const ModRow* m : waiting) names.push_back(m->name.empty() ? m->id : m->name);
+            NoticeRow row;
+            row.icon = NoticeRow::Icon::Waits;
+            row.strong = first_names(names);
+            row.weak = trn(N_("waits for your approval|wait for your approval"), static_cast<long long>(waiting.size()));
+            row.action = NoticeAction{NoticeAction::Type::OpenPanel, waiting.front()->id, tr("Review")};
+            n.rows.push_back(std::move(row));
+        }
+        n.actions.push_back({NoticeAction::Type::Close, {}, tr("Later")});
+        notices.push_back(std::move(n));
+    }
+    // With notifications off, only security problems and harmful plugins, as the
+    // ironman notice ignores that setting; the rest is in the Plugins tab.
+    if (!serious.empty()) {
+        Notice n;
+        n.id = "plugins-look-quiet";
+        n.kind = NoticeKind::Error;
+        n.until_closed = true;
+        n.without_notifications = true;
+        n.title = plugins_look_title(serious.size());
+        n.rows.push_back(warned_row(serious));
+        n.weak_lines.push_back(tr("Other news is in the Plugins tab."));
+        n.actions.push_back({NoticeAction::Type::Close, {}, tr("Later")});
         notices.push_back(std::move(n));
     }
     return notices;
+}
+
+std::string list_warning_log_line(const ListWarning& w) {
+    const char* kind = "";
+    switch (w.kind) {
+    case ListWarning::Kind::Security: kind = "a security problem"; break;
+    case ListWarning::Kind::Crash: kind = "it crashes the game"; break;
+    case ListWarning::Kind::Gameplay: kind = "it breaks the game"; break;
+    case ListWarning::Kind::Other: kind = "other"; break;
+    case ListWarning::Kind::Harmful: break;
+    }
+    std::string line = "the team's list: " + w.id + (w.version.empty() ? "" : " " + w.version) + " (folder hash " +
+                       w.hash.substr(0, 12) + ") ";
+    line += w.kind == ListWarning::Kind::Harmful ? "is known to be harmful since " + w.date
+                                                 : "was withdrawn on " + w.date + " (" + kind + ")";
+    if (!w.reason.empty()) line += ": " + w.reason;
+    line += w.kept ? "; the player keeps using it" : "; nothing is revoked or disabled until the player chooses";
+    return line;
 }
 
 std::vector<Notice> session_notices(const SessionFacts& facts) {

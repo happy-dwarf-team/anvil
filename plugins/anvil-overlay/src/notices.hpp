@@ -16,21 +16,35 @@ enum class NoticeKind { Info, Warning, Error };
 
 struct NoticeAction {
     // OpenLink and CopyLink: `url`. ReleaseCheckOn and ReleaseCheckOff answer
-    // the release question (release.hpp).
-    enum class Type { OpenPanel, DisablePlugin, OpenLink, CopyLink, ReleaseCheckOn, ReleaseCheckOff };
+    // the release question (release.hpp). Close: the notice's [Later].
+    enum class Type { OpenPanel, DisablePlugin, OpenLink, CopyLink, ReleaseCheckOn, ReleaseCheckOff, Close };
     Type type = Type::OpenPanel;
-    std::string plugin;  // DisablePlugin
+    std::string plugin;  // DisablePlugin; OpenPanel: the plugin the Plugins tab selects, "" for none
     std::string label;
     std::string url;  // OpenLink, CopyLink
 };
 
+// A row of the grouped notice of the plugins that need a look (design §15,
+// "The in-game notice"): its icon, the count or the names in bold, weak words
+// and at most one button at the right.
+struct NoticeRow {
+    enum class Icon { Withdrawn, Harmful, Waits };
+    Icon icon = Icon::Waits;
+    bool bad = false;  // the bad colour: withdrawn for a security problem, or harmful
+    std::string strong;
+    std::string weak;
+    std::optional<NoticeAction> action;
+};
+
 struct Notice {
-    // Stable: "safe-mode", "crash", "unknown-build", "waiting-for-build", "not-loaded", "approvals",
-    // "release-question", "release" (release.hpp), "ironman", "multiplayer".
+    // Stable: "safe-mode", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
+    // "plugins-look-quiet", "release-question", "release" (release.hpp), "ironman", "multiplayer".
     std::string id;
     NoticeKind kind = NoticeKind::Info;
     std::string title;
     std::vector<std::string> lines;
+    std::vector<NoticeRow> rows;          // after the lines
+    std::vector<std::string> weak_lines;  // after the rows, in the weak colour
     std::vector<NoticeAction> actions;
     // Session notices stay while their session lasts; the others close after
     // the notification time or on a click.
@@ -41,7 +55,22 @@ struct Notice {
     // Stays until the player closes it, whatever the notification time: it comes
     // before the game's menu, when a timer would run out on the loading screen.
     bool until_closed = false;
+    // Shown only while the player turned notifications off: what the team's list
+    // says of security problems and harmful plugins, which that setting does not hide.
+    bool without_notifications = false;
 };
+
+// A plugin the team's list warns about at this start (anvil::ui::warned_origin):
+// the copy that loads at the next start or runs now, or a first approval that waits.
+struct ListWarning {
+    enum class Kind { Security, Crash, Gameplay, Other, Harmful };
+    std::string id, name, version, hash;
+    Kind kind = Kind::Other;
+    std::string date, reason;  // the list's, English
+    bool kept = false;         // Keep using it (withdrawn-kept.txt): no reminder at start
+};
+// The line anvil.log gets for it at each start, English.
+std::string list_warning_log_line(const ListWarning& warning);
 
 // Once per start, when the game is ready and every plugin was processed.
 struct StartFacts {
@@ -50,6 +79,7 @@ struct StartFacts {
     std::vector<PluginRow> plugins;
     std::optional<CrashInfo> crash;  // the previous crash, if any
     std::vector<ModRow> mod_plugins;  // plugins in mods (design §14)
+    std::vector<ListWarning> list_warnings;  // in the strip's order: harmful, security, the rest
 };
 std::vector<Notice> start_notices(const StartFacts& facts);
 

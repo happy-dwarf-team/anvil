@@ -187,6 +187,13 @@ LocalHashes& local_hashes() {
     return h;
 }
 
+// Every local plugin a hashing thread was started for has its hash (or "").
+bool local_hashes_ready() {
+    const Ui& u = ui();
+    std::lock_guard lock(local_hashes().mutex);
+    return std::all_of(u.hashing.begin(), u.hashing.end(), [](const std::string& id) { return local_hashes().done.contains(id); });
+}
+
 // The facts of the team's list for this refresh (design §14.2): the freshest
 // copy, the versions kept, and the folder hashes of the local plugins it warns
 // about. A hash reads the whole folder, so a thread of its own computes it,
@@ -238,10 +245,13 @@ void refresh(bool force) {
     u.model_stale = false;
     load_crash();
     u.refreshed = now;
-    // After an approval nothing may wait any more: the notice goes.
+    // After an approval nothing may wait any more: the row goes, and the notice
+    // with it when nothing else is in it.
     if (std::none_of(u.mods.begin(), u.mods.end(), [](const ModRow& m) { return m.waiting(); })) {
         for (ShownNotice& shown : u.start) {
-            if (shown.notice.id == "approvals") shown.closed = true;
+            if (shown.notice.id != "plugins-look") continue;
+            std::erase_if(shown.notice.rows, [](const NoticeRow& r) { return r.icon == NoticeRow::Icon::Waits; });
+            if (shown.notice.rows.empty()) shown.closed = true;
         }
     }
 }
@@ -451,7 +461,25 @@ void build_start_notices(ULONGLONG now) {
         shared().mark_dirty();  // retry with the next frame
         return;
     }
+    // The team's list's warnings need the model, and a local plugin's folder hash
+    // its thread: the notices wait for both (a few files' hashes, once per start).
+    refresh(false);
+    if (!u.model || !local_hashes_ready()) {
+        shared().mark_dirty();
+        return;
+    }
+    if (u.lists.local_hashes.size() != u.hashing.size()) refresh(true);
     StartFacts facts;
+    facts.list_warnings = list_warnings(*u.model);
+    // anvil.log: one line per affected plugin at each start (design §15).
+    for (const ListWarning& w : facts.list_warnings) {
+        const std::string line = list_warning_log_line(w);
+        if (w.kept) {
+            log_info(line.c_str());
+        } else {
+            log_warning(line.c_str());
+        }
+    }
     facts.safe_mode = status.safe_mode != 0;
     facts.unfinished_starts = status.unfinished_starts;
     facts.plugins = control.plugins();
@@ -495,7 +523,10 @@ bool session_notice_shown(size_t index) {
 }
 
 bool notice_alive(const ShownNotice& n, ULONGLONG now) {
-    if (n.closed || !shared().notifications.load()) return false;
+    if (n.closed) return false;
+    // The security part of the team's list's notice shows when notifications are off.
+    if (n.notice.without_notifications) return !shared().notifications.load();
+    if (!shared().notifications.load()) return false;
     if (n.notice.until_closed) return true;
     const int64_t seconds = shared().notification_seconds.load();
     return seconds <= 0 || now - n.since < static_cast<ULONGLONG>(seconds) * 1000;
@@ -836,21 +867,19 @@ void run_action(const Notice& notice, const NoticeAction& action) {
     case NoticeAction::Type::CopyLink: copy_to_clipboard(action.url); return;
     case NoticeAction::Type::ReleaseCheckOn: answer_release_question(true); return;
     case NoticeAction::Type::ReleaseCheckOff: answer_release_question(false); return;
+    case NoticeAction::Type::Close:
+        for (ShownNotice& shown : ui().start) {
+            if (shown.notice.id == notice.id) shown.closed = true;
+        }
+        return;
     case NoticeAction::Type::OpenPanel: break;
     }
     s.panel_open.store(true);
     Ui& u = ui();
     u.requested_tab = notice.id == "crash" || (notice.id == "safe-mode" && u.crash) ? Tab::Crash : Tab::Plugins;
     refresh(true);
-    // The approvals notice opens the first plugin that waits for one.
-    if (notice.id == "approvals" && u.model) {
-        for (const anvil::ui::PluginSnap& p : u.model->model.plugins) {
-            if (anvil::ui::waits_for_approval(p)) {
-                u.plugins_tab.selected = p.id;
-                break;
-            }
-        }
-    }
+    // Review opens the first plugin of its row.
+    if (!action.plugin.empty()) u.plugins_tab.selected = action.plugin;
 }
 
 void draw_notice(const Notice& notice, bool* closed, float& y, int index) {
@@ -889,9 +918,55 @@ void draw_notice(const Notice& notice, bool* closed, float& y, int index) {
             if (ImGui::SmallButton("x")) *closed = true;
         }
         for (const std::string& line : notice.lines) anvil::ui::text_wrapped(line);
-        // The steps as buttons, the links as text buttons.
+        // The rows of the plugins that need a look: icon, the count or names in
+        // bold, weak words, and the row's button at the right.
+        bool acted = false;
+        for (size_t r = 0; r < notice.rows.size() && !acted; ++r) {
+            const NoticeRow& row = notice.rows[r];
+            ImGui::PushID(static_cast<int>(r));
+            const ImVec4 color = row.icon == NoticeRow::Icon::Waits ? anvil::ui::kInfo : row.bad ? anvil::ui::kBad : anvil::ui::kWarn;
+            const anvil::ui::Icon icon = row.icon == NoticeRow::Icon::Harmful    ? anvil::ui::Icon::Harmful
+                                         : row.icon == NoticeRow::Icon::Withdrawn ? anvil::ui::Icon::Withdrawn
+                                                                                  : anvil::ui::Icon::Clock;
+            const float button_w = row.action ? anvil::ui::button_width(row.action->label.c_str()) : 0.0f;
+            const float text_right = right - (row.action ? button_w + ImGui::GetStyle().ItemSpacing.x : 0.0f);
+            const float row_x = ImGui::GetCursorPosX();
+            const float row_y = ImGui::GetCursorPosY();
+            anvil::ui::draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), glyph, icon, ImGui::GetColorU32(color));
+            ImGui::Indent(indent);
+            anvil::ui::strong_wrapped(row.strong.c_str(), text_right);
+            if (!row.weak.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                anvil::ui::text_wrapped_at(row.weak.c_str(), text_right);
+                ImGui::PopStyleColor();
+            }
+            ImGui::Unindent(indent);
+            if (row.action) {
+                const float end_y = ImGui::GetCursorPosY();
+                ImGui::SetCursorPos(ImVec2(text_right + ImGui::GetStyle().ItemSpacing.x, row_y));
+                if (ImGui::Button(row.action->label.c_str())) {
+                    run_action(notice, *row.action);
+                    acted = true;
+                }
+                ImGui::SetCursorPos(ImVec2(row_x, std::max(end_y, ImGui::GetCursorPosY())));
+            }
+            ImGui::PopID();
+        }
+        for (const std::string& line : notice.weak_lines) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            anvil::ui::text_wrapped(line);
+            ImGui::PopStyleColor();
+        }
+        // The steps as buttons, the links as text buttons; the notice's own
+        // buttons (Later) at the right, as a dialog's (ui-guidelines §4).
+        if (!notice.rows.empty() && !notice.actions.empty()) {
+            float buttons = 0.0f;
+            for (const NoticeAction& action : notice.actions) buttons += anvil::ui::button_width(action.label.c_str()) + ImGui::GetStyle().ItemSpacing.x;
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - buttons + ImGui::GetStyle().ItemSpacing.x));
+        }
         bool first = true;
         for (const NoticeAction& action : notice.actions) {
+            if (acted) break;
             if (!first) ImGui::SameLine();
             first = false;
             const bool link = action.type == NoticeAction::Type::OpenLink || action.type == NoticeAction::Type::CopyLink;
