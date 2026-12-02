@@ -46,6 +46,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 CATALOG = pathlib.Path(__file__).with_name("plugins.json")
 TRUSTED = pathlib.Path(__file__).with_name("trusted.json")
@@ -80,6 +81,7 @@ SEMVER = re.compile(
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 WINDOWS_INVALID = set('<>:"|?*')
+DEVICE_NAMES = {"con", "prn", "aux", "nul"} | {f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10)}
 
 
 class Problem(Exception):
@@ -136,6 +138,16 @@ def tag_commit(repo: str, tag: str) -> str:
     return result.stdout.strip()
 
 
+def repository_url(repository_id: int) -> str:
+    """The repository's current URL by its numeric id; a renamed or transferred one answers its new URL."""
+    result = subprocess.run(["gh", "api", f"repositories/{repository_id}", "--jq", ".html_url"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Problem(f"the repository with id {repository_id} cannot be read (deleted or private?): "
+                      f"{(result.stderr or result.stdout).strip()}")
+    return result.stdout.strip()
+
+
 def release_verify(repo: str, tag: str) -> None:
     """`gh release verify`: it passes only for an immutable release, which has a release attestation."""
     result = subprocess.run(["gh", "release", "verify", tag, "-R", repo], capture_output=True, text=True)
@@ -167,7 +179,8 @@ def name_problem(name: str) -> str | None:
     for part in name.rstrip("/").split("/"):
         if part in ("", ".", ".."):
             return "has an empty, '.' or '..' part"
-        if any(c in WINDOWS_INVALID or ord(c) < 32 for c in part) or part[-1] in ". ":
+        if (any(c in WINDOWS_INVALID or ord(c) < 32 for c in part) or part[-1] in ". "
+                or part.split(".")[0].lower() in DEVICE_NAMES):
             return "is not a name Windows can hold"
         lower = part.lower()
         # paradox-workshop-publish leaves these out of an upload (BUILT_IN_EXCLUDES), so the
@@ -223,13 +236,17 @@ def read_plugin_zip(data: bytes, plugin_id: str | None = None) -> PluginZip:
         if sum(i.file_size for i in folder) > MAX_PLUGIN_BYTES:
             raise Problem(f"the plugin folder has more than {MAX_PLUGIN_BYTES >> 20} MB")
         hashed: dict[str, bytes] = {}
+        folded: set[str] = set()
         for info in folder:
             relative = info.filename[len(root):].translate(ASCII_LOWER)
-            if relative in hashed:
+            # NTFS folds case beyond ASCII too: such names would become one file in the extracted folder.
+            if relative in hashed or relative.lower() in folded:
                 raise Problem(f"two files differ only in case (or are the same): {root}{relative}")
+            folded.add(relative.lower())
             try:
                 hashed[relative] = archive.read(info)
-            except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as error:
+            except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError,
+                    zlib.error) as error:
                 raise Problem(f"cannot read {info.filename}: {error}") from None
         for relative in hashed:
             parts = relative.split("/")
@@ -263,9 +280,10 @@ def parse_toml(files: dict[str, bytes], relative: str, root: str) -> dict:
 def builds_of(symbols: dict | None) -> list[str]:
     if symbols is None:
         return []  # no symbols: every build
-    if "builds" in symbols:
-        return list(symbols["builds"])
-    return [symbols["build"]] if "build" in symbols else []
+    builds = symbols["builds"] if "builds" in symbols else [symbols["build"]] if "build" in symbols else []
+    if not isinstance(builds, list) or not all(isinstance(b, str) for b in builds):
+        raise Problem("symbols.toml: build or builds is not a build name or a list of them")
+    return builds
 
 
 # --- The catalog ---------------------------------------------------------------------------------------------------
@@ -330,6 +348,7 @@ def verify(entry: dict, refused: dict[str, str] | None = None) -> list[str]:
             problems.append(str(problem))
     try:
         plugin = read_plugin_zip(data)
+        builds = builds_of(plugin.symbols)
     except Problem as problem:
         return problems + [str(problem)]
     expected = {
@@ -337,7 +356,7 @@ def verify(entry: dict, refused: dict[str, str] | None = None) -> list[str]:
         "version": plugin.manifest.get("version"),
         "anvil": plugin.manifest.get("anvil", ""),
         "affects_gameplay": plugin.manifest.get("affects_gameplay", False),
-        "builds": builds_of(plugin.symbols),
+        "builds": builds,
     }
     for key, value in expected.items():
         if entry.get(key) != value:
@@ -593,8 +612,9 @@ class ToVerify:
 
 
 def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
-                  created: bool) -> tuple[list[str], list[ToVerify]]:
-    """Finality, the `basis` rules and a new repository against the base; which versions to download.
+                  created: bool) -> tuple[list[str], list[ToVerify], list[dict]]:
+    """Finality, the `basis` rules and a new repository against the base; which versions to download, and the
+    plugins whose `repository` changed under the same `repository_id` (a rename to look up by id).
 
     `base` is the base commit's trusted.json; None with `created` when the base has none, None without
     `created` when it is not known (no --base): then every version is verified and nothing is compared.
@@ -608,6 +628,13 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
     for entry in (base or {}).get("blocked", []):
         if entry["hash"] not in head_blocked:
             problems.append(f"blocked {entry['game']}/{entry['id']} {entry['hash']} is removed; a block is final")
+    base_hashes = {v["hash"]: f"{name(p)} {v['version']}" for p in (base or {}).get("plugins", [])
+                   for v in p["versions"]}
+    base_blocked = {b["hash"] for b in (base or {}).get("blocked", [])}
+    for entry in trusted["blocked"]:
+        if entry["hash"] in base_hashes and entry["hash"] not in base_blocked:
+            problems.append(f"blocked {entry['game']}/{entry['id']}: {entry['hash']} is {base_hashes[entry['hash']]}, "
+                            "a listed version; a listed version that turns out malicious is withdrawn, not blocked")
     for key, old in base_plugins.items():
         new_versions = {v["version"]: v for v in head_plugins.get(key, {}).get("versions", [])}
         for version in old["versions"]:
@@ -623,11 +650,15 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
                 problems.append(f"{where}: the hash of a withdrawn version changed")
 
     to_verify: list[ToVerify] = []
+    renamed: list[dict] = []
     pins = {e.get("id"): e for e in (catalog or {}).get("plugins", [])}
     for key, plugin in head_plugins.items():
         old = base_plugins.get(key)
         old_versions = {v["version"]: v for v in (old or {}).get("versions", [])}
         new_repository = old is not None and old["repository_id"] != plugin["repository_id"]
+        new_workflow = old is not None and old["workflow"] != plugin["workflow"]
+        if old is not None and not new_repository and old["repository"] != plugin["repository"]:
+            renamed.append(plugin)
         for version in plugin["versions"]:
             where = f"{name(plugin)} {version['version']}"
             previous = old_versions.get(version["version"])
@@ -653,10 +684,15 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
             if new_repository and "withdrawn" not in version:
                 problems.append(f"{where}: the plugin's repository_id changed, so its older versions that are not "
                                 "withdrawn must be removed")
-            if ({k: v for k, v in version.items() if k != "withdrawn"}
-                    != {k: v for k, v in previous.items() if k != "withdrawn"}):
+            changed = sorted(k for k in set(version) | set(previous)
+                             if k not in ("withdrawn", "basis") and version.get(k) != previous.get(k))
+            if changed:
+                problems.append(f"{where}: its {', '.join(changed)} changed; a listed version never changes except "
+                                "for its withdrawal (list a new version instead)")
+            elif new_workflow and not new_repository and "withdrawn" not in version:
+                # A new signer workflow: the versions that stay must be attested by it too.
                 to_verify.append(ToVerify(plugin, version, False))
-    return problems, to_verify
+    return problems, to_verify, renamed
 
 
 # --- The trusted list: one version (checks 1-5 and 8) ---------------------------------------------------------------
@@ -665,13 +701,13 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
 def verify_version(plugin: dict, version: dict, added: bool) -> list[str]:
     """Download one listed version and verify it; empty when it holds."""
     problems: list[str] = []
-    match = REPOSITORY.fullmatch(plugin["repository"])
-    repo = f"{match.group(1)}/{match.group(2)}"
     asset = RELEASE_ASSET.fullmatch(version["zip"]["url"])
     tag = urllib.parse.unquote(asset.group(2))
-    # 1. A release asset of the repository, with its SHA-256.
-    if asset.group(1) != plugin["repository"]:
+    # 1. A release asset of the repository, with its SHA-256. A version listed before a rename keeps the old
+    # name in its URL, which GitHub redirects; the attested repository id still has to match.
+    if added and asset.group(1) != plugin["repository"]:
         return [f"the zip is not a release asset of {plugin['repository']}"]
+    repo = asset.group(1).removeprefix("https://github.com/")
     try:
         data = download(version["zip"]["url"], MAX_ZIP_BYTES)
     except Problem as problem:
@@ -704,6 +740,9 @@ def verify_version(plugin: dict, version: dict, added: bool) -> list[str]:
                             f"the entry says {version['commit']}")
         if certificate.get("runnerEnvironment") != "github-hosted":
             problems.append(f"the attestation's runner is {certificate.get('runnerEnvironment')!r}, not github-hosted")
+        signer = f"https://github.com/{repo}/{plugin['workflow']}@"
+        if not str(certificate.get("buildSignerURI", "")).lower().startswith(signer.lower()):
+            problems.append(f"the attestation's signer is {certificate.get('buildSignerURI')!r}, not {signer}…")
     # 3. The tag points to the commit.
     try:
         commit = tag_commit(repo, tag)
@@ -728,7 +767,11 @@ def verify_version(plugin: dict, version: dict, added: bool) -> list[str]:
         problems.append(f"plugin.toml's repository is {folder.manifest.get('repository')!r}, "
                         f"the entry says {plugin['repository']!r}")
     # 5. Every build belongs to the entry's game.
-    for build in builds_of(folder.symbols):
+    try:
+        builds = builds_of(folder.symbols)
+    except Problem as problem:
+        return problems + [str(problem)]
+    for build in builds:
         if not isinstance(build, str) or not build.startswith(plugin["game"] + "-"):
             problems.append(f"symbols.toml names the build {build!r}, which is not {plugin['game']}'s")
     # 8. An immutable release for a reviewed version (#648); baseline versions predate the setting.
@@ -743,10 +786,20 @@ def verify_version(plugin: dict, version: dict, added: bool) -> list[str]:
 # --- Running the checks ---------------------------------------------------------------------------------------------
 
 
+def unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    """A JSON object whose keys are each there once: a reader that kept the first of two would see another
+    entry than the one CI verified."""
+    keys = [key for key, _ in pairs]
+    twice = sorted({key for key in keys if keys.count(key) > 1})
+    if twice:
+        raise ValueError(f"the key {twice[0]!r} is there twice in one object")
+    return dict(pairs)
+
+
 def load_json(path: pathlib.Path, what: str) -> object:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    except (OSError, UnicodeDecodeError, ValueError) as error:
         raise SystemExit(f"{what}: cannot read {path}: {error}") from None
 
 
@@ -776,8 +829,17 @@ def check_trusted(trusted_path: pathlib.Path, catalog: dict,
             print(f"  {problem}")
         return False, None
     problems = whole_file_problems(trusted, catalog)
-    compared, to_verify = base_problems(trusted, base, catalog, created)
+    compared, to_verify, renamed = base_problems(trusted, base, catalog, created)
     problems += compared
+    for plugin in renamed:
+        # A rename or transfer keeps repository_id; the new URL must be where that id lives now.
+        try:
+            current = repository_url(plugin["repository_id"])
+            if current != plugin["repository"]:
+                problems.append(f"{name(plugin)}: repository changed to {plugin['repository']}, but the repository "
+                                f"with id {plugin['repository_id']} is {current}")
+        except Problem as problem:
+            problems.append(f"{name(plugin)}: {problem}")
     print(f"trusted.json: {'ok' if not problems else 'FAIL'}")
     for problem in problems:
         print(f"  {problem}")
@@ -787,7 +849,7 @@ def check_trusted(trusted_path: pathlib.Path, catalog: dict,
     total = sum(len(p["versions"]) for p in trusted["plugins"])
     for item in to_verify:
         found = verify_version(item.plugin, item.version, item.added)
-        print(f"{name(item.plugin)} {item.version['version']} ({'added' if item.added else 'changed'}): "
+        print(f"{name(item.plugin)} {item.version['version']} ({'added' if item.added else 're-verified'}): "
               f"{'ok' if not found else 'FAIL'}")
         for problem in found:
             print(f"  {problem}")

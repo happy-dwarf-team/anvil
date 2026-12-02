@@ -88,6 +88,8 @@ class Network:
         self.attested_id = str(REPO_ID)
         self.attested_commit = None  # the --source-digest asked for
         self.runner = "github-hosted"
+        self.signer = None  # the --signer-workflow asked for
+        self.repository_by_id = REPO
         self.attestation_error = None
         self.immutable = set(self.tags)
         self.calls = []
@@ -102,7 +104,8 @@ class Network:
         if self.attestation_error:
             raise update.Problem(self.attestation_error)
         certificate = {"sourceRepositoryIdentifier": self.attested_id,
-                       "sourceRepositoryDigest": self.attested_commit or commit, "runnerEnvironment": self.runner}
+                       "sourceRepositoryDigest": self.attested_commit or commit, "runnerEnvironment": self.runner,
+                       "buildSignerURI": self.signer or f"https://github.com/{repo}/{workflow}@refs/heads/main"}
         return [{"verificationResult": {"signature": {"certificate": certificate}}}]
 
     def tag_commit(self, repo, tag):
@@ -117,10 +120,14 @@ class Network:
     def provenance(self, file, repo):
         pass
 
+    def repository_url(self, repository_id):
+        return self.repository_by_id
+
     @contextlib.contextmanager
     def installed(self):
         with contextlib.ExitStack() as stack:
-            for attribute in ("download", "attestations", "tag_commit", "release_verify", "provenance"):
+            for attribute in ("download", "attestations", "tag_commit", "release_verify", "provenance",
+                              "repository_url"):
                 stack.enter_context(mock.patch.object(update, attribute, getattr(self, attribute)))
             yield self
 
@@ -174,6 +181,8 @@ class FolderHash(unittest.TestCase):
             "'..'": ({"demo/../x.txt": "x"}, {}, "'..'"),
             "an empty part": ({"demo//x.txt": "x"}, {}, "empty"),
             "a colon": ({"demo/a:b.txt": "x"}, {}, "Windows"),
+            "a device name": ({"demo/sub/CON.txt": "x"}, {}, "Windows"),
+            "a case collision beyond ASCII": ({"demo/\u00c4.txt": "x", "demo/\u00e4.txt": "y"}, {}, "differ only in case"),
             "a trailing dot": ({"demo/a.": "x"}, {}, "Windows"),
             "a link": ({"demo/link": "target"}, {"links": ["demo/link"]}, "is a link"),
             "a case collision": ({"demo/Data/defaults.toml": "y"}, {}, "differ only in case"),
@@ -196,6 +205,23 @@ class FolderHash(unittest.TestCase):
         self.refused({p: c for p, c in files.items() if not p.endswith("plugin.toml")}, "plugin.toml is missing")
         self.refused({p: c for p, c in files.items() if not p.endswith("symbols.toml")}, "symbols.toml is missing")
         self.refused(demo_files("1.0.0", plugin_id="other"), "top level holds 'other'")
+
+    def test_builds_that_are_not_names(self):
+        files = demo_files("1.0.0")
+        files["demo/symbols.toml"] = "builds = 5\n"
+        with self.assertRaises(update.Problem):
+            update.builds_of(update.read_plugin_zip(make_zip(files), "demo").symbols)
+
+    def test_a_corrupt_stream_is_a_refusal(self):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path, content in demo_files("1.0.0").items():
+                archive.writestr(path, content * 50)
+        data = bytearray(out.getvalue())
+        start = data.index(b"demo/plugin.toml") + len("demo/plugin.toml")
+        data[start:start + 20] = b"\xff" * 20
+        with self.assertRaises(update.Problem):
+            update.read_plugin_zip(bytes(data), "demo")
 
     def test_limits(self):
         with mock.patch.object(update, "MAX_PLUGIN_FILES", 3):
@@ -316,28 +342,39 @@ class AgainstTheBase(unittest.TestCase):
         return self.head["plugins"][0]["versions"]
 
     def test_unchanged_is_not_downloaded(self):
-        self.assertEqual(self.compare(), ([], []))
+        self.assertEqual(self.compare(), ([], [], []))
 
     def test_fast_path_needs_no_download(self):
         self.versions()[0]["withdrawn"] = {"date": "2026-12-03", "kind": "security", "reason": "A hole."}
         self.head["blocked"].append({"game": "eu4", "id": "zz", "hash": "f" * 64, "date": "2026-12-03",
                                      "reason": "Malicious."})
-        self.assertEqual(self.compare(), ([], []))
+        self.assertEqual(self.compare(), ([], [], []))
         self.head = copy.deepcopy(self.base)
         del self.versions()[0]  # removing a version that is not withdrawn
-        self.assertEqual(self.compare(), ([], []))
+        self.assertEqual(self.compare(), ([], [], []))
 
-    def test_an_added_or_changed_version_is_downloaded(self):
+    def test_an_added_version_is_downloaded(self):
         added = copy.deepcopy(self.versions()[0])
         added.update(version="1.2.0", hash="9" * 64)
         self.versions().insert(0, added)
-        self.versions()[1]["commit"] = "c" * 40
-        problems, to_verify = self.compare()
+        problems, to_verify, _ = self.compare()
         self.assertEqual(problems, [])
-        self.assertEqual([(v.version["version"], v.added) for v in to_verify], [("1.2.0", True), ("1.1.0", False)])
+        self.assertEqual([(v.version["version"], v.added) for v in to_verify], [("1.2.0", True)])
+
+    def test_a_new_workflow_verifies_the_versions_that_stay(self):
+        self.head["plugins"][0]["workflow"] = ".github/workflows/publish.yml"
+        problems, to_verify, _ = self.compare()
+        self.assertEqual(problems, [])
+        self.assertEqual([(v.version["version"], v.added) for v in to_verify], [("1.1.0", False)])
+
+    def test_a_rename_is_looked_up(self):
+        self.head["plugins"][0]["repository"] = "https://github.com/happy-dwarf-team/demo-renamed"
+        problems, to_verify, renamed = self.compare()
+        self.assertEqual((problems, to_verify), ([], []))
+        self.assertEqual([p["repository"] for p in renamed], ["https://github.com/happy-dwarf-team/demo-renamed"])
 
     def test_without_a_base_everything_is_verified(self):
-        problems, to_verify = self.compare(base=None)
+        problems, to_verify, _ = self.compare(base=None)
         self.assertEqual(problems, [])
         self.assertEqual(len(to_verify), 2)
 
@@ -352,6 +389,13 @@ class AgainstTheBase(unittest.TestCase):
             "a withdrawn plugin removed": (lambda: self.head.update(plugins=[]), "stays for good"),
             "a block removed": (lambda: self.head.update(blocked=[]), "a block is final"),
             "a basis changed": (lambda: self.versions()[0].update(basis="baseline"), "a basis never changes"),
+            "a listed commit changed": (lambda: self.versions()[0].update(commit="c" * 40), "its commit changed"),
+            "a listed zip changed": (lambda: self.versions()[0]["zip"].update(sha256="c" * 64), "its zip changed"),
+            "a listed version blocked instead": (
+                lambda: (self.head["blocked"].append(dict(self.head["blocked"][0], id="demo",
+                                                          hash=self.versions()[0]["hash"])),
+                         self.versions().pop(0)),
+                "withdrawn, not blocked"),
             "a new repository keeps old versions": (lambda: self.head["plugins"][0].update(repository_id=99),
                                                     "repository_id changed"),
             "a later baseline": (lambda: self.versions().insert(0, dict(self.versions()[0], version="1.2.0",
@@ -362,7 +406,7 @@ class AgainstTheBase(unittest.TestCase):
             with self.subTest(label):
                 self.head = copy.deepcopy(self.base)
                 change()
-                problems, _ = self.compare()
+                problems, _, _ = self.compare()
                 self.assertTrue(any(expected in p for p in problems), f"{expected!r} not in {problems}")
 
     def created_list(self, repository=REPO, pinned="1.0.0"):
@@ -377,7 +421,7 @@ class AgainstTheBase(unittest.TestCase):
 
     def test_baseline_when_the_list_is_created(self):
         self.head = self.created_list()
-        problems, to_verify = self.compare(created=True, base=None)
+        problems, to_verify, _ = self.compare(created=True, base=None)
         self.assertEqual(problems, [])
         self.assertEqual([v.added for v in to_verify], [True])
         self.head = self.created_list(repository="https://github.com/someone/demo")
@@ -431,6 +475,9 @@ class OneVersion(unittest.TestCase):
             "2, another commit": (lambda p, v: setattr(self.net, "attested_commit", "e" * 40),
                                   "the attestation's commit"),
             "2, a self-hosted runner": (lambda p, v: setattr(self.net, "runner", "self-hosted"), "not github-hosted"),
+            "2, another signer": (lambda p, v: setattr(
+                self.net, "signer", f"{REPO}/.github/workflows/release.yml.evil.yml@refs/heads/main"),
+                "the attestation's signer"),
             "3, the tag elsewhere": (lambda p, v: self.net.tags.update({"v1.1.0": "e" * 40}), "the tag v1.1.0 points"),
             "4, another folder hash": (lambda p, v: v.update(hash="7" * 64), "the folder hash of demo/"),
             "4, the zip's layout": (zip_of(demo_files("1.1.0") | {"x.txt": "x"}), "top level holds"),
@@ -455,6 +502,12 @@ class OneVersion(unittest.TestCase):
         self.net.zips[url("1.1.0", "https://github.com/happy-dwarf-team/demo-renamed")] = demo_zip("1.1.0")
         self.assertEqual(self.verify(added=False, change=renamed), [])
         self.assertTrue(any("plugin.toml's repository" in p for p in self.verify(change=renamed)))
+
+    def test_an_older_version_keeps_its_url_after_a_rename(self):
+        def renamed(plugin, version):
+            plugin["repository"] = "https://github.com/happy-dwarf-team/demo-renamed"
+        self.assertEqual(self.verify(added=False, change=renamed), [])
+        self.assertTrue(any("not a release asset" in p for p in self.verify(change=renamed)))
 
 
 class TheCheck(unittest.TestCase):
@@ -491,6 +544,21 @@ class TheCheck(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("which trusted.json withdraws", out)
         self.assertEqual(net.calls, [])
+
+    def test_a_rename_must_be_the_repository_of_the_id(self):
+        head = fixture("trusted.json")
+        head["plugins"][0]["repository"] = "https://github.com/someone/demo"
+        ok, out, _ = self.run_check(head, fixture("trusted.json"))
+        self.assertFalse(ok)
+        self.assertIn("but the repository with id 4242 is", out)
+
+    def test_duplicate_keys_are_refused(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "trusted.json").write_text('{"schema": 1, "schema": 1, "plugins": [], "blocked": []}',
+                                             encoding="utf-8")
+        with self.assertRaises(SystemExit) as caught:
+            update.load_json(folder / "trusted.json", "trusted.json")
+        self.assertIn("'schema' is there twice", str(caught.exception))
 
     def test_an_added_version_is_downloaded_and_verified(self):
         head = fixture("trusted.json")
