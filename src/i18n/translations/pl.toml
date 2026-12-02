@@ -674,6 +674,7 @@ status = "checked"
 "in plugin {0}'s change" = "w zmianie wtyczki {0}"
 "in plugin {0}'s code" = "w kodzie wtyczki {0}"
 "isn't on the team's list yet; {0} runs" = { text = "nie ma go jeszcze na liście zespołu; działa {0}", status = "draft" }
+"its DLL was built for another symbols.toml; update the plugin" = { text = "jej DLL zbudowano dla innego symbols.toml; zaktualizuj wtyczkę", status = "draft" }
 "its approved copy changed ({0}, approved {1}); approve it again" = "jej zatwierdzona kopia się zmieniła ({0}, zatwierdzona {1}); zatwierdź ją ponownie"
 "its approved copy: {0}" = "jej zatwierdzona kopia: {0}"
 "kept out of ironman" = { text = "nie działa w trybie ironman", status = "draft" }

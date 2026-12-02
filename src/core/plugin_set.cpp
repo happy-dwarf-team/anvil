@@ -5,6 +5,7 @@
 #include "plugin_hash.hpp"
 #include "seh_guard.hpp"
 #include "services.hpp"
+#include "symbol_fingerprint.hpp"
 
 #include <cstdio>
 
@@ -227,6 +228,44 @@ void PluginSet::fail(PluginRecord& plugin, i18n::Message why) {
     set_outcome(plugin, std::move(o));
 }
 
+// The symbols fingerprint of the plugin's DLL against its verified symbols
+// (design §5.2): why the DLL is refused, or "" when it may load. A DLL without
+// the export (an SDK before 1.29, or code that never includes a generated
+// header) loads as before, with a line in the log when the plugin has
+// symbols; so does a fingerprint of a form this Anvil does not know, which a
+// later SDK may write.
+std::string PluginSet::symbols_refusal(const PluginRecord& plugin, HMODULE module, const std::string& label) const {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(reinterpret_cast<const uint8_t*>(module) + dos->e_lfanew);
+    const MemoryImageReader reader(reinterpret_cast<uintptr_t>(module), nt->OptionalHeader.SizeOfImage);
+    std::string error;
+    const auto image = PeImage::parse(reader, error);
+    if (!image) return "its symbols fingerprint cannot be read: " + error;
+    const FingerprintRead read = read_symbols_fingerprint(*image);
+    const bool has_symbols = !plugin.manifest().symbols.empty();
+    if (!read.found) {
+        if (has_symbols) {
+            log(ANVIL_LOG_INFO, "anvil",
+                label + ": its DLL has no symbols fingerprint (built with an SDK before 1.29, or without a generated "
+                        "header); Anvil cannot check that it was built from this symbols.toml");
+        }
+        return {};
+    }
+    if (!read.error.empty()) return "its symbols fingerprint cannot be read: " + read.error;
+    if (!read.text.starts_with("anvil-symbols-1:")) {
+        log(ANVIL_LOG_WARNING, "anvil",
+            label + ": its DLL has a symbols fingerprint of a form this Anvil does not know ('" +
+                read.text.substr(0, 40) + "'); not checked");
+        return {};
+    }
+    std::vector<const Symbol*> declared;
+    const PluginSymbols& symbols = plugin.symbols();
+    declared.reserve(symbols.size());
+    for (uint32_t id = 0; id < symbols.size(); ++id) declared.push_back(&symbols.get(id)->declaration);
+    const std::string expected = symbols_fingerprint(declared);
+    return read.text == expected ? std::string() : fingerprint_mismatch(read.text, expected);
+}
+
 void PluginSet::load(Phase phase) {
     for (size_t i = 0; i < resolved_; ++i) {
         if (records_[i].manifest().phase == phase && records_[i].outcome() == nullptr) load(records_[i]);
@@ -281,6 +320,13 @@ void PluginSet::load(const PluginRecord& record) {
         plugin.dll_.store(nullptr, std::memory_order_release);
         FreeLibrary(module);
         return failed(i18n::Message("no_load_export", {}), ": entry DLL does not export anvil_plugin_load");
+    }
+    // The DLL must come from the symbol list Anvil verified (design §5.2):
+    // its ids are positions in that list.
+    if (const auto refused = symbols_refusal(plugin, module, label); !refused.empty()) {
+        plugin.dll_.store(nullptr, std::memory_order_release);
+        FreeLibrary(module);
+        return failed(i18n::Message("symbols_stale", {}), ": " + refused);
     }
     // Changes requested during anvil_plugin_load are staged and enabled together
     // after it returns ANVIL_OK; on failure none are (design §8.4).

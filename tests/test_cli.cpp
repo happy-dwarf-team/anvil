@@ -1,7 +1,7 @@
 // Unit tests for anvil.exe (design §16): the error lines of the parsers,
 // `gen`, `check` with and without --exe against a synthetic PE file,
 // instruction boundaries, symbols.lock, the output formats and exit codes.
-// Usage: anvil_cli_tests <path of anvil.exe>
+// Usage: anvil_cli_tests <path of anvil.exe> [<folder of built plugins>]
 #include "cli/check.hpp"
 #include "cli/fill.hpp"
 #include "cli/gen.hpp"
@@ -9,6 +9,7 @@
 #include "core/game_build.hpp"
 #include "core/manifest.hpp"
 #include "core/settings.hpp"
+#include "core/symbol_fingerprint.hpp"
 #include "core/symbols.hpp"
 #include "test_image.hpp"
 #include "test_support.hpp"
@@ -182,6 +183,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::string anvil = fs::path(argv[1]).make_preferred().string();
+    // The built plugin folders (<build>/plugin), when CMake passes them.
+    const fs::path plugins = argc > 2 ? fs::path(argv[2]) : fs::path();
     const Fixture fx;
 
     run("symbols.toml errors carry their line", [] {
@@ -211,6 +214,75 @@ int main(int argc, char** argv) {
         CHECK(line_of(plugin_toml("a", "authors = [\"x\", 2]\n")) == 8);
         CHECK(line_of("id = \"a\"\napi = 1\n") == 2);
         CHECK(line_of("id = \"a\"\nname = \"a\"\nversion = \"1.0.0\"\napi = 2\n") == 0);  // missing entry
+    });
+
+    run("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)", [] {
+        const auto file = parse_symbols_text(kGoodSymbols);
+        const std::string fp = symbols_fingerprint(*file.file);
+        CHECK(fp.starts_with("anvil-symbols-1:7:") && fp.size() == 18 + 64 && fingerprint_count(fp) == 7u);
+        const GeneratedHeaders h = generate_headers(*file.file, "symbols.toml", true, true, true);
+        CHECK(h.error.empty());
+        const std::string define = "#define ANVIL_SYMBOLS_FINGERPRINT \"" + fp + "\"\n";
+        const std::string definition =
+            "__declspec(dllexport) __declspec(selectany) char anvil_symbols_fingerprint[] = ANVIL_SYMBOLS_FINGERPRINT;\n";
+        CHECK(contains(h.c, "#ifndef ANVIL_SYMBOLS_FINGERPRINT\n" + define + "#ifdef __cplusplus\nextern \"C\" {\n#endif\n" +
+                                definition + "#ifdef __cplusplus\n}\n#endif\n#endif\n"));
+        CHECK(contains(h.cpp, "#ifndef ANVIL_SYMBOLS_FINGERPRINT\n" + define + "extern \"C\" {\n" + definition + "}\n#endif\n"));
+        CHECK(contains(h.rust, "#[allow(non_upper_case_globals)]\n#[unsafe(no_mangle)]\npub static anvil_symbols_fingerprint: [u8; 83] = *b\"" +
+                                   fp + "\\0\";\n"));
+        // The generated text stays ASCII: a C compiler on any code page reads it.
+        for (const std::string* text : {&h.c, &h.cpp, &h.rust}) {
+            CHECK(std::all_of(text->begin(), text->end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; }));
+        }
+
+        const auto fingerprint_of = [](const std::string& text) {
+            const auto f = parse_symbols_text(text);
+            CHECK(f.file.has_value());
+            return f.file ? symbols_fingerprint(*f.file) : std::string();
+        };
+        const auto replaced = [](std::string text, const std::string& from, const std::string& to) {
+            const size_t at = text.find(from);
+            CHECK(at != std::string::npos);
+            if (at != std::string::npos) text.replace(at, from.size(), to);
+            return text;
+        };
+        const std::string good = kGoodSymbols;
+        CHECK(fingerprint_of(good) == fp);
+        // What the DLL does not compile in: an address, the bytes, a digest for
+        // them, a note, a signature's words. A port that keeps every constant
+        // keeps the DLL.
+        CHECK(fingerprint_of(replaced(good, "rva = 0x1070", "rva = 0x1080")) == fp);
+        CHECK(fingerprint_of(replaced(good, "48 83 EC 28 90 E2 F0 C3", "48 83 EC 28 90 E2 F0 C4")) == fp);
+        CHECK(fingerprint_of(replaced(good, "bytes = \"48 83 EC 28 90 E2 F0 C3\"",
+                                      "sha256 = \"" + std::string(64, 'A') + "\"\nsize = 8")) == fp);
+        CHECK(fingerprint_of(replaced(good, "note = \"returns the */ speed object\"\n", "")) == fp);
+        CHECK(fingerprint_of(replaced(good, "void* (void* session)", "void* (void* s)")) == fp);
+        // What it does: a symbol inserted, two swapped, a name, a kind, a
+        // constant, a value's name; and the count.
+        const std::string inserted =
+            replaced(good, "[symbol.short_site]", "[symbol.extra]\nrva = 0x1050\nbytes = \"90\"\nmemory = \"code\"\n\n[symbol.short_site]");
+        CHECK(fingerprint_of(inserted) != fp && fingerprint_count(fingerprint_of(inserted)) == 8u);
+        const std::string late = "[symbol.late_loop]\nrva = 0x1070\nbytes = \"48 83 EC 28 90 E2 F0 C3\"\nmemory = \"code\"\n\n";
+        const std::string short_site = "[symbol.short_site]\nrva = 0x1060\nbytes = \"E3 10\"\nmemory = \"code\"\n";
+        CHECK(fingerprint_of(replaced(good, late + short_site, short_site + "\n" + late)) != fp);
+        CHECK(fingerprint_of(replaced(good, "[symbol.late_loop]", "[symbol.late_loops]")) != fp);
+        CHECK(fingerprint_of(replaced(good, "signature = \"void* (void* session)\"\n", "")) != fp);  // a site now
+        CHECK(fingerprint_of(replaced(good, "98 D0 1D", "98 3D 7F")) != fp);  // date_offset 0x7F3D
+        CHECK(fingerprint_of(replaced(good, "rva = 0x1010", "rva = 0x1014")) != fp);              // root is an RVA
+        CHECK(fingerprint_of(replaced(good, "values.date_offset", "values.date_offs")) != fp);
+        // A digest's constant is its `is`: one without `is` is read at load, so the DLL has none.
+        const std::string digest = replaced(good, "bytes = \"48 8B 05 F1 1F 00 00 8B 98 D0 1D 00 00\"",
+                                            "sha256 = \"" + std::string(64, 'B') + "\"\nsize = 13");
+        CHECK(fingerprint_of(digest) != fp);
+        const std::string with_is = replaced(replaced(digest, "type = \"Root\" }", "type = \"Root\", is = 0x3008 }"),
+                                             "{ at = 9, size = 4 }", "{ at = 9, size = 4, is = 0x1DD0 }");
+        CHECK(fingerprint_of(with_is) == fp);
+        // No symbols at all: the fingerprint of an empty list.
+        CHECK(symbols_fingerprint(SymbolFile{}).starts_with("anvil-symbols-1:0:"));
+        CHECK(fingerprint_count("anvil-symbols-2:3:AB") == std::nullopt && fingerprint_count("anvil-symbols-1:x:AB") == std::nullopt);
+        CHECK(contains(fingerprint_mismatch(fingerprint_of(inserted), fp),
+                       "its DLL was built from another symbols.toml (the DLL's list: 8 symbol(s), anvil-symbols-1:8:"));
+        CHECK(contains(fingerprint_mismatch(fingerprint_of(inserted), fp), "; symbols.toml: 7 symbol(s), anvil-symbols-1:7:"));
     });
 
     run("gen writes ids, function types, values and typed data", [] {
@@ -1259,6 +1331,39 @@ int main(int argc, char** argv) {
         CHECK(contains(format_report(cannot, Format::Json), "\"plugin\": null"));
         CHECK(format_report(cannot, Format::Github) == "::error title=anvil check::no plugin.toml in x\n");
         CHECK(parse_format("github") == Format::Github && !parse_format("xml"));
+    });
+
+    run("check: a built folder's DLL carries the fingerprint of its symbols.toml (design §5.2)", [&] {
+        const fs::path built = plugins / "hello-c";
+        if (plugins.empty() || !fs::exists(built / "hello_c.dll")) {
+            std::printf("  no built hello-c in the plugins folder; skipped\n");
+            return;
+        }
+        const fs::path copy = fx.root / "dll-check" / "hello-c";
+        std::error_code ec;
+        fs::remove_all(copy.parent_path(), ec);
+        fs::create_directories(copy);
+        for (const char* name : {"plugin.toml", "symbols.toml", "hello_c.dll"}) fs::copy_file(built / name, copy / name);
+        // As built: no problem with the DLL (the missing symbols.lock is one of its own).
+        const Run fits = run_anvil(anvil, "check " + quoted(copy));
+        CHECK(!contains(fits.out, "hello_c.dll") && contains(fits.out, "symbols.lock"));
+        // symbols.toml with its two symbols swapped: the DLL's ids point at the other one.
+        const std::string text = read(copy / "symbols.toml");
+        const size_t speed = text.find("[symbol.speed_object]");
+        const size_t idle = text.find("[symbol.idle_exit]");
+        CHECK(speed != std::string::npos && idle != std::string::npos && speed < idle);
+        write(copy / "symbols.toml", text.substr(0, speed) + text.substr(idle) + "\n" + text.substr(speed, idle - speed));
+        const Run stale = run_anvil(anvil, "check " + quoted(copy) + " --format github");
+        CHECK(stale.exit_code == 1);
+        CHECK(contains(stale.out, "hello_c.dll,title=anvil check::Anvil refuses the DLL: its DLL was built from "
+                                  "another symbols.toml (the DLL's list: 2 symbol(s), anvil-symbols-1:2:"));
+        // A DLL without the export (an SDK before 1.29): a note, as it loads.
+        wchar_t kernel32[MAX_PATH] = {};
+        GetSystemDirectoryW(kernel32, MAX_PATH);
+        fs::copy_file(fs::path(kernel32) / L"kernel32.dll", copy / "hello_c.dll", fs::copy_options::overwrite_existing);
+        const Run old = run_anvil(anvil, "check " + quoted(copy));
+        CHECK(contains(old.out, "the DLL has no symbols fingerprint (built with an Anvil SDK before 1.29"));
+        CHECK(!contains(old.out, "Anvil refuses the DLL"));
     });
 
     run("anvil.exe exit codes and arguments", [&] {

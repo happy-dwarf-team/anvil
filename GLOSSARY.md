@@ -100,6 +100,10 @@ _Avoid_: trust (for one approval), permission, whitelisting
 The SHA-256 over every file of a plugin's folder, `<mod>/anvil/<id>/`, with its path and size, the same on every machine (design §14.1); what an approval and the trusted list name.
 _Avoid_: DLL hash, zip hash (the pin's), checksum
 
+**Symbols fingerprint**:
+The SHA-256 of a `symbols.toml`'s list as the generated headers compile it (names and kinds in order, the values' constants), which `anvil gen` exports from the plugin's DLL and the loader compares before `anvil_plugin_load` (design §5.2). It binds a DLL to the list it was built from, not to an address or build.
+_Avoid_: symbols hash, symbols.lock (the lock binds `symbols.toml` to a check against an `eu4.exe`)
+
 **Trusted list**:
 The plugin versions, by folder hash, that the Anvil team lists in `catalog/trusted.json` and that approve plugins from mods when the player opts in (ADR 0016). Players read "the team's list".
 _Avoid_: whitelist, verified list, safe list, catalog (that is the Plugin catalog)

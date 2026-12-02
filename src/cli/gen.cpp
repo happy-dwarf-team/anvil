@@ -1,5 +1,7 @@
 #include "cli/gen.hpp"
 
+#include "core/symbol_fingerprint.hpp"
+
 #include <cctype>
 #include <charconv>
 #include <cstdio>
@@ -85,36 +87,14 @@ Signature split_signature(std::string_view text) {
     return {std::string(s), {}};
 }
 
-// A value's constant in one build: the little-endian integer at `at`, or for
-// rip_relative the RVA it addresses. Unknown for a rip_relative value of an
-// export, whose RVA is resolved when the game loads.
-std::optional<uint64_t> constant_in(const Symbol& s, const std::optional<uint32_t>& rva, const std::vector<uint8_t>& bytes,
-                                    const std::string& sha256, const SymbolValue& v) {
-    if (!sha256.empty()) return v.is;  // the bytes are only in the game: `is` states what they give
-    uint64_t raw = 0;
-    std::memcpy(&raw, bytes.data() + v.at, v.rip_relative != 0 ? 4 : v.size);
-    if (v.rip_relative == 0) return raw;
-    if (!rva) return std::nullopt;
-    const int64_t target = static_cast<int64_t>(*rva) + v.rip_relative + static_cast<int32_t>(static_cast<uint32_t>(raw));
-    if (target < 0 || target > 0xFFFFFFFFll) {
-        throw Fail{"symbol " + s.name + ": value " + v.name + " addresses rva " + std::to_string(target) +
-                       ", outside any image",
-                   s.line};
-    }
-    return static_cast<uint64_t>(target);
-}
-
-// The constant a value has in every build the file declares; unknown when
-// constant_in is, or when the builds differ (unknown_why says which).
+// The constant a value has in every build the file declares (the core's
+// value_constant, which the symbols fingerprint covers too); unknown for an
+// export's rip_relative value or when the builds differ (unknown_why says
+// which). A value that addresses no image is an error.
 std::optional<uint64_t> constant_of(const Symbol& s, const SymbolValue& v) {
-    if (s.placements.empty()) return constant_in(s, s.rva, s.bytes, s.sha256, v);
-    std::optional<uint64_t> out;
-    for (const auto& p : s.placements) {
-        if (p.absent) continue;
-        const auto c = constant_in(s, p.rva, p.bytes, p.sha256, v);
-        if (!c || (out && *out != *c)) return std::nullopt;
-        out = c;
-    }
+    std::string error;
+    const auto out = value_constant(s, v, &error);
+    if (!error.empty()) throw Fail{"symbol " + s.name + ": " + error, s.line};
     return out;
 }
 
@@ -154,6 +134,29 @@ std::string header_comment(const SymbolFile& file, const std::string& source) {
            comment_text(file.build_words()) + "). Do not edit.";
 }
 
+// The symbols fingerprint (design §5.2) as an export of the plugin's DLL, in a
+// C or C++ header. selectany: every source file that includes a header
+// defines it, and the linker keeps one. Not const: MSVC refuses selectany on
+// exported const data in C++. The macro keeps a second header (.h and .hpp in
+// one file) from defining it again.
+std::string fingerprint_block(const SymbolFile& file, bool cpp) {
+    const std::string open = cpp ? "// " : "   ";
+    std::string out = cpp ? "\n// " : "\n/* ";
+    out += "The fingerprint of this symbol list (names, kinds and constant values in order;\n" + open +
+           "docs/design.md 5.2). Anvil compares it with the plugin's symbols.toml before it calls\n" + open +
+           "anvil_plugin_load and refuses a DLL built from another list: rebuild the DLL after\n" + open +
+           "every change of symbols.toml." + (cpp ? "\n" : " */\n");
+    out += "#ifndef ANVIL_SYMBOLS_FINGERPRINT\n#define ANVIL_SYMBOLS_FINGERPRINT \"" + symbols_fingerprint(file) + "\"\n";
+    const std::string definition = std::string("__declspec(dllexport) __declspec(selectany) char ") +
+                                   kSymbolsFingerprintExport + "[] = ANVIL_SYMBOLS_FINGERPRINT;\n";
+    if (cpp) {
+        out += "extern \"C\" {\n" + definition + "}\n";
+    } else {
+        out += "#ifdef __cplusplus\nextern \"C\" {\n#endif\n" + definition + "#ifdef __cplusplus\n}\n#endif\n";
+    }
+    return out + "#endif\n";
+}
+
 std::string generate_c(const SymbolFile& file, const std::string& source) {
     std::string out = "/* " + header_comment(file, source) + " */\n#pragma once\n\n";
     out += "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n";
@@ -162,6 +165,7 @@ std::string generate_c(const SymbolFile& file, const std::string& source) {
         out += "    SYM_" + upper(s.name) + " = " + std::to_string(s.id) + ",  /* " + comment_text(where_of(s)) + " */\n";
     }
     out += "};\n";
+    out += fingerprint_block(file, false);
 
     std::string types;
     for (const auto& s : file.symbols) {
@@ -270,6 +274,7 @@ std::string generate_cpp(const SymbolFile& file, const std::string& source) {
         }
     }
     out += "\n}  // namespace sym\n";
+    out += fingerprint_block(file, true);
     return out;
 }
 
@@ -768,6 +773,18 @@ std::string generate_rust(const SymbolFile& file, const std::string& source, std
         }
     }
     if (!values.empty()) out += "\n// Values (values.<name>) from the verified bytes; rip_relative values are RVAs.\n" + values;
+
+    // The symbols fingerprint as the cdylib's export. A crate exports it once,
+    // so a crate includes one generated symbols file.
+    const std::string fingerprint = symbols_fingerprint(file);
+    out += "\n// The fingerprint of this symbol list (names, kinds and constant values in order;\n"
+           "// docs/design.md 5.2). Anvil compares it with the plugin's symbols.toml before it calls\n"
+           "// anvil_plugin_load and refuses a DLL built from another list: rebuild the DLL after\n"
+           "// every change of symbols.toml. Include this file once per crate: the static is the\n"
+           "// DLL's export.\n";
+    out += "#[allow(non_upper_case_globals)]\n#[unsafe(no_mangle)]\n";
+    out += std::string("pub static ") + kSymbolsFingerprintExport + ": [u8; " + std::to_string(fingerprint.size() + 1) +
+           "] = *b\"" + fingerprint + "\\0\";\n";
     return out;
 }
 

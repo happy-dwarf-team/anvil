@@ -211,6 +211,19 @@ void plugin_set_tests() {
         g_failing_target = nullptr;
     });
 
+    run("plugin set: a DLL without a symbols fingerprint (an SDK before 1.29) loads, with a line when it has symbols", [] {
+        TestStart start;
+        const fs::path probe = mod_probe_dir() / "mod-probe.dll";
+        with_entry(start.add(plugin_toml("old", "symbols = \"symbols.toml\"\n")), probe);
+        with_entry(start.add(plugin_toml("bare")), probe);
+        PluginSet& set = start.make();
+        set.load(Phase::Main);
+        CHECK(start.loaded("old") && start.loaded("bare"));
+        CHECK(start.logged("anvil: old 1.0.0: its DLL has no symbols fingerprint (built with an SDK before 1.29, or "
+                           "without a generated header); Anvil cannot check that it was built from this symbols.toml"));
+        CHECK(start.logged_containing("bare 1.0.0: its DLL has no symbols fingerprint") == 0);
+    });
+
     run("plugin set: a change on a symbol absent on this build is refused at info and says so (#627)", [] {
         Code code;
         TestStart start(code.image_base(), 0x1000);
