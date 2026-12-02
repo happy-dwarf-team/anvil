@@ -244,22 +244,34 @@ std::vector<Notice> start_notices(const StartFacts& facts) {
         if (w.kind == ListWarning::Kind::Security || w.kind == ListWarning::Kind::Harmful) serious.push_back(&w);
     }
     // A first approval the list warns about is named by its warning, not invited.
-    std::vector<const ModRow*> waiting;
+    // An update the opt-in's list does not list yet has a row of its own.
+    std::vector<const ModRow*> waiting, unlisted;
     for (const ModRow& m : facts.mod_plugins) {
         if (!m.waiting()) continue;
         if (std::any_of(facts.list_warnings.begin(), facts.list_warnings.end(),
                         [&](const ListWarning& w) { return w.id == m.id; })) {
             continue;
         }
-        waiting.push_back(&m);
+        const bool not_listed = std::find(facts.unlisted_updates.begin(), facts.unlisted_updates.end(), m.id) !=
+                                facts.unlisted_updates.end();
+        (not_listed ? unlisted : waiting).push_back(&m);
     }
-    if (!warned.empty() || !waiting.empty()) {
+    const size_t look = warned.size() + waiting.size() + unlisted.size();
+    if (look > 0 || !facts.list_approved.empty()) {
         Notice n;
         n.id = "plugins-look";
         n.kind = !serious.empty() ? NoticeKind::Error : !warned.empty() ? NoticeKind::Warning : NoticeKind::Info;
         n.until_closed = true;
-        n.title = plugins_look_title(warned.size() + waiting.size());
+        // Only what the list approved: no plugin needs a look.
+        n.title = look > 0 ? plugins_look_title(look) : std::string("Anvil");
         if (!warned.empty()) n.rows.push_back(warned_row(warned));
+        if (!facts.list_approved.empty()) {
+            NoticeRow row;
+            row.icon = NoticeRow::Icon::Listed;
+            row.strong = first_names(facts.list_approved);
+            row.weak = tr("approved by the team's list · after a restart");
+            n.rows.push_back(std::move(row));
+        }
         if (!waiting.empty()) {
             std::vector<std::string> names;
             for (const ModRow* m : waiting) names.push_back(m->name.empty() ? m->id : m->name);
@@ -270,7 +282,28 @@ std::vector<Notice> start_notices(const StartFacts& facts) {
             row.action = NoticeAction{NoticeAction::Type::OpenPanel, waiting.front()->id, tr("Review")};
             n.rows.push_back(std::move(row));
         }
+        if (!unlisted.empty()) {
+            NoticeRow row;
+            row.icon = NoticeRow::Icon::Waits;
+            if (unlisted.size() == 1) {
+                const ModRow& m = *unlisted.front();
+                row.strong = (m.name.empty() ? m.id : m.name) + " " + m.version;
+                row.weak = trf("isn't on the team's list yet; {0} runs", {m.approved_version});
+            } else {
+                std::vector<std::string> names;
+                for (const ModRow* m : unlisted) names.push_back((m->name.empty() ? m->id : m->name) + " " + m->version);
+                row.strong = first_names(names);
+                row.weak = tr("aren't on the team's list yet");
+            }
+            row.action = NoticeAction{NoticeAction::Type::OpenPanel, unlisted.front()->id, tr("Review")};
+            n.rows.push_back(std::move(row));
+        }
+        // The opt-in's request brought no list, so nothing that waits was approved.
+        if (facts.list_failed && !waiting.empty()) n.weak_lines.push_back(tr("Couldn't download the team's list this time."));
         n.actions.push_back({NoticeAction::Type::Close, {}, tr("Later")});
+        if (!facts.list_approved.empty() && facts.can_restart) {
+            n.actions.push_back({NoticeAction::Type::Restart, {}, tr("Restart game...")});
+        }
         notices.push_back(std::move(n));
     }
     // With notifications off, only security problems and harmful plugins, as the

@@ -280,6 +280,8 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         }
         p.approved_in_effect = !m.approved_hash.empty();
         p.approved = m.approved_next || (p.approved_in_effect && !m.revoked_next);
+        // trust.toml's `by = "list"`: the list's approval in this game, or the one in effect.
+        p.approved_by_list = p.approved && (m.approved_next ? m.list_approved_next : m.approved_by == "list");
         if (m.state == "update-pending" && !m.approved_next) p.update_waits = m.version;
         // Without the next start's plan (an older core, or none now: Anvil is off,
         // or a plugin the next start does not see), this start's state and the

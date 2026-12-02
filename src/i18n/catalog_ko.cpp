@@ -1740,6 +1740,16 @@ extern const Translation kKorean[] = {
      "{0} {1} 승인됨. 플레이할 때 로드됩니다."},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1}은(는) Anvil 팀 목록에 있습니다. 지금과 이후에도 Anvil이 목록의 버전을 대신 승인하게 할까요?"},
+    {"Couldn't download the team's list this time.",
+     "이번에는 팀 목록을 내려받지 못했습니다."},
+    {"approved by the team's list · after a restart",
+     "팀 목록이 승인함 · 다시 시작한 뒤 로드"},
+    {"isn't on the team's list yet; {0} runs",
+     "아직 팀 목록에 없습니다. {0} 버전이 실행됩니다"},
+    {"aren't on the team's list yet",
+     "아직 팀 목록에 없습니다"},
+    {"Approve from the team's list was not changed: {0}",
+     "팀 목록으로 승인 설정이 바뀌지 않았습니다: {0}"},
 };
 extern const size_t kKoreanSize = std::size(kKorean);
 

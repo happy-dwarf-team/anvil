@@ -1739,6 +1739,16 @@ extern const Translation kSpanish[] = {
      "{0} {1} aprobado. Se carga cuando juegues."},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1} está en la lista del equipo de Anvil. ¿Dejar que Anvil apruebe por ti las versiones de la lista, ahora y en adelante?|{1} están en la lista del equipo de Anvil. ¿Dejar que Anvil apruebe por ti las versiones de la lista, ahora y en adelante?"},
+    {"Couldn't download the team's list this time.",
+     "Esta vez no se pudo descargar la lista del equipo."},
+    {"approved by the team's list · after a restart",
+     "aprobado por la lista del equipo · tras reiniciar"},
+    {"isn't on the team's list yet; {0} runs",
+     "aún no está en la lista del equipo; se usa la {0}"},
+    {"aren't on the team's list yet",
+     "aún no están en la lista del equipo"},
+    {"Approve from the team's list was not changed: {0}",
+     "Aprobar desde la lista del equipo no se cambió: {0}"},
 };
 extern const size_t kSpanishSize = std::size(kSpanish);
 

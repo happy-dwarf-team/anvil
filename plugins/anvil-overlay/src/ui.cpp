@@ -5,6 +5,7 @@
 
 #include "core/withdrawn_kept.hpp"
 #include "i18n/cjk_font.hpp"
+#include "net/https.hpp"
 #include "notices.hpp"
 #include "overlay.hpp"
 #include "plugins_model.hpp"
@@ -24,6 +25,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cstddef>
 #include <cstdio>
@@ -87,6 +89,19 @@ struct Ui {
     bool release_started = false;     // the worker thread was started
     bool release_questioned = false;  // the question was shown in this start
     std::optional<anvil::net::Release> latest;  // GitHub's answer
+
+    // Approve from the team's list (ADR 0016 points 17-23, design §15): one
+    // request when the game is ready and one when the player turns it on, each
+    // on a thread of its own; only such a list approves.
+    bool list_planned = false;  // the start's request was decided
+    bool list_running = false;  // a request is out: the start notices wait for it
+    std::vector<std::string> list_approved;        // ids the list approved in this game
+    std::vector<std::string> list_approved_names;  // "Bellows 2.4.0", for the start notice
+    bool list_failed = false;   // the last request brought no list, so it approved nothing
+    std::string list_error;     // why, in the player's language
+    std::optional<SYSTEMTIME> list_fetched_at;  // when the list in use was fetched
+    // The offer after a hand approval of a listed version with the opt-in off.
+    std::string offer_id, offer_version;
 
     // Panel caches
     ULONGLONG refreshed = 0;
@@ -453,6 +468,212 @@ void answer_release_question(bool yes) {
     }
 }
 
+// ---- Approve from the team's list (ADR 0016 points 17-23, design §15) -----------------
+
+const AnvilGameService* restart_service();  // the restart of anvil-game (ADR 0012), below
+
+// catalog/trusted.json on main, as the Manager requests it.
+constexpr const wchar_t* kTeamListHost = L"raw.githubusercontent.com";
+constexpr const wchar_t* kTeamListPath = L"/happy-dwarf-team/anvil/main/catalog/trusted.json";
+constexpr const char* kTeamListUrl = "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json";
+constexpr size_t kMaxTeamListBytes = 4u << 20;
+
+// What the request's thread hands to the frame.
+struct ListFetch {
+    std::mutex mutex;
+    std::optional<std::string> body;    // the reply, when GitHub answered 200
+    std::string error, english_error;  // why there is none
+    bool turn_on = false;               // the player turned the opt-in on
+    std::atomic<bool> done{false};
+};
+ListFetch& list_fetch() {
+    static ListFetch f;
+    return f;
+}
+
+// No request in a safe-mode start or a benchmark one (design §19); the log says so.
+bool list_request_allowed(bool turn_on) {
+    const char* why = shared().control.status().safe_mode != 0 ? "safe mode" : benchmark_start() ? "benchmark start" : nullptr;
+    if (why == nullptr) return true;
+    log_info((std::string("team's list: not requested") + (turn_on ? " on turning it on" : "") + " (" + why +
+              "); it approves nothing in this start")
+                 .c_str());
+    return false;
+}
+
+// One GET, no retries; the game's threads never wait for the network.
+void start_list_fetch(bool turn_on) {
+    Ui& u = ui();
+    if (u.list_running) return;
+    u.list_running = true;
+    const std::string version = running_version();
+    std::wstring agent = L"anvil-overlay/";
+    for (const char c : version) agent += static_cast<wchar_t>(static_cast<unsigned char>(c));
+    try {
+        std::thread([agent, turn_on] {
+            std::optional<std::string> body;
+            std::string error, english;
+            // A thread of its own: an exception that left it would end the game.
+            try {
+                // winhttp.dll is delay-loaded: only from System32, and only here.
+                if (LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) == nullptr) {
+                    english = "winhttp.dll cannot be loaded (error " + std::to_string(GetLastError()) + ")";
+                    error = english;
+                } else {
+                    body = anvil::net::https_get(kTeamListHost, kTeamListPath, nullptr, kMaxTeamListBytes,
+                                                 anvil::net::small_request_timeouts(), "GitHub", agent, error, &english);
+                }
+            } catch (...) {
+                try {
+                    body.reset();
+                    error = english = "the request failed";
+                } catch (...) {
+                }
+            }
+            try {
+                ListFetch& f = list_fetch();
+                std::lock_guard lock(f.mutex);
+                f.body = std::move(body);
+                f.error = std::move(error);
+                f.english_error = std::move(english);
+                f.turn_on = turn_on;
+            } catch (...) {
+            }
+            list_fetch().done.store(true, std::memory_order_release);
+            shared().mark_dirty();
+        }).detach();
+    } catch (const std::exception&) {
+        u.list_running = false;
+        u.list_failed = true;
+        log_warning("team's list: cannot start the thread of its request; it approves nothing");
+    }
+}
+
+// Approves what the list lists: the core checks the plugin (list_may_approve,
+// again when approving) and logs each approval; the hash is the overlay's to
+// check against the list it fetched (anvil_control.h).
+void approve_listed(const anvil::trusted::List& list) {
+    Ui& u = ui();
+    const ControlClient& control = shared().control;
+    if (!control.trusted_list()) return;  // turned off while the request was out
+    for (const ModRow& m : control.mod_plugins()) {
+        if (!m.list_may_approve || m.hash.empty()) continue;
+        if (list.blocked_hash(m.hash) != nullptr || !list.listed(m.hash) || list.withdrawn(m.hash) != nullptr) continue;
+        const std::string error = control.approve_mod_plugin_by_list(m);
+        if (!error.empty()) {
+            log_warning(("the team's list cannot approve " + m.id + " " + m.version + ": " + error).c_str());
+            continue;
+        }
+        u.list_approved.push_back(m.id);
+        u.list_approved_names.push_back((m.name.empty() ? m.id : m.name) + " " + m.version);
+        if (u.offer_id == m.id) u.offer_id.clear();
+    }
+}
+
+// The request's answer: offered to the copies under the opt-in, one anvil.log
+// line, and the approvals.
+void take_list_result() {
+    Ui& u = ui();
+    ListFetch& f = list_fetch();
+    std::optional<std::string> body;
+    std::string error, english;
+    bool turn_on = false;
+    {
+        std::lock_guard lock(f.mutex);
+        body = std::move(f.body);
+        f.body.reset();
+        error = f.error;
+        english = f.english_error;
+        turn_on = f.turn_on;
+    }
+    u.list_running = false;
+    std::string line = std::string("team's list: GET ") + kTeamListUrl +
+                       (turn_on ? " (Approve from the team's list, turned on) -> " : " (Approve from the team's list) -> ");
+    if (!body) {
+        u.list_failed = true;
+        u.list_error = error;
+        log_warning((line + "no list (" + (english.empty() ? error : english) + "); it approves nothing").c_str());
+        u.model_stale = true;
+        return;
+    }
+    const anvil::trusted::ParseResult parsed =
+        anvil::trusted::run_copies().offer_fetched(*body, anvil::trusted::Copies::Consent::OptIn);
+    if (!parsed.list) {
+        u.list_failed = true;
+        u.list_error = parsed.error;
+        log_warning((line + "200, refused: " + parsed.error + "; it approves nothing").c_str());
+        u.model_stale = true;
+        return;
+    }
+    size_t versions = 0;
+    for (const anvil::trusted::ListedPlugin& plugin : parsed.list->plugins) versions += plugin.versions.size();
+    log_info((line + "200, " + std::to_string(versions) + " versions of " + std::to_string(parsed.list->plugins.size()) +
+              " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; it approves listed versions")
+                 .c_str());
+    u.list_failed = false;
+    u.list_error.clear();
+    SYSTEMTIME at{};
+    GetLocalTime(&at);
+    u.list_fetched_at = at;
+    approve_listed(*parsed.list);
+    refresh(true);
+}
+
+// The From mods line naming the copy of the list in use (ADR 0016 point 30), in the Manager's words.
+anvil::ui::ListOptIn list_copy_line(anvil::ui::ListOptIn o) {
+    const Ui& u = ui();
+    const std::string version = running_version();
+    if (u.list_fetched_at) {
+        const SYSTEMTIME& at = *u.list_fetched_at;
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        char clock[16];
+        std::snprintf(clock, sizeof(clock), "%02u:%02u", static_cast<unsigned>(at.wHour), static_cast<unsigned>(at.wMinute));
+        if (at.wYear == now.wYear && at.wMonth == now.wMonth && at.wDay == now.wDay) {
+            o.copy_line = trf("The team's list: from GitHub, today {0}.", {clock});
+        } else {
+            char when[32];
+            std::snprintf(when, sizeof(when), "%04u-%02u-%02u %s", static_cast<unsigned>(at.wYear), static_cast<unsigned>(at.wMonth),
+                          static_cast<unsigned>(at.wDay), clock);
+            o.copy_line = trf("The team's list: from GitHub, {0}.", {when});
+        }
+    } else if (!u.list_error.empty()) {
+        o.copy_line = trf("The team's list: couldn't download it ({0}). Using the copy from Anvil {1}.", {u.list_error, version});
+        o.copy_warning = true;
+    } else {
+        o.copy_line = trf("The team's list: the copy that came with Anvil {0}.", {version});
+    }
+    return o;
+}
+
+// The switch on the From mods page: anvil.toml through anvil.control (the game
+// is its writer while it runs); turning it on requests the list and approves.
+void turn_list_opt_in(bool on) {
+    Ui& u = ui();
+    const std::string error = shared().control.set_trusted_list(on);
+    if (!error.empty()) {
+        say(trf("Approve from the team's list was not changed: {0}", {error}), true);
+    } else if (on) {
+        u.offer_id.clear();
+        if (list_request_allowed(true)) start_list_fetch(true);
+    }
+    u.model_stale = true;
+}
+
+// The waiting updates whose files the opt-in's list does not list yet ("isn't on the team's list yet").
+std::vector<std::string> unlisted_updates(const std::vector<ModRow>& mods) {
+    std::vector<std::string> ids;
+    const std::shared_ptr<const anvil::trusted::List> list = anvil::trusted::run_copies().approving();
+    if (!list || !shared().control.trusted_list()) return ids;
+    for (const ModRow& m : mods) {
+        if (m.waiting() && m.state == "update-pending" && !m.hash.empty() && !list->listed(m.hash) &&
+            list->blocked_hash(m.hash) == nullptr) {
+            ids.push_back(m.id);
+        }
+    }
+    return ids;
+}
+
 void build_start_notices(ULONGLONG now) {
     Ui& u = ui();
     const ControlClient& control = shared().control;
@@ -461,6 +682,13 @@ void build_start_notices(ULONGLONG now) {
         shared().mark_dirty();  // retry with the next frame
         return;
     }
+    // With the opt-in on, the list is requested when the game is ready, and the
+    // notices wait for its answer: a plugin it approves never shows as waiting.
+    if (!u.list_planned) {
+        u.list_planned = true;
+        if (control.trusted_list() && list_request_allowed(false)) start_list_fetch(false);
+    }
+    if (u.list_running) return;  // the answer marks the frame dirty
     // The team's list's warnings need the model, and a local plugin's folder hash
     // its thread: the notices wait for both (a few files' hashes, once per start).
     refresh(false);
@@ -486,6 +714,10 @@ void build_start_notices(ULONGLONG now) {
     facts.mod_plugins = control.mod_plugins();
     load_crash();
     facts.crash = u.crash;
+    facts.list_approved = u.list_approved_names;
+    facts.list_failed = u.list_failed && control.trusted_list();
+    facts.unlisted_updates = unlisted_updates(facts.mod_plugins);
+    facts.can_restart = restart_service() != nullptr;
     u.waiting_for_build = plugins_waiting_for_build(facts.plugins);
     for (Notice& n : start_notices(facts)) u.start.push_back({std::move(n), now, false});
     u.start_built = true;
@@ -872,6 +1104,13 @@ void run_action(const Notice& notice, const NoticeAction& action) {
             if (shown.notice.id == notice.id) shown.closed = true;
         }
         return;
+    case NoticeAction::Type::Restart:
+        // The panel's confirmation says what happens to a campaign (ADR 0012).
+        for (ShownNotice& shown : ui().start) {
+            if (shown.notice.id == notice.id) shown.closed = true;
+        }
+        ui().confirm_restart = true;
+        break;
     case NoticeAction::Type::OpenPanel: break;
     }
     s.panel_open.store(true);
@@ -924,9 +1163,11 @@ void draw_notice(const Notice& notice, bool* closed, float& y, int index) {
         for (size_t r = 0; r < notice.rows.size() && !acted; ++r) {
             const NoticeRow& row = notice.rows[r];
             ImGui::PushID(static_cast<int>(r));
-            const ImVec4 color = row.icon == NoticeRow::Icon::Waits ? anvil::ui::kInfo : row.bad ? anvil::ui::kBad : anvil::ui::kWarn;
+            const bool info = row.icon == NoticeRow::Icon::Waits || row.icon == NoticeRow::Icon::Listed;
+            const ImVec4 color = info ? anvil::ui::kInfo : row.bad ? anvil::ui::kBad : anvil::ui::kWarn;
             const anvil::ui::Icon icon = row.icon == NoticeRow::Icon::Harmful    ? anvil::ui::Icon::Harmful
                                          : row.icon == NoticeRow::Icon::Withdrawn ? anvil::ui::Icon::Withdrawn
+                                         : row.icon == NoticeRow::Icon::Listed    ? anvil::ui::Icon::Listed
                                                                                   : anvil::ui::Icon::Clock;
             const float button_w = row.action ? anvil::ui::button_width(row.action->label.c_str()) : 0.0f;
             const float text_right = right - (row.action ? button_w + ImGui::GetStyle().ItemSpacing.x : 0.0f);
@@ -1208,10 +1449,16 @@ std::string mod_source(const ModRow& m) {
     return trf("mod '{0}' ({1})", {m.mod, m.workshop_id.empty() ? std::string(tr("local mod")) : trf("Workshop {0}", {m.workshop_id})});
 }
 
-void approve(const ModRow& m) {
+// `offer`: a listed version approved by hand with the opt-in off, so the
+// plugin's card offers the opt-in (design §14).
+void approve(const ModRow& m, bool offer) {
     const std::string error = shared().control.approve_mod_plugin(m);
     if (error.empty()) {
         say(trf("{0} {1} from {2} is approved; it loads from the next start.", {m.id, m.version, mod_source(m)}), false);
+        if (offer) {
+            ui().offer_id = m.id;
+            ui().offer_version = m.version;
+        }
     } else {
         say(trf("Cannot approve {0}: {1}", {m.id, error}), true);
     }
@@ -1219,9 +1466,11 @@ void approve(const ModRow& m) {
 }
 
 // The result is drawn under the plugin's origin card (OverlayHost::draw_revoked).
-void revoke(const ModRow& m, const std::string& entry, const std::string& name) {
+// `declined`: not from a withdrawal warning, so list-declined.toml records the
+// player's refusal (ADR 0016 point 19).
+void revoke(const ModRow& m, const std::string& entry, const std::string& name, bool declined) {
     Ui& u = ui();
-    const std::string error = shared().control.revoke_mod_plugin(m);
+    const std::string error = declined ? shared().control.revoke_mod_plugin_declined(m) : shared().control.revoke_mod_plugin(m);
     if (error.empty()) {
         u.revoked_entry = entry;
         u.revoked_name = name;
@@ -1459,9 +1708,9 @@ struct OverlayHost final : anvil::ui::PluginsHost {
         weak_wrapped(anvil::ui::prompt_byline(m.authors, m.mod));
         const anvil::ui::PluginSnap& p = plugin(i);
         if (m.approved_next) {
-            anvil::ui::approval_line(std::string(), true);
+            anvil::ui::approval_line(std::string(), true, p.approved_by_list);
         } else if (!m.approved_hash.empty() && m.state != "pending") {
-            anvil::ui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect);
+            anvil::ui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect, p.approved_by_list);
         }
     }
 
@@ -1502,7 +1751,9 @@ struct OverlayHost final : anvil::ui::PluginsHost {
             c.title = update ? tr("Plugin update from a mod") : tr("New plugin from a mod");
             c.button = tr("Approve");
             c.prompt = std::move(prompt);
-            c.action = [m] { approve(m); };
+            const ControlClient& control = shared().control;
+            const bool offer = control.has_opt_in_calls() && !control.trusted_list() && anvil::ui::list_would_approve(p.source);
+            c.action = [m, offer] { approve(m, offer); };
             u.plugins_tab.ask(std::move(c));
         }
     }
@@ -1525,7 +1776,11 @@ struct OverlayHost final : anvil::ui::PluginsHost {
         c.button = tr("Revoke");
         c.style = anvil::ui::ActStyle::Danger;
         c.lines = {anvil::ui::revoke_question(u.model->model, anvil::ui::view(u.model->model, p).needed_by)};
-        c.action = [m, entry = anvil::ui::entry_key(u.model->model, i), name = p.name] { revoke(m, entry, name); };
+        // A revocation of a version the team does not warn about is the player's refusal:
+        // the list does not approve the plugin from this mod again. One from a warning records nothing.
+        const bool declined = anvil::ui::warned_origin(p) == nullptr;
+        if (declined && shared().control.trusted_list()) c.notes = {tr("The team's list won't approve it again until you do.")};
+        c.action = [m, entry = anvil::ui::entry_key(u.model->model, i), name = p.name, declined] { revoke(m, entry, name, declined); };
         u.plugins_tab.ask(std::move(c));
     }
     void keep_withdrawn(size_t, const std::string& hash) override {
@@ -1546,6 +1801,18 @@ struct OverlayHost final : anvil::ui::PluginsHost {
     }
     void draw_revoked(size_t i) override {
         Ui& u = ui();
+        const anvil::ui::PluginSnap& p = plugin(i);
+        // The offer after the player approved a listed version with the opt-in off (design §14).
+        if (!u.offer_id.empty() && u.offer_id == p.id && p.origin == anvil::ui::Origin::FromMod) {
+            switch (anvil::ui::draw_approved_offer(p.name, u.offer_version, p.name, true)) {
+            case anvil::ui::OfferAnswer::TurnOn:
+                u.offer_id.clear();
+                u.plugins_tab.ask(anvil::ui::list_on_confirm());
+                break;
+            case anvil::ui::OfferAnswer::NotNow: u.offer_id.clear(); break;
+            case anvil::ui::OfferAnswer::None: break;
+            }
+        }
         if (u.revoked_entry.empty() || u.revoked_entry != anvil::ui::entry_key(u.model->model, i)) return;
         anvil::ui::begin_banner("revoked", Tone::Good);
         line(trf("{0} revoked. It stays on until you restart.", {u.revoked_name}));
@@ -1566,6 +1833,22 @@ struct OverlayHost final : anvil::ui::PluginsHost {
         }
         anvil::ui::end_banner(Tone::Good);
     }
+
+    // The From mods section page (design §15): Approve from the team's list.
+    std::optional<anvil::ui::ListOptIn> list_opt_in() const override {
+        const ControlClient& control = shared().control;
+        if (!control.has_opt_in_calls()) return std::nullopt;
+        anvil::ui::ListOptIn o;
+        o.on = control.trusted_list();
+        std::set<std::string> mods;
+        for (const ModRow& m : ui().mods) {
+            mods.insert(m.mod);
+            if (m.list_approved_next || (m.approved_by == "list" && !m.revoked_next)) ++o.approved;
+        }
+        o.mods = mods.size();
+        return list_copy_line(std::move(o));
+    }
+    void set_list_opt_in(bool on) override { turn_list_opt_in(on); }
 
     void draw_notes(size_t i) override {
         Ui& u = ui();
@@ -1589,6 +1872,12 @@ void draw_plugins() {
     }
     OverlayHost host;
     u.plugins_tab.draw_needs_look(u.model->model);
+    // What the team's list did in this game, and its offer (design §15).
+    anvil::ui::ListNews news;
+    news.approved = u.list_approved;
+    news.failed = u.list_failed && shared().control.trusted_list();
+    news.in_game = true;
+    u.plugins_tab.draw_list_lines(u.model->model, host, news);
     u.plugins_tab.draw_pending(u.model->model, host);
     u.plugins_tab.draw_panes(u.model->model, host);
 }
@@ -1714,6 +2003,7 @@ void ui_frame(IDirect3DDevice9* device) {
     Ui& u = ui();
     const ULONGLONG now = GetTickCount64();
     if (s.dirty.exchange(false, std::memory_order_acq_rel)) {
+        if (list_fetch().done.exchange(false)) take_list_result();
         if (s.start_ready.load() && !u.start_built) build_start_notices(now);
         if (s.session_changed.exchange(false)) build_session_notices();
         if (s.release_done.exchange(false)) take_release_result(now);

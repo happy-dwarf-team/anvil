@@ -18,7 +18,10 @@ starts vanilla.
 - **An in-game panel** (`Ctrl+Shift+F12`, or the Anvil badge in the main menu) with each plugin's
   switches and settings, the log, crash reports and a restart button.
 - **Safe defaults:** a plugin that comes with a mod loads only after you approve its files, and in
-  ironman and multiplayer plugins that change the game stay off unless you allow them.
+  ironman and multiplayer plugins that change the game stay off unless you allow them. With
+  **Approve from the team's list** on (off by default), the Manager and the game get the team's
+  list from GitHub when they start and approve the listed versions for you; GitHub learns nothing
+  about your plugins.
 - **Tools for modders:** a capped `error.log` with a script errors panel, an inspector for flags
   and variables, a script profiler, map modes from text files and live model reload.
 - **Crash reports** that name the plugins involved, and a safe mode after repeated failed starts.

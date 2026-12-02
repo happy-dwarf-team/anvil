@@ -1740,6 +1740,16 @@ extern const Translation kTraditionalChinese[] = {
      "{0} {1} 已核准。你開始遊戲時載入。"},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1} 在 Anvil 團隊名單上。讓 Anvil 現在和以後替你核准名單上的版本？"},
+    {"Couldn't download the team's list this time.",
+     "這次未能下載團隊名單。"},
+    {"approved by the team's list · after a restart",
+     "已由團隊名單核准 · 重新啟動後載入"},
+    {"isn't on the team's list yet; {0} runs",
+     "尚未列入團隊名單；執行的是 {0}"},
+    {"aren't on the team's list yet",
+     "尚未列入團隊名單"},
+    {"Approve from the team's list was not changed: {0}",
+     "依團隊名單核准未變更：{0}"},
 };
 extern const size_t kTraditionalChineseSize = std::size(kTraditionalChinese);
 

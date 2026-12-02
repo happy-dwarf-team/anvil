@@ -1740,6 +1740,16 @@ extern const Translation kJapanese[] = {
      "{0} {1} を承認しました。プレイ時に読み込まれます。"},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1} は Anvil チームのリストに掲載されています。今後もリストのバージョンを Anvil に代わりに承認させますか？"},
+    {"Couldn't download the team's list this time.",
+     "今回はチームのリストをダウンロードできませんでした。"},
+    {"approved by the team's list · after a restart",
+     "チームのリストが承認 · 再起動後に読み込み"},
+    {"isn't on the team's list yet; {0} runs",
+     "まだチームのリストに掲載されていません。{0} が動作中です"},
+    {"aren't on the team's list yet",
+     "まだチームのリストに掲載されていません"},
+    {"Approve from the team's list was not changed: {0}",
+     "「チームのリストから承認」は変更されませんでした：{0}"},
 };
 extern const size_t kJapaneseSize = std::size(kJapanese);
 

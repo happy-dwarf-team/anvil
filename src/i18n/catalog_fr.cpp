@@ -1739,6 +1739,16 @@ extern const Translation kFrench[] = {
      "{0} {1} approuvé. Il se charge quand vous jouez."},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1} est sur la liste de l'équipe Anvil. Laisser Anvil approuver pour vous les versions listées, maintenant et plus tard ?|{1} sont sur la liste de l'équipe Anvil. Laisser Anvil approuver pour vous les versions listées, maintenant et plus tard ?"},
+    {"Couldn't download the team's list this time.",
+     "Impossible de télécharger la liste de l'équipe cette fois-ci."},
+    {"approved by the team's list · after a restart",
+     "approuvé par la liste de l'équipe · après un redémarrage"},
+    {"isn't on the team's list yet; {0} runs",
+     "pas encore sur la liste de l'équipe ; la {0} reste utilisée"},
+    {"aren't on the team's list yet",
+     "pas encore sur la liste de l'équipe"},
+    {"Approve from the team's list was not changed: {0}",
+     "Approuver depuis la liste de l'équipe n'a pas été modifié : {0}"},
 };
 extern const size_t kFrenchSize = std::size(kFrench);
 
