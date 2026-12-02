@@ -6,6 +6,7 @@
 #include "core/control.hpp"
 #include "core/crash_history.hpp"
 #include "core/discovery.hpp"
+#include "core/list_declined.hpp"
 #include "core/log.hpp"
 #include "core/mod_plugins.hpp"
 #include "core/plugin_inventory.hpp"
@@ -287,6 +288,35 @@ void control_tests() {
         CHECK(edit_fails("", std::string(65, 'a'), error));
         CHECK(edit_fails("enabled = \n", "x", error) && error.find("does not parse") != std::string::npos);
         CHECK(edit_fails("disabled_plugins = \"x\"\n", "y", error) && error.find("not a list") != std::string::npos);
+    });
+
+    run("anvil.toml edit: trusted_list, the opt-in (ADR 0016 point 23)", [] {
+        std::string error;
+        const auto on = [&](std::string_view text) { return with_trusted_list(text, true, error).value_or("<refused>"); };
+        const auto off = [&](std::string_view text) { return with_trusted_list(text, false, error).value_or("<refused>"); };
+        CHECK(on("") == "trusted_list = true\n");
+        CHECK(off("") == "");  // missing is off
+        CHECK(on("enabled = true") == "enabled = true\ntrusted_list = true\n");
+        CHECK(on("# mine\r\nenabled = true\r\n") == "# mine\r\nenabled = true\r\ntrusted_list = true\r\n");
+        CHECK(on("enabled = true\n\n[tongs]\ninput = true\n") ==
+              "enabled = true\n\ntrusted_list = true\n\n[tongs]\ninput = true\n");
+        CHECK(off("trusted_list = true  # me\nenabled = true\n") == "trusted_list = false  # me\nenabled = true\n");
+        CHECK(on("trusted_list=false#x\n") == "trusted_list=true#x\n");
+        CHECK(on("trusted_list = true\n") == "trusted_list = true\n");
+        CHECK(off("trusted_list = false\n") == "trusted_list = false\n");
+        CHECK(on("trusted_list = \"yes\" # typo\n") == "trusted_list = true # typo\n");
+        CHECK(off("trusted_list = 1\n") == "trusted_list = false\n");
+        CHECK(on("\xEF\xBB\xBF" "enabled = true\n") == "\xEF\xBB\xBF" "enabled = true\ntrusted_list = true\n");
+        CHECK(!with_trusted_list("trusted_list = [true]\n", true, error) && error.find("not a single value") != std::string::npos);
+        CHECK(!with_trusted_list("trusted_list = \n", true, error) && error.find("does not parse") != std::string::npos);
+        // On the file: a missing file stays missing when turned off.
+        const fs::path dir = fresh_dir("anvil-control-trusted-list");
+        const fs::path file = dir / "anvil" / "anvil.toml";
+        CHECK(set_trusted_list(file, false, error) && !fs::exists(file));
+        CHECK(set_trusted_list(file, true, error) && read_file(file) == "trusted_list = true\n");
+        CHECK(read_anvil_settings(file).trusted_list);
+        CHECK(set_trusted_list(file, false, error) && read_file(file) == "trusted_list = false\n");
+        CHECK(!read_anvil_settings(file).trusted_list && !fs::exists(dir / "anvil" / "anvil.toml.tmp"));
     });
 
     run("anvil.toml edit: the file is replaced in one step", [] {
@@ -1411,6 +1441,45 @@ restart = false
             CHECK(svc.mod_plugin(0, &m) == 1 && m.approved_next_start == 0 && m.can_approve == 1 && m.can_revoke == 0);
             CHECK(read_trust(anvil / "trust.toml").find("probe") == nullptr);
             CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK);
+
+            // The team's list (ADR 0016): no approval at this start, the opt-in off.
+            CHECK(svc.mod_plugin(0, &m) == 1 && std::string(m.approved_by).empty() && m.list_may_approve == 0);
+            CHECK(m.list_declined == 0 && m.list_approved_next_start == 0 && svc.trusted_list() == 0);
+            // Revoked by the player: list-declined.toml holds it, so the list may not approve it.
+            CHECK(svc.revoke_mod_plugin_declined(0, &result) == ANVIL_OK && result.saved == 1);
+            CHECK(read_list_declined(anvil).holds("probe", "mod/probe-mod.mod"));
+            CHECK(svc.mod_plugin(0, &m) == 1 && m.list_declined == 1 && m.list_may_approve == 0 && m.can_revoke == 0);
+            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+                  contains_text(result.error, "is off"));
+            CHECK(svc.set_trusted_list(1, &result) == ANVIL_OK && result.saved == 1 && svc.trusted_list() == 1);
+            CHECK(read_anvil_settings(anvil / "anvil.toml").trusted_list);
+            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+                  contains_text(result.error, "declined"));
+            // A hand approval lifts the refusal.
+            CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK);
+            CHECK(!read_list_declined(anvil).holds("probe", "mod/probe-mod.mod"));
+            CHECK(svc.mod_plugin(0, &m) == 1 && m.list_declined == 0 && m.list_may_approve == 0);  // approved now
+            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+                  contains_text(result.error, "approved"));
+            // Revoked from a withdrawal warning: nothing recorded, the list may approve it.
+            CHECK(svc.revoke_mod_plugin(0, &result) == ANVIL_OK);
+            CHECK(svc.mod_plugin(0, &m) == 1 && m.list_declined == 0 && m.list_may_approve == 1);
+            CHECK(svc.approve_mod_plugin_by_list(0, "00", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_OK && result.saved == 1);
+            CHECK(svc.mod_plugin(0, &m) == 1 && m.approved_next_start == 1 && m.list_approved_next_start == 1);
+            CHECK(m.list_may_approve == 0 && read_trust(anvil / "trust.toml").find("probe")->by == "list");
+            // Turning the opt-in off keeps the list's approvals.
+            CHECK(svc.set_trusted_list(0, &result) == ANVIL_OK && svc.trusted_list() == 0);
+            CHECK(!read_anvil_settings(anvil / "anvil.toml").trusted_list);
+            CHECK(read_trust(anvil / "trust.toml").find("probe")->by == "list");
+            // A caller built before 1.29 gets none of the new fields.
+            AnvilControlModPlugin old{};
+            old.size = offsetof(AnvilControlModPlugin, approved_by);
+            CHECK(svc.mod_plugin(0, &old) == 1 && old.approved_by == nullptr && old.list_may_approve == 0);
+            // The player approves it again for the next start below.
+            CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK);
+            CHECK(read_trust(anvil / "trust.toml").find("probe")->by.empty());
+            CHECK(svc.mod_plugin(0, &m) == 1 && m.list_approved_next_start == 0);
         }
         {
             // The next start: approved and loaded from its copy, which stays when revoked.
@@ -1429,6 +1498,7 @@ restart = false
             m.size = sizeof(m);
             CHECK(svc.mod_plugin(0, &m) == 1 && std::string(m.state) == "approved" && m.loaded == 1);
             CHECK(std::string(m.approved_hash) == hash && m.can_approve == 0 && m.can_revoke == 1 && m.approved_next_start == 0);
+            CHECK(std::string(m.approved_by) == "player" && m.list_may_approve == 0);
             AnvilControlPlugin p{};
             p.size = sizeof(p);
             CHECK(svc.plugin(0, &p) == 1 && std::string(p.mod) == "Probe Mod" && p.awaiting_approval == 0);

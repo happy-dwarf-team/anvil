@@ -10,7 +10,8 @@
  * opt-ins, the record of the last start, the multiplayer lock, and the
  * modules, settings and dependencies of plugins that are off (ADR 0013);
  * since 1.24 the next start's plan of each plugin (ADR 0014); since 1.25 the
- * plugins' notes in crash reports (anvil#426).
+ * plugins' notes in crash reports (anvil#426); since 1.29 the opt-in Approve
+ * from the team's list and who approved a plugin from a mod (ADR 0016).
  * Fields and functions are only appended: a caller checks `size` before it
  * reads a later one.
  *
@@ -177,6 +178,22 @@ typedef struct AnvilControlModPlugin {
     int revoked_next_start;
     /* Appended in 1.7 (#158): `reason` as a message (see AnvilControlPlugin). */
     const char *reason_message;
+    /* Appended in 1.29 (ADR 0016, design §14.1). Who made trust.toml's
+     * approval at this start: "list" (the team's list), "player", or "" when
+     * there is none. */
+    const char *approved_by;
+    /* The team's list approved it in this process (approve_mod_plugin_by_list);
+     * it loads from the next start, as approved_next_start says. */
+    int list_approved_next_start;
+    /* The team's list may approve its hash now, by trust.toml and
+     * list-declined.toml as they are now: it is pending with no approval of
+     * its id, or an update in the mod the id is bound to; it is not shadowed,
+     * a conflict or invalid; and the player did not revoke it from this mod.
+     * Whether its hash is listed and not withdrawn or blocked is the caller's
+     * to check: the core does not read the list. */
+    int list_may_approve;
+    /* list-declined.toml holds its id and mod now. */
+    int list_declined;
 } AnvilControlModPlugin;
 
 /* A module of a plugin (ADR 0011, appended in 1.22). Strings are valid for the
@@ -395,7 +412,8 @@ typedef struct AnvilControlService {
     /* Approves the plugin at `index` with the hash the player was shown:
      * copies it to anvil/data/anvil/approved/<id>/<hash>/, checks the copy
      * and binds the id to its mod in anvil/trust.toml. It loads from the
-     * next start; the copy this start loaded stays. Only on the player's
+     * next start; the copy this start loaded stays. Since 1.29 it also
+     * removes the id and mod from list-declined.toml. Only on the player's
      * request. INVALID_ARGUMENT when the hash is not the plugin's, NOT_FOUND
      * for an unknown index, INTERNAL with `error` when it cannot be done. It
      * copies and hashes files, so it may take a moment. */
@@ -517,6 +535,33 @@ typedef struct AnvilControlService {
      * it): the overlay is its writer while the game runs. Only on the
      * player's request; never for a blocked hash, which the caller checks. */
     AnvilResult (*keep_withdrawn)(const char *hash, AnvilControlResult *out);
+
+    /* --- the opt-in Approve from the team's list (appended in 1.29, ADR 0016
+     * points 17-23, design §14.1) --- */
+    /* `trusted_list` in anvil/anvil.toml now: 1 on, 0 off (missing or not
+     * `true`). The core reads it on the first call, not at the start, and the
+     * loader never acts on it. */
+    int (*trusted_list)(void);
+    /* Turns the opt-in on or off in anvil/anvil.toml, every other line kept.
+     * The overlay is its writer while the game runs. It changes nothing that
+     * loads: the overlay then fetches the list and approves through
+     * approve_mod_plugin_by_list. Turning it off keeps the list's approvals
+     * and list-declined.toml. Only on the player's request. */
+    AnvilResult (*set_trusted_list)(int on, AnvilControlResult *out);
+    /* approve_mod_plugin for the team's list: the same checks and copy, and
+     * trust.toml records `by = "list"`. Only for a plugin whose
+     * list_may_approve is 1 now (INVALID_ARGUMENT otherwise) and a hash the
+     * caller found listed, not withdrawn and not blocked in a list it fetched
+     * in this run under the opt-in, which must be on (INVALID_ARGUMENT
+     * otherwise). */
+    AnvilResult (*approve_mod_plugin_by_list)(uint32_t index, const char *hash, AnvilControlResult *out);
+    /* revoke_mod_plugin by the player of a version that is not withdrawn: it
+     * also records the id and mod in anvil/data/anvil/list-declined.toml, so
+     * the team's list does not approve it from that mod again until the
+     * player approves it by hand (approve_mod_plugin removes the record). A
+     * revocation from a withdrawal warning uses revoke_mod_plugin, which
+     * records nothing. Only on the player's request. */
+    AnvilResult (*revoke_mod_plugin_declined)(uint32_t index, AnvilControlResult *out);
 } AnvilControlService;
 
 #ifdef __cplusplus

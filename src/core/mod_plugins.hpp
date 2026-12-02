@@ -115,12 +115,21 @@ bool copy_approved(const std::filesystem::path& anvil_dir, const std::string& id
 // earlier approval of the id). Copies of the id other than this one and
 // `keep_hash` (the copy the running game loaded) are removed where they can
 // be. False with `error`; trust.toml is then unchanged.
+//
+// `by` says who approves (ADR 0016 point 20): the team's list writes
+// `by = "list"`; the player's approval also removes a record of the id and its
+// mod from list-declined.toml (design §14.1), so the list may approve it again.
+enum class ApprovedBy { Player, List };
 bool approve_mod_plugin(const std::filesystem::path& anvil_dir, const ModPlugin& plugin, const std::string& hash,
-                        const std::string& keep_hash, std::string& error);
+                        const std::string& keep_hash, std::string& error, ApprovedBy by = ApprovedBy::Player);
 
 // Removes the approval of `id` from trust.toml and its approved copies other
-// than `keep_hash`. True also when there was none.
+// than `keep_hash`. True also when there was none. A non-empty `declined_mod`
+// (the player revoked a version that is not withdrawn, from that mod) first
+// records the id and mod in list-declined.toml, so the team's list does not
+// approve it from that mod again (ADR 0016 point 19); when that record cannot
+// be written nothing is revoked.
 bool revoke_mod_plugin(const std::filesystem::path& anvil_dir, const std::string& id, const std::string& keep_hash,
-                       std::string& error);
+                       std::string& error, std::string_view declined_mod = {});
 
 }  // namespace anvil

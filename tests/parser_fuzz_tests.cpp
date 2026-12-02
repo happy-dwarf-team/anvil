@@ -528,6 +528,62 @@ void anvil_toml(std::size_t iterations, std::uint64_t seed) {
     std::printf("  anvil.toml: %zu edits refused\n", refused);
 }
 
+// with_trusted_list on generated files, with or without a trusted_list line
+// of any scalar value: the edit parses, holds the value asked for (or stays
+// without the key when turned off), and changes no other key.
+void trusted_list_toml(std::size_t iterations, std::uint64_t seed) {
+    Gen g(seed);
+    for (std::size_t it = 0; it < iterations; ++it) {
+        std::string text = toml_file(g);
+        if (g.chance(60)) {
+            static const std::vector<std::string> kValues = {"true", "false", "\"yes\"", "'no'", "1", "0.5"};
+            const std::string line = std::string(g.chance(50) ? "trusted_list = " : "trusted_list=") + g.pick(kValues) +
+                                     (g.chance(30) ? "  # " + g.word() : "");
+            // A top-level key goes before the first table.
+            std::string_view body = text;
+            const bool bom = body.starts_with("\xEF\xBB\xBF");
+            if (bom) body.remove_prefix(3);
+            const std::string newline = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+            text = (bom ? "\xEF\xBB\xBF" : "") + line + newline + std::string(body);
+        }
+        const bool on = g.chance(50);
+        std::string error;
+        std::optional<std::string> edited;
+        try {
+            edited = anvil::with_trusted_list(text, on, error);
+        } catch (const std::exception& e) {
+            fail("trusted_list", std::string("exception: ") + e.what(), text);
+            continue;
+        }
+        if (!edited) {
+            fail("trusted_list", "refused: " + error, text);
+            continue;
+        }
+        std::string_view before_body = text, after_body = *edited;
+        check(after_body.starts_with("\xEF\xBB\xBF") == before_body.starts_with("\xEF\xBB\xBF"), "trusted_list",
+              "BOM changed", text);
+        if (before_body.starts_with("\xEF\xBB\xBF")) before_body.remove_prefix(3);
+        if (after_body.starts_with("\xEF\xBB\xBF")) after_body.remove_prefix(3);
+        toml::table before, after;
+        try {
+            before = toml::parse(before_body);
+            after = toml::parse(after_body);
+        } catch (const toml::parse_error& e) {
+            fail("trusted_list", std::string("does not parse: ") + std::string(e.description()), text);
+            continue;
+        }
+        const toml::node* value = after.get("trusted_list");
+        if (on || before.get("trusted_list") != nullptr) {
+            check(value != nullptr && value->is_boolean() && value->value<bool>() == on, "trusted_list", "wrong value", text);
+        } else {
+            check(value == nullptr, "trusted_list", "added when turned off", text);
+        }
+        before.erase("trusted_list");
+        after.erase("trusted_list");
+        check(before == after, "trusted_list", "other keys changed", text);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -538,6 +594,7 @@ int main() {
         {"map mode files", map_mode_files},
         {".mod descriptors", descriptors},
         {"dlc_load.json", dlc_load},
+        {"anvil.toml trusted_list", trusted_list_toml},
         {"anvil.toml list edits", anvil_toml},
     };
     for (const auto& [name, target] : targets) {
