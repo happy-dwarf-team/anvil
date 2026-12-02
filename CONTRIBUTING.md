@@ -383,7 +383,8 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Configure fetches toml++ 3.4.0 and SafetyHook 0.7.0 with Zydis 4.1.0. The Rust crates
+Configure fetches toml++ 3.4.0 and SafetyHook 0.7.0 with Zydis 4.1.0 (and Dear ImGui and
+miniz for the overlay and the Manager); see [Fetched dependencies](#fetched-dependencies). The Rust crates
 (`sdk/rust/anvil-sys`, `sdk/rust/anvil-sdk`) and the Rust examples are a Cargo workspace at
 the root ([design §9](docs/design.md#9-plugin-api-2)). They need Rust 1.82 or newer (CI uses
 1.99.1) and the `anvil.exe` built above, which the examples' `build.rs` runs:
@@ -424,6 +425,21 @@ memory budgets (design §17). CI only runs this; it does not gate on the bytes:
 ```powershell
 build/Release/anvil_bench.exe --memory --out bench-memory.json
 bench/run-lab.ps1 -Memory   # exit 1 over a budget
+```
+
+### Fetched dependencies
+
+Each `FetchContent_Declare` that clones a repository pins a commit, with its release tag in a
+comment (`GIT_TAG <40 hex digits> # v3.4.0`), since what it builds ends up in the attested
+`version.dll`; Zydis is declared in the root `CMakeLists.txt` before SafetyHook, so its pin
+wins over SafetyHook's tag. Dependabot does not read CMake files:
+`.github/workflows/deps-check.yml` runs `tools/deps-check.py` monthly, fails when a tag no
+longer points to its pin, and comments on the open issue labelled `deps-check` (or opens one)
+when a newer release exists. An update is a `build` pull request that moves the commit and the
+comment together. Locally:
+
+```powershell
+python tools/deps-check.py   # exit 1: a pin failed, 2: an update is available
 ```
 
 ## Texts for players and translations

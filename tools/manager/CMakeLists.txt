@@ -7,13 +7,13 @@
 # catalog. The release check is anvil_net's, shared with anvil-overlay. The
 # tests link it directly.
 
-# miniz, pinned to a release tag and compiled here from its sources (its own
-# CMakeLists.txt is not used): reads and, for the tests, writes zip archives.
+# miniz, pinned to the commit of a release tag and compiled here from its
+# sources (its own CMakeLists.txt is not used): reads and, for the tests,
+# writes zip archives.
 include(FetchContent)
 FetchContent_Declare(miniz
     GIT_REPOSITORY https://github.com/richgel999/miniz.git
-    GIT_TAG 3.0.2
-    GIT_SHALLOW TRUE
+    GIT_TAG 293d4db1b7d0ffee9756d035b9ac6f7431ef8492 # 3.0.2
     SOURCE_SUBDIR no-cmake)
 FetchContent_MakeAvailable(miniz)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/miniz/miniz_export.h "#pragma once\n#define MINIZ_EXPORT\n")

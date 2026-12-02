@@ -25,16 +25,25 @@ option(ANVIL_BUILD_TESTS "Build unit tests" ON)
 option(ANVIL_BUILD_EXAMPLES "Build the example plugins" ON)
 option(ANVIL_BUILD_BENCH "Build the microbenchmarks (anvil_bench, not a ctest)" ON)
 
+# Every fetched dependency is pinned to a commit, not to a tag that can move:
+# what it builds ends up in the attested version.dll. The comment after each
+# GIT_TAG names the release; tools/deps-check.py (the monthly deps-check
+# workflow) checks that the tag still points there and reports newer releases.
+# FetchContent cannot fetch a commit shallowly, so there is no GIT_SHALLOW.
 include(FetchContent)
 FetchContent_Declare(tomlplusplus
     GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
-    GIT_TAG v3.4.0
-    GIT_SHALLOW TRUE)
+    GIT_TAG 30172438cee64926dc41fdd9c11fb3ba5b2ba9de) # v3.4.0
+# SafetyHook fetches Zydis by its tag; the first declaration of a name wins,
+# so this one pins it (zycore is a submodule Zydis pins itself).
 set(SAFETYHOOK_FETCH_ZYDIS ON CACHE BOOL "" FORCE)
+FetchContent_Declare(Zydis
+    GIT_REPOSITORY https://github.com/zyantific/zydis.git
+    GIT_TAG 569320ad3c4856da13b9dbf1f0d9e20bda63870e # v4.1.0
+    EXCLUDE_FROM_ALL)
 FetchContent_Declare(safetyhook
     GIT_REPOSITORY https://github.com/cursey/safetyhook.git
-    GIT_TAG v0.7.0
-    GIT_SHALLOW TRUE
+    GIT_TAG 19223663fb8a573253ffb2e82da87cc354bf5c16 # v0.7.0
     # The trap handler continues only execute faults (anvil#545 C5).
     PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-safetyhook.cmake)
 FetchContent_MakeAvailable(tomlplusplus safetyhook)
@@ -394,6 +403,10 @@ if(ANVIL_BUILD_TESTS)
         add_test(NAME anvil_catalog_weekly_tests
                  COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/catalog_weekly_tests.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/catalog/weekly.py)
+        # tools/deps-check.py, the monthly check of the fetched dependencies' pins, without the network.
+        add_test(NAME anvil_deps_check_tests
+                 COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/deps_check_tests.py
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/deps-check.py)
     endif()
 
     add_executable(anvil_game_tests tests/game_tests.cpp)
