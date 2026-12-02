@@ -293,6 +293,37 @@ versions, adds `blocked` entries or removes versions passes without downloads.
 `tests/tools/catalog_update_tests.py` (in `ctest`) covers each refusal without
 the network.
 
+### The weekly check
+
+`.github/workflows/catalog-check.yml` runs `catalog/weekly.py` every Monday
+(and on `workflow_dispatch`) with the workflow token and no secret:
+
+- `update.py --check --all`: every pin and every listed version that is not
+  withdrawn, so a repository, commit, tag or release zip that vanished or
+  changed fails (the entry stays; the maintainer decides whether to withdraw,
+  [catalog/REVIEW.md](catalog/REVIEW.md#withdrawals-and-blocks));
+- the Workshop: for each team plugin with a Workshop item (`workshop` in
+  `trusted.json`, or the link of its catalog entry), Steam's public
+  `GetPublishedFileDetails` (no key, no download) gives the content id
+  `hcontent_file` and `time_updated`. An update made while a successful
+  `workshop-publish.yml` run of the plugin's repository was running passes.
+  Without such a run, the same content id as the previous run recorded is a
+  texts-only edit and passes; another content id, or no record (the first
+  run), fails. A deleted, hidden or banned item fails too.
+
+A failure comments on the open issue labelled `catalog-check`, or opens one
+(and the label); a run that passes again says so there once, and the
+maintainer closes the issue. The run's summary has the report. The content ids
+go from run to run in the `catalog-check-state` artifact (90 days), which is
+why the job reads `actions`. Run it locally without touching the issue:
+
+```powershell
+python catalog/weekly.py --state-out $env:TEMP\workshop.json --issue --dry-run
+```
+
+`tests/tools/catalog_weekly_tests.py` (in `ctest`) covers it without the
+network.
+
 ## Versions and releases
 
 Releases are automated with

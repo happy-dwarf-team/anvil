@@ -1,0 +1,85 @@
+name: catalog-check
+
+# The weekly check of the team's list (ADR 0016 point 3, design §14.2).
+# catalog/weekly.py runs `catalog/update.py --check --all`, which downloads
+# and verifies every catalog pin and every listed version that is not
+# withdrawn (a repository, commit, tag or release zip that vanished or
+# changed), and reads the Workshop items of the team's plugins from Steam
+# (GetPublishedFileDetails, no key): content that changed with no successful
+# workshop-publish run of the plugin's repository fails. A failure comments
+# on the open issue labelled catalog-check, or opens one; the maintainer
+# closes it. The Workshop content ids go from run to run in the
+# catalog-check-state artifact, which is what `actions: read` is for. No
+# secret: the workflow token reads the public repositories. CONTRIBUTING.md
+# ("The weekly check") describes it.
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-check-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      # The newest record of an earlier run on the same branch; none on the
+      # first run, which then cannot tell a texts-only Workshop edit.
+      - name: Previous record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/state-in"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalog-check-state&per_page=100" |
+            jq -r --arg branch "$GITHUB_REF_NAME" \
+              '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == $branch)][0].id // empty')
+          if [ -n "$id" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/state.zip"
+            unzip -o "$RUNNER_TEMP/state.zip" -d "$RUNNER_TEMP/state-in"
+            echo "the record of artifact $id"
+          else
+            echo "no earlier record on $GITHUB_REF_NAME"
+          fi
+
+      - name: Check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python -X utf8 -I catalog/weekly.py --issue
+          --state-in "$RUNNER_TEMP/state-in/workshop.json"
+          --state-out "$RUNNER_TEMP/state-out/workshop.json"
+          --report "$RUNNER_TEMP/report.md"
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/report.md" ]; then
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: catalog-check-state
+          path: ${{ runner.temp }}/state-out/workshop.json
+          retention-days: 90
+          if-no-files-found: ignore
