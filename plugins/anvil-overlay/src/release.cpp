@@ -23,12 +23,14 @@ Notice release_question() {
     n.id = "release-question";
     n.kind = NoticeKind::Info;
     n.until_closed = true;
-    n.title = tr("Check for new Anvil releases?");
-    n.lines.push_back(tr("Should Anvil ask GitHub for its latest release when the game starts? It only shows a notice "
-                         "with a link; nothing is downloaded. Anvil Manager asks the same, and one answer counts for "
-                         "both; the Manager also looks for updates of the team's plugins with it. You can change it "
-                         "in the panel's settings."));
-    n.actions.push_back({NoticeAction::Type::ReleaseCheckOn, {}, tr("Yes, check for releases"), {}});
+    // The Manager's question in the game (design §15): the same two rows (#645's words). Anvil Manager
+    // asks the same, and one answer counts for both.
+    n.title = tr("Check GitHub for updates?");
+    n.lines.push_back(tr("A newer Anvil, when the game or Manager starts."));
+    n.lines.push_back(tr("Plugin updates and withdrawn versions, in the Manager."));
+    n.lines.push_back(tr("Nothing is downloaded, installed or approved until you click. One answer counts here and in "
+                         "Anvil Manager; change it later in the panel's settings."));
+    n.actions.push_back({NoticeAction::Type::ReleaseCheckOn, {}, tr("Yes"), {}});
     n.actions.push_back({NoticeAction::Type::ReleaseCheckOff, {}, tr("No"), {}});
     return n;
 }

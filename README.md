@@ -183,11 +183,12 @@ menu" on its Anvil tab makes that one click, and uninstalling removes the entry.
   installs or updates one with a click (Anvil 1.9 and later): the Manager
   downloads the zip of the release the list pins, installs it only if its
   SHA-256 matches, and shows what `anvil check` finds first. From Anvil 1.15,
-  if you agreed to the release check, it reads the list when it starts and shows which
-  installed plugins have an update; no zip is downloaded until you
-  click. See
-  [ADR 0002](docs/adr/0002-manager-plugin-catalog.md) and
-  [ADR 0006](docs/adr/0006-catalog-check-at-start.md).
+  if you agreed to the release check, it reads the catalog and the team's list when
+  it starts and shows which installed plugins have an update; no zip is downloaded
+  and nothing is approved until you click. See
+  [ADR 0002](docs/adr/0002-manager-plugin-catalog.md),
+  [ADR 0006](docs/adr/0006-catalog-check-at-start.md) and
+  [ADR 0016](docs/adr/0016-team-reviewed-plugin-list.md).
 - It installs a plugin from its release zip after checking it against your
   `eu4.exe`. Its Plugins tab lists your plugins, the ones that come with
   enabled mods and the ones that come with Anvil; for each it turns the plugin

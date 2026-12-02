@@ -345,6 +345,20 @@ jobs:
               '--lang', 'en', '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', 'approve', '--origin', $origin)
             if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --origin $origin failed ($($manager.ExitCode))" }
           }
+          # The From mods line naming the copy of the team's list in use (the built-in copy is in every set
+          # above) and the release check's question (ADR 0016), in English, German and Japanese.
+          foreach ($lang in 'en', 'de', 'ja') {
+            foreach ($list in 'fetched', 'failed') {
+              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+                '--screenshot', "manager-screenshots/$lang-100-list-$list", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
+                '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--list', $list, '--height', 1100)
+              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --list $list $lang failed ($($manager.ExitCode))" }
+            }
+            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+              '--screenshot', "manager-screenshots/$lang-100-ask-releases", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
+              '--lang', $lang, '--scale', 100, '--tab', 'Anvil', '--ask-releases')
+            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --ask-releases $lang failed ($($manager.ExitCode))" }
+          }
           # The Benchmark page's Send line for the receiver's busy and daily-limit answers and an unreadable one,
           # in English, German and Japanese.
           foreach ($lang in 'en', 'de', 'ja') {

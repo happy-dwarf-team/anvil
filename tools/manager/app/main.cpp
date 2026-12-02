@@ -7,11 +7,13 @@
 //   AnvilManager.exe --remove-after-exit <exe> <pid>   (internal: the uninstall's last step)
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
 //                    [--tab <name>] [--select <plugin>] [--build <id>] [--dialog install|uninstall|approve|zip:<file>]
-//                    [--origin <case>]
+//                    [--origin <case>] [--list fetched|failed] [--ask-releases] [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
 //       writes <dir>/<tab>.png and exits; it reads the folder and writes nothing
 //       else. --build takes a fixture's eu4.exe for that game build; --origin gives the
-//       selected plugin and the prompts a sample case of the origin card (manager_app.hpp).
+//       selected plugin and the prompts a sample case of the origin card (manager_app.hpp),
+//       --list the From mods line a sample copy of the team's list, --ask-releases the
+//       Anvil page the release check's question.
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "i18n/cjk_font.hpp"
@@ -385,8 +387,11 @@ struct ShotOptions {
     std::string build;
     std::string dialog;  // "install", "uninstall", "approve", "zip:<file>": the shot shows that dialog over the page
     std::string origin;  // ManagerApp::Screenshot::origin
+    std::string list;    // ManagerApp::Screenshot::list
+    bool ask_releases = false;
     int scale = 100;
     int width = 1040;  // the window's width at 100 %: a narrower one shows the sidebar's rail
+    int height = 720;  // its height at 100 %: a taller one shows a long list whole
 };
 
 // The system's caption in Forge's colours (docs/ui-design-system.md, "Shell"):
@@ -444,8 +449,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (args[i] == L"--build" && i + 1 < args.size()) shot_options().build = anvil::narrow(args[++i]);
         if (args[i] == L"--dialog" && i + 1 < args.size()) shot_options().dialog = anvil::narrow(args[++i]);
         if (args[i] == L"--origin" && i + 1 < args.size()) shot_options().origin = anvil::narrow(args[++i]);
+        if (args[i] == L"--list" && i + 1 < args.size()) shot_options().list = anvil::narrow(args[++i]);
+        if (args[i] == L"--ask-releases") shot_options().ask_releases = true;
         if (args[i] == L"--scale" && i + 1 < args.size()) shot_options().scale = std::max(50, _wtoi(args[++i].c_str()));
         if (args[i] == L"--width" && i + 1 < args.size()) shot_options().width = std::max(720, _wtoi(args[++i].c_str()));
+        if (args[i] == L"--height" && i + 1 < args.size()) shot_options().height = std::max(480, _wtoi(args[++i].c_str()));
         // The Manager's own language, which every later choice of it honours. Not
         // through ANVIL_LANGUAGE: the game the Manager starts would inherit it.
         if (args[i] == L"--lang" && i + 1 < args.size()) {
@@ -488,7 +496,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // The screenshot mode's window is a hidden popup: its client area is the whole window.
     const HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Anvil Manager", shot ? WS_POPUP : WS_OVERLAPPEDWINDOW,
                                         shot ? 0 : CW_USEDEFAULT, shot ? 0 : CW_USEDEFAULT, static_cast<int>((shot ? shot->width : 1040) * g_scale),
-                                        static_cast<int>(720 * g_scale), nullptr, nullptr, instance, nullptr);
+                                        static_cast<int>((shot ? shot->height : 720) * g_scale), nullptr, nullptr, instance, nullptr);
     if (window == nullptr) return 1;
     if (!shot) g_scale = GetDpiForWindow(window) / 96.0f;
 
@@ -516,7 +524,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ImGui_ImplDX11_Init(graphics.device, graphics.context);
 
     std::optional<ManagerApp::Screenshot> screenshot;
-    if (shot) screenshot = ManagerApp::Screenshot{shot->build, shot->origin};
+    if (shot) screenshot = ManagerApp::Screenshot{shot->build, shot->origin, shot->list, shot->ask_releases};
     auto app = std::make_unique<ManagerApp>(window, std::move(package), package_error, game, screenshot);
     g_app = app.get();
 

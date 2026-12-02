@@ -47,6 +47,12 @@ using ::anvil::ui::kOnEmber;
 using ::anvil::ui::kText;
 using ::anvil::ui::kTextWeak;
 
+LocalTime local_time_now() {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    return {t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute};
+}
+
 // The `language` setting of the overlay in that game folder, when it names one.
 std::optional<i18n::Language> overlay_language(const fs::path& game) {
     const SettingsFileResult schema = load_settings(game / "anvil" / "plugins" / "anvil-overlay" / "settings.toml");
@@ -241,8 +247,20 @@ ManagerApp::ManagerApp(HWND window, std::optional<Package> package, std::string 
     }
     follow_language(game);
     catalog_ = load_embedded_catalog(catalog_error_);
+    if (screenshot_) {
+        settings_.asked_releases = !screenshot_->ask_releases;
+        // The From mods line's sample cases; nothing is fetched in this mode.
+        if (screenshot_->list == "fetched") team_list_.fetched_at = LocalTime{2026, 12, 2, 18, 2};
+        if (screenshot_->list == "failed") team_list_.error = trf("cannot reach {0} (error {1})", {"GitHub", "12007"});
+    }
     if (!game.empty() && package_) choose_game(game);
     if (settings_.check_releases) check_for_updates();
+    else log_to_folder(ANVIL_LOG_INFO, team_list_not_requested_log(ANVIL_VERSION));
+}
+
+LocalTime ManagerApp::shown_now() const {
+    if (screenshot_ && screenshot_->list == "fetched") return LocalTime{2026, 12, 2, 19, 30};
+    return local_time_now();
 }
 
 void ManagerApp::check_for_updates() {
@@ -357,6 +375,7 @@ void ManagerApp::poll() {
             catalog_ = std::move(fetch.catalog);
             catalog_fetched_ = true;
         }
+        take_list(fetch.list, catalog_by_check_ ? TeamListConsent::ReleaseCheck : TeamListConsent::GetCurrentList);
     }
     if (download_pending_.valid() && download_pending_.wait_for(0s) == std::future_status::ready) {
         downloaded(download_pending_.get());
@@ -391,6 +410,28 @@ void ManagerApp::poll() {
     }
     if (benchmark_busy_ && !benchmark_.busy()) refresh();
     benchmark_busy_ = benchmark_.busy();
+    // The Manager's lines for anvil.log go into the folder only while no game of it runs (ADR 0013 point 6),
+    // once the first check of its processes is made, and never between the starts of a benchmark series.
+    const bool checked = running_checked_ != std::chrono::steady_clock::time_point{};
+    folder_log_.flush(game_, screenshot_.has_value() || !checked || running_ || benchmark_.busy());
+}
+
+void ManagerApp::log_to_folder(AnvilLogLevel level, const std::string& message) {
+    if (screenshot_) return;  // the screenshot mode writes nothing
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started_).count();
+    folder_log_.add(manager_log_line(level, ms, message));
+}
+
+void ManagerApp::take_list(const TeamListFetch& fetch, TeamListConsent consent) {
+    const TeamListTaken taken = take_team_list(fetch, consent, trusted::run_copies());
+    log_to_folder(taken.level, taken.log);
+    if (!taken.replaced) {
+        team_list_.error = taken.error;
+        return;
+    }
+    team_list_.error.clear();
+    team_list_.fetched_at = local_time_now();
+    refresh();  // the source levels and warnings of the Plugins page come from the freshest copy
 }
 
 // A benchmark series locks every page but its own; a zip dropped or downloaded
@@ -831,10 +872,12 @@ void ManagerApp::draw_anvil_tab() {
     if (!settings_.asked_releases) {
         ImGui::Spacing();
         begin_banner("ask-releases", Tone::Info);
-        wrapped(tr("Should Anvil ask GitHub for new releases when the Manager or the game starts? The game asks about "
-                   "Anvil; the Manager also reads the list of the team's plugins and shows which installed ones have an "
-                   "update. Nothing is downloaded or installed until you click. You can change this in About, and for "
-                   "the game in the Anvil panel's settings."));
+        // The release check's consent (ADR 0005, 0006; since ADR 0016 the Manager also reads the team's
+        // list with the catalog). An earlier answer still counts; the words are #645's.
+        ::anvil::ui::strong(tr("Check GitHub for updates?"));
+        bullet(tr("A newer Anvil, when the game or Manager starts."));
+        bullet(tr("Plugin updates and withdrawn versions, in the Manager."));
+        weak_wrapped(tr("Nothing is downloaded, installed or approved until you click. Change it later in About."));
         const auto answer = [&](bool yes) {
             settings_.asked_releases = true;
             settings_.check_releases = yes;
@@ -842,9 +885,9 @@ void ManagerApp::draw_anvil_tab() {
             save_manager_settings(settings_, error);
             if (yes) check_for_updates();
         };
-        if (ImGui::Button(tr("Yes, check for releases"))) answer(true);
-        ImGui::SameLine();
         if (ImGui::Button(tr("No"))) answer(false);
+        ImGui::SameLine();
+        if (primary_button(tr("Yes"))) answer(true);
         end_banner(Tone::Info);
     }
     if (release_ && release_->release && newer_release(release_->release->tag, ANVIL_VERSION)) {
@@ -1295,9 +1338,8 @@ void ManagerApp::draw_about_tab() {
         save_manager_settings(settings_, error);
         if (check) check_for_updates();
     }
-    ::anvil::ui::checkbox_note(tr("Anvil and its plugins, from GitHub, when the Manager or the game starts. For Anvil a link is "
-                               "shown, and the Catalog and Plugins pages show plugin updates; nothing is downloaded until you "
-                               "click. To update Anvil, run the Manager of the new release."));
+    ::anvil::ui::checkbox_note(tr("When the game or Manager starts: a newer Anvil, plugin updates and withdrawn versions. Nothing "
+                               "is downloaded or approved until you click."));
     // The overlay's setting in the words the overlay shows: each catalog quotes its
     // translations/ (tests/i18n_tests.cpp checks that they agree).
     ::anvil::ui::checkbox_note(tr("The game follows this answer unless the Anvil panel's setting \"Check for new Anvil releases\" says On or Off."));
