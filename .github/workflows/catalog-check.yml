@@ -17,7 +17,6 @@ on:
   schedule:
     - cron: "41 5 * * 1"
   workflow_dispatch:
-  pull_request:  # TEMPORARY test trigger, removed before merge
 
 permissions:
   contents: read
@@ -51,7 +50,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/state-in"
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalog-check-state&per_page=100" |
-            jq -r --arg branch "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" \
+            jq -r --arg branch "$GITHUB_REF_NAME" \
               '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == $branch)][0].id // empty')
           if [ -n "$id" ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/state.zip"
@@ -65,7 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          python -X utf8 -I catalog/weekly.py --issue ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+          python -X utf8 -I catalog/weekly.py --issue
           --state-in "$RUNNER_TEMP/state-in/workshop.json"
           --state-out "$RUNNER_TEMP/state-out/workshop.json"
           --report "$RUNNER_TEMP/report.md"
