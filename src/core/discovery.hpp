@@ -31,6 +31,9 @@ struct AnvilSettings {
     // `default` is false, and turned off. At the next start.
     std::vector<std::string> enabled_modules;
     std::vector<std::string> disabled_modules;
+    // Approve from the team's list (ADR 0016 point 23): read for the Manager,
+    // the overlay and anvil check; the loader and the start plan never act on it.
+    bool trusted_list = false;
     std::string error;
     uint32_t line = 0;
 };

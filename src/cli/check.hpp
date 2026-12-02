@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace anvil::cli {
@@ -95,6 +96,10 @@ struct CheckReport {
     // What does not fail the check: a text of the plugin without a
     // translation (without --complete-translations).
     std::vector<Problem> warnings;
+    // What the author should know and that is no problem at all: plugin.toml
+    // names no https:// repository, so players read "No source code" (#643).
+    // Only `anvil check <plugin-dir>` adds them.
+    std::vector<Problem> notes;
     size_t translations = 0;  // files in translations/ that parsed
 };
 
@@ -125,11 +130,17 @@ CheckReport check_report(const PluginCheck& check, const CheckOptions& options, 
 
 std::string format_report(const CheckReport& report, Format format);
 
+// The note `anvil check <plugin-dir>` adds when plugin.toml declares no source
+// (no `repository`, or one that is not https://); "" when it does.
+std::string source_note(const Manifest& manifest);
+
 // The report as a JSON object, each line prefixed with `pad` (not the first).
 // With a `folder` it is one entry of anvil check --game: it names the folder
-// and, if given, its `status`, and leaves out the tool.
+// and, if given, its `status`, and leaves out the tool. `extra` members
+// (a key and its JSON value) come last.
+using JsonMembers = std::vector<std::pair<std::string, std::string>>;
 std::string report_json(const CheckReport& report, const std::string& pad = {}, const std::string& folder = {},
-                        const std::string& status = {});
+                        const std::string& status = {}, const JsonMembers& extra = {});
 
 // One line per problem as `file:line: <level>: message` or a GitHub workflow command.
 std::string problem_lines(const std::vector<Problem>& problems, Format format, const char* level);

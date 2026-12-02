@@ -5,6 +5,9 @@
 #include "cli/game.hpp"
 #include "core/game_build.hpp"
 #include "core/mod_plugins.hpp"
+#include "core/plugin_hash.hpp"
+#include "core/trust.hpp"
+#include "core/trusted_list.hpp"
 #include "test_image.hpp"
 #include "test_support.hpp"
 
@@ -101,8 +104,9 @@ struct Game {
 
     std::vector<std::string> mods;
 
-    GameReport check(const fs::path& game = {}) const {
+    GameReport check(const fs::path& game = {}, std::shared_ptr<const trusted::List> list = nullptr) const {
         GameOptions options;
+        options.list = std::move(list);
         options.game_dir = game.empty() ? dir : game;
         options.user_dir = user;
         const std::string sha = exe_sha256;
@@ -569,7 +573,7 @@ int main(int argc, char** argv) {
         CHECK(contains(json, "\"result\": \"problems\"") && contains(json, "\"exit_code\": 1"));
         CHECK(contains(json, "\"game\": {\"folder\": ") && contains(json, "\"exe\": {\"name\": \"eu4.exe\", \"sha256\": \"" + game.exe_sha256));
         CHECK(contains(json, "\"build\": \"test-build\"}"));
-        CHECK(contains(json, "\"anvil_toml\": {\"enabled\": true, \"disabled_plugins\": [\"e-off\"]}"));
+        CHECK(contains(json, "\"anvil_toml\": {\"enabled\": true, \"disabled_plugins\": [\"e-off\"], \"trusted_list\": false}"));
         CHECK(contains(json, "\"plugins\": [\n    {\n      \"folder\": \"a-core\",\n      \"status\": \"loaded\",\n      \"result\": \"ok\""));
         CHECK(contains(json, "\"status\": \"disabled\"") && contains(json, "\"status\": \"skipped\""));
         CHECK(contains(json, "\"load_order\": [\n    {\"id\": \"a-core\", \"version\": \"1.0.0\", \"phase\": \"main\", \"folder\": \"a-core\"},\n"));
@@ -589,6 +593,117 @@ int main(int argc, char** argv) {
         CHECK(contains(cannot_json, "\"result\": \"cannot-check\"") && contains(cannot_json, "\"cannot_check\": ") &&
               contains(cannot_json, "\"plugins\": [],"));
         CHECK(format_game_report(clean.check(clean.root / "none"), Format::Github).starts_with("::error title=anvil check::"));
+    });
+
+    run("the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)", [&] {
+        Game game;
+        game.plugin("anvil-game", "repository = \"https://github.com/happy-dwarf-team/anvil\"\n");
+        game.plugin("l-verified");
+        game.plugin("l-declared", "repository = \"https://codeberg.org/x/l-declared\"\n");
+        game.plugin("l-none");
+        game.plugin("l-http", "repository = \"http://example.org/l-http\"\n");
+        game.plugin("l-withdrawn", "repository = \"https://github.com/o/l-withdrawn\"\n");
+        game.plugin("l-blocked");
+        const fs::path m_verified = game.mod_plugin("Mod A", "m-verified");
+        const fs::path m_blocked = game.mod_plugin("Mod A", "m-blocked");
+        const fs::path m_update = game.mod_plugin("Mod A", "m-update", "repository = \"https://github.com/o/m-update\"\n");
+        CHECK(game.approve("m-verified", "Mod A") && game.approve("m-update", "Mod A"));
+        // The list approved m-verified (A9 writes this; here by hand).
+        const fs::path trust_file = game.dir / "anvil" / "trust.toml";
+        TrustFile trust = read_trust(trust_file);
+        for (TrustEntry& e : trust.entries) {
+            if (e.id == "m-verified") e.by = "list";
+        }
+        std::string error;
+        CHECK(write_trust(trust_file, trust.entries, error));
+        const fs::path local = game.dir / "anvil" / "plugins";
+        const auto hash_of = [](const fs::path& folder) { return hash_plugin_folder(folder).sha256; };
+        const std::string m_update_old = hash_of(m_update);
+        write(m_update / "m-update.dll", "MZ new");  // an update that is not listed yet
+
+        auto list = std::make_shared<trusted::List>();
+        const auto add = [&](const std::string& game_name, const std::string& id, const std::string& hash, char commit,
+                             std::optional<trusted::Withdrawal> withdrawn = std::nullopt) {
+            trusted::ListedPlugin p;
+            p.game = game_name;
+            p.id = id;
+            p.repository = "https://github.com/o/" + id;
+            p.repository_id = 1;
+            p.workflow = ".github/workflows/release.yml";
+            trusted::ListedVersion v;
+            v.version = "1.0.0";
+            v.hash = hash;
+            v.commit = std::string(40, commit);
+            v.listed = "2026-12-02";
+            v.basis = commit == 'b' ? trusted::Basis::Baseline : trusted::Basis::Reviewed;
+            v.withdrawn = std::move(withdrawn);
+            p.versions.push_back(v);
+            list->plugins.push_back(p);
+        };
+        add("eu4", "l-verified", hash_of(local / "l-verified"), 'a');
+        add("eu4", "l-withdrawn", hash_of(local / "l-withdrawn"), 'c',
+            trusted::Withdrawal{"2026-12-05", trusted::WithdrawalKind::Security, "Leaks."});
+        add("eu4", "m-verified", hash_of(m_verified), 'b');
+        add("eu4", "m-update", m_update_old, 'd', trusted::Withdrawal{"2026-12-06", trusted::WithdrawalKind::Crash, "Crashes."});
+        add("ck3", "l-none", hash_of(local / "l-none"), 'e');  // another game's entry: passed by
+        list->blocked.push_back({"eu4", "l-blocked", hash_of(local / "l-blocked"), "", "2026-12-07", "Harmful."});
+        list->blocked.push_back({"eu4", "m-blocked", hash_of(m_blocked), "", "2026-12-08", "Also harmful."});
+
+        const GameReport r = game.check({}, list);
+        const auto source = [&](const std::string& folder) { return plugin_of(r, folder)->list.source; };
+        const auto mod = [&](const std::string& id) -> const GameModPlugin& {
+            for (const auto& p : r.mod_plugins) {
+                if (p.id == id) return p;
+            }
+            throw std::runtime_error("no mod plugin " + id);
+        };
+        CHECK(source("anvil-game").standard && source("anvil-game").level == trusted::Level::Declared);
+        CHECK(source("l-verified").level == trusted::Level::Verified && !source("l-verified").standard);
+        CHECK(source("l-verified").repository == "https://github.com/o/l-verified" && source("l-verified").commit == std::string(40, 'a'));
+        CHECK(source("l-declared").level == trusted::Level::Declared && source("l-declared").repository == "https://codeberg.org/x/l-declared");
+        CHECK(source("l-none").level == trusted::Level::None && source("l-http").level == trusted::Level::None);
+        CHECK(source("l-withdrawn").level == trusted::Level::Verified && plugin_of(r, "l-withdrawn")->list.withdrawn);
+        CHECK(source("l-blocked").level == trusted::Level::None && plugin_of(r, "l-blocked")->list.blocked);
+        CHECK(plugin_of(r, "l-none")->hash == hash_of(local / "l-none"));
+        CHECK(mod("m-verified").list.source.level == trusted::Level::Verified && mod("m-verified").approved_by == "list");
+        CHECK(mod("m-blocked").list.blocked && mod("m-blocked").state == ModPluginState::Pending);
+        const GameModPlugin& update = mod("m-update");
+        CHECK(update.state == ModPluginState::UpdatePending && update.approved_by == "player");
+        CHECK(update.list.source.level == trusted::Level::Declared && !update.list.withdrawn);
+        CHECK(update.approved_list && update.approved_list->withdrawn && update.approved_list->source.level == trusted::Level::Verified);
+        // Warnings, never problems: the exit code is the one without the list.
+        CHECK(r.list_warnings.size() == 4 && r.exit_code == kExitOk && game.check().exit_code == kExitOk);
+        CHECK(game.check().list_warnings.empty());
+
+        const std::string json = format_game_report(r, Format::Json);
+        CHECK(contains(json, "\"trusted_list\": false}"));
+        CHECK(contains(json, "\"hash\": \"" + hash_of(local / "l-verified") + "\",\n      \"source\": {\"level\": \"verified\", "
+                             "\"repository\": \"https://github.com/o/l-verified\", \"commit\": \"" + std::string(40, 'a') +
+                             "\", \"basis\": \"reviewed\"}"));
+        CHECK(contains(json, "\"source\": {\"level\": \"declared\", \"repository\": \"https://codeberg.org/x/l-declared\"}"));
+        CHECK(contains(json, "\"source\": {\"level\": \"declared\", \"repository\": \"https://github.com/happy-dwarf-team/anvil\", "
+                             "\"standard\": true}"));
+        CHECK(contains(json, "\"source\": {\"level\": \"none\"}"));
+        CHECK(contains(json, "\"withdrawn\": {\"date\": \"2026-12-05\", \"kind\": \"security\", \"reason\": \"Leaks.\"}"));
+        CHECK(contains(json, "\"blocked\": {\"date\": \"2026-12-07\", \"reason\": \"Harmful.\"}"));
+        CHECK(contains(json, "\"source\": {\"level\": \"verified\", \"repository\": \"https://github.com/o/m-verified\", \"commit\": \"" +
+                             std::string(40, 'b') + "\", \"basis\": \"baseline\"},"));
+        CHECK(contains(json, "\"blocked\": {\"date\": \"2026-12-08\", \"reason\": \"Also harmful.\"},\n"));
+        CHECK(contains(json, "\"by\": \"list\"}") && contains(json, "\"by\": \"player\", \"withdrawn\": {\"date\": \"2026-12-06\", "
+                                                                     "\"kind\": \"crash\", \"reason\": \"Crashes.\"}}"));
+
+        const std::string text = format_game_report(r, Format::Text);
+        CHECK(contains(text, "l-withdrawn/plugin.toml: warning: l-withdrawn 1.0.0: the team withdrew this version from its list "
+                             "on 2026-12-05 (security): Leaks.\n"));
+        CHECK(contains(text, "warning: l-blocked 1.0.0: the team's list knows this plugin folder to be harmful (blocked on 2026-12-07): Harmful."));
+        CHECK(contains(text, "warning: m-blocked 1.0.0 in mod 'Mod A': the team's list knows"));
+        CHECK(contains(text, "warning: the approved copy of m-update 1.0.0 from mod 'Mod A': the team withdrew this version"));
+        CHECK(contains(text, ", 4 warning(s): OK\n"));
+        const std::string github = format_game_report(r, Format::Github);
+        CHECK(contains(github, "::warning file=") && contains(github, "title=anvil check::l-withdrawn 1.0.0: the team withdrew"));
+
+        game.settings("trusted_list = true\n");
+        CHECK(contains(format_game_report(game.check({}, list), Format::Json), "\"trusted_list\": true}"));
     });
 
     run("anvil.exe check --game: arguments, exit codes and output", [&] {

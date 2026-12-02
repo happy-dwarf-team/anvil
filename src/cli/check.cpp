@@ -10,6 +10,7 @@
 #include "core/plugin_translation.hpp"
 #include "core/settings.hpp"
 #include "core/symbols.hpp"
+#include "core/trusted_list.hpp"
 
 #include <toml++/toml.hpp>
 
@@ -724,6 +725,11 @@ CheckReport check_plugin(const CheckOptions& options) {
     CheckReport out = check_report(check, options, reads_exe ? &game : nullptr);
     out.with_exe = report.with_exe;
     out.exe_name = report.exe_name;
+    if (out.manifest) {
+        if (const std::string note = source_note(*out.manifest); !note.empty()) {
+            out.notes.push_back({shown_path(options.plugin_dir, "plugin.toml"), 0, note});
+        }
+    }
     if (options.dump_bytes.empty() || out.exit_code == kExitCannotCheck) return out;
     if (!reads_exe || !check.symbols) {
         out.dump_skipped = "the plugin has no symbols.toml that parses";
@@ -751,7 +757,7 @@ CheckReport check_plugin(const CheckOptions& options) {
 }
 
 std::string report_json(const CheckReport& report, const std::string& pad, const std::string& folder,
-                        const std::string& status) {
+                        const std::string& status, const JsonMembers& extra) {
     const bool nested = !folder.empty();
     const std::string in = pad + "  ";  // members of the object
     const char* result = report.exit_code == kExitCannotCheck ? "cannot-check"
@@ -814,16 +820,22 @@ std::string report_json(const CheckReport& report, const std::string& pad, const
                ", \"line\": " + std::to_string(p.line) + ", \"message\": " + json_string(p.message) + "}";
     }
     out += report.problems.empty() ? "]" : "\n" + in + "]";
-    if (report.warnings.empty() && report.translations == 0) return out + "\n" + pad + "}";
-    out += ",\n" + in + "\"translations\": " + std::to_string(report.translations) + ",\n";
-    out += in + "\"warnings\": [";
-    for (size_t i = 0; i < report.warnings.size(); ++i) {
-        const Problem& p = report.warnings[i];
-        out += std::string(i == 0 ? "\n" : ",\n") + in + "  {\"file\": " + json_string(p.file) +
-               ", \"line\": " + std::to_string(p.line) + ", \"message\": " + json_string(p.message) + "}";
+    const auto problem_list = [&](const char* key, const std::vector<Problem>& list) {
+        out += ",\n" + in + "\"" + key + "\": [";
+        for (size_t i = 0; i < list.size(); ++i) {
+            const Problem& p = list[i];
+            out += std::string(i == 0 ? "\n" : ",\n") + in + "  {\"file\": " + json_string(p.file) +
+                   ", \"line\": " + std::to_string(p.line) + ", \"message\": " + json_string(p.message) + "}";
+        }
+        out += list.empty() ? "]" : "\n" + in + "]";
+    };
+    if (!report.warnings.empty() || report.translations != 0) {
+        out += ",\n" + in + "\"translations\": " + std::to_string(report.translations);
+        problem_list("warnings", report.warnings);
     }
-    out += report.warnings.empty() ? "]\n" + pad + "}" : "\n" + in + "]\n" + pad + "}";
-    return out;
+    if (!report.notes.empty()) problem_list("notes", report.notes);
+    for (const auto& [key, value] : extra) out += ",\n" + in + json_string(key) + ": " + value;
+    return out + "\n" + pad + "}";
 }
 
 std::string problem_lines(const std::vector<Problem>& problems, Format format, const char* level) {
@@ -875,10 +887,19 @@ std::string report_summary(const CheckReport& report) {
     return summary;
 }
 
+std::string source_note(const Manifest& manifest) {
+    if (trusted::declares_source(manifest.repository)) return {};
+    const std::string why = manifest.repository.empty() ? "plugin.toml names no repository"
+                                                        : "repository is not an https:// address";
+    return why + ", so players see \"No source code\" when they approve or install the plugin; set repository to "
+                 "the https:// address of its source (#643)";
+}
+
 std::string format_report(const CheckReport& report, Format format) {
     if (format == Format::Json) return report_json(report) + "\n";
 
-    std::string out = problem_lines(report.problems, format, "error") + problem_lines(report.warnings, format, "warning");
+    std::string out = problem_lines(report.problems, format, "error") + problem_lines(report.warnings, format, "warning") +
+                      problem_lines(report.notes, format, format == Format::Github ? "notice" : "note");
     if (report.exit_code == kExitCannotCheck) {
         out += format == Format::Github ? "::error title=anvil check::" + github_escape(report.cannot_check, false) + "\n"
                                         : "error: cannot check: " + report.cannot_check + "\n";
