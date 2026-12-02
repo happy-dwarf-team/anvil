@@ -6,7 +6,7 @@
 //   AnvilManager.exe --check-package          exit code 0 when the package and the catalog it carries are sound
 //   AnvilManager.exe --remove-after-exit <exe> <pid>   (internal: the uninstall's last step)
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
-//                    [--tab <name>] [--select <plugin>] [--build <id>] [--dialog install|uninstall|approve|zip:<file>]
+//                    [--tab <name>] [--select <plugin>] [--build <id>] [--dialog install|uninstall|approve|zip:<file>|download:<id>]
 //                    [--origin <case>] [--list fetched|failed] [--team-list <file>]... [--ask-releases]
 //                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
@@ -390,7 +390,7 @@ struct ShotOptions {
     std::string tab;     // English name; "" for every tab
     std::string select;  // plugin id
     std::string build;
-    std::string dialog;  // "install", "uninstall", "approve", "zip:<file>": the shot shows that dialog over the page
+    std::string dialog;  // "install", "uninstall", "approve", "zip:<file>", "download:<id>": the shot shows that dialog over the page
     std::string origin;  // ManagerApp::Screenshot::origin
     std::string list;    // ManagerApp::Screenshot::list
     bool ask_releases = false;

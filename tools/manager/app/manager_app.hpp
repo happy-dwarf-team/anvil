@@ -109,6 +109,8 @@ private:
     // per start and when the player turns the check on; what is already being
     // asked is not asked again.
     void check_for_updates();
+    // "Get the current list": the catalog and the team's list, on the player's click.
+    void get_current_list();
     CatalogInputs catalog_inputs() const;
     // The catalog plugins with an update for this game folder (ADR 0006).
     std::vector<const CatalogPlugin*> catalog_updates_here() const;

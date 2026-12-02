@@ -1523,6 +1523,51 @@ int main(int argc, char** argv) {
         CHECK(contains(team_list_not_requested_log("1.29.0"), "not requested at start (the release check is off)"));
     });
 
+    run("the Catalog refuses a pin the team's list withdrew or blocks", [] {
+        trusted::List list;
+        trusted::ListedPlugin p;
+        p.game = "eu4";
+        p.id = "forge";
+        trusted::ListedVersion fine;
+        fine.version = "1.1.0";
+        fine.hash = std::string(64, 'a');
+        fine.zip_sha256 = std::string(64, '1');
+        trusted::ListedVersion old = fine;
+        old.version = "1.0.0";
+        old.hash = std::string(64, 'b');
+        old.zip_sha256 = std::string(64, '2');
+        old.withdrawn = trusted::Withdrawal{"2026-12-01", trusted::WithdrawalKind::Crash, "Crashes on load."};
+        p.versions = {fine, old};
+        list.plugins = {p};
+        trusted::ListedPlugin other = p;  // another game's entry never refuses
+        other.game = "eu5";
+        other.id = "other";
+        list.plugins.push_back(other);
+        list.blocked.push_back(trusted::BlockedHash{"eu4", "evil", std::string(64, 'c'), "", "2026-12-02", "Sends files."});
+
+        // By id and version, or by the zip's SHA-256 under another id or version.
+        std::optional<trusted::Withdrawal> w = withdrawn_pin("forge", "1.0.0", "", list);
+        CHECK(w && w->kind == trusted::WithdrawalKind::Crash);
+        CHECK(withdrawn_pin("renamed", "9.0.0", std::string(64, '2'), list).has_value());
+        CHECK(!withdrawn_pin("forge", "1.1.0", std::string(64, '1'), list));
+        CHECK(!withdrawn_pin("other", "1.0.0", "", list));
+        CHECK(!withdrawn_pin("forge", "1.0.0", "", trusted::List{}));
+
+        CHECK(withdrawn_pin_text(trusted::WithdrawalKind::Security) ==
+              "The Anvil team withdrew this version (security problem). A newer list probably has a fixed one.");
+        CHECK(withdrawn_pin_text(trusted::WithdrawalKind::Other) == "The Anvil team withdrew this version. A newer list probably has a fixed one.");
+        anvil::i18n::set_language(anvil::i18n::Language::Polish);
+        const std::string polish = withdrawn_pin_text(trusted::WithdrawalKind::Crash);
+        anvil::i18n::set_language(anvil::i18n::Language::English);
+        CHECK(!polish.empty() && polish != withdrawn_pin_text(trusted::WithdrawalKind::Crash));
+
+        // After the download: the folder hash, withdrawn or blocked.
+        CHECK(pinned_hash_refusal(std::string(64, 'b'), list) ==
+              "The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one.");
+        CHECK(pinned_hash_refusal(std::string(64, 'c'), list) == "The Anvil team knows this plugin to be harmful.");
+        CHECK(pinned_hash_refusal(std::string(64, 'a'), list).empty() && pinned_hash_refusal("", list).empty());
+    });
+
     run("the Manager's anvil.log lines: appended while the game is not running, never into a folder without anvil/", [] {
         const std::string line = manager_log_line(ANVIL_LOG_WARNING, 1234.56, "team's list: GET x (release check) -> no list");
         CHECK(line == "[   1234.6 ms] WARN  [manager] team's list: GET x (release check) -> no list\r\n");
