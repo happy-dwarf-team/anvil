@@ -383,6 +383,20 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+Configure fetches toml++ 3.4.0 and SafetyHook 0.7.0 with Zydis 4.1.0. The Rust crates
+(`sdk/rust/anvil-sys`, `sdk/rust/anvil-sdk`) and the Rust examples are a Cargo workspace at
+the root ([design §9](docs/design.md#9-plugin-api-2)). They need Rust 1.82 or newer (CI uses
+1.99.1) and the `anvil.exe` built above, which the examples' `build.rs` runs:
+
+```powershell
+$env:ANVIL = "$PWD\build\Release\anvil.exe"
+cargo build --workspace
+cargo test --workspace
+```
+
+[docs/design.md §16](docs/design.md#16-tooling-for-authors) describes `anvil.exe`'s checks,
+the instruction-boundary rule and the `symbols.lock` format.
+
 A change that touches game memory or the loader should also be tried on a copy
 of the game; say in the pull request what was and was not tested.
 
