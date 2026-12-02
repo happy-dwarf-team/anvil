@@ -426,5 +426,9 @@ How a plugin's manifest makes this UI work. `anvil check` enforces what it can.
       (`--tab Anvil --dialog install|uninstall`). The approval prompt opens with
       `--tab Plugins --select sieges --dialog approve`, the zip install dialog with
       `--dialog zip:<out>/zips/army-colors-2.1.0.zip`, and `--origin <case>` gives them and
-      the selected plugin's detail a case of the origin card until the team's list exists;
-      the overlay's are taken in the game until its test host exists.
+      the selected plugin's detail a case of the origin card until the team's list exists.
+      `--team-list <file>` (more than once, in order) hands a copy of the team's list over as a
+      fetch would, so the warnings come from the fixture's real folder hashes (`anvil check
+      --game <out>/game --format json` prints them); a copy with a newer `schema` is refused
+      as a fetch is and shows the "needs a newer Anvil" line. The overlay's are taken in
+      the game until its test host exists.

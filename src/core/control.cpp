@@ -9,6 +9,7 @@
 #include "plugin_settings.hpp"
 #include "plugin_hash.hpp"
 #include "symbols.hpp"
+#include "withdrawn_kept.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -373,6 +374,24 @@ AnvilResult svc_profile_to_custom(const char* plugin_id, AnvilControlResult* out
     return custom_from_profile(plugin_id, out);
 }
 
+int svc_plugin_hash(const char* plugin_id, AnvilControlSink sink, void* context) {
+    if (g_control == nullptr || plugin_id == nullptr || sink == nullptr) return 0;
+    const std::string hash = g_control->plugin_hash(plugin_id);
+    if (hash.empty()) return 0;
+    sink(context, hash.data(), hash.size());
+    return 1;
+}
+
+AnvilResult svc_keep_withdrawn(const char* hash, AnvilControlResult* out) {
+    reset_result(out);
+    if (g_control == nullptr || hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    std::string error;
+    const AnvilResult r = g_control->keep_withdrawn(hash, error);
+    if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
+    copy_error(out, error);
+    return r;
+}
+
 const AnvilControlService kService{
     sizeof(AnvilControlService),
     c_api<svc_status>,
@@ -410,6 +429,8 @@ const AnvilControlService kService{
     c_api<svc_set_crash_note>,
     c_api<svc_profile>,
     c_api<svc_profile_to_custom>,
+    c_api<svc_plugin_hash>,
+    c_api<svc_keep_withdrawn>,
 };
 
 // The reason as a message for the overlay (i18n::serialize).
@@ -667,6 +688,7 @@ bool Control::plugin(uint32_t index, AnvilControlPlugin& out) const {
         out.awaiting_approval = p.awaiting_approval() ? 1 : 0;
     }
     out.disabled_next_start = disabled_next_start(p.id()) ? 1 : 0;
+    out.repository = p.declared() ? p.manifest().repository.c_str() : "";
     return true;
 }
 
@@ -784,6 +806,29 @@ AnvilResult Control::disable_next_start(std::string_view plugin_id, std::string&
     next_plan_.reset();
     Log::instance().write(ANVIL_LOG_INFO, "anvil",
                           std::string(plugin_id) + " is disabled from the next start (disabled_plugins in anvil.toml)");
+    return ANVIL_OK;
+}
+
+std::string Control::plugin_hash(std::string_view plugin_id) const {
+    const PluginRecord* p = sources_.plugins != nullptr ? sources_.plugins->find(plugin_id) : nullptr;
+    // A local plugin: one from a mod runs from its approved copy, whose hash trust.toml has.
+    if (p == nullptr || !p->mod().empty() || !p->approved_hash().empty() || p->plugin_dir().empty()) return {};
+    const FolderHash hash = hash_plugin_folder(p->plugin_dir());
+    if (!hash.error.empty()) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot hash the folder of " + std::string(plugin_id) + ": " + hash.error);
+        return {};
+    }
+    return hash.sha256;
+}
+
+AnvilResult Control::keep_withdrawn(std::string_view hash, std::string& error) {
+    std::lock_guard lock(mutex_);
+    if (!add_withdrawn_kept(sources_.anvil_dir, hash, error)) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot keep " + std::string(hash) + " in withdrawn-kept.txt: " + error);
+        return error.find("not a folder hash") != std::string::npos ? ANVIL_ERROR_INVALID_ARGUMENT : ANVIL_ERROR_INTERNAL;
+    }
+    Log::instance().write(ANVIL_LOG_INFO, "anvil", "the player keeps using the withdrawn version " + std::string(hash) +
+                                                       " (withdrawn-kept.txt): no more reminders at start");
     return ANVIL_OK;
 }
 

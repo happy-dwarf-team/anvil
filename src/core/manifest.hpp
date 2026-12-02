@@ -1,5 +1,6 @@
 #pragma once
 
+#include "plugin_id.hpp"
 #include "semver.hpp"
 
 #include <cstdint>
@@ -106,8 +107,6 @@ ManifestResult load_manifest(const std::filesystem::path& folder);
 // read it, and the files it names must be among the hashed ones.
 class HeldFolder;
 ManifestResult load_manifest(const HeldFolder& folder);
-
-bool is_valid_plugin_id(std::string_view id);
 
 // The largest plugin.toml, and the largest symbols.toml or settings.toml, that
 // is read. Anvil reads the manifests of plugins nobody has approved yet at every

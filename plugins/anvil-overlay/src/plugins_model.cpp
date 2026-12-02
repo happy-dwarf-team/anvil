@@ -200,8 +200,13 @@ mui::Game game_of(const AnvilControlStatus& status) {
 
 OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilControlStatus& status,
                                      const std::vector<PluginRow>& plugins, const std::vector<ModRow>& mods,
-                                     const std::vector<std::string>& standard) {
+                                     const std::vector<std::string>& standard, const ListFacts& lists) {
     OverlayPlugins out;
+    // A folder hash's facts from the freshest copy; without a copy, the declared repository.
+    const auto origin = [&](const std::string& hash, const std::string& repository, bool standard_plugin) {
+        if (!lists.list || hash.empty()) return mui::declared_origin(repository, standard_plugin);
+        return mui::origin_of(anvil::trusted::facts_of(hash, repository, *lists.list, standard_plugin), hash, lists.kept);
+    };
     out.model.game = game_of(status);
     for (size_t r = 0; r < plugins.size(); ++r) {
         const PluginRow& row = plugins[r];
@@ -214,8 +219,10 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         p.name = row.name.empty() ? row.id : control.plugin_text(row.id, row.name.c_str());
         p.version = row.version;
         p.origin = listed(standard, row.id) ? mui::Origin::WithAnvil : mui::Origin::Own;
-        // The core does not report a local plugin's repository: its card says what is known.
-        p.source = mui::declared_origin(std::string(), p.origin == mui::Origin::WithAnvil);
+        // A local plugin's hash is known only when the list names its id (ListFacts).
+        const auto hash = lists.local_hashes.find(row.id);
+        p.source = origin(hash != lists.local_hashes.end() ? hash->second : std::string(), row.repository,
+                          p.origin == mui::Origin::WithAnvil);
         p.changes_game = row.gameplay;
         p.offers = {row.offers_ironman, row.offers_multiplayer};
         const SwitchPair sw = switches_of(control, row.id, !row.disabled, !row.disabled_next);
@@ -246,7 +253,15 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         p.version = m.state == "update-pending" && !m.approved_version.empty() ? m.approved_version : m.version;
         p.description = m.description;
         p.origin = mui::Origin::FromMod;
-        p.source = mui::declared_origin(m.repository);
+        // The card speaks of the files that wait; the warning, of the approved copy while an update waits.
+        p.source = origin(m.hash, m.repository, false);
+        if (m.state == "update-pending" && !m.approved_hash.empty()) {
+            p.approved_source = origin(m.approved_hash, m.repository, false);
+            if (p.approved_source->level == mui::SourceLevel::Verified && p.source.level != mui::SourceLevel::Verified) {
+                p.source.update_not_listed = m.version;
+                p.source.keeps_running = m.approved_version;
+            }
+        }
         p.changes_game = m.gameplay;
         if (row != plugins.end()) {
             source.known = control.has_switches() && control.switch_state(m.id, ANVIL_CONTROL_SWITCH_ON).has_value();

@@ -150,11 +150,14 @@ std::vector<LookItem> needs_look(const Snapshot& snapshot) {
         LookItem item;
         item.index = i;
         item.version = p.update_waits.empty() ? p.version : p.update_waits;
-        if (p.source.blocked) {
+        const OriginFacts* warned = warned_origin(p);
+        if (warned != nullptr) item.version = p.version;  // the copy the warning is about runs or loads
+        if (warned != nullptr && warned->blocked) {
             item.why = Why::Harmful;
-        } else if (p.source.withdrawn && !p.source.withdrawn->kept) {
-            item.why = p.source.withdrawn->kind == WithdrawalKind::Security ? Why::WithdrawnSecurity : Why::Withdrawn;
+        } else if (warned != nullptr && !warned->withdrawn->kept) {
+            item.why = warned->withdrawn->kind == WithdrawalKind::Security ? Why::WithdrawnSecurity : Why::Withdrawn;
         } else if (waits_for_approval(p)) {
+            item.version = p.update_waits.empty() ? p.version : p.update_waits;
             item.why = Why::Waits;
         } else {
             continue;
@@ -163,6 +166,36 @@ std::vector<LookItem> needs_look(const Snapshot& snapshot) {
     }
     std::stable_sort(items.begin(), items.end(), [](const LookItem& a, const LookItem& b) { return a.why < b.why; });
     return items;
+}
+
+LookCounts look_counts(const Snapshot& snapshot) {
+    LookCounts c;
+    for (const LookItem& item : needs_look(snapshot)) {
+        if (item.why == LookItem::Why::Waits) {
+            ++c.waits;
+            continue;
+        }
+        ++c.warned;
+        c.bad = c.bad || item.why != LookItem::Why::Withdrawn;
+    }
+    return c;
+}
+
+const OriginFacts* warned_origin(const PluginSnap& p) {
+    const OriginFacts* o = &p.source;
+    if (p.origin == Origin::FromMod) {
+        // Not approved: nothing of it loads at the next start. A first approval that
+        // waits is named by its warning; a revocation made in this run resolves it.
+        if (!p.approved) {
+            const bool first = p.update_waits.empty() && !p.approved_in_effect && p.next.why == LoadState::Why::WaitsForApproval;
+            return first && advises_against(p.source) ? &p.source : nullptr;
+        }
+        // An update waits: the approved copy loads, and the card speaks of the update.
+        if (!p.update_waits.empty()) o = p.approved_source ? &*p.approved_source : nullptr;
+    } else if (!p.saved.on) {
+        return nullptr;  // disabled: it does not load at the next start
+    }
+    return o != nullptr && advises_against(*o) ? o : nullptr;
 }
 
 OriginFacts declared_origin(std::string_view repository, bool standard) {
@@ -265,6 +298,16 @@ PluginView view(const Snapshot& snapshot, const PluginSnap& plugin) {
     if (line.kind == K::Summary && kept) {
         line.kind = snapshot.game == Game::Ironman ? K::KeptOutOfIronman : K::KeptOutOfMultiplayer;
     }
+    // The team's warning comes first, after a failure at this start (#644 point 13).
+    const OriginFacts* warned = warned_origin(plugin);
+    if (warned != nullptr && !failed) {
+        if (warned->blocked) {
+            line.kind = K::Harmful;
+        } else {
+            line.kind = warned->withdrawn->kept ? K::WithdrawnKept : K::Withdrawn;
+            line.withdrawal = warned->withdrawn->kind;
+        }
+    }
     line.modules = plugin.modules.size();
     line.modules_on = static_cast<std::size_t>(
         std::count_if(plugin.modules.begin(), plugin.modules.end(), [](const ModuleSnap& m) { return m.saved.on; }));
@@ -281,7 +324,14 @@ PluginView view(const Snapshot& snapshot, const PluginSnap& plugin) {
         case W::None: v.glyph = !plugin.update_waits.empty() ? Glyph::Attention : kept ? Glyph::Off : Glyph::On; break;
     }
     if (failed) v.glyph = Glyph::CannotLoad;
-    v.needs_attention = v.glyph == Glyph::Attention || v.glyph == Glyph::CannotLoad;
+    if (warned != nullptr && !failed) {
+        v.glyph = warned->blocked                                       ? Glyph::Harmful
+                  : warned->withdrawn->kept                             ? Glyph::Kept
+                  : warned->withdrawn->kind == WithdrawalKind::Security ? Glyph::WithdrawnSecurity
+                                                                        : Glyph::Withdrawn;
+    }
+    v.needs_attention = v.glyph == Glyph::Attention || v.glyph == Glyph::CannotLoad || v.glyph == Glyph::Withdrawn ||
+                        v.glyph == Glyph::WithdrawnSecurity || v.glyph == Glyph::Harmful;
     return v;
 }
 
@@ -570,6 +620,8 @@ SectionCounts section_counts(const Snapshot& snapshot, Origin origin) {
         const PluginView v = view(snapshot, p);
         c.attention += v.glyph == Glyph::Attention ? 1 : 0;
         c.cannot_load += v.glyph == Glyph::CannotLoad ? 1 : 0;
+        c.withdrawn += v.glyph == Glyph::Withdrawn || v.glyph == Glyph::WithdrawnSecurity ? 1 : 0;
+        c.harmful += v.glyph == Glyph::Harmful ? 1 : 0;
         c.waits_for_approval += waits_for_approval(p) ? 1 : 0;
     }
     return c;

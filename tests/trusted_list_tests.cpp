@@ -7,6 +7,7 @@
 #include "core/discovery.hpp"
 #include "core/trust.hpp"
 #include "core/trusted_list.hpp"
+#include "core/withdrawn_kept.hpp"
 #include "test_support.hpp"
 
 #include <windows.h>
@@ -72,6 +73,24 @@ bool refused(const std::string& json, const std::string& error_part) {
 }  // namespace
 
 int main() {
+    run("withdrawn-kept.txt: one hash per line, damaged lines passed by", [] {
+        const std::string a(64, 'a'), b(64, 'b');
+        const auto kept = parse_withdrawn_kept("  " + std::string(64, 'A') + "  \r\nnot a hash\n" + b + "\n\n" + std::string(63, 'c') + "\n");
+        CHECK(kept.size() == 2 && kept.contains(a) && kept.contains(b));
+        CHECK(parse_withdrawn_kept(format_withdrawn_kept(kept)) == kept);
+        const fs::path dir = fs::temp_directory_path() / ("anvil-kept-" + std::to_string(GetCurrentProcessId()));
+        fs::remove_all(dir);
+        CHECK(read_withdrawn_kept(dir).empty());
+        std::string error;
+        CHECK(add_withdrawn_kept(dir, std::string(64, 'B'), error) && error.empty());
+        CHECK(add_withdrawn_kept(dir, a, error));
+        CHECK(add_withdrawn_kept(dir, a, error));  // twice is once
+        CHECK(read_withdrawn_kept(dir) == kept);
+        CHECK(!add_withdrawn_kept(dir, "not-a-hash", error) && !error.empty());
+        CHECK(fs::exists(withdrawn_kept_file(dir)) && withdrawn_kept_file(dir).filename() == "withdrawn-kept.txt");
+        fs::remove_all(dir);
+    });
+
     run("a list that validates: the CI's fixture, every field read", [] {
         const trusted::ParseResult r = trusted::parse_list(fixture());
         CHECK(r.list && r.error.empty() && !r.newer_schema);

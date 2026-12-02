@@ -93,7 +93,8 @@ bool nav_item(const NavEntry& entry, bool selected, bool rail) {
     const char* label = i18n::tr(entry.id);
     if (selected) draw->AddRectFilled(at, ImVec2(at.x + std::round(3 * px), at.y + h), ImGui::GetColorU32(kEmber));
     const ImU32 icon_color = ImGui::GetColorU32(selected || hovered ? kText : kTextWeak);
-    const ImVec4 count_color = entry.warn ? kWarn : kInfo;
+    const ImVec4 count_color = entry.warn ? (entry.bad ? kBad : kWarn) : kInfo;
+    const Glyph warn_glyph = entry.bad ? Glyph::Harmful : Glyph::Attention;
     if (rail) {
         const float size = std::round(18 * px);
         draw_nav_icon(draw, ImVec2(at.x + std::round((w - size) * 0.5f), at.y + std::round((h - size) * 0.5f)), size, entry.icon,
@@ -103,7 +104,7 @@ bool nav_item(const NavEntry& entry, bool selected, bool rail) {
             const float g = std::round(9 * px);
             const ImVec2 corner(at.x + w - std::round(10 * px) - g, at.y + std::round(4 * px));
             if (entry.warn) {
-                draw_glyph(draw, corner, g, Glyph::Attention);
+                draw_glyph(draw, corner, g, warn_glyph);
             } else {
                 draw_pending_dot(draw, ImVec2(corner.x + g * 0.5f, corner.y + g * 0.5f), g * 0.36f);
             }
@@ -126,7 +127,7 @@ bool nav_item(const NavEntry& entry, bool selected, bool rail) {
             draw->AddText(ImVec2(right - tw, y), ImGui::GetColorU32(count_color), number.c_str());
             const ImVec2 glyph_at(right - tw - gap - g, at.y + std::round((h - g) * 0.5f));
             if (entry.warn) {
-                draw_glyph(draw, glyph_at, g, Glyph::Attention);
+                draw_glyph(draw, glyph_at, g, warn_glyph);
             } else {
                 draw_pending_dot(draw, ImVec2(glyph_at.x + g * 0.5f, glyph_at.y + g * 0.5f), g * 0.36f);
             }

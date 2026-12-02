@@ -6,9 +6,13 @@
 #pragma once
 
 #include "control_client.hpp"
+#include "core/trusted_list.hpp"
+#include "ui/list_origin.hpp"
 #include "ui/plugin_model.hpp"
 
 #include <cstddef>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -35,10 +39,20 @@ struct OverlayPlugins {
     std::vector<OverlaySource> sources;  // one per model.plugins, same order
 };
 
+// What the team's list says (ADR 0016, design §14.2): the freshest copy of
+// this run, the versions the player kept (withdrawn-kept.txt) and the folder
+// hashes of the local plugins the list names in a withdrawal or a block, the
+// only ones the overlay hashes.
+struct ListFacts {
+    std::shared_ptr<const anvil::trusted::List> list;  // null: no facts, the declared repository only
+    anvil::ui::KeptHashes kept;
+    std::map<std::string, std::string, std::less<>> local_hashes;  // id -> folder hash
+};
+
 // `standard` lists the ids of the plugins that come with Anvil.
 OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilControlStatus& status,
                                      const std::vector<PluginRow>& plugins, const std::vector<ModRow>& mods,
-                                     const std::vector<std::string>& standard);
+                                     const std::vector<std::string>& standard, const ListFacts& lists = {});
 
 // The ids of the plugins that come with Anvil (the build's plugins/ folders).
 std::vector<std::string> standard_plugin_ids();

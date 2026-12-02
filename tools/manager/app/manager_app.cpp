@@ -6,6 +6,8 @@
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "core/semver.hpp"
+#include "core/trusted_list.hpp"
+#include "core/withdrawn_kept.hpp"
 #include "i18n/cjk_font.hpp"
 #include "i18n/translate.hpp"
 #include "mods.hpp"
@@ -13,6 +15,7 @@
 #include "sidebar.hpp"
 #include "start_menu.hpp"
 #include "ui.hpp"
+#include "ui/list_origin.hpp"
 #include "ui/log_view.hpp"
 #include "ui/origin_view.hpp"
 #include "ui/plugin_widgets.hpp"
@@ -616,7 +619,8 @@ void ManagerApp::draw_sidebar(bool rail) {
     const bool locked = benchmark_.busy();
     if (locked) page_ = "Benchmark";
     const size_t updates = snapshot_ ? catalog_updates_here().size() : 0;
-    const size_t waiting = plugins_ ? anvil::ui::to_approve(plugins_->model) : 0;
+    // The plugins of the "Needs a look" strip: to approve, withdrawn or harmful (design §15, "Counts").
+    const mui::LookCounts look = plugins_ ? mui::look_counts(plugins_->model) : mui::LookCounts{};
     const auto entry = [&](NavEntry e) {
         ImGui::BeginDisabled(locked && std::string_view(e.id) != "Benchmark");
         if (nav_item(e, page_ == e.id, rail)) page_ = e.id;
@@ -626,8 +630,11 @@ void ManagerApp::draw_sidebar(bool rail) {
     entry({N_("Anvil"), NavIcon::Anvil});
     // What waits for the player rides on the entry (ui-guidelines §5): plugins
     // to approve, and updates in the catalog (ADR 0006).
-    entry({N_("Plugins"), NavIcon::Plugins, waiting, true,
-           waiting > 0 ? trf("Plugins ({0} to approve)", {std::to_string(waiting)}) : std::string()});
+    entry({N_("Plugins"), NavIcon::Plugins, look.total(), true,
+           look.total() > 0 ? trf("Plugins: {0} need approval, {1} withdrawn or harmful",
+                                  {std::to_string(look.waits), std::to_string(look.warned)})
+                            : std::string(),
+           look.bad});
     entry({N_("Catalog"), NavIcon::Catalog, updates, false,
            updates > 0 && rail ? std::string(tr("Catalog")) + " (" + std::to_string(updates) + ")" : std::string()});
     if (rail) {
@@ -934,11 +941,11 @@ void ManagerApp::draw_anvil_tab() {
     ImGui::EndDisabled();
 }
 
-mui::OriginFacts ManagerApp::shown_origin(const std::string& repository) const {
+mui::OriginFacts ManagerApp::shown_origin(const trusted::HashFacts& facts, const std::string& hash) const {
     if (screenshot_ && !screenshot_->origin.empty()) {
         if (std::optional<mui::OriginFacts> sample = sample_origin(screenshot_->origin)) return *sample;
     }
-    return mui::declared_origin(repository);
+    return mui::origin_of(facts, hash, read_withdrawn_kept(game_ / "anvil"));
 }
 
 const std::string& ManagerApp::plugin_text(const fs::path& folder, const std::string& english) const {
@@ -1090,7 +1097,7 @@ void ManagerApp::draw_approve_modal() {
     prompt.version = p.version;
     if (update) prompt.old_version = p.approved_version;
     prompt.byline = mui::prompt_byline(join(m.authors), p.mod);
-    prompt.origin = shown_origin(m.repository);
+    prompt.origin = shown_origin(p.list, p.hash);
     prompt.changes_game = changes_game(m);
     prompt.modules = m.modules.size();
     prompt.hooks = offered.has_symbols ? static_cast<size_t>(offered.symbols) : 0;
@@ -1666,7 +1673,8 @@ void ManagerApp::draw_zip_modal() {
             prompt.note = tr("Its settings and data stay.");
         }
         prompt.byline = mui::prompt_byline(join(m.authors), std::string());
-        prompt.origin = shown_origin(m.repository);
+        // What the freshest copy of the team's list says of the folder as it would be installed.
+        prompt.origin = shown_origin(trusted::facts_of(check.hash, m.repository, *trusted::run_copies().freshest()), check.hash);
         prompt.changes_game = changes_game(m);
         prompt.modules = m.modules.size();
         prompt.hooks = check.report.has_symbols ? static_cast<size_t>(check.report.symbols) : 0;

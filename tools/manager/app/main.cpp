@@ -7,15 +7,18 @@
 //   AnvilManager.exe --remove-after-exit <exe> <pid>   (internal: the uninstall's last step)
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
 //                    [--tab <name>] [--select <plugin>] [--build <id>] [--dialog install|uninstall|approve|zip:<file>]
-//                    [--origin <case>] [--list fetched|failed] [--ask-releases] [--width <px>] [--height <px>]
+//                    [--origin <case>] [--list fetched|failed] [--team-list <file>]... [--ask-releases]
+//                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
 //       writes <dir>/<tab>.png and exits; it reads the folder and writes nothing
 //       else. --build takes a fixture's eu4.exe for that game build; --origin gives the
 //       selected plugin and the prompts a sample case of the origin card (manager_app.hpp),
-//       --list the From mods line a sample copy of the team's list, --ask-releases the
+//       --list the From mods line a sample copy of the team's list, --team-list hands a
+//       copy of the team's list over as a fetch would (its warnings), --ask-releases the
 //       Anvil page the release check's question.
 #include "core/log.hpp"
 #include "core/playset.hpp"
+#include "core/trusted_list.hpp"
 #include "i18n/cjk_font.hpp"
 #include "i18n/message.hpp"
 #include "i18n/translate.hpp"
@@ -40,6 +43,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <fstream>
+#include <sstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -389,6 +394,7 @@ struct ShotOptions {
     std::string origin;  // ManagerApp::Screenshot::origin
     std::string list;    // ManagerApp::Screenshot::list
     bool ask_releases = false;
+    std::vector<fs::path> team_lists;  // copies of the team's list, offered in order as if fetched (--team-list)
     int scale = 100;
     int width = 1040;  // the window's width at 100 %: a narrower one shows the sidebar's rail
     int height = 720;  // its height at 100 %: a taller one shows a long list whole
@@ -451,6 +457,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (args[i] == L"--origin" && i + 1 < args.size()) shot_options().origin = anvil::narrow(args[++i]);
         if (args[i] == L"--list" && i + 1 < args.size()) shot_options().list = anvil::narrow(args[++i]);
         if (args[i] == L"--ask-releases") shot_options().ask_releases = true;
+        if (args[i] == L"--team-list" && i + 1 < args.size()) shot_options().team_lists.push_back(args[++i]);
         if (args[i] == L"--scale" && i + 1 < args.size()) shot_options().scale = std::max(50, _wtoi(args[++i].c_str()));
         if (args[i] == L"--width" && i + 1 < args.size()) shot_options().width = std::max(720, _wtoi(args[++i].c_str()));
         if (args[i] == L"--height" && i + 1 < args.size()) shot_options().height = std::max(480, _wtoi(args[++i].c_str()));
@@ -461,6 +468,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
     }
     if (shot && shot->out.empty()) return 2;
+    // The screenshot mode's team's list: each file as a fetch under the release
+    // check would hand it over (it shows and warns); one with a newer `schema`
+    // is refused as a fetch is, and the copy in hand stays.
+    if (shot) {
+        for (const fs::path& file : shot->team_lists) {
+            std::ifstream in(file, std::ios::binary);
+            std::stringstream text;
+            text << in.rdbuf();
+            if (!in) return 3;
+            const anvil::trusted::ParseResult r =
+                anvil::trusted::run_copies().offer_fetched(text.str(), anvil::trusted::Copies::Consent::ReleaseCheck);
+            if (!r.list && !r.newer_schema) return 3;
+        }
+    }
     if (!shot) remove_stale_copies();
     // The language of EU4's settings, then Steam's or Windows' CJK (#158, lab#93);
     // ManagerApp follows the chosen game folder later.

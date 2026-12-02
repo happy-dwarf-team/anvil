@@ -103,6 +103,10 @@ public:
     const char* plugin_text(std::string_view plugin_id, const char* english) const;
     const char* mod_plugin_text(uint32_t index, const char* english) const;
     AnvilResult disable_next_start(std::string_view plugin_id, std::string& error);
+    // The team's list (ADR 0016): a local plugin's folder hash, read now ("" for
+    // none), and Keep using it (withdrawn-kept.txt).
+    std::string plugin_hash(std::string_view plugin_id) const;
+    AnvilResult keep_withdrawn(std::string_view hash, std::string& error);
     bool disabled_next_start(std::string_view plugin_id) const;
 
     // Plugins in mods (design §14). Approving or revoking changes trust.toml

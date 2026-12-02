@@ -1,5 +1,6 @@
 // The Plugins tab's view model (src/ui/plugin_model.hpp; ADR 0013, point 9;
 // docs/ui-guidelines.md §5), on made-up snapshots.
+#include "ui/list_origin.hpp"
 #include "ui/plugin_model.hpp"
 #include "ui/line_breaks.hpp"
 
@@ -768,6 +769,113 @@ void origin_tests() {
     });
 }
 
+// The team's warnings (#660): who is warned, the counts, the rows, and the
+// list's facts as the model's.
+void warning_tests() {
+    run("warnings: the copy that loads at the next start or runs now", [] {
+        PluginSnap local = plugin("local");
+        local.saved.on = true;
+        local.source = withdrawn_origin(WithdrawalKind::Crash);
+        CHECK(warned_origin(local) == &local.source);
+        local.saved.on = false;  // Disable resolves it
+        CHECK(warned_origin(local) == nullptr);
+
+        PluginSnap mod = plugin("mod");
+        mod.origin = Origin::FromMod;
+        mod.approved = mod.approved_in_effect = true;
+        mod.source = blocked_origin();
+        CHECK(warned_origin(mod) == &mod.source);
+        mod.approved = false;  // revoked in this run: Revoke resolves it
+        CHECK(warned_origin(mod) == nullptr);
+
+        // A first approval that waits is named by its warning, not invited.
+        PluginSnap first = plugin("first");
+        first.origin = Origin::FromMod;
+        first.next = not_loading(LoadState::Why::WaitsForApproval);
+        first.source = withdrawn_origin(WithdrawalKind::Security);
+        CHECK(warned_origin(first) == &first.source);
+
+        // An update waits: the approved copy loads, so its facts warn.
+        PluginSnap update = plugin("update");
+        update.origin = Origin::FromMod;
+        update.approved = update.approved_in_effect = true;
+        update.update_waits = "1.1.0";
+        update.source = listed_origin();
+        CHECK(warned_origin(update) == nullptr);
+        update.approved_source = withdrawn_origin(WithdrawalKind::Gameplay);
+        CHECK(warned_origin(update) == &*update.approved_source);
+    });
+    run("warnings: the sidebar's count and its colour", [] {
+        Snapshot s;
+        PluginSnap waits = plugin("waits");
+        waits.origin = Origin::FromMod;
+        waits.next = not_loading(LoadState::Why::WaitsForApproval);
+        PluginSnap crash = plugin("crash");
+        crash.source = withdrawn_origin(WithdrawalKind::Crash);
+        PluginSnap kept = plugin("kept");
+        kept.source = withdrawn_origin(WithdrawalKind::Security, true);
+        s.plugins = {waits, crash, kept};
+        LookCounts c = look_counts(s);
+        CHECK(c.waits == 1 && c.warned == 1 && !c.bad && c.total() == 2);
+        PluginSnap security = plugin("security");
+        security.source = withdrawn_origin(WithdrawalKind::Security);
+        s.plugins.push_back(security);
+        c = look_counts(s);
+        CHECK(c.warned == 2 && c.bad);
+    });
+    run("warnings: the list entry's second line and glyph", [] {
+        Snapshot s;
+        PluginSnap crash = plugin("crash");
+        crash.source = withdrawn_origin(WithdrawalKind::Crash);
+        PluginSnap security = plugin("security");
+        security.source = withdrawn_origin(WithdrawalKind::Security);
+        PluginSnap kept = plugin("kept");
+        kept.source = withdrawn_origin(WithdrawalKind::Gameplay, true);
+        PluginSnap harmful = plugin("harmful");
+        harmful.source = blocked_origin();
+        s.plugins = {crash, security, kept, harmful};
+        const PluginView a = view(s, s.plugins[0]);
+        CHECK(a.line.kind == EntryLine::Kind::Withdrawn && a.line.withdrawal == WithdrawalKind::Crash && a.glyph == Glyph::Withdrawn);
+        const PluginView b = view(s, s.plugins[1]);
+        CHECK(b.line.kind == EntryLine::Kind::Withdrawn && b.glyph == Glyph::WithdrawnSecurity);
+        const PluginView c = view(s, s.plugins[2]);
+        CHECK(c.line.kind == EntryLine::Kind::WithdrawnKept && c.glyph == Glyph::Kept);
+        const PluginView d = view(s, s.plugins[3]);
+        CHECK(d.line.kind == EntryLine::Kind::Harmful && d.glyph == Glyph::Harmful);
+        const SectionCounts counts = section_counts(s, Origin::Own);
+        CHECK(counts.withdrawn == 2 && counts.harmful == 1);
+    });
+    run("warnings: the team's list as the model's facts", [] {
+        const std::string fixed(64, 'a'), withdrawn(64, 'b'), blocked(64, 'c');
+        anvil::trusted::List list;
+        anvil::trusted::ListedPlugin demo;
+        demo.game = "eu4";
+        demo.id = "demo";
+        demo.repository = "https://github.com/example/demo";
+        anvil::trusted::ListedVersion v11{"1.1.0", fixed, std::string(40, 'b'), "", "", "2026-12-02", anvil::trusted::Basis::Reviewed, {}};
+        anvil::trusted::ListedVersion v10{"1.0.0", withdrawn, std::string(40, 'a'), "", "", "2026-11-20", anvil::trusted::Basis::Baseline,
+                                          anvil::trusted::Withdrawal{"2026-12-01", anvil::trusted::WithdrawalKind::Crash, "Crashes."}};
+        demo.versions = {v11, v10};
+        list.plugins = {demo};
+        list.blocked = {anvil::trusted::BlockedHash{"eu4", "bad", blocked, "", "2026-12-03", "Sends files away."}};
+
+        const OriginFacts listed = origin_of(anvil::trusted::facts_of(fixed, "", list), fixed, {});
+        CHECK(listed.level == SourceLevel::Verified && listed.hash == fixed && !advises_against(listed));
+        const OriginFacts w = origin_of(anvil::trusted::facts_of(withdrawn, "", list), withdrawn, {});
+        CHECK(w.withdrawn && w.withdrawn->kind == WithdrawalKind::Crash && !w.withdrawn->kept && w.basis == ListBasis::Baseline);
+        const OriginFacts kept = origin_of(anvil::trusted::facts_of(withdrawn, "", list), withdrawn, KeptHashes{withdrawn});
+        CHECK(kept.withdrawn && kept.withdrawn->kept && origin_case(kept) == OriginCase::WithdrawnKept);
+        const OriginFacts harmful = origin_of(anvil::trusted::facts_of(blocked, "", list), blocked, {});
+        CHECK(harmful.blocked && origin_case(harmful) == OriginCase::Blocked);
+
+        CHECK(list_warns_about_id(list, "demo") && list_warns_about_id(list, "bad") && !list_warns_about_id(list, "other"));
+        CHECK(newer_listed(list, "demo", "1.0.0") == "1.1.0" && newer_listed(list, "demo", "1.1.0").empty());
+        CHECK(newer_listed(list, "other", "1.0.0").empty());
+        CHECK(newest_date(list) == "2026-12-03");
+        CHECK(newest_date(anvil::trusted::List{}).empty());
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -783,6 +891,7 @@ int main() {
     line_break_tests();
     selector_tests();
     origin_tests();
+    warning_tests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

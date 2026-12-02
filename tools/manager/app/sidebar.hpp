@@ -24,6 +24,7 @@ struct NavEntry {
     size_t count = 0;   // what waits on the page; drawn as a pill, 0 for none
     bool warn = false;  // the count needs a look (warning colour) rather than news (info colour)
     std::string tip;    // what the count means, "" for none
+    bool bad = false;   // with `warn`: the bad colour (a security problem, a harmful plugin)
 };
 
 // One entry of the sidebar, the full width of its window; true when clicked.

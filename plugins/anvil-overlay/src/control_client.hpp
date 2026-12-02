@@ -39,6 +39,7 @@ struct PluginRow {
     std::vector<ModuleRow> modules;  // [[modules]], in plugin.toml order
     bool offers_ironman = false;     // plugin.toml offers the opt-in for the plugin's own handle (1.23)
     bool offers_multiplayer = false;
+    std::string repository;          // plugin.toml `repository` (1.29); "" when unknown
 
     // The reason in the player's language.
     std::string reason_text() const { return why.empty() ? reason : anvil::i18n::text(why); }
@@ -176,6 +177,12 @@ public:
     bool has_profiles() const;
     std::optional<ProfileRow> profile(const std::string& plugin) const;
     std::string profile_to_custom(const std::string& plugin) const;  // "" on success, otherwise why
+    // Anvil 1.29 (ADR 0016): a local plugin's folder hash, read now (call it
+    // off the game's threads; "" for none), and Keep using it, which records a
+    // withdrawn version's hash in withdrawn-kept.txt ("" on success, otherwise why).
+    bool has_list_calls() const;
+    std::string plugin_hash(const std::string& plugin) const;
+    std::string keep_withdrawn(const std::string& hash) const;
 
 private:
     const AnvilControlService* service_;

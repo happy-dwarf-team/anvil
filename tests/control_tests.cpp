@@ -11,6 +11,7 @@
 #include "core/plugin_inventory.hpp"
 #include "core/resolver.hpp"
 #include "core/safe_mode.hpp"
+#include "core/withdrawn_kept.hpp"
 #include "core/settings.hpp"
 #include "plugin_set_fixture.hpp"
 
@@ -581,6 +582,17 @@ void control_tests() {
         write_file(anvil / "anvil.toml", "broken = = 1\n");
         CHECK(svc.disable_next_start("broken", &result) == ANVIL_ERROR_INTERNAL &&
               std::string(result.error).find("does not parse") != std::string::npos);
+
+        // The team's list (#660): a local plugin's folder hash, and Keep using it.
+        CHECK(svc.size >= offsetof(AnvilControlService, keep_withdrawn) + sizeof(svc.keep_withdrawn));
+        CHECK(svc.plugin_hash("missing", Text::sink, &text) == 0);
+        CHECK(svc.plugin_hash(nullptr, Text::sink, &text) == 0);
+        const std::string kept(64, 'e');
+        CHECK(svc.keep_withdrawn(kept.c_str(), &result) == ANVIL_OK && result.saved == 1);
+        CHECK(read_withdrawn_kept(anvil).contains(kept));
+        CHECK(svc.keep_withdrawn("not-a-hash", &result) == ANVIL_ERROR_INVALID_ARGUMENT && result.saved == 0 &&
+              result.error[0] != '\0');
+        CHECK(svc.keep_withdrawn(nullptr, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
         fs::remove_all(dir);
     });
 

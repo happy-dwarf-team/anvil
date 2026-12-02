@@ -126,6 +126,16 @@ std::string entry_line(const EntryLine& line) {
         case K::UpdateWaits: return trf("update {0} waits for approval", {line.name});
         case K::KeptOutOfIronman: return tr("kept out of ironman");
         case K::KeptOutOfMultiplayer: return tr("kept out of multiplayer");
+        case K::Withdrawn:
+            switch (line.withdrawal) {
+                case WithdrawalKind::Security: return tr("withdrawn · security problem");
+                case WithdrawalKind::Crash: return tr("withdrawn · crashes the game");
+                case WithdrawalKind::Gameplay: return tr("withdrawn · breaks the game");
+                case WithdrawalKind::Other: break;
+            }
+            return tr("withdrawn");
+        case K::WithdrawnKept: return tr("withdrawn · kept by you");
+        case K::Harmful: return tr("known to be harmful");
         case K::Summary: break;
     }
     std::string text;
@@ -145,7 +155,10 @@ ImVec4 entry_color(const EntryLine& line) {
     using K = EntryLine::Kind;
     switch (line.kind) {
         case K::CannotLoad:
-        case K::Failed: return kBad;
+        case K::Failed:
+        case K::Harmful: return kBad;
+        case K::Withdrawn: return line.withdrawal == WithdrawalKind::Security ? kBad : kWarn;
+        case K::WithdrawnKept: return kTextWeak;
         case K::NeedsPlugin:
         case K::NotInstalled:
         case K::WaitsForApproval:
@@ -285,6 +298,24 @@ void approval_line(const std::string& date, bool next_start) {
     }
 }
 
+std::string PluginsHost::disable_label() const { return tr("Disable"); }
+
+void draw_schema_line(const std::string& newest) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
+    text_wrapped(trf("The team's list needs a newer Anvil. Withdrawals after {0} aren't checked. Update Anvil.", {newest}));
+    ImGui::PopStyleColor();
+}
+
+Confirm keep_confirm(const PluginSnap& plugin, size_t index, const std::string& hash) {
+    Confirm c;
+    c.title = trf("Keep using {0} {1}?", {plugin.name, plugin.version});
+    c.lines = {tr("The team found a security problem in it. Anvil will stop reminding you at start; it stays marked in Plugins.")};
+    c.button = tr("Keep it");
+    c.style = ActStyle::Danger;
+    c.host_action = [index, hash](PluginsHost& host) { host.keep_withdrawn(index, hash); };
+    return c;
+}
+
 ModAction draw_mod_approval(const ModApproval& a) {
     ModAction action = ModAction::None;
     ImGui::BeginDisabled(a.disabled);
@@ -412,7 +443,8 @@ void PluginsTab::draw_list(const Snapshot& model, PluginsHost& host) {
                                             ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen |
                                                 ImGuiTreeNodeFlags_AllowOverlap);
         ImGui::PopStyleColor(2);
-        for (const auto& [n, glyph] : {std::pair{counts.attention, Glyph::Attention}, std::pair{counts.cannot_load, Glyph::CannotLoad}}) {
+        for (const auto& [n, glyph] : {std::pair{counts.harmful, Glyph::Harmful}, std::pair{counts.withdrawn, Glyph::Withdrawn},
+                                       std::pair{counts.attention, Glyph::Attention}, std::pair{counts.cannot_load, Glyph::CannotLoad}}) {
             if (n == 0) continue;
             ImGui::SameLine();
             glyph_item(glyph);
@@ -575,6 +607,8 @@ void PluginsTab::draw_detail(const Snapshot& model, size_t i, PluginsHost& host)
     // where an approval stands, above its normal controls.
     if (const std::string link = draw_origin_card("origin", p.source, OriginPlace::Detail); !link.empty()) host.open_link(link);
     host.draw_approval(i);
+    host.draw_revoked(i);
+    draw_warning(model, i, host);
     if (v.load.why == LoadState::Why::CannotLoad) {
         banner("cannot-load", Tone::Bad,
                v.load.reason.empty() ? std::string(tr("It cannot load.")) : trf("It cannot load: {0}", {v.load.reason}));
@@ -980,6 +1014,53 @@ void PluginsTab::ask_turn_on(const Snapshot& model, const Chain& chain) {
     ask(std::move(c));
 }
 
+void PluginsTab::draw_warning(const Snapshot& model, size_t i, PluginsHost& host) {
+    const PluginSnap& p = model.plugins[i];
+    const OriginFacts* warned = warned_origin(p);
+    if (warned == nullptr) return;
+    const bool from_mod = p.origin == Origin::FromMod;
+    // Revoke (a plugin from a mod) or Disable (a local one), then Keep using it for a
+    // withdrawn version that is not kept: never for a blocked hash (#644 point 11).
+    // A plugin from a mod keeps only an approved copy; a first approval that waits has the prompt's "anyway".
+    const bool keep = warned->withdrawn && !warned->withdrawn->kept && !warned->blocked && !warned->hash.empty() &&
+                      (!from_mod || p.approved);
+    const bool can_revoke = from_mod && host.can_revoke(i);
+    ImGui::BeginDisabled(host.read_only());
+    bool first = true;
+    const auto next = [&] {
+        if (!first) ImGui::SameLine();
+        first = false;
+    };
+    if (can_revoke) {
+        next();
+        if (danger_button(tr("Revoke..."))) host.ask_revoke(i);
+    }
+    if (!from_mod && p.saved.on) {
+        next();
+        const std::string refusal = host.switch_refusal(i);
+        ImGui::BeginDisabled(!refusal.empty() || !host.known(i));
+        if (ImGui::Button(host.disable_label().c_str())) host.apply(set_switch(p, "", Which::On, false), OnRefusal::Stop);
+        ImGui::EndDisabled();
+    }
+    if (!from_mod) {
+        if (!first) ImGui::SameLine();
+        host.draw_local_actions(i);
+        first = false;
+    }
+    if (keep) {
+        next();
+        if (warned->withdrawn->kind == WithdrawalKind::Security) {
+            if (ImGui::Button(tr("Keep using it..."))) {
+                ask(keep_confirm(p, i, warned->hash));
+            }
+        } else if (ImGui::Button(tr("Keep using it"))) {
+            host.keep_withdrawn(i, warned->hash);
+        }
+    }
+    ImGui::EndDisabled();
+    if (can_revoke) weak_wrapped(tr("Anvil never revokes a plugin by itself."));
+}
+
 void PluginsTab::draw_confirm(PluginsHost& host) {
     if (open_confirm_) {
         ImGui::OpenPopup("###confirm");
@@ -991,7 +1072,7 @@ void PluginsTab::draw_confirm(PluginsHost& host) {
     if (!confirm_) return;
     const bool opened = confirm_->prompt ? begin_dialog_captioned("###confirm", confirm_->title) : begin_dialog("###confirm", confirm_->title);
     if (!opened) return;
-    const bool can_act = !host.read_only() && (!confirm_->edits.empty() || confirm_->action);
+    const bool can_act = !host.read_only() && (!confirm_->edits.empty() || confirm_->action || confirm_->host_action);
     DialogAnswer answer = DialogAnswer::None;
     if (confirm_->prompt) {
         const PluginPrompt& prompt = *confirm_->prompt;
@@ -1013,7 +1094,9 @@ void PluginsTab::draw_confirm(PluginsHost& host) {
         Confirm c = std::move(*confirm_);
         confirm_.reset();
         ImGui::CloseCurrentPopup();
-        if (c.action) {
+        if (c.host_action) {
+            c.host_action(host);
+        } else if (c.action) {
             c.action();
         } else {
             host.apply(c.edits, c.on_refusal);
