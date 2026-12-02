@@ -274,6 +274,12 @@ void ManagerApp::check_for_updates() {
     }
 }
 
+void ManagerApp::get_current_list() {
+    if (catalog_pending_.valid()) return;
+    catalog_by_check_ = false;
+    catalog_pending_ = std::async(std::launch::async, fetch_catalog);
+}
+
 ManagerApp::CatalogInputs ManagerApp::catalog_inputs() const {
     CatalogInputs in;
     if (!snapshot_) return in;
@@ -471,6 +477,17 @@ void ManagerApp::draw() {
                 approve_ = m;
                 approve_ack_ = false;
                 open_approve_ = true;
+            }
+        }
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_.starts_with("download:") && settled() && catalog_) {
+        // The catalog plugin's [Install...] prompt (or its refusal of a withdrawn pin).
+        for (const CatalogPlugin& plugin : catalog_->plugins) {
+            if (plugin.id == shot_dialog_.substr(9)) {
+                page_ = "Catalog";
+                download_ = plugin;
+                open_download_ = true;
             }
         }
         shot_dialog_.clear();
@@ -967,10 +984,7 @@ void ManagerApp::draw_catalog_tab() {
                       "with its mod instead."));
     // Where the list comes from, and the link that asks GitHub again.
     ImGui::BeginDisabled(catalog_pending_.valid());
-    if (text_button(tr("Get the current list"))) {
-        catalog_by_check_ = false;
-        catalog_pending_ = std::async(std::launch::async, fetch_catalog);
-    }
+    if (text_button(tr("Get the current list"))) get_current_list();
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (catalog_pending_.valid()) weak(tr("asking GitHub..."));
@@ -1455,6 +1469,10 @@ void ManagerApp::check_zip(ZipArchive zip, std::string name, const CatalogPlugin
     GetTempPathW(MAX_PATH + 1, temp);
     zip_check_ = check_plugin_zip(zip, game_, temp, package_->standard_plugins);
     if (pin != nullptr && zip_check_->error.empty()) zip_check_->error = check_pinned_manifest(*pin, zip_check_->id, zip_check_->version);
+    // A pin whose folder the team's list withdraws or blocks is not installed (design §15).
+    if (pin != nullptr && zip_check_->error.empty()) {
+        zip_check_->error = pinned_hash_refusal(zip_check_->hash, *trusted::run_copies().freshest());
+    }
     zip_ = std::move(zip);
     zip_name_ = std::move(name);
     zip_anyway_ = false;
@@ -1631,6 +1649,21 @@ void ManagerApp::draw_download_modal() {
         return;
     }
     const CatalogPlugin& plugin = *download_;
+    // A pin the team's list withdrew after this catalog was made is refused
+    // before anything is downloaded (design §15).
+    if (const std::optional<trusted::Withdrawal> withdrawn =
+            withdrawn_pin(plugin.id, plugin.version, plugin.zip.sha256, *trusted::run_copies().freshest())) {
+        ::anvil::ui::strong_wrapped(trf("Can't install {0} {1}.", {plugin.name, plugin.version}).c_str());
+        wrapped(withdrawn_pin_text(withdrawn->kind));
+        const DialogAnswer refused = dialog_row(tr("Close"), tr("Get the current list"));
+        if (refused == DialogAnswer::Act) get_current_list();
+        if (refused != DialogAnswer::None) {
+            download_.reset();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+        return;
+    }
     wrapped(trf("Download {0} ({1} MB) from {2}?", {zip_file_name(plugin), megabytes(plugin.zip.size), zip_source(plugin)}));
     weak_wrapped(trf("It is installed only if its SHA-256 is {0}, the one in the list. Before that you see what it holds and "
                      "what anvil check finds.",

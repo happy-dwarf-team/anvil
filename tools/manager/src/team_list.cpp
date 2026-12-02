@@ -11,6 +11,7 @@
 namespace anvil::manager {
 
 namespace fs = std::filesystem;
+using i18n::tr;
 using i18n::trf;
 
 namespace {
@@ -129,6 +130,39 @@ void FolderLog::flush(const fs::path& game, bool hold) {
         ++written;
     }
     held_.erase(held_.begin(), held_.begin() + static_cast<std::ptrdiff_t>(written));
+}
+
+std::optional<trusted::Withdrawal> withdrawn_pin(std::string_view id, std::string_view version, std::string_view zip_sha256,
+                                                 const trusted::List& list) {
+    for (const trusted::ListedPlugin& p : list.plugins) {
+        if (p.game != trusted::kGame) continue;
+        for (const trusted::ListedVersion& v : p.versions) {
+            if (!v.withdrawn) continue;
+            const bool same_zip = !zip_sha256.empty() && v.zip_sha256 == zip_sha256;
+            if (same_zip || (p.id == id && v.version == version)) return v.withdrawn;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string withdrawn_pin_text(trusted::WithdrawalKind kind) {
+    switch (kind) {
+    case trusted::WithdrawalKind::Security:
+        return tr("The Anvil team withdrew this version (security problem). A newer list probably has a fixed one.");
+    case trusted::WithdrawalKind::Crash:
+        return tr("The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one.");
+    case trusted::WithdrawalKind::Gameplay:
+        return tr("The Anvil team withdrew this version (breaks the game). A newer list probably has a fixed one.");
+    case trusted::WithdrawalKind::Other: break;
+    }
+    return tr("The Anvil team withdrew this version. A newer list probably has a fixed one.");
+}
+
+std::string pinned_hash_refusal(std::string_view folder_hash, const trusted::List& list) {
+    if (folder_hash.empty()) return {};
+    if (list.blocked_hash(folder_hash) != nullptr) return tr("The Anvil team knows this plugin to be harmful.");
+    if (const trusted::Withdrawal* w = list.withdrawn(folder_hash)) return withdrawn_pin_text(w->kind);
+    return {};
 }
 
 }  // namespace anvil::manager

@@ -107,4 +107,22 @@ private:
     std::vector<std::string> held_;
 };
 
+// The catalog's pin of `id` `version` with the zip `zip_sha256`, as `list`
+// knows it: the withdrawal of that version (matched by the zip's SHA-256, or by
+// id and version), so the Catalog refuses to download it (design §15, "The
+// catalog refuses a withdrawn pin"); nullopt otherwise. The list's CI never lets
+// the catalog pin a withdrawn version, so this is an older catalog against a
+// newer list (ADR 0016 point 21).
+std::optional<trusted::Withdrawal> withdrawn_pin(std::string_view id, std::string_view version, std::string_view zip_sha256,
+                                                 const trusted::List& list);
+
+// The refusal's sentence for a withdrawal of `kind`: "The Anvil team withdrew
+// this version (security problem). A newer list probably has a fixed one."
+std::string withdrawn_pin_text(trusted::WithdrawalKind kind);
+
+// Why a downloaded pin whose plugin folder hashes to `folder_hash` is not
+// installed: `list` withdraws or blocks that hash (design §15); empty when it
+// does not, or when the folder could not be hashed.
+std::string pinned_hash_refusal(std::string_view folder_hash, const trusted::List& list);
+
 }  // namespace anvil::manager
