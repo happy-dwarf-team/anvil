@@ -336,8 +336,11 @@ def main() -> int:
 
     code, output = run_update()
     print(output)
-    catalog = update.load_json(update.CATALOG, "catalog/plugins.json")
-    items = team_items(load_trusted(), catalog)
+    try:
+        catalog = update.load_json(update.CATALOG, "catalog/plugins.json")
+    except SystemExit:
+        catalog = {}  # update.py has reported it
+    items = team_items(load_trusted(), catalog if isinstance(catalog, dict) else {})
     workshop_ok, rows, record = check_workshop(items, state)
     for item, text, passed in rows:
         print(f"workshop {item.plugin} {item.item}: {'ok' if passed else 'FAIL'}: {text}")
