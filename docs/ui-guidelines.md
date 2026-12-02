@@ -14,6 +14,10 @@ order: what does this do to my game, is it on now, and when does my change take 
 - **A label is a name, not a sentence.** A control's label has at most about four words
   ("Allow in ironman", "Remove"). What it means goes on a second line in weak text, or once
   at the top of the section when every row means the same.
+- **Short, plain and written by a person.** Short sentences in plain words, for players and
+  not only for modders; contractions are fine ("doesn't", "won't"). A reason is a short quote
+  under the line it explains ("Crashes when you load a save."), not a paragraph. Where a
+  picture says it better, a drawn icon (§3) stands before the line instead of more words.
 - **Say a policy once.** A rule that holds for a whole list ("plugins that change the game
   are kept out of ironman and multiplayer unless you allow them") is a line above the list,
   not a sentence repeated in every row.
@@ -35,7 +39,20 @@ order: what does this do to my game, is it on now, and when does my change take 
   | applies at once | a `restart = false` setting, taken by the running game | live, hot |
   | kept | a choice that stays while what it belongs to is off | saved, remembered |
   | skipped / failed | did not load: a check refused it / it crashed or returned an error | broken |
+  | waits for you | a plugin or an update that waits for the player's approval (list entries) | pending, waits for approval |
+  | the team's list | the plugin versions the Anvil team lists by folder hash ([ADR 0016](adr/0016-team-reviewed-plugin-list.md)) | whitelist, verified list, trusted list |
+  | on the Anvil team's list | a listed version that is not withdrawn | verified, trusted, safe |
+  | approved by the team's list | a list approval, made for the player who turned the switch on | approved from the team's list, auto-approved |
+  | Approve from the team's list | the label of that switch, and only that | Trust the list, Auto-approve |
+  | withdrawn | a listed version the team took off the list's approvals | revoked (the player revokes), removed, delisted |
+  | kept by you | a withdrawn version the player chose to keep using | ignored, dismissed |
+  | known to be harmful | a blocked hash | blacklisted, banned, malware |
+  | game hooks | the places in the game's code a plugin hooks (`symbols.toml`) | game addresses, symbols, patches |
 
+- **"Verified", "trusted" and "safe" are never in player text.** A listed version says what
+  the team did ("The team read the code of this exact version."), and nothing Anvil shows
+  promises that a plugin is safe: plugins run with full access to the player's PC. The
+  documents, the log and the JSON of `anvil check` keep "verified source" (GLOSSARY.md).
 - **Translatable as a whole.** Every string goes through `tr` / `trf` as a complete sentence
   with `{0}` placeholders; never glue translated fragments together. A count takes its
   plural form from `trn` ("1 setting", "3 settings"), never "setting(s)". Leave room for German
@@ -73,8 +90,20 @@ order: what does this do to my game, is it on now, and when does my change take 
   long detail scrolls in its own child window (`BeginChild`), as the overlay's settings list
   does today: the list of plugins and the detail of the selected one scroll apart, a
   redraw keeps each one's scroll position, and selecting another plugin starts its detail
-  at the top. Fixed lines (the pending count, the approvals line, the search field) stay
-  above the scrolling part.
+  at the top. Fixed lines (the "Needs a look" strip, the approvals line, the search field)
+  stay above the scrolling part.
+- **Where a plugin comes from is one card.** The approval prompt, the zip install dialog and
+  the Plugins detail say where a plugin's code comes from and what the team's list says
+  about it with the same origin card: an icon, a bold title, one weak line, and under it the
+  list's reason as a short quote when there is one. Nothing else on the screen repeats it,
+  and its links (the repository, the commit, the author's link) replace a separate "Open its
+  repository" button. Its cases are in [ui-design-system.md](ui-design-system.md), "Origin
+  card".
+- **What needs the player is one strip.** A page whose items need the player's action (the
+  Plugins page) opens with one "Needs a look" strip above its list, in the warning tone: a
+  pill per item, its icon and name, each selecting its item, the most serious first. It
+  replaces the banner "Waiting for your approval:" and any second line that names the same
+  items. What the player already decided on (a withdrawn version they kept) is not in it.
 - **Scrollbars are quiet.** ImGui's default bar is wide and grey on a lighter track. The
   shared style in `src/ui/` sets it once for both apps: `ScrollbarSize` about 0.75 of the
   font size, `ScrollbarRounding` at its maximum, `ScrollbarBg` transparent, the grab in the
@@ -96,6 +125,17 @@ order: what does this do to my game, is it on now, and when does my change take 
   state but the usual "on" its word, so it reads the same to a colour-blind player and on a
   screenshot in grey. Text stays at a contrast of at least 4.5:1
   on the window background, including weak text over the game in the overlay.
+- **Where a plugin comes from has six shapes**, one per meaning, drawn like the status
+  glyphs: a shield with a tick (on the team's list; small and in the info colour, "approved
+  by the team's list"), a shield with "!" (withdrawn), a circle with a slash (known to be
+  harmful), a circle with a link (the author's link, which nobody checked), a clock (waits
+  for you, or an update not on the list yet) and the triangle (no source code, needs a
+  look). A shape keeps its meaning wherever it appears: the origin card, a list entry, a
+  pill of the strip, a notice's row.
+- **Danger is a tone of a button, not a state.** An action that takes something away or goes
+  against the team's advice (Revoke, "Approve anyway", "Install anyway", "Keep it") is a
+  danger button, in the bad colour's outline and text. The ember primary stays for the safe
+  main action, so a dialog never shows the risky choice as the one it wants.
 - **A state comes with its reason**, in player words: "kept out of this game: not allowed in
   ironman", "off with its plugin", "its author keeps it out of multiplayer".
 - **One timing marker.** A switch or an opt-in always takes effect at the next start. A
@@ -105,6 +145,9 @@ order: what does this do to my game, is it on now, and when does my change take 
   in the overlay "now: <value>") until the game starts; a line at the top of the tab counts
   the waiting changes and offers to undo them. A change is marked where it was made: turning
   a plugin off marks the plugin, not each of its modules again.
+- **One exception: "Approve from the team's list".** That switch acts at once: it fetches
+  the list and approves the listed versions that wait. So the switch has no marker of its
+  own; each plugin it approved is marked "at the next start", like any approval.
 - **Every action answers.** A click that writes a file, approves, removes or downloads ends
   in a visible result where the player clicked: a message, a changed row, or an error that
   says what happened, what it means for the game and what to do next.
@@ -118,14 +161,23 @@ order: what does this do to my game, is it on now, and when does my change take 
 - **Confirm only what is hard to undo, a matter of trust, or more than the player clicked**:
   removing a plugin, uninstalling, approving native code from a mod, turning on a chain of
   dependencies, resetting more than one value. The question lists what will change. The confirm button names the action ("Remove",
-  "Approve"), never "OK" or "Yes", and Cancel sits next to it.
+  "Approve"), never "OK" or "Yes".
+- **Dialog buttons sit at the right, Cancel first**: [Cancel] [Approve], the action last, in
+  every dialog of both apps.
+- **When the team advises against an action**, the dialog says so on its origin card,
+  Cancel becomes the primary button and the action is a danger button named "… anyway"
+  ("Approve anyway", "Install anyway"). Nothing else adds a step, except where a checkbox on
+  the card must be ticked first (a plugin known to be harmful).
 - **One click, one thing.** A control changes one plugin, module or setting. There is no
   switch for a whole group of modules: a group header folds and counts ("7 of 8 on"), it does
   not turn anything on or off.
 - **"..." means another step.** A button whose label ends in "..." opens a dialog or a
   confirmation; one without it acts at once.
 - **Tooltips add, they do not hold.** Anything the player needs to decide is visible without
-  hovering. Tooltips carry ids, paths, authors and longer explanations.
+  hovering. Tooltips carry ids, paths, authors and longer explanations. A fact chip may
+  explain itself in a tooltip ("Changes the game": "Kept out of ironman and multiplayer
+  unless you allow it there.") when the rule it explains is said visibly on the Plugins
+  page, so the tooltip still adds and does not hold.
 - **Keyboard.** The Manager keeps ImGui's keyboard navigation on: every control is reachable
   with Tab and the arrows and acts on Enter or Space. The overlay takes the keyboard only
   while one of its text fields is active, and never steals focus from the game.
@@ -151,10 +203,11 @@ settled it is variant B5 of `tools/manager/prototype/module-switches.html` on th
   and a count, plus "▲ 2" and "✕ 1" when entries in it need attention; the entries say why.
   The detail shows the selected plugin.
 - **A list entry is two lines, always.** The first: a status glyph in its own column (✓ on,
-  ○ off, ▲ needs attention, ✕ cannot load), the name, and a dot when something waits for
-  the next start. The second: one phrase, the exception if there is one ("off: needs Mei",
-  "waits for approval", "update 1.1.0 waits for approval", "kept out of ironman"), else a
-  summary ("20 of 25 modules on · 2 changed", "4 settings", "changes the game"). The version
+  ○ off, ▲ needs attention, ✕ cannot load, or a shape of §3), the name, and a dot when
+  something waits for the next start. The second: one phrase, the exception if there is one
+  ("off: needs Mei", "waits for you", "update 1.1.0 waits for you", "withdrawn · crashes the
+  game", "kept out of ironman"), else a summary ("20 of 25 modules on · 2 changed",
+  "4 settings", "changes the game"). The version
   is in the detail and in its tooltip. While searching, a third line says where the match
   was found. A plugin that does not load is greyed.
 - **Usual states are not repeated.** "On" and "on in this game" are what the glyph says; the
@@ -247,22 +300,42 @@ settled it is variant B5 of `tools/manager/prototype/module-switches.html` on th
 
 ### Plugins from mods
 
-- There is no Mods tab: plugins from mods are a section of the Plugins list, headed by the
-  playset ("3 plugins in 3 enabled mods, 2 wait for approval, 1 cannot load"), with a
-  warning line above the list when the playset cannot be read.
-- **What waits for the player shows from anywhere.** In the Manager the sidebar's Plugins
-  entry carries "▲ 2" in the warning colour, whose tooltip says "Plugins (2 to approve)"; in
-  the overlay the Plugins tab's label says "2 to approve". The page opens with a line naming
-  each plugin that waits with the version that waits ("Trade Tweaks 1.1.0"), each a button
-  that selects it. The list entry of an
-  update says "update waits for approval" and which version runs until then.
+- There is no Mods tab: plugins from mods are a section of the Plugins list, with a warning
+  line above the list when the playset cannot be read. The section's header shows the state
+  of the switch "Approve from the team's list" (on, with the shield, or off) and opens the
+  section's own page in the detail pane, in both apps: the playset's count, the switch with
+  its "(?)" and its description, the line that says which copy of the team's list is in use,
+  and what an approval covers.
+- **The switch lives only there.** It is not in the approval prompt, not in Settings and not
+  asked at the first start.
+- **What needs the player shows from anywhere.** In the Manager the sidebar's Plugins entry
+  carries one number, the plugins in the "Needs a look" strip (§2), in the bad colour when
+  one is withdrawn for a security problem or known to be harmful and in the warning colour
+  otherwise; its tooltip counts both kinds. In the overlay the Plugins tab's label says
+  "2 need a look". The strip's pills hold the version that waits ("Trade Tweaks 1.1.0") and
+  run from the most serious: known to be harmful, withdrawn for a security problem, other
+  withdrawn versions not kept, then plugins that wait. The list entry of an update says
+  "update 1.1.0 waits for you" and the detail which version runs until then.
 - A plugin that cannot load (invalid, a conflict between mods, a local plugin with its id
   loads instead) is an entry with "cannot load" and the reason and the way out in its detail.
-- A plugin from a mod waiting for its first approval shows the facts the player decides on
-  (mod, Workshop item, authors, source, what changes the game, game addresses, folder hash),
-  a warning that it is native code, its modules greyed, and "Approve...", which confirms.
+- **The approval prompt and the zip install dialog decide on a few facts.** The name and
+  version (an update as "2.3.0 → 2.4.0"), "by {authors} · from the mod {mod}", the origin card
+  (§2), fact chips ("Changes the game" or "Doesn't change the game", the number of modules
+  and of game hooks) and one quiet footer line with a PC icon, "Plugins run inside the game
+  with full access to your PC.", which replaces the native-code banner. The ID, the mod with
+  its Workshop item and the full folder hash fold into "Details". The plugin's description
+  and its modules are in the Plugins detail, not in the prompt. The buttons follow §4.
 - An update waiting for approval shows the same above the plugin's normal controls, with
-  which version runs until then. An approved plugin has "Revoke approval..." under its name.
+  which version runs until then. An approved plugin has the text button "Revoke approval...";
+  a withdrawn or known-harmful one has "Revoke..." as a danger button, and a withdrawn one
+  "Keep using it" next to it ("Keep using it..." when it confirms), with "Anvil never revokes
+  a plugin by itself."
+- **Two places invite to the opt-in, and only these**: a line under the strip when listed
+  versions wait and the switch is off ("… are on the Anvil team's list. Let Anvil approve
+  listed versions for you, now and later? Turn it on..."), and the result of an approval of
+  a listed version while the switch is off ("Next time, skip this?"). Both open the
+  turn-on confirmation, which always asks. The second shows only right after the player's
+  decision, so it needs no "don't ask again"; the prompt itself carries no hint.
 - Approving and revoking take effect at the next start and are marked like any other change.
   A plugin from a mod has no Remove: the player disables its mod in the launcher.
 
@@ -293,7 +366,9 @@ settled it is variant B5 of `tools/manager/prototype/module-switches.html` on th
   players compare it before they start.
 - **Settings that count for the game are locked in a multiplayer game**, from its start to
   its end, disabled with "locked in a multiplayer game". In the lobby they can still change.
-- The approval prompt of a plugin from a mod lists the modules with the same words and tags.
+- The overlay's approval confirmation has the same content as the Manager's prompt (card,
+  chips, footer, Details); the modules are in the Plugins tab's detail, with the same words
+  and tags.
 
 ## 6. For plugin authors
 
@@ -328,7 +403,10 @@ How a plugin's manifest makes this UI work. `anvil check` enforces what it can.
 ## 7. Checklist for a pull request
 
 - [ ] Labels are short names; explanations are said once; ids are in tooltips.
-- [ ] The words match the table in §1; text wraps, nothing meaningful is clipped.
+- [ ] The words match the table in §1; player text never says "verified", "trusted" or
+      "safe"; text wraps, nothing meaningful is clipped.
+- [ ] Dialog buttons sit at the right with Cancel first; an action the team advises against
+      is a danger "… anyway" with Cancel as the primary.
 - [ ] No state is shown by colour alone; colours come from the shared definitions; every
       state has its reason.
 - [ ] Dependent controls are disabled with a reason, not hidden; what is off is kept and
