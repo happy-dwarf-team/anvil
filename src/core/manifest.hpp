@@ -94,10 +94,15 @@ struct ManifestResult {
     std::optional<Manifest> manifest;
     std::string error;  // set when manifest is empty
     uint32_t line = 0;  // the line of plugin.toml the error is about; 0 = the whole file
+    // Set with the error when the manifest failed and its `anvil` range does
+    // not hold for this Anvil: the error is that requirement, not the schema's.
+    std::optional<VersionRange> anvil_requirement;
 };
 
 // Parses plugin.toml v2 (design §5.1). Any unknown key or a value of the wrong
-// type is an error; so is `api = 1`. Does not touch the file system.
+// type is an error; so is `api = 1`. A valid `anvil` range this Anvil is
+// outside replaces any later error with the requirement. Does not touch the
+// file system.
 ManifestResult parse_manifest_text(std::string_view text, const std::filesystem::path& folder);
 // Reads folder/plugin.toml and also checks that the files it names
 // (`symbols`, `settings`) exist in the folder.

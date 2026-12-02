@@ -162,7 +162,7 @@ default = true                      # on until the player chooses (anvil.toml)
 
 **Modules** ([ADR 0011](adr/0011-plugin-modules.md)). A plugin that bundles features of different kinds declares each as a module and acts for it through `host->module(self, "<id>", &out)`, a handle with its own owner in the change registry; the plugin's own `affects_gameplay` covers what it does through `self`. §13 applies to each handle by its own flags, and anvil.toml names a module `<plugin>.<module>`. A module's `group` ([ADR 0013](adr/0013-module-settings-and-overlay-writes.md), 1.23.0) is a subheading in the order of its first module, like a setting's group; it changes nothing but the drawing, and it is translated like the plugin's other texts (§5.4).
 
-Unknown keys are errors ([Offline anvil check CLI and plugin CI](https://github.com/happy-dwarf-team/anvil/issues/23)). `game_builds` and `[[expect]]` are gone: a plugin without `symbols` runs on every build; with `symbols` it runs only on that file's `build`.
+Unknown keys are errors ([Offline anvil check CLI and plugin CI](https://github.com/happy-dwarf-team/anvil/issues/23)). `api` is read first and `anvil` second: when this Anvil is outside a valid `anvil` range, any later error of the file (an unknown key, a value it does not know) is reported as "requires Anvil {range}, this is Anvil {version}", since a plugin for a newer Anvil may use what this one cannot read. `game_builds` and `[[expect]]` are gone: a plugin without `symbols` runs on every build; with `symbols` it runs only on that file's `build`.
 
 ### 5.2 `symbols.toml`
 

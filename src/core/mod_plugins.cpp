@@ -196,7 +196,10 @@ ModDiscovery find_mod_plugins(const fs::path& user_dir, const WhileHeld& while_h
             } else {
                 const ManifestResult parsed = held.ok() ? load_manifest(held) : load_manifest(folder);
                 if (!parsed.manifest) {
-                    set_problem(p, "plugin.toml: " + parsed.error);
+                    // The error already names plugin.toml.
+                    set_problem(p, parsed.anvil_requirement
+                                       ? i18n::Message("anvil_version", {parsed.anvil_requirement->text(), ANVIL_VERSION})
+                                       : i18n::Message(parsed.error));
                 } else if (parsed.manifest->id != p.id) {
                     set_problem(p, i18n::Message("id_mismatch", {parsed.manifest->id, p.id}));
                 } else if (i18n::Message missing = missing_entry_reason(*parsed.manifest); !missing.empty()) {

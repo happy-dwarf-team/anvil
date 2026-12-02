@@ -130,7 +130,9 @@ PluginCheck check_source(const Source& source, const GameImage& game) {
     check.manifest = source.manifest();
     if (!check.manifest.manifest) {
         check.problems.push_back({"plugin.toml", check.manifest.line, without_prefix(check.manifest.error, "plugin.toml: ")});
-        check.skip = i18n::Message(check.manifest.error);
+        check.skip = check.manifest.anvil_requirement
+                         ? i18n::Message("anvil_version", {check.manifest.anvil_requirement->text(), ANVIL_VERSION})
+                         : i18n::Message(check.manifest.error);
         return check;
     }
     const Manifest& m = *check.manifest.manifest;
