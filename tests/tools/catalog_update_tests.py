@@ -569,8 +569,251 @@ class TheCheck(unittest.TestCase):
         ok, out, net = self.run_check(head, fixture("trusted.json"))
         self.assertTrue(ok, out)
         self.assertIn("eu4/demo 1.2.0 (added): ok", out)
-        self.assertIn("2 unchanged versions, not downloaded", out)
+        self.assertIn("2 versions not downloaded (unchanged, or only withdrawn)", out)
         self.assertEqual(net.calls, [url("1.2.0")])
+
+
+class Pruning(unittest.TestCase):
+    def test_the_newest_ten_that_are_not_withdrawn_stay(self):
+        def version(minor, withdrawn=False):
+            v = {"version": f"1.{minor}.0"}
+            if withdrawn:
+                v["withdrawn"] = {}
+            return v
+        plugin = {"versions": [version(m, withdrawn=m in (3, 12)) for m in range(13, 0, -1)]}
+        pruned = update.add_version(plugin, version(14))
+        self.assertEqual([v["version"] for v in pruned], ["1.2.0", "1.1.0"])
+        self.assertEqual([v["version"] for v in plugin["versions"]],
+                         [f"1.{m}.0" for m in range(14, 2, -1)])  # 1.12.0 and 1.3.0 are withdrawn and stay
+
+
+class Commands(unittest.TestCase):
+    """update.py <id>, --withdraw, --block and --check --all on copies of the fixtures."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        catalog = fixture("plugins.json")
+        catalog["plugins"][0].update(anvil="", affects_gameplay=False, builds=["eu4-1.37.5-steam-win64"],
+                                     translations={code: {} for code in update.LANGUAGES})
+        self.write("plugins.json", catalog)
+        self.write("trusted.json", fixture("trusted.json"))
+        self.net = Network()
+        self.drafts = set()
+        self.history = None  # what historic_entry finds
+
+    def write(self, file, data):
+        (self.folder / file).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def read(self, file):
+        return json.loads((self.folder / file).read_text(encoding="utf-8"))
+
+    def release_of(self, repo, tag):
+        tag = tag or "v1.2.0"
+        if tag in self.drafts:
+            raise SystemExit(f"{repo} {tag}: a draft; only a published release is listed")
+        version = tag[1:]
+        return {"tagName": tag, "url": f"{REPO}/releases/tag/{tag}", "isDraft": False,
+                "assets": [{"name": "demo-windows-x64.zip", "url": url(version)}]}
+
+    def run_tool(self, *argv):
+        out = io.StringIO()
+        argv = ["update.py", *argv, "--catalog", str(self.folder / "plugins.json"),
+                "--trusted", str(self.folder / "trusted.json")]
+        if "--check" not in argv:
+            argv += ["--pr-body", str(self.folder / "body.md")]
+        with self.net.installed(), mock.patch.object(update, "release_of", self.release_of), \
+                mock.patch.object(update, "historic_entry", lambda plugin_id, catalog: self.history), \
+                mock.patch.object(update, "today", lambda: "2026-12-03"), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+            code = update.main()
+        return code, out.getvalue()
+
+    def body(self):
+        return (self.folder / "body.md").read_text(encoding="utf-8")
+
+    def test_a_release_is_listed_and_pinned(self):
+        code, out = self.run_tool("demo")
+        self.assertEqual(code, 0, out)
+        self.assertIn("pull request title: chore(catalog): demo 1.2.0", out)
+        listed = self.read("trusted.json")["plugins"][0]["versions"][0]
+        self.assertEqual({k: listed[k] for k in ("version", "commit", "listed", "basis")},
+                         {"version": "1.2.0", "commit": COMMITS["1.2.0"], "listed": "2026-12-03",
+                          "basis": "reviewed"})
+        self.assertEqual(listed["hash"], folder_hash(demo_files("1.2.0"), "demo/"))
+        pin = self.read("plugins.json")["plugins"][0]
+        self.assertEqual((pin["version"], pin["zip"]["sha256"]), ("1.2.0", listed["zip"]["sha256"]))
+        body = self.body()
+        for expected in ("Only the maintainer merges this pull request", "1.1.0 → 1.2.0",
+                         f"{REPO}/compare/{COMMITS['1.1.0']}...{COMMITS['1.2.0']}",
+                         "Files outside the plugin folder", "### What the maintainer reads"):
+            self.assertIn(expected, body)
+        self.assertNotIn("](../", body)
+
+    def test_an_older_release_is_read_in_full_and_leaves_the_pin(self):
+        self.net.zips[url("0.9.0")] = demo_zip("0.9.0")
+        self.net.tags["v0.9.0"] = "e" * 40
+        self.net.immutable.add("v0.9.0")
+        code, out = self.run_tool("demo", "--tag", "v0.9.0")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([v["version"] for v in self.read("trusted.json")["plugins"][0]["versions"]],
+                         ["1.1.0", "1.0.0", "0.9.0"])
+        self.assertIn("No listed version is older than this release, so there is no diff to review: a full read",
+                      self.body())
+        self.assertIn("1.1.0 (unchanged: this release is older", self.body())
+        self.assertEqual(self.read("plugins.json")["plugins"][0]["version"], "1.1.0")
+
+    def test_a_release_between_listed_versions_is_diffed_from_the_nearest_older(self):
+        self.net.zips[url("1.0.5")] = demo_zip("1.0.5")
+        self.net.tags["v1.0.5"] = "e" * 40
+        self.net.immutable.add("v1.0.5")
+        self.assertEqual(self.run_tool("demo", "--tag", "v1.0.5")[0], 0)
+        self.assertIn(f"the nearest older listed version, 1.0.0 (`basis` baseline, withdrawn): "
+                      f"[{'a' * 12}...{'e' * 12}]({REPO}/compare/{'a' * 40}...{'e' * 40})", self.body())
+
+    def test_refused_releases_write_nothing(self):
+        before = [(self.folder / f).read_bytes() for f in ("plugins.json", "trusted.json")]
+        self.drafts.add("v1.2.0")
+        with self.assertRaises(SystemExit) as caught:
+            self.run_tool("demo")
+        self.assertIn("a draft", str(caught.exception))
+        with self.assertRaises(SystemExit) as caught:
+            self.run_tool("demo", "--tag", "v1.1.0")
+        self.assertIn("already on the trusted list", str(caught.exception))
+        self.drafts.clear()
+        self.net.immutable.discard("v1.2.0")
+        code, out = self.run_tool("demo")
+        self.assertEqual(code, 1)
+        self.assertIn("is not immutable", out)
+        self.assertIn("nothing is written", out)
+        self.assertEqual([(self.folder / f).read_bytes() for f in ("plugins.json", "trusted.json")], before)
+
+    def test_withdrawing_the_pinned_version_moves_the_pin(self):
+        self.assertEqual(self.run_tool("demo")[0], 0)
+        code, out = self.run_tool("--withdraw", "demo", "1.2.0", "--kind", "crash", "--reason", "Crashes at start.")
+        self.assertEqual(code, 0, out)
+        self.assertIn("pull request title: chore(catalog): withdraw demo 1.2.0", out)
+        self.assertEqual(self.read("trusted.json")["plugins"][0]["versions"][0]["withdrawn"],
+                         {"date": "2026-12-03", "kind": "crash", "reason": "Crashes at start."})
+        self.assertEqual(self.read("plugins.json")["plugins"][0]["version"], "1.1.0")
+        self.assertIn("1.2.0 → 1.1.0", self.body())
+
+    def test_withdrawing_the_last_version_removes_the_pin_and_a_release_restores_it(self):
+        entry = copy.deepcopy(self.read("plugins.json")["plugins"][0])
+        code, out = self.run_tool("--withdraw", "demo", "1.1.0", "--kind", "security", "--reason", "Leaks a file.")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read("plugins.json")["plugins"], [])
+        self.assertIn("removed: no listed version of demo is left", self.body())
+        self.history = (entry, 0)
+        code, out = self.run_tool("demo")
+        self.assertEqual(code, 0, out)
+        self.assertIn("the entry restored from Git history", out)
+        pin = self.read("plugins.json")["plugins"][0]
+        self.assertEqual((pin["version"], pin["translations"]), ("1.2.0", entry["translations"]))
+
+    def test_a_pin_removed_by_hand_is_not_restored(self):
+        catalog = self.read("plugins.json")
+        self.history = (catalog["plugins"].pop(0), 0)
+        self.write("plugins.json", catalog)
+        code, out = self.run_tool("demo")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read("plugins.json")["plugins"], [])
+        self.assertIn("none: the plugin is not in the catalog", self.body())
+
+    def test_a_history_that_cannot_be_read_is_said(self):
+        with self.assertRaises(SystemExit) as caught:
+            update.historic_entry("demo", self.folder / "plugins.json")  # the folder is no Git repository
+        self.assertIn("cannot read the Git history", str(caught.exception))
+
+    def test_withdraw_refusals(self):
+        for argv, expected in (
+                (("demo", "1.0.0"), "already withdrawn"),
+                (("demo", "0.9.0"), "--block"),
+                (("other", "1.0.0"), "not on the trusted list")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
+                self.run_tool("--withdraw", *argv, "--kind", "other", "--reason", "Why.")
+            self.assertIn(expected, str(caught.exception))
+
+    def plugin_folder(self, files):
+        root = Path(tempfile.mkdtemp())
+        for path, content in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(content, encoding="utf-8", newline="\n")
+        return root / next(iter(files)).split("/")[0]
+
+    def test_a_harmful_folder_is_blocked(self):
+        files = demo_files("6.6.6", plugin_id="able-ducats")
+        code, out = self.run_tool("--block", str(self.plugin_folder(files)), "--workshop", "987654321",
+                                  "--reason", "Steals saves.")
+        self.assertEqual(code, 0, out)
+        blocked = self.read("trusted.json")["blocked"]
+        self.assertEqual([b["id"] for b in blocked], ["able-ducats", "free-ducats"])
+        self.assertEqual(blocked[0], {"game": "eu4", "id": "able-ducats",
+                                      "hash": folder_hash(files, "able-ducats/"), "workshop": "987654321",
+                                      "date": "2026-12-03", "reason": "Steals saves."})
+        self.assertIn("pull request title: chore(catalog): block able-ducats", out)
+
+    def test_a_folder_anvil_loads_is_blocked_whatever_its_toml(self):
+        files = demo_files("6.6.6", plugin_id="able-ducats")
+        files["able-ducats/plugin.toml"] = "\ufeff" + files["able-ducats/plugin.toml"]
+        del files["able-ducats/symbols.toml"]
+        code, out = self.run_tool("--block", str(self.plugin_folder(files)), "--reason", "Steals | saves.")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read("trusted.json")["blocked"][0]["hash"], folder_hash(files, "able-ducats/"))
+        self.assertIn("| Reason | Steals \\| saves. |", self.body())
+
+    def test_a_pinned_folder_is_not_blocked(self):
+        trusted = self.read("trusted.json")
+        trusted["plugins"] = []  # the catalog pins demo 1.1.0, which is not listed now
+        self.write("trusted.json", trusted)
+        with self.assertRaises(SystemExit) as caught:
+            self.run_tool("--block", str(self.plugin_folder(demo_files("1.1.0"))), "--reason", "Bad.")
+        self.assertIn("move or remove the pin first", str(caught.exception))
+
+    def test_a_listed_folder_is_withdrawn_not_blocked(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_tool("--block", str(self.plugin_folder(demo_files("1.1.0"))), "--reason", "Bad.")
+        self.assertIn("withdraw it (--withdraw) instead", str(caught.exception))
+
+    def test_the_periodic_check_writes_a_report(self):
+        report = self.folder / "report.md"
+        code, out = self.run_tool("--check", "--all", "--report", str(report))
+        self.assertEqual(code, 0, out)
+        text = report.read_text(encoding="utf-8")
+        self.assertIn("eu4/demo 1.1.0 (listed): ok", out)
+        self.assertIn("eu4/demo 1.0.0 (withdrawn): not verified", out)  # nobody installs it through the list
+        self.assertIn("eu4/demo 1.1.0 (listed)", text)
+        self.assertTrue(text.startswith("# The trusted list and the catalog: "))
+        self.assertIn("every check passed", text)
+        self.net.immutable.discard("v1.1.0")  # --all asks every reviewed version for an immutable release
+        code, out = self.run_tool("--check", "--all")
+        self.assertEqual(code, 1)
+        self.assertIn("v1.1.0 is not immutable", out)
+
+    def test_arguments(self):
+        for argv in (("--withdraw", "demo", "1.1.0", "--reason", "x"), ("demo", "--kind", "crash"),
+                     ("--check", "--all", "--base", "x"), ("--block", "x"), ("demo", "--report", "r.md")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.run_tool(*argv)
+
+
+class History(unittest.TestCase):
+    def test_the_newest_removed_entry_is_found(self):
+        import subprocess
+        folder = Path(tempfile.mkdtemp())
+        catalog = folder / "plugins.json"
+
+        def commit(plugins):
+            catalog.write_text(json.dumps({"schema": 1, "plugins": plugins}), encoding="utf-8")
+            for argv in (["add", "plugins.json"], ["-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                                                   "commit", "-q", "-m", "x"]):
+                subprocess.run(["git", "-C", str(folder), *argv], check=True)
+        subprocess.run(["git", "init", "-q", str(folder)], check=True)
+        commit([{"id": "able", "note": "old"}, {"id": "demo", "note": "old"}])
+        commit([{"id": "able", "note": "old"}, {"id": "demo", "note": "new"}])
+        commit([{"id": "able", "note": "old"}])
+        self.assertEqual(update.historic_entry("demo", catalog), ({"id": "demo", "note": "new"}, 1))
+        self.assertIsNone(update.historic_entry("other", catalog))
 
 
 if __name__ == "__main__":
