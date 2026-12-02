@@ -328,6 +328,23 @@ jobs:
               '--lang', 'en', '--scale', 100, '--tab', 'Anvil', '--dialog', $dialog)
             if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --dialog $dialog failed ($($manager.ExitCode))" }
           }
+          # The approval prompt and the zip install dialog with the origin card (ui-guidelines §5),
+          # in English, German and Japanese; the cards of the team's list from --origin, in English.
+          $zip = (Resolve-Path manager-fixture/zips/army-colors-2.1.0.zip).Path
+          foreach ($lang in 'en', 'de', 'ja') {
+            foreach ($dialog in 'approve', "zip:$zip") {
+              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+                '--screenshot', "manager-screenshots/$lang-100", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
+                '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', "`"$dialog`"")
+              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --dialog $dialog $lang failed ($($manager.ExitCode))" }
+            }
+          }
+          foreach ($origin in 'reviewed', 'withdrawn-security', 'blocked', 'update-not-listed') {
+            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+              '--screenshot', "manager-screenshots/en-100-origin-$origin", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
+              '--lang', 'en', '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', 'approve', '--origin', $origin)
+            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --origin $origin failed ($($manager.ExitCode))" }
+          }
           # The Benchmark page's Send line for the receiver's busy and daily-limit answers and an unreadable one,
           # in English, German and Japanese.
           foreach ($lang in 'en', 'de', 'ja') {

@@ -369,7 +369,7 @@ void open_link(const std::string& url) {
     if (url.starts_with(std::string(anvil::net::kReleasesUrl) + "/")) open_in_browser(url);
 }
 
-// Opens the repository a mod's plugin names (repository_link: https:// only).
+// Opens a link of the origin card: the repository or the commit a plugin names (https:// only).
 void open_repository(const std::string& url) {
     if (!url.empty() && url == anvil::ui::repository_link(url)) open_in_browser(url);
 }
@@ -1004,7 +1004,10 @@ void draw_restart() {
                           tr("Your campaign closes as at Exit to Menu: progress since your last save is lost. To keep it, "
                              "save first in the game's menu."));
     }
-    if (anvil::ui::primary_button(tr("Restart now"))) {
+    // [Cancel] [Restart now], on the right (ui-guidelines §4).
+    const anvil::ui::DialogAnswer answer = anvil::ui::dialog_row(tr("Cancel"), tr("Restart now"));
+    if (answer == anvil::ui::DialogAnswer::Cancel) u.confirm_restart = false;
+    if (answer == anvil::ui::DialogAnswer::Act) {
         u.confirm_restart = false;
         // The confirmation said what happens to the campaign the panel shows;
         // anvil-game refuses a campaign the request did not accept.
@@ -1015,8 +1018,6 @@ void draw_restart() {
             say(tr("The game cannot restart now."), true);
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Button((std::string(tr("Cancel")) + "##restart").c_str())) u.confirm_restart = false;
 }
 
 // The lines above the list: one status line (Anvil, the game, the panels'
@@ -1321,40 +1322,66 @@ struct OverlayHost final : anvil::ui::PluginsHost {
             return;
         }
         const ModRow& m = u.mods[*src.mod];
-        // Who and where from on one line, then the approval as the Manager draws it.
-        weak_wrapped((m.authors.empty() ? trf("id {0}", {m.id}) : trf("id {0}, by {1}", {m.id, m.authors})) + " · " +
-                     trf("from {0}", {mod_source(m)}));
-        anvil::ui::ModApproval a;
-        a.good = (m.state == "approved" && m.loaded) || m.approved_next;
-        a.tone = m.state == "pending" || m.state == "update-pending" || m.state == "conflict" ? Tone::Warn : Tone::Bad;
-        a.state = state_text(m);
-        // Waiting: the state says what the reason would (the version that waits, the one that loads).
-        if (!a.good && m.state != "update-pending" && m.state != "pending" && !m.reason_text().empty()) a.details.push_back(m.reason_text());
-        if (!m.approved_hash.empty()) {
-            a.approved = trf("Approved: {0} on {1} (hash {2})", {m.approved_version, m.approved_date.substr(0, 10), m.approved_hash.substr(0, 8)});
+        // "by {authors} · from the mod {mod}", then the approval line, as the Manager draws them.
+        weak_wrapped(anvil::ui::prompt_byline(m.authors, m.mod));
+        const anvil::ui::PluginSnap& p = plugin(i);
+        if (m.approved_next) {
+            anvil::ui::approval_line(std::string(), true);
+        } else if (!m.approved_hash.empty() && m.state != "pending") {
+            anvil::ui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect);
         }
-        a.repository = anvil::ui::repository_link(m.repository);
+    }
+
+    void draw_approval(size_t i) override {
+        Ui& u = ui();
+        const OverlaySource& src = source(i);
+        if (!src.mod || *src.mod >= u.mods.size()) return;
+        const ModRow& m = u.mods[*src.mod];
+        const anvil::ui::PluginSnap& p = plugin(i);
+        const bool update = m.state == "update-pending";
+        const bool waits = (m.state == "pending" || update) && !m.approved_next;
+        anvil::ui::ModApproval a;
+        a.shown = !((m.state == "approved" && m.loaded) || m.approved_next);
+        a.tone = waits || m.state == "conflict" ? Tone::Warn : Tone::Bad;
+        a.state = waits ? anvil::ui::waits_text(update ? m.version : std::string(), m.approved_version) : state_text(m);
+        // Waiting: the state says what the reason would (the version that waits, the one that loads).
+        if (a.shown && !waits && !m.reason_text().empty()) a.details.push_back(m.reason_text());
         a.can_approve = m.can_approve && !m.approved_next;
-        a.update = m.state == "update-pending";
         a.can_revoke = m.can_revoke;
+        a.disabled = read_only();
         const anvil::ui::ModAction action = anvil::ui::draw_mod_approval(a);
-        if (action == anvil::ui::ModAction::OpenRepository) open_repository(a.repository);
-        if (action == anvil::ui::ModAction::Revoke) revoke(m);
-        if (action == anvil::ui::ModAction::Approve) {
+        if (action == anvil::ui::ModAction::Revoke) {
             anvil::ui::Confirm c;
-            c.title = plugin(i).name + " " + m.version;
+            c.title = trf("Revoke {0}?", {p.name});
+            c.button = tr("Revoke");
+            c.style = anvil::ui::ActStyle::Danger;
+            c.lines = {anvil::ui::revoke_question(u.model->model, anvil::ui::view(u.model->model, p).needed_by)};
+            c.action = [m] { revoke(m); };
+            u.plugins_tab.ask(std::move(c));
+        }
+        if (action == anvil::ui::ModAction::Approve) {
+            // The approval prompt (design §15): the Manager's, in the overlay's confirmation.
+            anvil::ui::PluginPrompt prompt;
+            prompt.place = anvil::ui::OriginPlace::Prompt;
+            prompt.name = p.name;
+            prompt.version = m.version;
+            if (update) prompt.old_version = m.approved_version;
+            prompt.byline = anvil::ui::prompt_byline(m.authors, m.mod);
+            prompt.origin = p.source;
+            prompt.changes_game = m.gameplay;
+            prompt.modules = m.modules.size();
+            prompt.hooks = m.symbols;
+            prompt.details = {{tr("ID"), m.id}, {tr("Mod"), anvil::ui::mod_detail(m.mod, m.workshop_id)}, {tr("Files hash"), m.hash}};
+            anvil::ui::Confirm c;
+            c.title = update ? tr("Plugin update from a mod") : tr("New plugin from a mod");
             c.button = tr("Approve");
-            c.lines = {trf("Approve native code from {0}? It loads from the next start.", {mod_source(m)}),
-                       tr("Plugins from mods are native code: they run with the game's permissions and can do anything "
-                          "your Windows account can. Approve only plugins whose authors you trust. An approval covers "
-                          "these exact files (their hash); an update waits for a new approval. Approved plugins load "
-                          "from the next start, from Anvil's own copy."),
-                       trf("Game addresses (symbols): {0}", {std::to_string(m.symbols)}),
-                       trf("Hash: {0}", {m.hash.empty() ? "-" : m.hash})};
+            c.prompt = std::move(prompt);
             c.action = [m] { approve(m); };
             u.plugins_tab.ask(std::move(c));
         }
     }
+
+    void open_link(const std::string& url) override { open_repository(url); }
 
     void draw_notes(size_t i) override {
         Ui& u = ui();
@@ -1373,7 +1400,7 @@ void draw_plugins() {
     draw_status_lines();
     if (!u.model) return;
     OverlayHost host;
-    u.plugins_tab.draw_waiting(u.model->model);
+    u.plugins_tab.draw_needs_look(u.model->model);
     u.plugins_tab.draw_pending(u.model->model, host);
     u.plugins_tab.draw_panes(u.model->model, host);
 }

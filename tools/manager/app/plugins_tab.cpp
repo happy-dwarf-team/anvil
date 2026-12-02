@@ -114,16 +114,26 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
 
     void draw_facts(size_t i) override {
         const PluginSource& src = source(i);
-        // Who and where from on one line: id, authors, the mod.
-        std::string who;
-        if (src.manifest) {
-            const Manifest& m = *src.manifest;
-            who = m.authors.empty() ? trf("id {0}", {m.id}) : trf("id {0}, by {1}", {m.id, join(m.authors)});
+        const std::string authors = src.manifest ? join(src.manifest->authors) : std::string();
+        if (src.mod == nullptr) {
+            // Who made it; the id for authors and bug reports.
+            if (src.manifest) weak_wrapped(authors.empty() ? trf("id {0}", {src.manifest->id}) : trf("id {0}, by {1}", {src.manifest->id, authors}));
+            return;
         }
-        if (src.mod != nullptr) who += (who.empty() ? "" : " · ") + trf("from {0}", {mod_source(*src.mod)});
-        if (!who.empty()) weak_wrapped(who);
-        if (src.mod != nullptr) app.draw_mod_approval(i);
+        // "by {authors} · from the mod {mod}", then the approval line (design §15, "The detail").
+        const cli::GameModPlugin& m = *src.mod;
+        weak_wrapped(mui::prompt_byline(authors, m.mod));
+        if (!m.approved_hash.empty() && m.state != ModPluginState::Pending) {
+            const mui::PluginSnap& p = app.plugins_->model.plugins[i];
+            mui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect || m.copy_missing);
+        }
     }
+
+    void draw_approval(size_t i) override {
+        if (source(i).mod != nullptr) app.draw_mod_approval(i);
+    }
+
+    void open_link(const std::string& url) override { open_url(url); }
 
     void draw_notes(size_t i) override {
         const mui::PluginSnap& p = app.plugins_->model.plugins[i];
@@ -189,6 +199,12 @@ void ManagerApp::rebuild_plugins() {
                                       [this](const fs::path& folder, const std::string& english) {
                                           return plugin_text(folder, english);
                                       });
+    // The screenshot mode's sample case of the origin card, on the selected plugin.
+    if (screenshot_ && !screenshot_->origin.empty()) {
+        for (mui::PluginSnap& p : plugins_->model.plugins) {
+            if (p.id == plugins_tab_.selected) p.source = shown_origin(std::string());
+        }
+    }
     setting_texts_.clear();
     // What waits for the next start is measured against the record of the last start (ADR 0013,
     // point 8). Without one (a folder no Anvil 1.23 has started from), what the files held when the
@@ -298,7 +314,7 @@ void ManagerApp::draw_plugins_tab() {
     PluginsHost host(*this);
     const mui::Snapshot& model = plugins_->model;
     // What waits for the player shows from anywhere (ui-guidelines §5, "Plugins from mods").
-    plugins_tab_.draw_waiting(model);
+    plugins_tab_.draw_needs_look(model);
     plugins_tab_.draw_pending(model, host);
     ImGui::Spacing();
     plugins_tab_.draw_panes(model, host);
@@ -406,43 +422,46 @@ void ManagerApp::draw_mod_approval(size_t i) {
     mui::ModApproval a;
     const cli::GameReport& report = *snapshot_->report;
     const PlannedPlugin* planned = cli::planned(report, m);
-    a.good = m.state == ModPluginState::Approved && planned != nullptr && planned->loads();
-    a.tone = m.state == ModPluginState::Pending || m.state == ModPluginState::UpdatePending || m.state == ModPluginState::Conflict
-                 ? Tone::Warn
-                 : Tone::Bad;
-    a.state = mod_state_text(report, m);
+    const bool waits = m.state == ModPluginState::Pending || m.state == ModPluginState::UpdatePending;
+    a.shown = !(m.state == ModPluginState::Approved && planned != nullptr && planned->loads());
+    a.tone = waits || m.state == ModPluginState::Conflict ? Tone::Warn : Tone::Bad;
+    a.state = waits ? mui::waits_text(m.state == ModPluginState::UpdatePending ? m.version : std::string(), m.approved_version)
+                    : mod_state_text(report, m);
     // Waiting: the state says what the reason would (the version that waits, the one that loads).
-    if (!a.good && m.state != ModPluginState::UpdatePending && m.state != ModPluginState::Pending) {
-        a.details.push_back(m.why.empty() ? m.reason : i18n::text(m.why));
-    }
+    if (a.shown && !waits) a.details.push_back(m.why.empty() ? m.reason : i18n::text(m.why));
     if (!m.others.empty()) a.details.push_back(trf("Other mods with this id: {0}", {join(m.others)}));
     for (const cli::Problem& problem : problems_shown(m.offered())) a.details.push_back(problem.message);
-    if (!m.approved_hash.empty()) {
-        a.approved = trf("Approved: {0} on {1} (hash {2})", {m.approved_version, m.approved_date.substr(0, 10), m.approved_hash.substr(0, 8)});
-    }
-    if (src.manifest) a.repository = mui::repository_link(src.manifest->repository);
     a.can_approve = can_approve_shown(m);
-    a.update = m.state == ModPluginState::UpdatePending;
     a.can_revoke = !m.approved_hash.empty();
     a.disabled = read_only();
     switch (mui::draw_mod_approval(a)) {
     case mui::ModAction::Approve:
         approve_ = m;
+        approve_ack_ = false;
         open_approve_ = true;
         break;
     case mui::ModAction::Revoke: {
-        // The game may have started since the page was drawn: it has this copy loaded.
-        if (game_running(game_)) {
-            running_ = true;
-            show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-            break;
-        }
-        std::string error;
-        if (!revoke_shown_plugin(game_, m, error)) failed(tr("The approval was not revoked"), error, false);
-        refresh();
+        const mui::PluginSnap& p = plugins_->model.plugins[i];
+        const std::vector<std::string> needed_by = mui::view(plugins_->model, p).needed_by;
+        mui::Confirm c;
+        c.title = trf("Revoke {0}?", {p.name});
+        c.button = tr("Revoke");
+        c.style = ActStyle::Danger;
+        c.lines = {mui::revoke_question(plugins_->model, needed_by)};
+        c.action = [this, m] {
+            // The game may have started since the page was drawn: it has this copy loaded.
+            if (game_running(game_)) {
+                running_ = true;
+                show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
+                return;
+            }
+            std::string error;
+            if (!revoke_shown_plugin(game_, m, error)) failed(tr("The approval was not revoked"), error, false);
+            refresh();
+        };
+        plugins_tab_.ask(std::move(c));
         break;
     }
-    case mui::ModAction::OpenRepository: open_url(a.repository); break;
     case mui::ModAction::None: break;
     }
 }

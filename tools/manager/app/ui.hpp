@@ -36,7 +36,11 @@ using ::anvil::ui::text_button;
 using ::anvil::ui::tag;
 using ::anvil::ui::state_row;
 using ::anvil::ui::begin_dialog;
-using ::anvil::ui::dialog_buttons;
+using ::anvil::ui::begin_dialog_captioned;
+using ::anvil::ui::ActStyle;
+using ::anvil::ui::DialogAnswer;
+using ::anvil::ui::danger_button;
+using ::anvil::ui::dialog_row;
 
 inline std::string u8(const std::filesystem::path& path) {
     const auto text = path.u8string();

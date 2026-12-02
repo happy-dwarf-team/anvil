@@ -46,6 +46,11 @@ public:
     // for, so a fixture folder needs no real eu4.exe.
     struct Screenshot {
         std::string build;
+        // A case of the origin card for the prompts and the selected plugin's detail
+        // (--origin reviewed|baseline|declared|none|standard|update-not-listed|
+        // withdrawn-security|withdrawn-crash|withdrawn-gameplay|withdrawn-other|withdrawn-crash-kept|blocked),
+        // until the team's list's reader fills them; "" for what plugin.toml says.
+        std::string origin;
     };
 
     ManagerApp(HWND window, std::optional<Package> package, std::string package_error, std::filesystem::path game,
@@ -68,6 +73,8 @@ public:
     // "send-<status>" or "send-<status>-tomorrow" opens the newest kept benchmark
     // report and shows the receiver's answer under Send (with "retry": "tomorrow");
     // "send-unreadable" shows post_report's error for an answer without a readable status.
+    // "approve" opens the approval prompt of the selected plugin from a mod, when it waits;
+    // "zip:<path>" the zip install dialog of that file.
     void open_dialog(std::string name) { shot_dialog_ = std::move(name); }
 
 private:
@@ -186,6 +193,11 @@ private:
     std::string zip_name_;
     std::optional<PluginZipCheck> zip_check_;
     bool zip_anyway_ = false;
+    bool zip_ack_ = false;      // the origin card's checkbox of a blocked hash
+    bool approve_ack_ = false;  // the same in the approval prompt
+    // The origin card of a plugin whose plugin.toml names `repository`, or the
+    // screenshot mode's sample (Screenshot::origin).
+    anvil::ui::OriginFacts shown_origin(const std::string& repository) const;
 
     // The Plugins tab's model, rebuilt from each snapshot; its sources point into snapshot_->report.
     std::optional<PluginsSnapshot> plugins_;

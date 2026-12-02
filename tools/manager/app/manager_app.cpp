@@ -14,6 +14,7 @@
 #include "start_menu.hpp"
 #include "ui.hpp"
 #include "ui/log_view.hpp"
+#include "ui/origin_view.hpp"
 #include "ui/plugin_widgets.hpp"
 #include "ui/settings_order.hpp"
 
@@ -29,6 +30,7 @@
 #include <vector>
 
 namespace anvil::manager {
+namespace mui = ::anvil::ui;
 namespace {
 
 namespace fs = std::filesystem;
@@ -134,6 +136,45 @@ std::string module_summary(const Manifest& plugin, const Module& m, const std::s
 }
 
 // A plugin changes the game when it says so or when any of its modules does.
+// The screenshot mode's stand-in for the team's list (--origin): each case
+// of the origin card, until the list's reader fills them (ADR 0016).
+std::optional<mui::OriginFacts> sample_origin(std::string_view name) {
+    mui::OriginFacts o;
+    o.repository = "https://github.com/example/fixture-plugin";
+    o.commit = "3f9c2a71d04be5c8a6e1f0b2d9c7e4a5b6c8d0e1";
+    const auto listed = [&](mui::ListBasis basis) {
+        o.level = mui::SourceLevel::Verified;
+        o.basis = basis;
+    };
+    if (name == "reviewed") listed(mui::ListBasis::Reviewed);
+    else if (name == "baseline") listed(mui::ListBasis::Baseline);
+    else if (name == "declared") o.level = mui::SourceLevel::Declared;
+    else if (name == "none") o = mui::OriginFacts{};
+    else if (name == "standard") o.standard = true;
+    else if (name == "update-not-listed") {
+        o.level = mui::SourceLevel::Declared;
+        o.update_not_listed = "2.2.0";
+        o.keeps_running = "2.1.0";
+    } else if (name.starts_with("withdrawn")) {
+        listed(mui::ListBasis::Reviewed);
+        mui::Withdrawal w;
+        w.date = "2026-12-05";
+        w.kind = name.find("security") != std::string_view::npos ? mui::WithdrawalKind::Security
+                 : name.find("crash") != std::string_view::npos  ? mui::WithdrawalKind::Crash
+                 : name.find("gameplay") != std::string_view::npos ? mui::WithdrawalKind::Gameplay
+                                                                  : mui::WithdrawalKind::Other;
+        w.reason = "Crashes on load with some mods that replace the map.";
+        w.kept = name.ends_with("-kept");
+        o.withdrawn = w;
+    } else if (name == "blocked") {
+        o = mui::OriginFacts{};
+        o.blocked = mui::Blocked{"2026-12-07", "Sends Steam session files to a remote server."};
+    } else {
+        return std::nullopt;
+    }
+    return o;
+}
+
 bool changes_game(const Manifest& m) {
     return m.affects_gameplay ||
            std::any_of(m.modules.begin(), m.modules.end(), [](const Module& mod) { return mod.affects_gameplay; });
@@ -377,6 +418,21 @@ void ManagerApp::draw() {
         }
         page_ = "Benchmark";
         benchmark_.show_send_outcome(game_, outcome);
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_ == "approve" && settled() && snapshot_ && snapshot_->report) {
+        // The approval prompt of the selected plugin from a mod, as its [Approve...] opens it.
+        for (const cli::GameModPlugin& m : snapshot_->report->mod_plugins) {
+            if (m.id == plugins_tab_.selected && can_approve_shown(m)) {
+                approve_ = m;
+                approve_ack_ = false;
+                open_approve_ = true;
+            }
+        }
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_.starts_with("zip:") && settled() && snapshot_) {
+        open_zip(fs::path(widen(shot_dialog_.substr(4))));
         shot_dialog_.clear();
     }
     if (!shot_dialog_.empty() && settled() && snapshot_ && snapshot_->installation && package_) {
@@ -835,6 +891,13 @@ void ManagerApp::draw_anvil_tab() {
     ImGui::EndDisabled();
 }
 
+mui::OriginFacts ManagerApp::shown_origin(const std::string& repository) const {
+    if (screenshot_ && !screenshot_->origin.empty()) {
+        if (std::optional<mui::OriginFacts> sample = sample_origin(screenshot_->origin)) return *sample;
+    }
+    return mui::declared_origin(repository);
+}
+
 const std::string& ManagerApp::plugin_text(const fs::path& folder, const std::string& english) const {
     const std::string code = i18n::language_code(i18n::language());
     if (english.empty() || folder.empty() || code == "en") return english;
@@ -967,8 +1030,9 @@ void ManagerApp::draw_catalog_tab() {
 
 void ManagerApp::draw_approve_modal() {
     next_modal(40);
-    if (!begin_dialog("###approve", tr("Approve a plugin from a mod"))) return;
-    if (!approve_ || !snapshot_ || !snapshot_->report) {
+    const bool update = approve_ && approve_->state == ModPluginState::UpdatePending;
+    if (!begin_dialog_captioned("###approve", update ? tr("Plugin update from a mod") : tr("New plugin from a mod"))) return;
+    if (!approve_ || !snapshot_ || !snapshot_->report || !approve_->offered().manifest) {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
@@ -976,33 +1040,20 @@ void ManagerApp::draw_approve_modal() {
     const cli::GameModPlugin& p = *approve_;
     const cli::CheckReport& offered = p.offered();  // of an update, the new files and not the copy that loads
     const Manifest& m = *offered.manifest;
-    ImGui::Text("%s %s", m.name.empty() ? m.id.c_str() : m.name.c_str(), p.version.c_str());
-    weak(m.authors.empty() ? trf("id {0}", {m.id}) : trf("id {0}, by {1}", {m.id, join(m.authors)}));
-    weak(trf("from {0}", {mod_source(p)}));
-    if (!m.description.empty()) wrapped(plugin_text(m.folder, m.description));
-    if (!m.repository.empty() && m.repository.starts_with("https://")) {
-        if (text_button(tr("Open its repository"))) open_url(m.repository);
-    }
-    ImGui::Spacing();
-    banner("native", Tone::Warn, tr("A plugin is native code: it runs inside the game with your rights, like any program. "
-                                    "Approve plugins only from authors you trust."));
-    if (changes_game(m)) {
-        bullet(tr("It changes the game. Anvil keeps it out of ironman and multiplayer games unless you allow it there."));
-    } else {
-        bullet(tr("It says it does not change the game (affects_gameplay = false)."));
-    }
-    if (!m.modules.empty()) {
-        bullet(trn("{0} module; the approval covers it:|{0} modules; one approval covers all of them:", static_cast<long long>(m.modules.size())));
-        ImGui::Indent();
-        for (const Module& mod : m.modules) {
-            const std::string text = module_summary(m, mod, plugin_text(m.folder, mod.name));
-            bullet(mod.enabled_by_default ? text : text + " " + tr("Off until you turn it on."));
-        }
-        ImGui::Unindent();
-    }
-    bullet(offered.has_symbols ? trn("{0} game address declared in symbols.toml|{0} game addresses declared in symbols.toml", static_cast<long long>(offered.symbols))
-                               : std::string(tr("It declares no game addresses (no symbols.toml).")));
-    bullet(trf("Hash of its files: {0}", {p.hash}));
+    // The prompt decides on a few facts (design §14): the card, the chips, the footer and Details.
+    mui::PluginPrompt prompt;
+    prompt.place = mui::OriginPlace::Prompt;
+    prompt.name = m.name.empty() ? m.id : plugin_text(m.folder, m.name);
+    prompt.version = p.version;
+    if (update) prompt.old_version = p.approved_version;
+    prompt.byline = mui::prompt_byline(join(m.authors), p.mod);
+    prompt.origin = shown_origin(m.repository);
+    prompt.changes_game = changes_game(m);
+    prompt.modules = m.modules.size();
+    prompt.hooks = offered.has_symbols ? static_cast<size_t>(offered.symbols) : 0;
+    prompt.details = {{tr("ID"), m.id}, {tr("Mod"), mui::mod_detail(p.mod, p.workshop_id)}, {tr("Files hash"), p.hash}};
+    if (const std::string link = mui::draw_prompt_top(prompt, &approve_ack_); !link.empty()) open_url(link);
+    // What stays under the card: a mod that presents itself as another, a conflict, a skip.
     if (catalog_) {
         if (const CatalogPlugin* claimed = impersonated_plugin(*catalog_, m.id, m.name, m.repository, p.workshop_id)) {
             banner("impersonated", Tone::Bad,
@@ -1011,18 +1062,15 @@ void ManagerApp::draw_approve_modal() {
                        {claimed->name}));
         }
     }
-    if (p.state == ModPluginState::UpdatePending) bullet(trf("It replaces the approved {0} from the next start.", {p.approved_version}));
-    if (p.state == ModPluginState::Conflict) bullet(tr("Other enabled mods have a plugin with this id; this approval picks this one."));
+    if (p.state == ModPluginState::Conflict) weak_wrapped(tr("Other enabled mods have a plugin with this id; this approval picks this one."));
     if (!offered.skip_reason.empty()) {
         banner("skip", Tone::Bad, trf("Anvil would still skip it: {0}", {i18n::text(offered.skip_why)}));
     }
-    dialog_buttons({tr("Approve"), tr("Cancel")});
+    mui::draw_prompt_bottom(prompt);
     // Approving copies the plugin and removes its other approved copies: not
     // under a running game, which may have loaded one of them.
-    ImGui::BeginDisabled(read_only());
-    const bool approve = primary_button(tr("Approve"));
-    ImGui::EndDisabled();
-    if (approve && game_running(game_)) {
+    const DialogAnswer answer = mui::prompt_buttons(prompt, approve_ack_, !read_only());
+    if (answer == DialogAnswer::Act && game_running(game_)) {
         running_ = true;
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1030,7 +1078,7 @@ void ManagerApp::draw_approve_modal() {
         show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
         return;
     }
-    if (approve) {
+    if (answer == DialogAnswer::Act) {
         std::string error;
         if (!approve_shown_plugin(game_, eu4_user_dir(game_), *snapshot_->report, p, error)) {
             ImGui::CloseCurrentPopup();
@@ -1043,9 +1091,7 @@ void ManagerApp::draw_approve_modal() {
         approve_.reset();
         refresh();
         ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) {
+    } else if (answer == DialogAnswer::Cancel) {
         approve_.reset();
         ImGui::CloseCurrentPopup();
     }
@@ -1363,6 +1409,7 @@ void ManagerApp::check_zip(ZipArchive zip, std::string name, const CatalogPlugin
     zip_ = std::move(zip);
     zip_name_ = std::move(name);
     zip_anyway_ = false;
+    zip_ack_ = false;
     open_zip_ = true;
 }
 
@@ -1448,17 +1495,12 @@ void ManagerApp::draw_modals() {
     next_modal(36);
     if (begin_dialog("###message", message_title_)) {
         wrapped(message_text_);
-        if (offer_elevation_) {
-            dialog_buttons({tr("Restart as administrator"), tr("OK")});
-        } else {
-            dialog_buttons({tr("OK")});
-        }
-        if (offer_elevation_ && primary_button(tr("Restart as administrator"))) {
+        // [OK] [Restart as administrator]: the one that only closes first.
+        const DialogAnswer answer = offer_elevation_ ? dialog_row(tr("OK"), tr("Restart as administrator")) : dialog_row(nullptr, tr("OK"));
+        if (offer_elevation_ && answer == DialogAnswer::Act) {
             if (restart_elevated(game_)) close_ = true;
             ImGui::CloseCurrentPopup();
-        }
-        if (offer_elevation_) ImGui::SameLine();
-        if (offer_elevation_ ? ImGui::Button(tr("OK")) : primary_button(tr("OK"))) {
+        } else if (answer != DialogAnswer::None) {
             ImGui::CloseCurrentPopup();
             if (close_after_message_) close_ = true;
         }
@@ -1519,15 +1561,11 @@ void ManagerApp::draw_plan_modal() {
     const Installation& inst = *snapshot_->installation;
     const bool repair = inst.installed() && inst.dll_version == package_->version;
     const char* go = plan_->uninstall ? tr("Uninstall") : repair ? tr("Repair") : tr("Install");
-    dialog_buttons({go, tr("Cancel")});
-    ImGui::BeginDisabled(plan.steps.empty() || !plan.refused.empty() || read_only());
-    if (primary_button(go)) {
+    const DialogAnswer answer = dialog_row(tr("Cancel"), go, ActStyle::Primary, !plan.steps.empty() && plan.refused.empty() && !read_only());
+    if (answer == DialogAnswer::Act) {
         ImGui::CloseCurrentPopup();
         run_plan();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) {
+    } else if (answer == DialogAnswer::Cancel) {
         plan_.reset();
         ImGui::CloseCurrentPopup();
     }
@@ -1548,13 +1586,11 @@ void ManagerApp::draw_download_modal() {
     weak_wrapped(trf("It is installed only if its SHA-256 is {0}, the one in the list. Before that you see what it holds and "
                      "what anvil check finds.",
                      {plugin.zip.sha256}));
-    dialog_buttons({tr("Download"), tr("Cancel")});
-    if (primary_button(tr("Download"))) {
+    const DialogAnswer answer = dialog_row(tr("Cancel"), tr("Download"));
+    if (answer == DialogAnswer::Act) {
         download_pending_ = std::async(std::launch::async, download_pinned_zip, plugin);
         ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) {
+    } else if (answer == DialogAnswer::Cancel) {
         download_.reset();
         ImGui::CloseCurrentPopup();
     }
@@ -1563,40 +1599,39 @@ void ManagerApp::draw_download_modal() {
 
 void ManagerApp::draw_zip_modal() {
     next_modal(40);
-    if (!begin_dialog("###zip", tr("Install a plugin"))) return;
+    if (!begin_dialog_captioned("###zip", tr("Install a plugin"))) return;
     if (!zip_check_) {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
     }
     const PluginZipCheck& check = *zip_check_;
-    weak(zip_name_);
-    bool can_install = check.error.empty();
-    if (!check.error.empty()) {
-        banner("error", Tone::Bad, trf("This zip cannot be installed: {0}", {check.error}));
+    DialogAnswer answer = DialogAnswer::None;
+    if (!check.error.empty() || !check.report.manifest) {
+        weak_wrapped(zip_name_);
+        banner("error", Tone::Bad, trf("This zip cannot be installed: {0}", {check.error.empty() ? check.report.cannot_check : check.error}));
+        answer = dialog_row(tr("Cancel"), tr("Install"), ActStyle::Primary, false);
     } else {
+        // The approval prompt's layout with the verb Install (design §15, "The zip install dialog").
         const Manifest& m = *check.report.manifest;
-        ImGui::Text("%s %s", m.name.empty() ? m.id.c_str() : m.name.c_str(), check.version.c_str());
-        weak(m.authors.empty() ? trf("id {0}", {m.id}) : trf("id {0}, by {1}", {m.id, join(m.authors)}));
-        if (!m.description.empty()) wrapped(plugin_text(m.folder, m.description));
-        if (!m.repository.empty() && m.repository.starts_with("https://")) {
-            if (text_button(tr("Open its repository"))) open_url(m.repository);
-        }
-        ImGui::Spacing();
-        banner("native", Tone::Warn, tr("A plugin is native code: it runs inside the game with your rights, like any "
-                                        "program. Install plugins only from authors you trust."));
-        // A module that changes the game counts, as in the approval of a plugin from a mod.
-        if (changes_game(m)) {
-            bullet(tr("It changes the game. Anvil keeps it out of ironman and multiplayer games unless you allow it there."));
-        } else {
-            bullet(tr("It says it does not change the game (affects_gameplay = false)."));
-        }
+        mui::PluginPrompt prompt;
+        prompt.place = mui::OriginPlace::Install;
+        prompt.above = zip_name_;
+        prompt.name = m.name.empty() ? m.id : m.name;
+        prompt.version = check.version;
         if (!check.installed_folder.empty()) {
-            const std::string folder = "anvil/plugins/" + check.installed_folder;
-            bullet(check.installed_version.empty()
-                       ? trf("It replaces the installed copy in {0}. Its settings and data stay.", {folder})
-                       : trf("It replaces version {0} in {1}. Its settings and data stay.", {check.installed_version, folder}));
+            prompt.old_version = check.installed_version;
+            prompt.note = tr("Its settings and data stay.");
         }
+        prompt.byline = mui::prompt_byline(join(m.authors), std::string());
+        prompt.origin = shown_origin(m.repository);
+        prompt.changes_game = changes_game(m);
+        prompt.modules = m.modules.size();
+        prompt.hooks = check.report.has_symbols ? static_cast<size_t>(check.report.symbols) : 0;
+        prompt.details = {{tr("ID"), m.id}};
+        if (!check.hash.empty()) prompt.details.push_back({tr("Files hash"), check.hash});
+        if (const std::string link = mui::draw_prompt_top(prompt, &zip_ack_); !link.empty()) open_url(link);
+        bool can_install = true;
         if (!check.ignored.empty()) weak_wrapped(trf("Not installed (outside the plugin's folder in the zip): {0}", {join(check.ignored)}));
         const auto problems = shown_problems(check.report);
         if (!problems.empty()) {
@@ -1612,19 +1647,14 @@ void ManagerApp::draw_zip_modal() {
             checkbox(tr("Install it anyway"), &zip_anyway_);
             end_banner(Tone::Bad);
             can_install = zip_anyway_;
-        } else if (check.report.problems.empty()) {
-            state_row(anvil::ui::Glyph::On, tr("anvil check found no problems with this eu4.exe."));
         }
+        mui::draw_prompt_bottom(prompt);
+        answer = mui::prompt_buttons(prompt, zip_ack_, can_install && !read_only());
     }
-    dialog_buttons({tr("Install"), tr("Cancel")});
-    ImGui::BeginDisabled(!can_install || read_only());
-    if (primary_button(tr("Install"))) {
+    if (answer == DialogAnswer::Act) {
         ImGui::CloseCurrentPopup();
         install_zip();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) {
+    } else if (answer == DialogAnswer::Cancel) {
         zip_.reset();
         zip_check_.reset();
         ImGui::CloseCurrentPopup();

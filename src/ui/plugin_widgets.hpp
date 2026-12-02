@@ -59,6 +59,91 @@ inline void glyph_item(Glyph glyph) {
     ImGui::Dummy(ImVec2(size, size));
 }
 
+// Where a plugin comes from has six shapes, one per meaning (ui-guidelines §3;
+// ui-design-system.md, "Status"), plus two line icons for the origin card and
+// the footer line: the anvil (part of Anvil) and a PC. The caller gives the
+// colour, since a shape keeps its meaning in every tone.
+enum class Icon {
+    Listed,     // shield with a tick: on the Anvil team's list
+    Withdrawn,  // shield with "!"
+    Harmful,    // circle with a slash: known to be harmful
+    Link,       // two links of a chain: the author's link, which nobody checked
+    Clock,      // waits for you; an update not on the list yet
+    NoSource,   // the triangle: no source code, needs a look
+    Anvil,      // comes with Anvil
+    Pc          // the footer line: plugins run with full access to your PC
+};
+
+// Draws `icon` in a square of side `size` with its top-left corner at `at`, on
+// a grid of 32 by 32 like the sidebar's icons.
+inline void draw_icon(ImDrawList* draw, ImVec2 at, float size, Icon icon, ImU32 color) {
+    const float u = size / 32.0f;
+    const auto p = [&](float x, float y) { return ImVec2(at.x + x * u, at.y + y * u); };
+    const float t = std::max(1.25f, size * 0.09f);
+    const auto shield = [&] {
+        draw->PathLineTo(p(16, 3));
+        draw->PathLineTo(p(27, 7));
+        draw->PathLineTo(p(27, 15));
+        draw->PathBezierQuadraticCurveTo(p(27, 24), p(16, 29.5f));
+        draw->PathBezierQuadraticCurveTo(p(5, 24), p(5, 15));
+        draw->PathLineTo(p(5, 7));
+        draw->PathStroke(color, t, ImDrawFlags_Closed);
+    };
+    switch (icon) {
+        case Icon::Listed: {
+            shield();
+            const ImVec2 tick[] = {p(10.5f, 16), p(14.5f, 20), p(21.5f, 11.5f)};
+            draw->AddPolyline(tick, 3, color, t, ImDrawFlags_None);
+            break;
+        }
+        case Icon::Withdrawn:
+            shield();
+            draw->AddLine(p(16, 9.5f), p(16, 18), color, t);
+            draw->AddCircleFilled(p(16, 22.5f), std::max(1.0f, t * 0.75f), color);
+            break;
+        case Icon::Harmful:
+            draw->AddCircle(p(16, 16), 12 * u, color, 0, t);
+            draw->AddLine(p(7.5f, 7.5f), p(24.5f, 24.5f), color, t);
+            break;
+        case Icon::Link: {
+            // Two links of a chain, rounded slots overlapping on the rising diagonal,
+            // as large as the grid: inside a circle, at the text's height, they read
+            // as a slash with dots, the "harmful" sign.
+            const auto slot = [&](float ax, float ay, float bx, float by) {
+                constexpr float r = 4.6f, quarter = 1.5707964f;
+                const float angle = std::atan2(by - ay, bx - ax);
+                draw->PathArcTo(p(ax, ay), r * u, angle + quarter, angle + 3 * quarter);
+                draw->PathArcTo(p(bx, by), r * u, angle - quarter, angle + quarter);
+                draw->PathStroke(color, t, ImDrawFlags_Closed);
+            };
+            slot(6.5f, 25.5f, 14.0f, 18.0f);
+            slot(18.0f, 14.0f, 25.5f, 6.5f);
+            break;
+        }
+        case Icon::Clock:
+            draw->AddCircle(p(16, 16), 12 * u, color, 0, t);
+            draw->AddLine(p(16, 16), p(16, 8.5f), color, t);
+            draw->AddLine(p(16, 16), p(21.5f, 19), color, t);
+            break;
+        case Icon::NoSource:
+            draw->AddTriangleFilled(p(16, 4.5f), p(28, 27), p(4, 27), color);
+            break;
+        case Icon::Anvil: {
+            // The anvil mark of the Manager's icon: horn, face, waist and foot.
+            const ImVec2 points[] = {p(2, 10.5f), p(9, 8),       p(28, 8),       p(28, 13),      p(22, 15),
+                                     p(22, 19),   p(25.5f, 23),  p(25.5f, 26),   p(8.5f, 26),    p(8.5f, 23),
+                                     p(12, 19),   p(12, 15),     p(7.5f, 14.3f), p(4.5f, 12.8f)};
+            draw->AddConcavePolyFilled(points, static_cast<int>(sizeof(points) / sizeof(points[0])), color);
+            break;
+        }
+        case Icon::Pc:
+            draw->AddRect(p(4, 6), p(28, 22), color, 2 * u, t);
+            draw->AddLine(p(16, 22), p(16, 26.5f), color, t);
+            draw->AddLine(p(10, 27), p(22, 27), color, t);
+            break;
+    }
+}
+
 // The dot of a change that waits for the next start (info colour).
 inline void draw_pending_dot(ImDrawList* draw, ImVec2 center, float radius) {
     draw->AddCircleFilled(center, radius, ImGui::GetColorU32(kInfo));

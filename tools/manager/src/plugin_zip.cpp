@@ -3,6 +3,7 @@
 #include "core/discovery.hpp"
 #include "core/log.hpp"
 #include "core/manifest.hpp"
+#include "core/plugin_hash.hpp"
 #include "files.hpp"
 #include "i18n/translate.hpp"
 
@@ -99,6 +100,8 @@ PluginZipCheck check_plugin_zip(const ZipArchive& zip, const fs::path& game_dir,
         options.exe = game_dir / "eu4.exe";
         options.write_lock = false;
         out.report = cli::check_plugin(options);
+        // The folder hash of what would be installed: the team's list knows a version by it.
+        out.hash = hash_plugin_folder(stage).sha256;
         // Name the files as they are in the zip, not in the temporary folder.
         const auto shown = stage.lexically_normal().generic_u8string();
         const std::string prefix = std::string(shown.begin(), shown.end()) + "/";

@@ -659,6 +659,115 @@ void selector_tests() {
     });
 }
 
+// The origin card's facts (ADR 0016) as the list's reader will fill them, made up here.
+OriginFacts listed_origin() {
+    OriginFacts o;
+    o.level = SourceLevel::Verified;
+    o.repository = "https://github.com/example/fixture-plugin";
+    o.commit = "3f9c2a71d04be5c8a6e1f0b2d9c7e4a5b6c8d0e1";
+    return o;
+}
+
+OriginFacts withdrawn_origin(WithdrawalKind kind, bool kept = false) {
+    OriginFacts o = listed_origin();
+    o.withdrawn = Withdrawal{"2026-12-05", kind, "Crashes on load.", kept};
+    return o;
+}
+
+OriginFacts blocked_origin() {
+    OriginFacts o;
+    o.blocked = Blocked{"2026-12-07", "Sends files away."};
+    return o;
+}
+
+void origin_tests() {
+    run("origin: what plugin.toml alone tells", [] {
+        const OriginFacts declared = declared_origin("https://github.com/example/fixture-plugin");
+        CHECK(declared.level == SourceLevel::Declared && origin_case(declared) == OriginCase::Declared);
+        CHECK(declared.commit.empty() && !declared.withdrawn && !declared.blocked);
+        // Only an https:// address is a declared source; anything else is none.
+        CHECK(origin_case(declared_origin("")) == OriginCase::NoSource);
+        CHECK(origin_case(declared_origin("http://example.com/plugin")) == OriginCase::NoSource);
+        CHECK(origin_case(declared_origin("javascript:alert(1)")) == OriginCase::NoSource);
+        CHECK(origin_case(declared_origin("", true)) == OriginCase::Standard);
+        CHECK(origin_case(declared_origin("https://github.com/happy-dwarf-team/anvil", true)) == OriginCase::Standard);
+    });
+    run("origin: each case of the card, the most serious first", [] {
+        CHECK(origin_case(listed_origin()) == OriginCase::Listed);
+        OriginFacts baseline = listed_origin();
+        baseline.basis = ListBasis::Baseline;
+        CHECK(origin_case(baseline) == OriginCase::Listed);
+        CHECK(origin_case(withdrawn_origin(WithdrawalKind::Security)) == OriginCase::Withdrawn);
+        CHECK(origin_case(withdrawn_origin(WithdrawalKind::Crash, true)) == OriginCase::WithdrawnKept);
+        CHECK(origin_case(blocked_origin()) == OriginCase::Blocked);
+        OriginFacts update = declared_origin("https://github.com/example/fixture-plugin");
+        update.update_not_listed = "2.2.0";
+        update.keeps_running = "2.1.0";
+        CHECK(origin_case(update) == OriginCase::UpdateNotListed);
+        // A blocked hash wins over everything; a withdrawal over standard and listed.
+        OriginFacts both = withdrawn_origin(WithdrawalKind::Other);
+        both.blocked = Blocked{"2026-12-07", ""};
+        CHECK(origin_case(both) == OriginCase::Blocked);
+        OriginFacts standard_withdrawn = withdrawn_origin(WithdrawalKind::Gameplay);
+        standard_withdrawn.standard = true;
+        CHECK(origin_case(standard_withdrawn) == OriginCase::Withdrawn);
+        // A declared level without a usable address shows no source.
+        OriginFacts bad;
+        bad.level = SourceLevel::Declared;
+        bad.repository = "ftp://example.com";
+        CHECK(origin_case(bad) == OriginCase::NoSource);
+    });
+    run("origin: the team advises against withdrawn and harmful versions only", [] {
+        CHECK(!advises_against(listed_origin()));
+        CHECK(!advises_against(declared_origin("")));
+        CHECK(advises_against(withdrawn_origin(WithdrawalKind::Crash)));
+        CHECK(advises_against(withdrawn_origin(WithdrawalKind::Crash, true)));
+        CHECK(advises_against(blocked_origin()));
+    });
+    run("origin: a repository's short name and a commit's", [] {
+        CHECK(repository_name("https://github.com/example/fixture-plugin") == "example/fixture-plugin");
+        CHECK(repository_name("https://github.com/example/fixture-plugin.git") == "example/fixture-plugin");
+        CHECK(repository_name("https://github.com/example/fixture-plugin/") == "example/fixture-plugin");
+        CHECK(repository_name("https://github.com/example/fixture-plugin/tree/main") == "example/fixture-plugin");
+        CHECK(repository_name("https://www.github.com/example/x") == "example/x");
+        CHECK(repository_name("https://codeberg.org/example/x/") == "codeberg.org/example/x");
+        CHECK(short_commit("3f9c2a71d04be5c8a6e1f0b2d9c7e4a5b6c8d0e1") == "3f9c2a7");
+        CHECK(short_commit("abc") == "abc");
+    });
+    run("needs a look: harmful, withdrawn for security, withdrawn, then what waits", [] {
+        Snapshot s;
+        PluginSnap waits = plugin("waits");
+        waits.origin = Origin::FromMod;
+        waits.next = not_loading(LoadState::Why::WaitsForApproval);
+        PluginSnap update = plugin("update");
+        update.origin = Origin::FromMod;
+        update.update_waits = "1.1.0";
+        PluginSnap crash = plugin("crash");
+        crash.source = withdrawn_origin(WithdrawalKind::Crash);
+        PluginSnap kept = plugin("kept");
+        kept.source = withdrawn_origin(WithdrawalKind::Security, true);
+        PluginSnap security = plugin("security");
+        security.source = withdrawn_origin(WithdrawalKind::Security);
+        PluginSnap harmful = plugin("harmful");
+        harmful.origin = Origin::FromMod;
+        harmful.next = not_loading(LoadState::Why::WaitsForApproval);  // at its most serious, once
+        harmful.source = blocked_origin();
+        s.plugins = {plugin("fine"), waits, update, crash, kept, security, harmful};
+        const std::vector<LookItem> items = needs_look(s);
+        CHECK(items.size() == 5);
+        if (items.size() != 5) return;
+        CHECK(items[0].why == LookItem::Why::Harmful && s.plugins[items[0].index].id == "harmful");
+        CHECK(items[1].why == LookItem::Why::WithdrawnSecurity && s.plugins[items[1].index].id == "security");
+        CHECK(items[2].why == LookItem::Why::Withdrawn && s.plugins[items[2].index].id == "crash");
+        // Within a kind, the list's order; an update names the version that waits.
+        CHECK(items[3].why == LookItem::Why::Waits && s.plugins[items[3].index].id == "waits" && items[3].version == "1.0.0");
+        CHECK(items[4].why == LookItem::Why::Waits && s.plugins[items[4].index].id == "update" && items[4].version == "1.1.0");
+        Snapshot calm;
+        calm.plugins = {plugin("fine"), kept};
+        CHECK(needs_look(calm).empty());
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -673,6 +782,7 @@ int main() {
     layout_tests();
     line_break_tests();
     selector_tests();
+    origin_tests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

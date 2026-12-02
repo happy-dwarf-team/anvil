@@ -109,6 +109,58 @@ struct LoadState {
     std::string reason;                // CannotLoad: the app's words; "" for none
 };
 
+// Where a plugin's bytes come from and what the team's list says about its
+// folder hash (ADR 0016; design §14.2, "Source levels"): what the origin card
+// shows (docs/ui-design-system.md, "Origin card"). The list's reader in
+// anvil_core fills it; until then an app fills what plugin.toml says
+// (declared_origin) and the rest stays empty.
+enum class SourceLevel { None, Declared, Verified };
+enum class ListBasis { Reviewed, Baseline };
+enum class WithdrawalKind { Security, Crash, Gameplay, Other };
+
+struct Withdrawal {
+    std::string date;  // UTC, as the list writes it ("2026-12-05")
+    WithdrawalKind kind = WithdrawalKind::Other;
+    std::string reason;  // the team's English words
+    bool kept = false;   // the player chose "Keep using it" (withdrawn-kept.txt)
+};
+
+struct Blocked {
+    std::string date;
+    std::string reason;
+};
+
+struct OriginFacts {
+    bool standard = false;  // comes with Anvil
+    SourceLevel level = SourceLevel::None;
+    // Verified: the list's repository and commit; Declared: plugin.toml's
+    // `repository` (an https:// address), and no commit.
+    std::string repository;
+    std::string commit;
+    ListBasis basis = ListBasis::Reviewed;
+    std::optional<Withdrawal> withdrawn;
+    std::optional<Blocked> blocked;
+    // An update that is not on the list yet: the version that waits and the
+    // one that keeps running until the team lists it; "" for none.
+    std::string update_not_listed;
+    std::string keeps_running;
+};
+
+// What plugin.toml alone tells: a declared source when it names an https://
+// repository, else none; a standard plugin is part of Anvil.
+OriginFacts declared_origin(std::string_view repository, bool standard = false);
+
+// The origin card's cases, from the most serious; one per plugin.
+enum class OriginCase { Blocked, Withdrawn, WithdrawnKept, Standard, UpdateNotListed, Listed, Declared, NoSource };
+OriginCase origin_case(const OriginFacts& origin);
+// The team advises against approving or installing it (withdrawn, or known to
+// be harmful): Cancel is the dialog's primary and the action a danger "… anyway".
+bool advises_against(const OriginFacts& origin);
+// "owner/repo" of a GitHub address; the address without its scheme for another host.
+std::string repository_name(std::string_view repository);
+// The first 7 characters of a commit, as GitHub shows it.
+std::string short_commit(std::string_view commit);
+
 struct PluginSnap {
     std::string id;
     std::string name;
@@ -137,6 +189,9 @@ struct PluginSnap {
     bool approved_in_effect = false;
     // The overlay refuses to turn it off (it is the overlay or what it needs).
     bool needed_here = false;
+    // Where its bytes come from (the origin card of its detail): the files
+    // that run, or for an update that waits, the files that wait.
+    OriginFacts source;
 };
 
 // The kind of game the overlay draws in ("kept out of this game").
@@ -271,6 +326,18 @@ float label_reserve(float avail, float trailing, float min_label);
 // Plugins from mods waiting for a first approval or an update's (the tab's label).
 bool waits_for_approval(const PluginSnap& plugin);
 std::size_t to_approve(const Snapshot& snapshot);
+
+// The "Needs a look" strip above the list (ui-guidelines §2): a pill per plugin
+// the player should act on, from the most serious: known to be harmful,
+// withdrawn for a security problem, other withdrawn versions not kept, then
+// plugins that wait for approval. A withdrawn version the player kept is not
+// in it. Each plugin once, at its most serious; within a kind, the list's order.
+struct LookItem {
+    enum class Why { Harmful, WithdrawnSecurity, Withdrawn, Waits } why = Why::Waits;
+    std::size_t index = 0;  // into Snapshot::plugins
+    std::string version;    // the one the pill names: the version that waits, else the one that runs
+};
+std::vector<LookItem> needs_look(const Snapshot& snapshot);
 
 Where where(const Switches& switches);
 Switches with_where(Switches switches, Where where);

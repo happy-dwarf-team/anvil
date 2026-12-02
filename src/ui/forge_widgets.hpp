@@ -19,6 +19,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace anvil::ui {
 
@@ -209,6 +210,65 @@ inline void tag(const char* text, bool warn = false) {
     ImGui::Dummy(box);
 }
 
+inline float tag_width(const char* text) { return ImGui::CalcTextSize(text).x + std::round(ImGui::GetFontSize() * 0.4f) * 2; }
+
+// A fact chip under the origin card of the approval prompt and the install
+// dialog: a tag, never a button; its tooltip may explain it where the page says
+// its rule visibly (ui-guidelines §4).
+struct FactChip {
+    std::string text;
+    bool warn = false;
+    std::string tip;  // "" for none
+};
+
+// Fact chips in a row, wrapping onto the next line rather than being clipped.
+inline void fact_chips(const std::vector<FactChip>& chips) {
+    for (size_t k = 0; k < chips.size(); ++k) {
+        const FactChip& chip = chips[k];
+        if (k > 0) {
+            ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x < tag_width(chip.text.c_str())) ImGui::NewLine();
+        }
+        tag(chip.text.c_str(), chip.warn);
+        if (!chip.tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", chip.tip.c_str());
+    }
+}
+
+// An action that takes something away or goes against the team's advice
+// (Revoke, "Approve anyway", "Install anyway", "Keep it"): transparent, a 1 px
+// `bad` outline and `bad` semibold text, `bad` at 12 % under the mouse and
+// while pressed. Never the primary; disabled, it fades like any control.
+inline float danger_button_width(const char* label) {
+    if (g_title_font == nullptr) return button_width(label);
+    const char* end = ImGui::FindRenderedTextEnd(label);
+    return g_title_font->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, label, end).x + ImGui::GetStyle().FramePadding.x * 2;
+}
+
+inline bool danger_button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, with_alpha(kBad, 0.12f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, with_alpha(kBad, 0.12f));
+    ImGui::PushStyleColor(ImGuiCol_Border, kBad);
+    ImGui::PushStyleColor(ImGuiCol_Text, kBad);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    if (g_title_font != nullptr) ImGui::PushFont(g_title_font, ImGui::GetFontSize());
+    const bool pressed = ImGui::Button(label, size);
+    if (g_title_font != nullptr) ImGui::PopFont();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(5);
+    return pressed;
+}
+
+// A fold, closed until opened: a weak arrow and its label ("Details"). Its
+// contents follow while it returns true, with no TreePop.
+inline bool begin_fold(const char* label) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kTextWeak);
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+    ImGui::PopStyleColor(2);
+    return open;
+}
+
 // A glyph and a line of text beside it, wrapped under the text and not under the glyph.
 inline void state_row(Glyph glyph, const std::string& text, const ImVec4& color = kText) {
     const float line = ImGui::GetTextLineHeight();
@@ -327,21 +387,54 @@ inline void fact(const char* name, const std::string& value) {
 inline void end_facts() { ImGui::EndTable(); }
 
 // Dialogs (docs/ui-design-system.md, "Dialog"): no title bar, the title in
-// semibold inside, and the buttons in a row at the right in Windows' order,
-// the primary first and Cancel last.
+// semibold inside, and the buttons in a row at the right, Cancel first and the
+// action last (dialog_row).
 inline bool begin_dialog(const char* id, const std::string& heading) {
     if (!ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar)) return false;
     title(heading.c_str());
     return true;
 }
 
-// Moves the cursor so that buttons with these labels, on one line, end at the right edge.
-inline void dialog_buttons(std::initializer_list<const char*> labels) {
+// A dialog whose heading is a caption in weak text, as a title bar would say
+// it ("New plugin from a mod"), above a title the dialog draws itself (the
+// plugin's name and version).
+inline bool begin_dialog_captioned(const char* id, const std::string& caption) {
+    if (!ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar)) return false;
+    ImGui::PushStyleColor(ImGuiCol_Text, kTextWeak);
+    text_wrapped(caption);
+    ImGui::PopStyleColor();
+    return true;
+}
+
+// What a dialog's buttons answered this frame.
+enum class DialogAnswer { None, Cancel, Act };
+
+// How the action's button looks: the ember primary for the safe main action;
+// a danger button where the team advises against it, with Cancel as the primary.
+enum class ActStyle { Primary, Danger };
+
+// The buttons of a dialog or a confirmation in a row at the right, [Cancel]
+// [Action] (ui-guidelines §4). `cancel` may be null for a dialog with one
+// button. `act_enabled` false disables only the action (a blocked hash's
+// checkbox not ticked, nothing to do).
+inline DialogAnswer dialog_row(const char* cancel, const char* action, ActStyle style = ActStyle::Primary,
+                               bool act_enabled = true) {
     ImGui::Spacing();
-    float width = 0;
-    for (const char* label : labels) width += button_width(label) + ImGui::GetStyle().ItemSpacing.x;
-    width -= ImGui::GetStyle().ItemSpacing.x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float act_width = style == ActStyle::Danger ? danger_button_width(action) : button_width(action);
+    const float width = act_width + (cancel != nullptr ? button_width(cancel) + spacing : 0.0f);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - width));
+    DialogAnswer answer = DialogAnswer::None;
+    ImGui::PushID("dialog-row");
+    if (cancel != nullptr) {
+        if (style == ActStyle::Danger ? primary_button(cancel) : ImGui::Button(cancel)) answer = DialogAnswer::Cancel;
+        ImGui::SameLine();
+    }
+    ImGui::BeginDisabled(!act_enabled);
+    if (style == ActStyle::Danger ? danger_button(action) : primary_button(action)) answer = DialogAnswer::Act;
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return answer;
 }
 
 }  // namespace anvil::ui

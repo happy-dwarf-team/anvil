@@ -142,6 +142,71 @@ std::size_t to_approve(const Snapshot& snapshot) {
     return static_cast<std::size_t>(std::count_if(snapshot.plugins.begin(), snapshot.plugins.end(), waits_for_approval));
 }
 
+std::vector<LookItem> needs_look(const Snapshot& snapshot) {
+    using Why = LookItem::Why;
+    std::vector<LookItem> items;
+    for (std::size_t i = 0; i < snapshot.plugins.size(); ++i) {
+        const PluginSnap& p = snapshot.plugins[i];
+        LookItem item;
+        item.index = i;
+        item.version = p.update_waits.empty() ? p.version : p.update_waits;
+        if (p.source.blocked) {
+            item.why = Why::Harmful;
+        } else if (p.source.withdrawn && !p.source.withdrawn->kept) {
+            item.why = p.source.withdrawn->kind == WithdrawalKind::Security ? Why::WithdrawnSecurity : Why::Withdrawn;
+        } else if (waits_for_approval(p)) {
+            item.why = Why::Waits;
+        } else {
+            continue;
+        }
+        items.push_back(std::move(item));
+    }
+    std::stable_sort(items.begin(), items.end(), [](const LookItem& a, const LookItem& b) { return a.why < b.why; });
+    return items;
+}
+
+OriginFacts declared_origin(std::string_view repository, bool standard) {
+    OriginFacts o;
+    o.standard = standard;
+    o.repository = repository_link(repository);
+    o.level = o.repository.empty() ? SourceLevel::None : SourceLevel::Declared;
+    return o;
+}
+
+OriginCase origin_case(const OriginFacts& o) {
+    if (o.blocked) return OriginCase::Blocked;
+    if (o.withdrawn) return o.withdrawn->kept ? OriginCase::WithdrawnKept : OriginCase::Withdrawn;
+    if (o.standard) return OriginCase::Standard;
+    if (!o.update_not_listed.empty()) return OriginCase::UpdateNotListed;
+    if (o.level == SourceLevel::Verified) return OriginCase::Listed;
+    if (o.level == SourceLevel::Declared && !repository_link(o.repository).empty()) return OriginCase::Declared;
+    return OriginCase::NoSource;
+}
+
+bool advises_against(const OriginFacts& o) { return o.blocked.has_value() || o.withdrawn.has_value(); }
+
+std::string repository_name(std::string_view repository) {
+    for (const std::string_view host : {"https://github.com/", "https://www.github.com/"}) {
+        if (!repository.starts_with(host)) continue;
+        std::string_view rest = repository.substr(host.size());
+        while (rest.ends_with('/')) rest.remove_suffix(1);
+        if (rest.ends_with(".git")) rest.remove_suffix(4);
+        // owner/repo, without a path below it.
+        const std::size_t slash = rest.find('/');
+        if (slash != std::string_view::npos) {
+            const std::size_t second = rest.find('/', slash + 1);
+            if (second != std::string_view::npos) rest = rest.substr(0, second);
+        }
+        if (!rest.empty()) return std::string(rest);
+    }
+    std::string_view rest = repository;
+    if (rest.starts_with("https://")) rest.remove_prefix(8);
+    while (rest.ends_with('/')) rest.remove_suffix(1);
+    return std::string(rest);
+}
+
+std::string short_commit(std::string_view commit) { return std::string(commit.substr(0, std::min<std::size_t>(commit.size(), 7))); }
+
 InGame module_in_game(const Snapshot& snapshot, const PluginSnap& plugin, const ModuleSnap& module) {
     if (!view(snapshot, plugin).in_this_game) return InGame::OffWithPlugin;
     if (!module.in_effect.on) return InGame::Off;
