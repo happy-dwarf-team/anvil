@@ -560,6 +560,31 @@ template <class T> struct Setting {
     }
 };
 
+// What Host::subscribe returns. end() stops the calls of the handler (Anvil
+// 1.29.0 and later; an older Anvil keeps the subscription and end() answers
+// ANVIL_ERROR_UNSUPPORTED); ending it again answers ANVIL_ERROR_NOT_FOUND. The
+// handler stays allocated for the process, as a publish on another thread may
+// still be running it. Dropping the value does not end the subscription.
+class Subscription {
+public:
+    Subscription() = default;
+    AnvilResult end() const noexcept {
+        const AnvilHost* h = detail::g_host.load(std::memory_order_acquire);
+        if (h == nullptr || callback_ == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+        if (!ANVIL_HOST_HAS(h, unsubscribe)) return ANVIL_ERROR_UNSUPPORTED;
+        return h->unsubscribe(self_, event_, callback_, context_);
+    }
+
+private:
+    friend class Host;
+    Subscription(AnvilPlugin* self, const char* event, AnvilEventCallback callback, void* context) noexcept
+        : self_(self), event_(event), callback_(callback), context_(context) {}
+    AnvilPlugin* self_ = nullptr;
+    const char* event_ = nullptr;  // the handler's own copy of the name
+    AnvilEventCallback callback_ = nullptr;
+    void* context_ = nullptr;
+};
+
 // The host, as a value: copy it, capture it, or write anvil::Host{} (the
 // plugin's own handle) anywhere once the plugin is loading; module() gives the
 // host of one of its modules. Every change call throws anvil::Error when Anvil
@@ -950,8 +975,9 @@ public:
     }
 
     // `handler(std::string_view event, const void* payload)`, `handler(payload)`
-    // or `handler()`; kept for the process.
-    template <class F> void subscribe(const char* event, F&& handler) const {
+    // or `handler()`; kept for the process, or until the returned
+    // Subscription's end().
+    template <class F> Subscription subscribe(const char* event, F&& handler) const {
         static_assert(detail::EventCallable<std::decay_t<F>>,
                       "anvil::Host::subscribe: the handler must be callable as (std::string_view, const void*), "
                       "(const void*) or ()");
@@ -959,6 +985,9 @@ public:
             using Callback = detail::EventCallback<std::decay_t<F>>;
             auto* callback = new Callback{std::forward<F>(handler), event};
             detail::check(c_api().subscribe(self(), event, &Callback::invoke, callback), "subscribe", event);
+            return Subscription(self(), callback->event.c_str(), &Callback::invoke, callback);
+        } else {
+            return {};
         }
     }
     void publish(const char* event, const void* payload = nullptr) const {

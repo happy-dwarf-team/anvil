@@ -297,21 +297,37 @@ AnvilResult host_subscribe(AnvilPlugin* self, const char* event, AnvilEventCallb
     if (!valid(self) || event == nullptr || callback == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     // A module subscribes as "<plugin>.<module>", so anvil.suspended for the
     // module reaches only what it subscribed (ADR 0011).
-    return self->context->bus->subscribe(self->name, event, callback, context);
+    const AnvilResult r = self->context->bus->subscribe(self->name, event, callback, context);
+    // Any name may be subscribed (design §9), but one nobody can publish is a
+    // mistake the plugin would never hear of.
+    if (r == ANVIL_OK) {
+        if (const std::string why = unpublishable_event(event); !why.empty()) {
+            write_log(*self, ANVIL_LOG_WARNING,
+                      std::string("subscribe ") + event + ": " + why + "; its callback never runs");
+        }
+    }
+    return r;
+}
+
+AnvilResult host_unsubscribe(AnvilPlugin* self, const char* event, AnvilEventCallback callback, void* context) {
+    if (!valid(self) || event == nullptr || callback == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    return self->context->bus->unsubscribe(self->name, event, callback, context);
 }
 
 AnvilResult host_publish(AnvilPlugin* self, const char* event, const void* payload) {
     if (!valid(self) || event == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     // "anvil." names are Anvil's; a plugin publishes "<its id>.<name>" only,
     // as for services, so no plugin can forge another's events (Anvil acts on
-    // anvil-game's session event, design §13).
+    // anvil-game's session event, design §13). Neither the check nor the
+    // publish allocates: a frame event runs every frame.
     const std::string& id = data_of(self).id();
-    if (std::string_view(event).starts_with("anvil.") || !is_valid_service_name(id, event)) {
+    const std::string_view name(event);
+    if (name.starts_with("anvil.") || !is_valid_service_name(id, name)) {
         write_log(*self, ANVIL_LOG_WARNING,
                   std::string("publish ") + event + " refused: plugins publish only events named " + id + ".<name>");
         return ANVIL_ERROR_INVALID_ARGUMENT;
     }
-    self->context->bus->publish(event, payload);
+    self->context->bus->publish(name, payload);
     return ANVIL_OK;
 }
 
@@ -418,6 +434,7 @@ AnvilHost make_host(const AnvilGameInfo* game) {
     h.publish = c_api<host_publish>;
     h.module = c_api<host_module>;
     h.hook_function_innermost = c_api<host_hook_function_innermost>;
+    h.unsubscribe = c_api<host_unsubscribe>;
     return h;
 }
 

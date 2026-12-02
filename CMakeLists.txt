@@ -357,6 +357,10 @@ if(ANVIL_BUILD_TESTS)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_tests version_dll)
     add_test(NAME anvil_tests COMMAND anvil_tests $<TARGET_FILE:version_dll>)
+    # The event bus; an executable of its own, as it counts every allocation of the process.
+    add_executable(anvil_event_bus_tests tests/event_bus_tests.cpp)
+    target_link_libraries(anvil_event_bus_tests PRIVATE anvil_loader)
+    add_test(NAME anvil_event_bus_tests COMMAND anvil_event_bus_tests)
     # Crash capture and safe mode; crashes for real in child processes of itself.
     # version.dll: the stack guarantee its DllMain gives new threads.
     add_executable(anvil_crash_tests tests/crash_tests.cpp)

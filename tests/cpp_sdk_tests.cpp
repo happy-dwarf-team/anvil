@@ -83,6 +83,23 @@ AnvilResult fake_module(AnvilPlugin*, const char*, AnvilPlugin** out) {
 }
 void fake_abort(AnvilPlugin*) { ++g_fake.aborts; }
 
+// The last subscription, and the one an unsubscribe named.
+struct FakeSubscription {
+    AnvilPlugin* self = nullptr;
+    std::string event;
+    AnvilEventCallback callback = nullptr;
+    void* context = nullptr;
+};
+FakeSubscription g_subscribed, g_unsubscribed;
+AnvilResult fake_subscribe(AnvilPlugin* self, const char* event, AnvilEventCallback callback, void* context) {
+    g_subscribed = {self, event, callback, context};
+    return ANVIL_OK;
+}
+AnvilResult fake_unsubscribe(AnvilPlugin* self, const char* event, AnvilEventCallback callback, void* context) {
+    g_unsubscribed = {self, event, callback, context};
+    return ANVIL_OK;
+}
+
 AnvilGameInfo g_game{};
 
 AnvilHost make_host() {
@@ -98,6 +115,8 @@ AnvilHost make_host() {
     h.commit_group = &fake_commit;
     h.abort_group = &fake_abort;
     h.module = &fake_module;
+    h.subscribe = &fake_subscribe;
+    h.unsubscribe = &fake_unsubscribe;
     return h;
 }
 
@@ -426,6 +445,26 @@ int main() {
         CHECK(threw && before.active() && after.active() && !module_hook.active());
         before.remove();
         after.remove();
+    });
+
+    run("subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it", [&] {
+        int calls = 0;
+        const anvil::Subscription sub = h.module("m")->subscribe("x.e", [&] { ++calls; });
+        CHECK(g_subscribed.self == kModule && g_subscribed.event == "x.e" && g_subscribed.callback != nullptr);
+        g_subscribed.callback("x.e", nullptr, g_subscribed.context);
+        CHECK(calls == 1);
+        CHECK(sub.end() == ANVIL_OK);
+        CHECK(g_unsubscribed.self == kModule && g_unsubscribed.event == "x.e" &&
+              g_unsubscribed.callback == g_subscribed.callback && g_unsubscribed.context == g_subscribed.context);
+        CHECK(anvil::Subscription{}.end() == ANVIL_ERROR_INVALID_ARGUMENT);
+        h.subscribe("x.f", [](const void*) {});  // the value may be dropped: the subscription stays
+        static AnvilHost old_host = make_host();
+        old_host.size = static_cast<uint32_t>(offsetof(AnvilHost, unsubscribe));
+        anvil::detail::g_host.store(&old_host);
+        g_unsubscribed = {};
+        const anvil::Subscription kept = h.subscribe("x.g", [] {});
+        CHECK(kept.end() == ANVIL_ERROR_UNSUPPORTED && g_unsubscribed.callback == nullptr);
+        anvil::detail::g_host.store(&host);
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

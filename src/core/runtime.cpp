@@ -292,6 +292,21 @@ void write_summary() {
              std::to_string(plugins.count(Outcome::Kind::failed)) + " failed, " +
              std::to_string(plugins.size() - plugins.resolved_count()) + " skipped");
     for (const auto& s : g_runtime->bus.describe()) log_info("service " + s);
+    // A subscription to an event of a plugin that did not load hears nothing
+    // at this start (design §9): a mistyped name, or a plugin not installed.
+    const auto loaded = [&](std::string_view id) {
+        for (const PluginRecord& p : plugins) {
+            const Outcome* o = p.outcome();
+            if (p.manifest().id == id) return o != nullptr && o->kind == Outcome::Kind::loaded;
+        }
+        return false;
+    };
+    for (const auto& u : g_runtime->bus.unheard(loaded)) {
+        if (u.owner == "anvil") continue;  // the core's own, which wait for anvil-game
+        Log::instance().write(ANVIL_LOG_INFO, u.owner,
+                              "subscribed to " + u.event + ", but no plugin " + u.publisher +
+                                  " loaded at this start: nothing publishes it");
+    }
 }
 
 DWORD WINAPI main_phase(LPVOID) {

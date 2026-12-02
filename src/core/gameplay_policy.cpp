@@ -102,6 +102,7 @@ void GameplayPolicy::forget(OwnerId owner) {
 void GameplayPolicy::apply(Entry& e, const std::string& reason, Events& events) {
     bool changed = false;
     const ChangeStatus status = changes_.suspend(e.owner, &changed);
+    bus_.set_suspended(e.manifest.id, true);  // its subscriptions hear nothing more (design §13)
     if (changed) events.emplace_back(e.manifest.id, kEventSuspended);
     e.suspended = true;
     const size_t out = changes_.suspended_count(e.owner);
@@ -116,6 +117,7 @@ void GameplayPolicy::apply(Entry& e, const std::string& reason, Events& events) 
 void GameplayPolicy::release(Entry& e, const char* why, Events& events) {
     bool changed = false;
     const ChangeStatus status = changes_.resume(e.owner, &changed);
+    bus_.set_suspended(e.manifest.id, false);
     if (changed) events.emplace_back(e.manifest.id, kEventResumed);
     e.suspended = false;
     log_(ANVIL_LOG_INFO, e.manifest.id,

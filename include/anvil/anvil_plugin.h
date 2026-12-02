@@ -218,7 +218,9 @@ typedef struct AnvilHost {
     /* --- events: synchronous, on the publishing thread ---
      * A plugin publishes only events named "<plugin-id>.<name>" (lower-case
      * letters, digits, '-', '_', '.'); "anvil." names are Anvil's. It may
-     * subscribe to any name. */
+     * subscribe to any name. While the core suspends a handle (ironman,
+     * multiplayer; docs/design.md §13), its subscriptions get no event but
+     * anvil.suspended and anvil.resumed (1.29.0). */
     AnvilResult (*subscribe)(AnvilPlugin *self, const char *event, AnvilEventCallback callback, void *context);
     AnvilResult (*publish)(AnvilPlugin *self, const char *event, const void *payload);
 
@@ -248,6 +250,15 @@ typedef struct AnvilHost {
      * for the calls the detour answers). */
     AnvilResult (*hook_function_innermost)(AnvilPlugin *self, AnvilSymbol fn, void *detour, void **next,
                                            AnvilChange **out);
+
+    /* --- unsubscribe (appended in 1.29.0; docs/design.md §9) ---
+     * Ends the earliest subscription `self` made with subscribe for this
+     * event, callback and context; NOT_FOUND when there is none. No call of
+     * it starts on this thread once it returns, also inside a publish under
+     * way (a callback may end its own subscription or a later one). A
+     * publish under way on another thread may still call it once: free the
+     * context only when no other thread can be publishing the event. */
+    AnvilResult (*unsubscribe)(AnvilPlugin *self, const char *event, AnvilEventCallback callback, void *context);
 } AnvilHost;
 
 /* Nonzero when the host provides `field`. */
