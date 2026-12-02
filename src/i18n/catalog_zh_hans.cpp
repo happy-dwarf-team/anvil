@@ -1740,6 +1740,16 @@ extern const Translation kSimplifiedChinese[] = {
      "{0} {1} 已批准。你开始游戏时加载。"},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1} 在 Anvil 团队名单上。让 Anvil 现在和以后替你批准名单上的版本？"},
+    {"Couldn't download the team's list this time.",
+     "这次未能下载团队名单。"},
+    {"approved by the team's list · after a restart",
+     "已由团队名单批准 · 重启后加载"},
+    {"isn't on the team's list yet; {0} runs",
+     "尚未列入团队名单；运行的是 {0}"},
+    {"aren't on the team's list yet",
+     "尚未列入团队名单"},
+    {"Approve from the team's list was not changed: {0}",
+     "按团队名单批准未更改：{0}"},
 };
 extern const size_t kSimplifiedChineseSize = std::size(kSimplifiedChinese);
 

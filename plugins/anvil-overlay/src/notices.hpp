@@ -17,7 +17,8 @@ enum class NoticeKind { Info, Warning, Error };
 struct NoticeAction {
     // OpenLink and CopyLink: `url`. ReleaseCheckOn and ReleaseCheckOff answer
     // the release question (release.hpp). Close: the notice's [Later].
-    enum class Type { OpenPanel, DisablePlugin, OpenLink, CopyLink, ReleaseCheckOn, ReleaseCheckOff, Close };
+    // Restart: [Restart game...], the panel's confirmation (ADR 0012).
+    enum class Type { OpenPanel, DisablePlugin, OpenLink, CopyLink, ReleaseCheckOn, ReleaseCheckOff, Close, Restart };
     Type type = Type::OpenPanel;
     std::string plugin;  // DisablePlugin; OpenPanel: the plugin the Plugins tab selects, "" for none
     std::string label;
@@ -28,7 +29,7 @@ struct NoticeAction {
 // "The in-game notice"): its icon, the count or the names in bold, weak words
 // and at most one button at the right.
 struct NoticeRow {
-    enum class Icon { Withdrawn, Harmful, Waits };
+    enum class Icon { Withdrawn, Harmful, Waits, Listed };
     Icon icon = Icon::Waits;
     bool bad = false;  // the bad colour: withdrawn for a security problem, or harmful
     std::string strong;
@@ -80,6 +81,13 @@ struct StartFacts {
     std::optional<CrashInfo> crash;  // the previous crash, if any
     std::vector<ModRow> mod_plugins;  // plugins in mods (design §14)
     std::vector<ListWarning> list_warnings;  // in the strip's order: harmful, security, the rest
+    // Approve from the team's list (ADR 0016 points 17-23), after its request ended:
+    // "Bellows 2.4.0" for each version it approved in this game, the waiting
+    // updates whose files it does not list (ids), and whether it brought no list.
+    std::vector<std::string> list_approved;
+    std::vector<std::string> unlisted_updates;
+    bool list_failed = false;
+    bool can_restart = false;  // anvil-game has restart(): [Restart game...]
 };
 std::vector<Notice> start_notices(const StartFacts& facts);
 

@@ -1739,6 +1739,16 @@ extern const Translation kGerman[] = {
      "{0} {1} freigegeben. Es lädt, wenn du spielst."},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1} steht auf der Liste des Anvil-Teams. Soll Anvil gelistete Versionen für dich freigeben, jetzt und später?|{1} stehen auf der Liste des Anvil-Teams. Soll Anvil gelistete Versionen für dich freigeben, jetzt und später?"},
+    {"Couldn't download the team's list this time.",
+     "Die Liste des Teams ließ sich diesmal nicht herunterladen."},
+    {"approved by the team's list · after a restart",
+     "von der Liste des Teams freigegeben · nach einem Neustart"},
+    {"isn't on the team's list yet; {0} runs",
+     "steht noch nicht auf der Liste des Teams; {0} läuft"},
+    {"aren't on the team's list yet",
+     "stehen noch nicht auf der Liste des Teams"},
+    {"Approve from the team's list was not changed: {0}",
+     "„Aus der Liste des Teams freigeben“ wurde nicht geändert: {0}"},
 };
 extern const size_t kGermanSize = std::size(kGerman);
 

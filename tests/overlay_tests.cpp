@@ -388,6 +388,60 @@ int main() {
         CHECK(find(start_notices(facts), "not-loaded") != nullptr);
     });
 
+    run("notices: what Approve from the team's list did at the start (#661)", [] {
+        const auto mod_row = [](const std::string& id, const std::string& state) {
+            ModRow m;
+            m.id = id;
+            m.name = id + " name";
+            m.version = "2.4.0";
+            m.state = state;
+            m.can_approve = true;
+            m.approved_version = "2.3.0";
+            return m;
+        };
+        // Only list approvals: the title "Anvil", the row with its weak words, [Later] and [Restart game...].
+        StartFacts facts;
+        facts.list_approved = {"Bellows 2.4.0", "Mei 1.3.0"};
+        facts.can_restart = true;
+        auto notices = start_notices(facts);
+        const Notice* n = find(notices, "plugins-look");
+        CHECK(notices.size() == 1 && n != nullptr && n->kind == NoticeKind::Info && n->until_closed);
+        if (n == nullptr || n->rows.size() != 1) return;
+        CHECK(n->title == "Anvil" && n->rows[0].icon == NoticeRow::Icon::Listed && !n->rows[0].action);
+        CHECK(n->rows[0].strong == "Bellows 2.4.0, Mei 1.3.0" && n->rows[0].weak == "approved by the team's list · after a restart");
+        CHECK(n->actions.size() == 2 && n->actions[0].type == NoticeAction::Type::Close &&
+              n->actions[1].type == NoticeAction::Type::Restart && n->actions[1].label == "Restart game...");
+        // Without anvil-game's restart(): [Later] alone.
+        facts.can_restart = false;
+        CHECK(find(start_notices(facts), "plugins-look")->actions.size() == 1);
+
+        // An update the list does not list yet has its own row, and counts in the title.
+        facts.list_approved.clear();
+        facts.mod_plugins = {mod_row("new", "pending"), mod_row("upd", "update-pending")};
+        facts.unlisted_updates = {"upd"};
+        notices = start_notices(facts);
+        n = find(notices, "plugins-look");
+        if (n == nullptr || n->rows.size() != 2) {
+            CHECK(false);
+            return;
+        }
+        CHECK(n->title == "Anvil · 2 plugins need a look" && n->rows[0].strong == "new name" && n->weak_lines.empty());
+        CHECK(n->rows[1].strong == "upd name 2.4.0" && n->rows[1].weak == "isn't on the team's list yet; 2.3.0 runs");
+        CHECK(n->rows[1].action && n->rows[1].action->plugin == "upd");
+        facts.mod_plugins.push_back(mod_row("two", "update-pending"));
+        facts.unlisted_updates.push_back("two");
+        n = find(notices = start_notices(facts), "plugins-look");
+        CHECK(n != nullptr && n->rows.size() == 2 && n->rows[1].strong == "upd name 2.4.0, two name 2.4.0" &&
+              n->rows[1].weak == "aren't on the team's list yet");
+
+        // A failed request: the waiting row is followed by the weak line.
+        facts.unlisted_updates.clear();
+        facts.list_failed = true;
+        n = find(notices = start_notices(facts), "plugins-look");
+        CHECK(n != nullptr && n->rows.size() == 1 && n->weak_lines.size() == 1 &&
+              n->weak_lines[0] == "Couldn't download the team's list this time.");
+    });
+
     run("notices: the plugins the team's list warns about, grouped; security also without notifications", [] {
         const auto warning = [](const std::string& id, ListWarning::Kind kind, bool kept = false) {
             ListWarning w;

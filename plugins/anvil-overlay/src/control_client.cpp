@@ -280,6 +280,12 @@ std::vector<ModRow> ControlClient::mod_plugins() const {
         row.approved_next = m.approved_next_start != 0;
         row.revoked_next = m.revoked_next_start != 0;
         if (m.size > offsetof(AnvilControlModPlugin, reason_message)) row.why = anvil::i18n::parse(text_or_empty(m.reason_message));
+        if (m.size > offsetof(AnvilControlModPlugin, approved_by)) {
+            row.approved_by = text_or_empty(m.approved_by);
+            row.list_approved_next = m.list_approved_next_start != 0;
+            row.list_may_approve = m.list_may_approve != 0;
+            row.list_declined = m.list_declined != 0;
+        }
         if (has_modules(service_)) {
             const uint32_t modules = service_->mod_plugin_module_count(i);
             for (uint32_t k = 0; k < modules; ++k) {
@@ -417,6 +423,33 @@ std::string ControlClient::keep_withdrawn(const std::string& hash) const {
     AnvilControlResult out{};
     out.size = sizeof(out);
     return result_text(service_->keep_withdrawn(hash.c_str(), &out), out);
+}
+
+bool ControlClient::has_opt_in_calls() const {
+    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, revoke_mod_plugin_declined) + sizeof(void*);
+}
+
+bool ControlClient::trusted_list() const { return has_opt_in_calls() && service_->trusted_list() != 0; }
+
+std::string ControlClient::set_trusted_list(bool on) const {
+    if (!has_opt_in_calls()) return "this Anvil cannot approve from the team's list";
+    AnvilControlResult out{};
+    out.size = sizeof(out);
+    return result_text(service_->set_trusted_list(on ? 1 : 0, &out), out);
+}
+
+std::string ControlClient::approve_mod_plugin_by_list(const ModRow& plugin) const {
+    if (!has_opt_in_calls()) return "this Anvil cannot approve from the team's list";
+    AnvilControlResult out{};
+    out.size = sizeof(out);
+    return result_text(service_->approve_mod_plugin_by_list(plugin.index, plugin.hash.c_str(), &out), out);
+}
+
+std::string ControlClient::revoke_mod_plugin_declined(const ModRow& plugin) const {
+    if (!has_opt_in_calls()) return revoke_mod_plugin(plugin);
+    AnvilControlResult out{};
+    out.size = sizeof(out);
+    return result_text(service_->revoke_mod_plugin_declined(plugin.index, &out), out);
 }
 
 std::vector<std::string> split_list(const std::string& text) {

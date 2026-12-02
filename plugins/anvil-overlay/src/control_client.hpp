@@ -58,6 +58,13 @@ struct ModRow {
     bool can_revoke = false;
     bool approved_next = false;  // approved in this game; loads from the next start
     bool revoked_next = false;
+    // Anvil 1.29 (ADR 0016): who made the approval at this start ("list",
+    // "player" or ""), the list's approval in this game, whether the list may
+    // approve its hash now (the caller checks the list), list-declined.toml.
+    std::string approved_by;
+    bool list_approved_next = false;
+    bool list_may_approve = false;
+    bool list_declined = false;
     std::vector<ModuleRow> modules;  // as its plugin.toml declares them
     anvil::i18n::Message why;    // `reason` by code; empty from a core before 1.7
 
@@ -183,6 +190,15 @@ public:
     bool has_list_calls() const;
     std::string plugin_hash(const std::string& plugin) const;
     std::string keep_withdrawn(const std::string& hash) const;
+    // Anvil 1.29 (ADR 0016 points 17-23): the opt-in Approve from the team's
+    // list. trusted_list() is false from an older core.
+    bool has_opt_in_calls() const;
+    bool trusted_list() const;
+    std::string set_trusted_list(bool on) const;  // "" on success, otherwise why
+    std::string approve_mod_plugin_by_list(const ModRow& plugin) const;
+    // A revocation the player chose, not from a withdrawal warning: it records
+    // list-declined.toml (revoke_mod_plugin from an older core).
+    std::string revoke_mod_plugin_declined(const ModRow& plugin) const;
 
 private:
     const AnvilControlService* service_;

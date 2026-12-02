@@ -1740,6 +1740,16 @@ extern const Translation kPolish[] = {
      "Zatwierdzono {0} {1}. Wczyta się, gdy zagrasz."},
     {"{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
      "{1} jest na liście zespołu Anvila. Pozwolić Anvilowi zatwierdzać za ciebie wersje z listy, teraz i później?|{1} są na liście zespołu Anvila. Pozwolić Anvilowi zatwierdzać za ciebie wersje z listy, teraz i później?|{1} są na liście zespołu Anvila. Pozwolić Anvilowi zatwierdzać za ciebie wersje z listy, teraz i później?"},
+    {"Couldn't download the team's list this time.",
+     "Tym razem nie udało się pobrać listy zespołu."},
+    {"approved by the team's list · after a restart",
+     "zatwierdzone przez listę zespołu · po ponownym uruchomieniu"},
+    {"isn't on the team's list yet; {0} runs",
+     "nie ma go jeszcze na liście zespołu; działa {0}"},
+    {"aren't on the team's list yet",
+     "nie ma ich jeszcze na liście zespołu"},
+    {"Approve from the team's list was not changed: {0}",
+     "Nie zmieniono zatwierdzania z listy zespołu: {0}"},
 };
 extern const size_t kPolishSize = std::size(kPolish);
 
