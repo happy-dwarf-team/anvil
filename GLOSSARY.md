@@ -245,7 +245,7 @@ _Avoid_: asset (the file), unit graphics
 ### When the game crashes
 
 **Crash report**:
-What Anvil writes when the game crashes: where it happened and which plugins were involved, on one of four levels (in a plugin's code, in a plugin's change, a plugin on the stack, no plugin involved). It never says which plugin caused the crash.
+What Anvil writes when the game crashes: where it happened and which plugins were involved, on one of four levels (in a plugin's code, in a plugin's change, a plugin on the stack, no plugin involved). Only the crash address and the frames the walk unwound set the level; a plugin that only the stack scan found is named as possibly on the stack. It never says which plugin caused the crash.
 _Avoid_: crash log, blame, culprit
 
 **Safe mode**:

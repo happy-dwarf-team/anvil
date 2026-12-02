@@ -398,6 +398,22 @@ bool involves(const CrashVerdict& v, const PluginRecord* plugin) {
     return false;
 }
 
+// A plugin a frame names, kept once in the order first found (the frame's index,
+// or the hooked function it passed the call on to).
+struct Found {
+    const PluginRecord* plugin = nullptr;
+    uintptr_t at = 0;
+    bool scanned = false;
+};
+
+void note_found(Found (&list)[CrashVerdict::kMax], size_t& count, const PluginRecord* plugin, uintptr_t at, bool scanned) {
+    if (plugin == nullptr) return;
+    for (size_t k = 0; k < count; ++k) {
+        if (list[k].plugin == plugin) return;
+    }
+    if (count < CrashVerdict::kMax) list[count++] = {plugin, at, scanned};
+}
+
 }  // namespace
 
 CrashVerdict assess(const Frame* frames, size_t count, const CrashSources& sources) {
@@ -414,31 +430,50 @@ CrashVerdict assess(const Frame* frames, size_t count, const CrashSources& sourc
         v.level = CrashLevel::InChange;
         return v;
     }
-    const PluginRecord* passed[CrashVerdict::kMax] = {};
-    uintptr_t passed_at[CrashVerdict::kMax] = {};
+    // An unwound frame of a plugin puts it on the stack; a frame the scan
+    // found may be a return address left over from an earlier call, so its
+    // plugin is only possibly on the stack. Unwound frames come first, so a
+    // plugin's first frame in each list is its strongest.
+    Found passed[CrashVerdict::kMax];
     size_t passed_count = 0;
+    Found scanned[CrashVerdict::kMax];
+    size_t scanned_count = 0;
     for (size_t i = 1; i < count; ++i) {
-        const PluginRecord* plugin = frames[i].where.plugin;
-        if (plugin != nullptr) {
+        const Located& at = frames[i].where;
+        const bool scan = frames[i].source == FrameSource::Scan;
+        if (at.plugin != nullptr) {
             if (const uintptr_t function = passes_on_to(frames, i, sources); function != 0) {
-                bool listed = false;
-                for (size_t k = 0; k < passed_count; ++k) listed = listed || passed[k] == plugin;
-                if (!listed && passed_count < CrashVerdict::kMax) {
-                    passed[passed_count] = plugin;
-                    passed_at[passed_count++] = function;
-                }
+                note_found(passed, passed_count, at.plugin, function, scan);
                 continue;
             }
         }
-        add_plugin(v, plugin);
-        add_owners(v, frames[i].where.change, sources);
+        if (!scan) {
+            add_plugin(v, at.plugin);
+            add_owners(v, at.change, sources);
+            continue;
+        }
+        note_found(scanned, scanned_count, at.plugin, i, true);
+        for (size_t c = 0; sources.plugins != nullptr && c < at.change.count; ++c) {
+            if (const AnvilPlugin* h = sources.plugins->handle_of(at.change.changes[c].owner)) {
+                note_found(scanned, scanned_count, h->record, i, true);
+            }
+        }
     }
     if (v.count > 0) v.level = CrashLevel::OnStack;
-    // A plugin involved through another frame is not listed as passing on.
+    // Each plugin once, at its strongest: involved, possibly on the stack,
+    // passing the call on.
+    for (size_t k = 0; k < scanned_count; ++k) {
+        if (involves(v, scanned[k].plugin)) continue;
+        v.scanned[v.scanned_count] = scanned[k].plugin;
+        v.scanned_frame[v.scanned_count++] = scanned[k].at;
+    }
     for (size_t k = 0; k < passed_count; ++k) {
-        if (involves(v, passed[k])) continue;
-        v.passed_on[v.passed_on_count] = passed[k];
-        v.passed_on_at[v.passed_on_count++] = passed_at[k];
+        bool listed = involves(v, passed[k].plugin);
+        for (size_t s = 0; s < v.scanned_count && !listed; ++s) listed = v.scanned[s] == passed[k].plugin;
+        if (listed) continue;
+        v.passed_on[v.passed_on_count] = passed[k].plugin;
+        v.passed_on_at[v.passed_on_count] = passed[k].at;
+        v.passed_on_scanned[v.passed_on_count++] = passed[k].scanned;
     }
     return v;
 }
@@ -683,6 +718,12 @@ void describe_verdict(const CrashVerdict& v, const CrashSources& s, TextBuffer& 
     if (n > 1) out.put(")");
 }
 
+void describe_scanned(const CrashVerdict& v, TextBuffer& out) {
+    for (size_t i = 0; i < v.scanned_count; ++i) {
+        out.putf("%s%s", i == 0 ? "; possibly on the stack (scan): " : ", ", v.scanned[i]->id().c_str());
+    }
+}
+
 CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
     static const CrashSources none;
     const CrashSources& s = in.sources != nullptr ? *in.sources : none;
@@ -753,8 +794,15 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
             t.putf("  %s has no issues link in its plugin.toml.\r\n", p.id().c_str());
         }
     });
+    for (size_t i = 0; i < verdict.scanned_count; ++i) {
+        t.putf("  Possibly on the stack: plugin %s (frame #%zu, found by the scan, may be left over from an earlier "
+               "call).\r\n",
+               verdict.scanned[i]->id().c_str(), verdict.scanned_frame[i]);
+    }
     for (size_t i = 0; i < verdict.passed_on_count; ++i) {
-        t.putf("  On the stack but not involved: plugin %s's function hook of ", verdict.passed_on[i]->id().c_str());
+        t.putf("  %s but not involved: plugin %s's function hook of ",
+               verdict.passed_on_scanned[i] ? "Possibly on the stack (found by the scan)" : "On the stack",
+               verdict.passed_on[i]->id().c_str());
         Located at;
         locate(verdict.passed_on_at[i], s, at);
         put_where(t, at);
@@ -883,6 +931,11 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
         if (!first_module) j.put(", ");
         first_module = false;
         j.json(verdict.handles[i]->name);
+    }
+    j.put("],\n  \"plugins_scanned\": [");
+    for (size_t i = 0; i < verdict.scanned_count; ++i) {
+        if (i > 0) j.put(", ");
+        j.json(verdict.scanned[i]->id());
     }
     j.put("],\n  \"plugins_passed_on\": [");
     for (size_t i = 0; i < verdict.passed_on_count; ++i) {

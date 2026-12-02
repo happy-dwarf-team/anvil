@@ -514,6 +514,7 @@ void write_report(void*) {
     describe_address(reinterpret_cast<uintptr_t>(record->ExceptionAddress), sources, message);
     message.put(": ");
     describe_verdict(verdict, sources, message);
+    describe_scanned(verdict, message);
     message.putf("; report crashes\\%ls.txt", g_stem);
     Log::instance().try_write(ANVIL_LOG_ERROR, "anvil", message.view());
 }

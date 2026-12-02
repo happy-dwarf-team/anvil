@@ -111,13 +111,18 @@ struct Frame {
 size_t walk_stack(const CONTEXT& start, uintptr_t stack_low, uintptr_t stack_high, const CrashSources& sources,
                   Frame* out, size_t max);
 
-// The four levels of design §12; never "X caused it".
+// The four levels of design §12; never "X caused it". What puts a plugin at a
+// level is where the report found it: the faulting address (in its code, in
+// its change) or a frame the walk unwound (on the stack). A frame the scan
+// found (FrameSource::Scan) may be a return address left over from an earlier
+// call: it never raises the level, and its plugin is only "possibly on the
+// stack" (CrashVerdict::scanned).
 enum class CrashLevel { NoPlugin, OnStack, InChange, InCode };
 
 // The handles involved, most involved first: for a crash in a plugin's DLL
 // its own handle, for one in a change the handle that requested it (a
-// module's, ADR 0011). The report names their plugins, and the modules among
-// them.
+// module's, ADR 0011), then those of the unwound frames. The report names
+// their plugins, and the modules among them.
 //
 // A plugin whose frames on the stack only pass a call on is not involved: its
 // detour of a game function, in a function hook of its own, called the hooked
@@ -126,13 +131,20 @@ enum class CrashLevel { NoPlugin, OnStack, InChange, InCode };
 // game's frame function is on the main thread's stack during every frame. Such
 // plugins are listed in `passed_on` (with the hooked function in `passed_on_at`)
 // unless a frame of theirs counts otherwise.
+//
+// Each plugin is listed once, at its strongest: involved, then `scanned` (only
+// frames the scan found name it, with the first of them), then `passed_on`.
 struct CrashVerdict {
     static constexpr size_t kMax = 8;
     CrashLevel level = CrashLevel::NoPlugin;
     const AnvilPlugin* handles[kMax] = {};
     size_t count = 0;
+    const PluginRecord* scanned[kMax] = {};
+    size_t scanned_frame[kMax] = {};  // the index of the first scanned frame that names it
+    size_t scanned_count = 0;
     const PluginRecord* passed_on[kMax] = {};
     uintptr_t passed_on_at[kMax] = {};
+    bool passed_on_scanned[kMax] = {};  // the frame that passed the call on was found by the scan
     size_t passed_on_count = 0;
 };
 
@@ -189,5 +201,7 @@ CrashVerdict build_report(const ReportInput& input, TextBuffer& json, TextBuffer
 size_t unwound_addresses(uintptr_t* out, size_t max);
 // "in plugin tongs's code", "plugin a on the stack (also b)", "no plugin involved"
 void describe_verdict(const CrashVerdict& verdict, const CrashSources& sources, TextBuffer& out);
+// "; possibly on the stack (scan): a, b", or nothing without such plugins.
+void describe_scanned(const CrashVerdict& verdict, TextBuffer& out);
 
 }  // namespace anvil
