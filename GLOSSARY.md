@@ -90,6 +90,56 @@ _Avoid_: game (for this), campaign, match
 The state of a plugin whose changes are all taken out of the game for a while, keeping their place, and come back unchanged when it is resumed.
 _Avoid_: disabling (that lasts until the next start), unloading, pausing
 
+### The team's list
+
+**Approval**:
+The player's consent that a plugin from a mod loads: it binds the plugin's id to one mod and covers one folder hash, so a new version of the plugin waits for a new approval. Local plugins are trusted by where they are and need none.
+_Avoid_: trust (for one approval), permission, whitelisting
+
+**Folder hash**:
+The SHA-256 over every file of a plugin's folder, `<mod>/anvil/<id>/`, with its path and size, the same on every machine (design §14.1); what an approval and the trusted list name.
+_Avoid_: DLL hash, zip hash (the pin's), checksum
+
+**Trusted list**:
+The plugin versions, by folder hash, that the Anvil team lists in `catalog/trusted.json` and that approve plugins from mods when the player opts in (ADR 0016). Players read "the team's list".
+_Avoid_: whitelist, verified list, safe list, catalog (that is the Plugin catalog)
+
+**Listed version**:
+A plugin version whose folder hash is on the trusted list, with its basis: reviewed (the team read its source) or baseline (one of the team's versions current when the list began). It covers the plugin's folder (`<mod>/anvil/<id>/`), not the rest of its mod.
+_Avoid_: community plugin (say unlisted version), trusted plugin, approved version
+
+**Withdrawn version**:
+A listed version that the team took off automatic approval for a stated kind and reason; it stays on the list for good and keeps its verified source.
+_Avoid_: revoked version (a revocation is the player's), removed version, delisted
+
+**Blocked hash**:
+The folder hash of a plugin version that was never listed and is known to be harmful; the trusted list carries it only so Anvil can warn the players who approved it.
+_Avoid_: blacklist, banned plugin, withdrawn version (only a listed version is withdrawn)
+
+**Withdrawal warning**:
+What Anvil shows a player who runs, has installed or would approve a withdrawn version or a blocked hash; it offers to revoke or disable and never acts by itself.
+_Avoid_: remote revocation, kill switch
+
+**List approval**:
+An approval that the trusted list made for the player, who opted in; it counts as the player's in every other respect.
+_Avoid_: auto-approval, trusted approval, verified approval
+
+**Source level**:
+What Anvil can say about where a plugin's code comes from: a verified source, a declared source or none. It says nothing about whether the plugin is approved or safe.
+_Avoid_: trust level, verification status, provenance (for the level)
+
+**Verified source**:
+The repository and commit that the trusted list's CI verified, through the release's attestation, for a listed folder hash; a withdrawn version keeps it.
+_Avoid_: signed plugin, trusted source, verified plugin
+
+**Declared source**:
+The `repository` that a plugin's `plugin.toml` names, which nobody has checked.
+_Avoid_: source (alone, for this), claimed source
+
+**Review checklist**:
+The published rules, `catalog/REVIEW.md`, that a plugin version is read against before it is listed.
+_Avoid_: audit, certification, policy (for the file)
+
 ### Changing the game
 
 **Game build**:
