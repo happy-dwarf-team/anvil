@@ -8,8 +8,9 @@ request; the maintainer decides by merging it. The reasons for each rule are in
 
 `catalog/update.py` writes the pull requests: `update.py <id>` a listed version, whose body carries "The bar" and
 "The review" below as its checklist; `--withdraw` and `--block` the others ([CONTRIBUTING.md](../CONTRIBUTING.md),
-"The trusted list"). The first `trusted.json` and the application issue form come with
-[#656](https://github.com/happy-dwarf-team/anvil/issues/656).
+"The trusted list"). A plugin's first application is the issue form
+[Apply for the trusted list](https://github.com/happy-dwarf-team/anvil/issues/new?template=trusted-list.yml)
+(`.github/ISSUE_TEMPLATE/trusted-list.yml`).
 
 ## What an entry promises
 
@@ -171,7 +172,7 @@ On top of the bar and the full read:
 
 - [ ] The application issue form is filled: the plugin, repository, workflow, licence, security channel, network and
   data use, `affects_gameplay`, the Workshop item and how it is uploaded, and files outside the plugin folder
-  (point 15). The form arrives with [#656](https://github.com/happy-dwarf-team/anvil/issues/656).
+  (point 15): [Apply for the trusted list](https://github.com/happy-dwarf-team/anvil/issues/new?template=trusted-list.yml).
 - [ ] The author accepts that the team may withdraw a version with a stated reason.
 - [ ] The team creates an archive fork of the repository in the `happy-dwarf-team` organisation, holding the
   reviewed commit, and keeps it updated with every later listed version (point 16).

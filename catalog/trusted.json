@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "game": "eu4",
+      "id": "bellows",
+      "repository": "https://github.com/happy-dwarf-team/bellows",
+      "repository_id": 1419958199,
+      "workflow": ".github/workflows/release.yml",
+      "workshop": "3823747170",
+      "versions": [
+        {
+          "version": "2.2.0",
+          "hash": "25d1a96b25596990b241053a27cef9dff48d05fd35b3abbd491979b1cc637950",
+          "commit": "477090ad6dea740b6db81838c10861f82b6b1f57",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/bellows/releases/download/v2.2.0/bellows-windows-x64.zip",
+            "sha256": "b1f4ce61ed079983f7f5f0fa043967b5afdb329b12e589f220e11d0c96741a30"
+          },
+          "listed": "2026-12-02",
+          "basis": "baseline"
+        }
+      ]
+    },
+    {
+      "game": "eu4",
+      "id": "hamweard",
+      "repository": "https://github.com/happy-dwarf-team/hamweard",
+      "repository_id": 1442453928,
+      "workflow": ".github/workflows/release.yml",
+      "workshop": "3832650792",
+      "versions": [
+        {
+          "version": "1.7.1",
+          "hash": "b1f5eb76e2a18cfed5c178355f6f00d763c58cfc8a2111e6dd927c44bac65de5",
+          "commit": "70adba6cbf6c75294e5bd85a9da153e44aeaccf5",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/hamweard/releases/download/v1.7.1/hamweard-windows-x64.zip",
+            "sha256": "eaa9cc2f50843125bd45dbe1d5b09b553216aa7682a3dfae2e5977ee80896801"
+          },
+          "listed": "2026-12-02",
+          "basis": "baseline"
+        }
+      ]
+    },
+    {
+      "game": "eu4",
+      "id": "mei",
+      "repository": "https://github.com/happy-dwarf-team/mei",
+      "repository_id": 1442454138,
+      "workflow": ".github/workflows/release.yml",
+      "workshop": "3832685486",
+      "versions": [
+        {
+          "version": "0.9.1",
+          "hash": "2ecafd0c1245ebc0cf116ed5c590a9cd346a47c6b91c7ebdc75317b1d38f3a60",
+          "commit": "2c1cba19676f3a98334e821fcb98e4279e32655a",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/mei/releases/download/v0.9.1/mei-windows-x64.zip",
+            "sha256": "c629154e47415cc7abe7570c78a6179c19e62a1f9c60bb57f004e85b7bef45e1"
+          },
+          "listed": "2026-12-02",
+          "basis": "baseline"
+        }
+      ]
+    },
+    {
+      "game": "eu4",
+      "id": "tongs",
+      "repository": "https://github.com/happy-dwarf-team/tongs",
+      "repository_id": 1422428256,
+      "workflow": ".github/workflows/release.yml",
+      "workshop": "3826695093",
+      "versions": [
+        {
+          "version": "0.37.0",
+          "hash": "642ba0506ced9c19ea37d5b9df63e4346e0f0a7f344a729c8b2f460a7526d865",
+          "commit": "b549c52010b55f80b27b5e99a85a80ebced38995",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/tongs/releases/download/v0.37.0/tongs-windows-x64.zip",
+            "sha256": "c54a3bbe6c22b99573c32b13f1e79c710784c6e3a27bc2b7faf14406a91bbdb4"
+          },
+          "listed": "2026-12-02",
+          "basis": "baseline"
+        }
+      ]
+    }
+  ],
+  "blocked": []
+}
