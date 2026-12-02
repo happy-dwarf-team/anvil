@@ -18,6 +18,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -301,6 +302,23 @@ LONG WINAPI child_keep_running_filter(EXCEPTION_POINTERS*) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+// A fatal-looking exception a frame handler catches, as the game's own
+// handlers catch some: the vectored handler records it all the same.
+__declspec(noinline) void raise_handled(DWORD code) {
+    __try {
+        RaiseException(code, 0, 0, nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+// A crash as the process exits: the loader calls this executable's TLS
+// callbacks with DLL_PROCESS_DETACH after ExitProcess has ended every other
+// thread, Anvil's crash helper too (registered below main's namespace).
+volatile bool g_overflow_at_exit = false;
+void NTAPI exit_overflow(PVOID, DWORD reason, PVOID) {
+    if (reason == DLL_PROCESS_DETACH && g_overflow_at_exit) (void)recurse(0);
+}
+
 // The non-pending minidumps in the crash folder.
 size_t kept_dumps(const fs::path& crashes) {
     size_t count = 0;
@@ -391,13 +409,26 @@ int child(const std::string& mode, const fs::path& dir) {
         return 18;
     }
     // As the game does after Anvil's entry: through its own import.
-    const bool keep_running = mode == "survive";
+    const bool keep_running = mode == "survive" || mode == "again";
     g_handed_over = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     SetUnhandledExceptionFilter(keep_running ? child_keep_running_filter : child_next_filter);
+    if (mode == "exit-overflow") {
+        g_overflow_at_exit = true;
+        ExitProcess(0x5AFE);
+    }
 
     DWORD (WINAPI *body)(LPVOID) = nullptr;
-    if (mode == "av" || mode == "survive") {
+    if (mode == "av" || mode == "survive" || mode == "again") {
         body = [](LPVOID) -> DWORD {
+            crash_here();
+            return 0;
+        };
+    } else if (mode == "seen-ring") {
+        body = [](LPVOID) -> DWORD {
+            // More fatal-looking exceptions than the report lists, all caught,
+            // then the crash: the report keeps the last ones.
+            for (int i = 0; i < 12; ++i) raise_handled(EXCEPTION_INT_DIVIDE_BY_ZERO);
+            for (int i = 0; i < 7; ++i) raise_handled(EXCEPTION_ARRAY_BOUNDS_EXCEEDED);
             crash_here();
             return 0;
         };
@@ -436,6 +467,17 @@ int child(const std::string& mode, const fs::path& dir) {
         };
     } else {
         return 12;
+    }
+    if (mode == "again") {
+        // Crashes one after another, each on a thread the game's filter keeps,
+        // while the game goes on: each gets a report, up to the process's 4.
+        for (int i = 0; i < 5; ++i) {
+            ResetEvent(g_handed_over);
+            HANDLE crashing = CreateThread(nullptr, 256 * 1024, body, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+            if (crashing == nullptr || WaitForSingleObject(g_handed_over, 60000) != WAIT_OBJECT_0) return 14;
+            CloseHandle(crashing);
+        }
+        ExitProcess(0x5AFE);
     }
     // A thread of its own with the default stack guarantee, like the game's
     // (but see crash::thread_guarantee).
@@ -542,7 +584,29 @@ void explain(const ChildResult& r) {
     if (!r.output.empty()) std::printf("  child output:\n%s\n", r.output.c_str());
 }
 
+// The codes of a report's earlier_exceptions, in order.
+std::vector<std::string> earlier_codes(const std::string& json) {
+    std::vector<std::string> codes;
+    const size_t earlier = json.find("\"earlier_exceptions\": [");
+    if (earlier == std::string::npos) return codes;
+    const std::string list = json.substr(earlier, json.find(']', earlier) - earlier);
+    const std::string key = "{\"code\": \"";
+    for (size_t at = list.find(key); at != std::string::npos; at = list.find(key, at + 1)) {
+        codes.push_back(list.substr(at + key.size(), 10));
+    }
+    return codes;
+}
+
 }  // namespace
+
+#pragma comment(linker, "/INCLUDE:_tls_used")
+#pragma comment(linker, "/INCLUDE:anvil_test_exit_overflow")
+extern "C" {
+#pragma const_seg(".CRT$XLB")
+extern const PIMAGE_TLS_CALLBACK anvil_test_exit_overflow;
+const PIMAGE_TLS_CALLBACK anvil_test_exit_overflow = exit_overflow;
+#pragma const_seg()
+}
 
 int main(int argc, char** argv) {
     if (argc == 4 && std::string(argv[1]) == "--child") return child(argv[2], argv[3]);
@@ -1340,6 +1404,67 @@ int main(int argc, char** argv) {
         CHECK(fs::exists(dir / "dump-while-running.txt"));       // the dump was kept before readiness
         CHECK(contains(r.json, "\"minidump\": \"20"));
         CHECK(r.dump && !r.pending_left);
+        explain(r);
+    });
+
+    run("crash capture: the report lists the last 8 fatal-looking exceptions, oldest first (child process)", [&] {
+        const ChildResult r = run_child("seen-ring", root / "seen-ring");
+        CHECK(r.exit == 0xC0DE && r.next_filter);
+        CHECK(Json::valid(r.json));
+        CHECK(contains(r.json, "\"earlier_exceptions_total\": 20,"));
+        // 12 divisions by zero, then 7 array bounds, then the crash: the last 8.
+        const std::vector<std::string> codes = earlier_codes(r.json);
+        CHECK(codes.size() == 8);
+        for (size_t i = 0; i < codes.size(); ++i) CHECK(codes[i] == (i < 7 ? "0xC000008C" : "0xC0000005"));
+        CHECK(!contains(r.json, "0xC0000094"));
+        CHECK(contains(r.text,
+                       "Fatal-looking exceptions seen first (vectored handler; the last 8 of 20, oldest first; some may "
+                       "have been handled):\r\n  0xC000008C "));
+        explain(r);
+    });
+
+    run("crash capture: each later crash gets a report of its own, up to 4 a process (child process)", [&] {
+        const fs::path dir = root / "again";
+        const ChildResult r = run_child("again", dir);
+        CHECK(r.exit == 0x5AFE);
+        // Each report lists the crashes before it: 1, 2, 3 and 4 in all.
+        std::vector<std::string> totals;
+        std::vector<std::string> threads;
+        for (const auto& report : r.reports) {
+            if (report.filename().wstring().rfind(L"2000-", 0) == 0) continue;
+            const std::string json = read_file(report);
+            CHECK(Json::valid(json));
+            CHECK(contains(json, "\"level\": \"in_plugin_code\""));
+            CHECK(contains(json, "\"minidump\": \"20"));
+            const size_t total = json.find("\"earlier_exceptions_total\": ");
+            if (total != std::string::npos) totals.push_back(json.substr(total + 28, 1));
+            const size_t thread = json.find("\n  \"thread\": ");
+            if (thread != std::string::npos) threads.push_back(json.substr(thread + 13, json.find(',', thread) - thread - 13));
+        }
+        std::sort(totals.begin(), totals.end());
+        CHECK(totals == std::vector<std::string>({"1", "2", "3", "4"}));
+        std::sort(threads.begin(), threads.end());
+        CHECK(threads.size() == 4 && std::unique(threads.begin(), threads.end()) == threads.end());
+        CHECK(kept_dumps(dir / "crashes") == 4);
+        CHECK(!r.pending_left);
+        explain(r);
+    });
+
+    run("crash capture: a crash once the process exits gets no report and no wait (child process)", [&] {
+        if (under_wine()) {
+            wine_skip("a stack overflow in a TLS callback as the process exits");
+            return;
+        }
+        const ULONGLONG start = GetTickCount64();
+        const ChildResult r = run_child("exit-overflow", root / "exit-overflow");
+        const ULONGLONG ms = GetTickCount64() - start;
+        // The loader may catch the overflow in its call of the callback and
+        // end the process with ExitProcess's code, or the game's filter ends it.
+        CHECK(r.exit == 0x5AFE || r.exit == 0xC0DE || r.exit == EXCEPTION_STACK_OVERFLOW);
+        CHECK(r.json.empty());  // the helper ended with the other threads
+        // Not the crashed thread's 30 s wait for a report nobody writes.
+        CHECK(ms < 15000);
+        if (ms >= 15000) std::printf("  the child took %llu ms\n", ms);
         explain(r);
     });
 

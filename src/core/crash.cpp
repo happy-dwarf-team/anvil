@@ -22,10 +22,20 @@ namespace {
 constexpr DWORD kWaitMs = 30000;  // how long a crashed thread waits for its report
 constexpr size_t kKeep = 10;      // reports kept in the crash folder
 constexpr size_t kSeenMax = 8;
+constexpr LONG kReportsMax = 4;   // reports a process writes at most
 
 // ---- what the vectored handler records -------------------------------------
-SeenException g_seen[kSeenMax];
-volatile LONG g_seen_count = 0;
+// The last kSeenMax fatal-looking exceptions, in a ring: the ones right before
+// a crash say the most. A slot holds the 1-based number of the exception in it,
+// 0 while a writer fills it, so the helper skips a slot that changes under it.
+// Two writers of one slot (kSeenMax exceptions apart, at the same moment) may
+// mix their fields.
+struct SeenSlot {
+    std::atomic<LONG64> number{0};
+    SeenException exception;
+};
+SeenSlot g_seen[kSeenMax];
+std::atomic<LONG64> g_seen_count{0};  // fatal-looking exceptions seen in this process
 volatile LONG64 g_last_fatal = 0;  // GetTickCount64 of the last fatal-looking exception
 
 // ---- set up at install, read by the helper ---------------------------------
@@ -89,20 +99,37 @@ std::atomic<Filter> g_next{nullptr};  // the filter the game set, called after A
 HANDLE g_wake = nullptr;  // auto-reset: a request is ready
 HANDLE g_done = nullptr;  // manual reset: the report is written (or given up)
 DWORD g_helper = 0;
-volatile LONG g_claimed = 0;  // the first crash claims the helper; later ones wait
+// Kept open: a crash finds out whether the helper still runs. ExitProcess
+// ends it, with every other thread, before the DLLs detach.
+HANDLE g_helper_thread = nullptr;
+using RtlDllShutdownInProgressFn = BOOLEAN(NTAPI*)();
+RtlDllShutdownInProgressFn g_shutting_down = nullptr;
+// A crash claims the helper while its report is written; a crash meanwhile
+// waits for that report and gets none. The claim is given back when the
+// report is done, so a later crash gets a report of its own (kReportsMax).
+volatile LONG g_claimed = 0;
+std::atomic<LONG> g_reports{0};  // reports claimed in this process
 struct Request {
     EXCEPTION_POINTERS* pointers = nullptr;
     DWORD thread = 0;
     uintptr_t stack_low = 0, stack_high = 0;
 };
 Request g_request;
+// The exception last handed over: the vectored handler hands a stack overflow
+// over at once, and the filter may get the same exception after it.
+struct Handed {
+    DWORD thread = 0;
+    DWORD code = 0;
+    uintptr_t address = 0;
+};
+Handed g_handed;
 
 using MiniDumpWriteDumpFn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
                                           PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
 MiniDumpWriteDumpFn g_write_dump = nullptr;
 HANDLE g_dump = INVALID_HANDLE_VALUE;  // pending-<pid>.dmp, deleted on close unless kept
 
-// The report's buffers and files (one report per process).
+// The report's buffers and files (one report at a time).
 char g_json[256 * 1024];
 char g_text[192 * 1024];
 char g_tail[12 * 1024];
@@ -280,6 +307,27 @@ bool keep_dump(const wchar_t* stem, wchar_t (&name)[80]) {
                                       static_cast<DWORD>(sizeof(FILE_RENAME_INFO) + length * sizeof(wchar_t))) != 0;
 }
 
+// pending-<pid>.dmp, open for the next minidump and deleted when it is closed
+// unless a dump keeps it. Opened with NtCreateFile relative to the crash
+// folder, so the helper can open the next one after a crash without the heap.
+HANDLE open_pending() {
+    wchar_t name[40];
+    std::swprintf(name, std::size(name), L"pending-%lu.dmp", GetCurrentProcessId());
+    NTSTATUS status = 0;
+    const HANDLE file = open_in(g_dir_handle, g_dir, name, GENERIC_READ | GENERIC_WRITE | DELETE,
+                                FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_OVERWRITE_IF, status);
+    if (file == INVALID_HANDLE_VALUE) return file;
+    FILE_DISPOSITION_INFO remove{TRUE};  // gone when the process ends, unless a dump is kept
+    if (!SetFileInformationByHandle(file, FileDispositionInfo, &remove, sizeof(remove))) {
+        CloseHandle(file);
+        wchar_t path[MAX_PATH * 2 + 80];
+        std::swprintf(path, std::size(path), L"%ls%ls", g_dir, name);
+        DeleteFileW(path);
+        return INVALID_HANDLE_VALUE;
+    }
+    return file;
+}
+
 // ---- the report ----------------------------------------------------------------
 
 void close_reports() {
@@ -330,6 +378,9 @@ struct Dump {
 void write_dump(void* argument) {
     auto& dump = *static_cast<Dump*>(argument);
     if (g_write_dump == nullptr || g_dump == INVALID_HANDLE_VALUE) return;
+    // From the start: an earlier report's dump may have failed half-way.
+    LARGE_INTEGER start{};
+    if (!SetFilePointerEx(g_dump, start, nullptr, FILE_BEGIN) || !SetEndOfFile(g_dump)) return;
     MINIDUMP_EXCEPTION_INFORMATION exception{dump.request->thread, dump.request->pointers, FALSE};
     const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
     wchar_t name[80] = {};
@@ -338,6 +389,9 @@ void write_dump(void* argument) {
         return;
     }
     for (size_t i = 0; i + 1 < std::size(dump.name) && name[i] != L'\0'; ++i) dump.name[i] = static_cast<char>(name[i]);
+    // The kept dump is closed; a later report gets a pending file of its own.
+    CloseHandle(g_dump);
+    g_dump = open_pending();
 }
 
 // A plugin's note may run while its plugin is loaded or still loading; a
@@ -437,6 +491,23 @@ size_t gather_notes(const Request& request) {
     return count;
 }
 
+// The ring's exceptions, oldest first; `total` gets how many the process saw.
+size_t seen_snapshot(SeenException (&out)[kSeenMax], size_t& total) {
+    const LONG64 count = g_seen_count.load(std::memory_order_acquire);
+    total = static_cast<size_t>(count);
+    size_t n = 0;
+    for (LONG64 number = count > static_cast<LONG64>(kSeenMax) ? count - static_cast<LONG64>(kSeenMax) + 1 : 1;
+         number <= count; ++number) {
+        const SeenSlot& slot = g_seen[static_cast<size_t>(number - 1) % kSeenMax];
+        if (slot.number.load(std::memory_order_acquire) != number) continue;  // being written, or replaced
+        const SeenException copy = slot.exception;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (slot.number.load(std::memory_order_relaxed) != number) continue;
+        out[n++] = copy;
+    }
+    return n;
+}
+
 void write_report(void*) {
     const Request request = g_request;
     const EXCEPTION_RECORD* record = request.pointers->ExceptionRecord;
@@ -463,9 +534,9 @@ void write_report(void*) {
     in.before_game_ready = !g_game_ready.load();
     in.unfinished_starts = setup.unfinished_starts;
     in.safe_mode = setup.safe_mode;
-    in.seen = g_seen;
-    const LONG seen = g_seen_count;
-    in.seen_count = seen < 0 || static_cast<size_t>(seen) >= kSeenMax ? kSeenMax : static_cast<size_t>(seen);
+    static SeenException seen[kSeenMax];  // the helper's, one report at a time
+    in.seen = seen;
+    in.seen_count = seen_snapshot(seen, in.seen_total);
     in.log_tail = read_log_tail();
     in.minidump = nullptr;
     in.notes = g_report_notes;
@@ -544,20 +615,7 @@ DWORD WINAPI helper_main(void*) {
                                          LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         g_write_dump = reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump"));
     }
-    wchar_t pending[MAX_PATH * 2 + 80];
-    wchar_t stem[32];
-    std::swprintf(stem, std::size(stem), L"pending-%lu", GetCurrentProcessId());
-    path_of(pending, stem, L".dmp");
-    g_dump = CreateFileW(pending, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
-                         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (g_dump != INVALID_HANDLE_VALUE) {
-        FILE_DISPOSITION_INFO remove{TRUE};  // gone when the process ends, unless a dump is kept
-        if (!SetFileInformationByHandle(g_dump, FileDispositionInfo, &remove, sizeof(remove))) {
-            CloseHandle(g_dump);
-            DeleteFileW(pending);
-            g_dump = INVALID_HANDLE_VALUE;
-        }
-    }
+    g_dump = open_pending();
     g_helper_ready.store(true, std::memory_order_release);
     for (;;) {
         WaitForSingleObject(g_wake, INFINITE);
@@ -567,22 +625,58 @@ DWORD WINAPI helper_main(void*) {
     }
 }
 
-// On the crashed thread: the helper writes the report while it waits. The
-// first crash of the process claims the helper; a crash on another thread
-// meanwhile waits for that report and goes on.
+// Whether a report can still be written: not once the process exits
+// (ExitProcess ends the helper with every other thread before the DLLs
+// detach), nor after the helper ended. A crash then would wait kWaitMs for a
+// report nobody writes.
+bool helper_alive() {
+    if (g_shutting_down != nullptr && g_shutting_down()) return false;
+    return g_helper_thread != nullptr && WaitForSingleObject(g_helper_thread, 0) == WAIT_TIMEOUT;
+}
+
+// A crash while another report is written: wait until that report is done
+// (the claim is given back), at most kWaitMs, and go on without one.
+void wait_for_report() {
+    const ULONGLONG until = GetTickCount64() + kWaitMs;
+    while (g_claimed != 0) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= until) return;
+        const DWORD step = until - now < 20 ? static_cast<DWORD>(until - now) : 20;
+        if (WaitForSingleObject(g_helper_thread, step) != WAIT_TIMEOUT) return;  // the helper ended
+    }
+}
+
+// On the crashed thread: the helper writes the report while it waits. A crash
+// on another thread meanwhile waits for that report and goes on without one;
+// a later crash gets a report of its own, up to kReportsMax a process. The
+// same exception twice (a stack overflow the vectored handler handed over,
+// then the filter) gets one.
 void hand_over(EXCEPTION_POINTERS* pointers) {
-    if (g_wake == nullptr || GetCurrentThreadId() == g_helper) return;
+    if (g_wake == nullptr || GetCurrentThreadId() == g_helper || !helper_alive()) return;
     if (InterlockedCompareExchange(&g_claimed, 1, 0) != 0) {
-        WaitForSingleObject(g_done, kWaitMs);
+        wait_for_report();
         return;
     }
+    const EXCEPTION_RECORD* record = pointers->ExceptionRecord;
+    const Handed handed{GetCurrentThreadId(), record->ExceptionCode, reinterpret_cast<uintptr_t>(record->ExceptionAddress)};
+    if ((handed.thread == g_handed.thread && handed.code == g_handed.code && handed.address == g_handed.address) ||
+        g_reports.load(std::memory_order_acquire) >= kReportsMax) {
+        InterlockedExchange(&g_claimed, 0);
+        return;
+    }
+    g_handed = handed;
     const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
     g_request.pointers = pointers;
-    g_request.thread = GetCurrentThreadId();
+    g_request.thread = handed.thread;
     g_request.stack_low = reinterpret_cast<uintptr_t>(tib->StackLimit);
     g_request.stack_high = reinterpret_cast<uintptr_t>(tib->StackBase);
+    ResetEvent(g_done);
+    g_reports.fetch_add(1, std::memory_order_release);
     SetEvent(g_wake);
-    WaitForSingleObject(g_done, kWaitMs);
+    const HANDLE waits[2] = {g_done, g_helper_thread};
+    // The claim is given back only when the report is done: a helper still
+    // busy after kWaitMs keeps it, so its request is never replaced under it.
+    if (WaitForMultipleObjects(2, waits, FALSE, kWaitMs) == WAIT_OBJECT_0) InterlockedExchange(&g_claimed, 0);
 }
 
 // First chance, before any frame handler: records only.
@@ -594,20 +688,20 @@ LONG CALLBACK vectored(EXCEPTION_POINTERS* pointers) {
     const DWORD thread = GetCurrentThreadId();
     if (thread == g_quiet_thread.load() || (g_helper != 0 && thread == g_helper)) return EXCEPTION_CONTINUE_SEARCH;
     InterlockedExchange64(&g_last_fatal, static_cast<LONG64>(GetTickCount64()));
-    const LONG index = InterlockedIncrement(&g_seen_count) - 1;
-    if (index >= 0 && index < static_cast<LONG>(kSeenMax)) {
-        SeenException& seen = g_seen[index];
-        seen.code = record->ExceptionCode;
-        seen.thread = GetCurrentThreadId();
-        seen.address = reinterpret_cast<uintptr_t>(record->ExceptionAddress);
-        seen.parameters = record->NumberParameters;
-        for (DWORD i = 0; i < 2 && i < record->NumberParameters; ++i) seen.info[i] = record->ExceptionInformation[i];
-        seen.tick = GetTickCount64();
-    }
+    const LONG64 number = g_seen_count.fetch_add(1, std::memory_order_acq_rel) + 1;
+    SeenSlot& slot = g_seen[static_cast<size_t>(number - 1) % kSeenMax];
+    slot.number.store(0, std::memory_order_release);
+    SeenException& seen = slot.exception;
+    seen.code = record->ExceptionCode;
+    seen.thread = thread;
+    seen.address = reinterpret_cast<uintptr_t>(record->ExceptionAddress);
+    seen.parameters = record->NumberParameters;
+    for (DWORD i = 0; i < 2 && i < record->NumberParameters; ++i) seen.info[i] = record->ExceptionInformation[i];
+    seen.tick = GetTickCount64();
+    slot.number.store(number, std::memory_order_release);
     // The filter may never run on an overflowed stack: the report is written
-    // now, unless one of Anvil's own guards (a plugin's load) catches it. The
-    // process has one report: a caught overflow must not take it from a later
-    // crash.
+    // now, unless one of Anvil's own guards (a plugin's load) catches it, so a
+    // caught overflow does not use up one of the process's reports.
     if (record->ExceptionCode == EXCEPTION_STACK_OVERFLOW && !inside_guard()) hand_over(pointers);
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -662,6 +756,7 @@ bool install(const Setup& setup, std::string& error) {
     std::swprintf(g_log, std::size(g_log), L"%ls", setup.log_file.wstring().c_str());
     if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
         g_nt_create = reinterpret_cast<NtCreateFileFn>(GetProcAddress(ntdll, "NtCreateFile"));
+        g_shutting_down = reinterpret_cast<RtlDllShutdownInProgressFn>(GetProcAddress(ntdll, "RtlDllShutdownInProgress"));
     }
     g_dir_handle = open_folder(setup.crash_dir.wstring().c_str());
     if (!setup.log_file.empty()) {
@@ -692,7 +787,7 @@ bool install(const Setup& setup, std::string& error) {
         g_wake = nullptr;
         ok = false;
     } else {
-        CloseHandle(helper);
+        g_helper_thread = helper;  // kept for the process: hand_over asks whether it still runs
     }
     if (AddVectoredExceptionHandler(1, vectored) == nullptr) {
         error = "cannot register the vectored exception handler";
@@ -752,7 +847,7 @@ bool guard_thread(ULONG guarantee) {
 
 void set_game_ready() { g_game_ready.store(true); }
 
-bool reported() { return g_claimed != 0; }
+bool reported() { return g_reports.load(std::memory_order_acquire) > 0; }
 
 bool helper_ready() { return g_helper_ready.load(std::memory_order_acquire); }
 

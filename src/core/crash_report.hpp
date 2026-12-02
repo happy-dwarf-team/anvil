@@ -185,8 +185,9 @@ struct ReportInput {
     bool before_game_ready = true;
     unsigned unfinished_starts = 0;  // safe mode counter at this start
     bool safe_mode = false;
-    const SeenException* seen = nullptr;
+    const SeenException* seen = nullptr;  // the last ones the vectored handler saw, oldest first
     size_t seen_count = 0;
+    size_t seen_total = 0;  // how many it saw in the process; more than seen_count when the oldest were dropped
     std::string_view log_tail;
     const char* minidump = nullptr;  // file name next to the report, or null
     const char* no_minidump = nullptr;  // why none was written, when the helper knows
