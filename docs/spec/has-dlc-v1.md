@@ -18,7 +18,7 @@ else = {
 
 - The name is `anvil:` and the plugin's id as its `plugin.toml` writes it, in quotes (the colon is not a word character of the game's lexer). Anything else, `anvil:Chisel` included, is a name the game does not know.
 - **True** only while that plugin is loaded and not suspended, in a single-player session: also in ironman, for a gameplay plugin the player let act there (design §13), and for any plugin with `affects_gameplay = false`.
-- **False** in multiplayer for every plugin, so a host with Anvil and a client without it take the same branch; outside a session (the main menu, a save that is still loading); for a plugin that is not installed, is disabled, failed or is suspended; and, without Anvil, because the game knows no DLC of that name.
+- **False** in multiplayer for every plugin, also one the player allowed there (`allow_multiplayer`), so a host with Anvil and a client without it take the same branch; outside a session (the main menu, and a save or a new game from the moment it starts to load until its session has started, so a script that runs during the load takes the branch without the plugin); for a plugin that is not installed, is disabled, failed or is suspended; and, without Anvil, because the game knows no DLC of that name.
 - `NOT = { has_dlc = "anvil:chisel" }` is the plugin's absence, as with a DLC.
 - The tooltip is the game's own for a DLC it does not know: an empty name with "enabled" or "disabled".
 

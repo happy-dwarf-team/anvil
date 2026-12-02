@@ -98,7 +98,7 @@ Each refusal is logged with the caller. A plugin may subscribe more than once (e
 1. calls the game's function;
 2. returns at once when nobody subscribed;
 3. reads the date at `this + date` (section 7) and decodes it;
-4. calls each subscriber in the order of subscription, skipping one whose owner is suspended (design §13), asked through `anvil.control` at each Day end.
+4. calls each subscriber in the order of subscription, skipping one whose owner is suspended (design §13), asked through `anvil.control` at each Day end (since Anvil 1.29: at each session event, design §4).
 
 The list is closed when the detour is first entered, before the game's day runs, so a subscription from inside that first day is refused too.
 

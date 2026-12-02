@@ -22,7 +22,9 @@
  *     anvil-game.world answers ANVIL_ERROR_WRONG_PHASE: the game is in the
  *     middle of a command. A callback must not throw.
  *   - Suspension: while Anvil suspends the owner (ironman, multiplayer
- *     without the player's opt-in), its effects do nothing.
+ *     without the player's opt-in), its effects do nothing. Anvil suspends
+ *     and resumes when a session starts or ends, and the service takes its
+ *     answer there.
  *   - Multiplayer: every client runs its own copy of the effect, so every
  *     client needs the same plugin, and execute must be deterministic.
  *   - Nothing of an effect is saved: what it leaves must be the game's state
@@ -45,6 +47,20 @@
  *   - Suspension: while Anvil suspends the owner, its callback is not called.
  *   - None in the menu, on a pause, while a save loads, or in a session before
  *     its first day has passed.
+ *
+ * Each of the two services is there only when the game build has what it
+ * needs: get_service answers NULL for one that is not, and the other still
+ * works.
+ *
+ * For modders, not a service (docs/spec/has-dlc-v1.md): the game's own trigger
+ * `has_dlc = "anvil:<plugin id>"` is true while that plugin is loaded and not
+ * suspended in a single-player session. It is false in multiplayer for every
+ * plugin, also one the player allowed there, so that a machine with Anvil and
+ * one without it take the same branch; and false from the moment a save or a
+ * new game starts to load until its session has started, so a script the game
+ * runs while it loads takes the branch without the plugin. A mod that must
+ * know whether a plugin's effect ran tests what the effect leaves (a flag or
+ * a modifier) with the game's own triggers.
  *
  * Within API 2 (ADR 0001): fields are only appended behind `size`.
  */

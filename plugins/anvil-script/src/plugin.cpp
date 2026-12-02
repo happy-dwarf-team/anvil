@@ -128,9 +128,30 @@ bool caller_of(const AnvilPlugin* plugin, AnvilControlPlugin& out) {
     return g_control != nullptr && plugin != nullptr && g_control->plugin_of(plugin, &out) != 0;
 }
 
-bool suspended(const AnvilPlugin* owner) {
-    AnvilControlPlugin info;
-    return caller_of(owner, info) && info.suspended != 0;
+// Whether each effect's and each Day end subscriber's owner is suspended
+// (design §13), by the entry's index. The core suspends and resumes only when
+// a session starts or ends, before any plugin hears of it, so the answers are
+// asked there (and at each registration, and when the game is ready) instead
+// of at every execution: anvil.control's plugin_of walks the plugin list
+// under two locks.
+std::array<std::atomic<bool>, kMaxEffects> g_effect_suspended{};
+std::array<std::atomic<bool>, anvil_script::kMaxDayEnd> g_day_end_suspended{};
+
+void refresh_suspended() noexcept {
+    const auto ask = [](const AnvilPlugin* owner) {
+        AnvilControlPlugin info;
+        return caller_of(owner, info) && info.suspended != 0;
+    };
+    for (std::size_t i = 0; i < g_registry.size(); ++i) {
+        g_effect_suspended[i].store(ask(g_registry.entry(static_cast<int>(i)).owner), std::memory_order_relaxed);
+    }
+    for (std::size_t i = 0; i < g_day_end.size(); ++i) {
+        g_day_end_suspended[i].store(ask(g_day_end.entry(i).owner), std::memory_order_relaxed);
+    }
+}
+
+bool effect_suspended(std::uint32_t entry) noexcept {
+    return g_effect_suspended[entry].load(std::memory_order_relaxed);
 }
 
 AnvilScriptCall call_of(Effect* e, void* scope) {
@@ -172,7 +193,7 @@ bool assign(void* self, const void* token) noexcept {
 void execute(void* self, void* scope, int) noexcept {
     auto* e = static_cast<Effect*>(self);
     const Entry& entry = g_registry.entry(static_cast<int>(e->entry));
-    if (suspended(entry.owner)) return;  // as if the plugin were missing
+    if (effect_suspended(e->entry)) return;  // as if the plugin were missing
     const AnvilScriptCall call = call_of(e, scope);
     try {
         entry.execute(entry.context, &call);
@@ -209,7 +230,7 @@ void* get_desc(void* self, void* out, void* scope, void* prefix, int indent, boo
     g_base_get_desc(self, out, scope, prefix, indent, flag);
     auto* e = static_cast<Effect*>(self);
     const Entry& entry = g_registry.entry(static_cast<int>(e->entry));
-    if (entry.describe == nullptr || suspended(entry.owner)) return out;
+    if (entry.describe == nullptr || effect_suspended(e->entry)) return out;
     const AnvilScriptCall call = call_of(e, scope);
     char line[kMaxLine + 1] = {};
     try {
@@ -306,7 +327,7 @@ void detour_daily_tick(void* game_state) noexcept {
     const AnvilScriptDay day = decode_day(read_at<std::int32_t>(game_state, g_date_offset));
     for (std::size_t i = 0; i < n; ++i) {
         const DayEndEntry& e = g_day_end.entry(i);
-        if (suspended(e.owner)) continue;
+        if (g_day_end_suspended[i].load(std::memory_order_relaxed)) continue;
         // "Must not throw" (anvil_script.h); one that does is skipped for this
         // day, and the others still run.
         try {
@@ -347,8 +368,12 @@ AnvilResult subscribe_day_end(AnvilPlugin* self, AnvilScriptDayEnd callback, voi
     std::string why;
     const AnvilResult r = g_day_end.add(known, known && info.affects_gameplay != 0, self, callback, context, why);
     const std::string owner = known && info.id != nullptr ? std::string(info.id) : std::string("an unknown plugin");
-    if (r == ANVIL_OK) anvil::Host{}.info("{} subscribed to the day end", owner);
-    else anvil::Host{}.warn("{}: day end refused: {}", owner, why);
+    if (r == ANVIL_OK) {
+        refresh_suspended();
+        anvil::Host{}.info("{} subscribed to the day end", owner);
+    } else {
+        anvil::Host{}.warn("{}: day end refused: {}", owner, why);
+    }
     return r;
 }
 
@@ -369,8 +394,12 @@ AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect) 
     const AnvilResult r = g_registry.add(caller, self, effect, why);
     const char* key = effect != nullptr && effect->key != nullptr ? effect->key : "(none)";
     const std::string owner = caller.known ? caller.id : std::string("an unknown plugin");
-    if (r == ANVIL_OK) anvil::Host{}.info("{} registered {}", owner, key);
-    else anvil::Host{}.warn("{}: {} refused: {}", owner, key, why);
+    if (r == ANVIL_OK) {
+        refresh_suspended();
+        anvil::Host{}.info("{} registered {}", owner, key);
+    } else {
+        anvil::Host{}.warn("{}: {} refused: {}", owner, key, why);
+    }
     return r;
 }
 
@@ -427,9 +456,9 @@ void detour_set_session(void* root, void* session) noexcept {
     g_set_session.next(root, session);
 }
 
-// A session started or ended: the answers for it. Anvil suspends plugins
+// A session started or ended: has_dlc's answers for it. Anvil suspends plugins
 // before any plugin hears of the session, so the entries say who acts now.
-void on_session(const void* payload) {
+void on_gate_session(const void* payload) {
     AnvilGameSession s{};
     if (payload != nullptr) std::memcpy(&s, payload, std::min<std::size_t>(sizeof s, *static_cast<const std::uint32_t*>(payload)));
     const bool allowed = s.change == ANVIL_GAME_SESSION_STARTED && s.multiplayer == 0;
@@ -458,6 +487,11 @@ void on_session(const void* payload) {
 
 bool g_effects = false, g_day_end_hooked = false, g_gate = false;
 
+void on_session(const void* payload) {
+    refresh_suspended();
+    if (g_gate) on_gate_session(payload);
+}
+
 std::string day_end_subscribers() {
     if (!g_day_end_hooked) return "day end: not on this build";
     std::string ids;
@@ -482,6 +516,9 @@ std::string gate_names() {
 
 void report_ready() {
     anvil::Host host;
+    // Every plugin has loaded by now: one that registered before the core
+    // knew whether it is suspended has its answer from here on.
+    refresh_suspended();
     const std::size_t n = g_registry.size();
     const std::string day_end = day_end_subscribers() + "; " + gate_names();
     if (!g_effects) {
@@ -512,7 +549,8 @@ struct AnvilScript : anvil::Plugin {
             throw anvil::Error(ANVIL_ERROR_UNSUPPORTED, "anvil.control has no plugin_of; this Anvil is older than the plugin");
         }
         // Each service needs only its own symbols (spec day-end-v1 section 7):
-        // a build without one set still gets the other.
+        // a build without one set, or with a vtable this plugin does not know,
+        // still gets the others.
         g_effects = all({host.present(sym::effect_read_member), host.present(sym::effect_lhs_site),
                          host.present(sym::effect_assign_site), host.present(sym::effect_set_token),
                          host.present(sym::effect_ctor), host.present(sym::effect_vtable_site),
@@ -527,7 +565,7 @@ struct AnvilScript : anvil::Plugin {
         }
         if (g_gate) g_gate = load_gate(host);
         else host.warn("has_dlc's symbols are absent on this build: no plugin names in has_dlc");
-        if (g_effects) load_effects(host);
+        if (g_effects) g_effects = load_effects(host);
         else host.warn("the effects' symbols are absent on this build: no anvil-script.effects");
         if (g_day_end_hooked) {
             g_date_offset = host.value(sym::daily_tick_date_site, "date");
@@ -536,6 +574,15 @@ struct AnvilScript : anvil::Plugin {
         } else {
             host.warn("the day end's symbols are absent on this build: no anvil-script.day_end");
         }
+        if (!g_effects && !g_day_end_hooked && !g_gate) {
+            throw anvil::Error(ANVIL_ERROR_BYTES_MISMATCH,
+                               "the effect's and the has_dlc trigger's vtables are not the ones this plugin knows, and "
+                               "the day end's symbols are absent on this build");
+        }
+        host.subscribe(ANVIL_GAME_EVENT_SESSION, [](std::string_view, const void* payload) { on_session(payload); });
+        // A multiplayer lobby suspends outside a session (anvil#466), where an
+        // anvil-game publishes it; the core hears this one first too.
+        host.subscribe("anvil-game.lobby", [](std::string_view, const void*) { refresh_suspended(); });
         host.subscribe("anvil-game.ready", [] { report_ready(); });
     }
 
@@ -562,11 +609,13 @@ struct AnvilScript : anvil::Plugin {
         host.hook(g_has_dlc_assign, sym::has_dlc_assign, &detour_has_dlc_assign);
         if (host.present(sym::set_session)) host.hook(g_set_session, sym::set_session, &detour_set_session);
         else host.warn("set_session is absent on this build: has_dlc keeps the previous session's answers while a save loads");
-        host.subscribe(ANVIL_GAME_EVENT_SESSION, [](std::string_view, const void* payload) { on_session(payload); });
         return true;
     }
 
-    static void load_effects(anvil::Host& host) {
+    // The effect's layout and the game's vtable must be the ones this plugin
+    // knows; anything else leaves effects to the game, and the Day end and
+    // has_dlc still load.
+    static bool load_effects(anvil::Host& host) {
         g_layout.lhs = host.value(sym::effect_lhs_site, "lhs");
         g_layout.rhs = host.value(sym::effect_assign_site, "rhs");
         g_layout.children = host.value(sym::effect_assign_site, "children");
@@ -589,7 +638,8 @@ struct AnvilScript : anvil::Plugin {
         }
         if (!inside || game[kSlotReadMember] != host.address(sym::effect_read_member) ||
             g_layout.assign_slot >= kSlots || g_layout.token + sizeof(int) > kEffectSize) {
-            throw anvil::Error(ANVIL_ERROR_BYTES_MISMATCH, "the effect vtable is not the one this plugin knows");
+            host.warn("the effect vtable is not the one this plugin knows: no anvil-script.effects");
+            return false;
         }
         std::memcpy(g_vtable, game, sizeof g_vtable);
         g_base_get_desc = reinterpret_cast<GetDescFn>(game[kSlotGetDesc]);
@@ -600,6 +650,7 @@ struct AnvilScript : anvil::Plugin {
 
         host.hook(g_read_member, sym::effect_read_member, &detour_read_member);
         host.register_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION, kService);
+        return true;
     }
 };
 
