@@ -110,11 +110,14 @@ All of them pass through `ScaleAllSizes`, as today.
 ## Components
 
 The code is the source: `src/ui/forge_widgets.hpp` draws the banner, state row, card, facts,
-tag, text button, title and the dialog's frame, and `src/ui/plugin_widgets.hpp` the glyphs, the
-toggle and the segmented control. A view draws a state, an action or a dialog with these, not
-with its own colours and spacings. The danger button, the fact chips, the origin card, the
-footer line, the Details fold, the pill strip and the team's list's glyphs were decided with
-the team's list (§ Decided) and join these files when it is built.
+tag, text button, title, the danger button, the fact chips, the Details fold and the dialog's
+frame and button row (`dialog_row`), `src/ui/plugin_widgets.hpp` the glyphs and icons, the
+toggle and the segmented control, and `src/ui/origin_view.cpp` the origin card and the parts of
+the approval prompt and the zip install dialog around it (the footer line among them). The
+Plugins tab (`src/ui/plugins_view.cpp`) draws the pill strip. A view draws a state, an action
+or a dialog with these, not with its own colours and spacings. Until the team's list's reader
+fills `OriginFacts` (`src/ui/plugin_model.hpp`), the apps fill what `plugin.toml` says: a
+declared source or none.
 
 | Component | Forge |
 |---|---|
@@ -145,7 +148,7 @@ the team's list (§ Decided) and join these files when it is built.
 | **Card** | `panel` with a `line` hairline, as high as its contents: one thing to choose among several (a game copy on the first start; the Catalog's entries). A Catalog card is drawn like a list entry: the state's glyph in its own column, the name in semibold with the version and its tags, what it does, its state, then Install or Update as a secondary button (a page of several cards has no primary) and its links as text buttons. |
 | **Code view** | A log or a report in Consolas on `bg0` with a `line` hairline; its text can be selected and copied, but it does not look like a field to type in. |
 | **Facts** | Names in `text_weak` in a column of their own and values in `text` beside them ("Anvil 1.22.0", "eu4.exe", "Folder"). |
-| **Dialog** | `raised`, rounded 8, the screen dimmed by `ModalWindowDimBg` at 66 %, no title bar: the title in semibold inside. The buttons sit in a row at the right, Cancel first and the action last ([Cancel] [Approve]); where the team advises against the action, Cancel is the primary and the action a danger button ([Cancel] [Approve anyway]). Notices inside it are banners. (Until the team's list is built, `dialog_buttons` in `forge_widgets.hpp` still puts the primary first.) |
+| **Dialog** | `raised`, rounded 8, the screen dimmed by `ModalWindowDimBg` at 66 %, no title bar: the title in semibold inside. The buttons sit in a row at the right, Cancel first and the action last ([Cancel] [Approve]); where the team advises against the action, Cancel is the primary and the action a danger button ([Cancel] [Approve anyway]). Notices inside it are banners. A question about a plugin (the approval prompt, the zip install dialog) has a caption in `text_weak` instead of the title, and the name and version as the title under it. |
 | **Overlay window** | `window` at 97 % opacity, rounded 8, a 2 px ember line at the top of its title bar instead of the blue title bar. |
 | **Scrollbar** | No track; the grab `#3d3935`, `border_hovered` on hover, ember while dragged. |
 | **Keyboard cursor** | A 2 px ember outline (`NavCursor`), always visible while navigating with the keyboard. |
@@ -176,7 +179,7 @@ way in `plugin_widgets.hpp`, one per meaning (ui-guidelines §3):
 | shield with a tick | on the Anvil team's list | the origin card in `good`; small and in `info` at the right edge of a list row, "approved by the team's list" in its tooltip; the From mods header while the switch is on |
 | shield with "!" | withdrawn | the origin card, list entries, the strip, the overlay's notice; `text_weak` once kept |
 | circle with a slash | known to be harmful | the same places, always `bad` |
-| circle with a link | the author links to the source, nobody checked it | the origin card, `text_weak` |
+| two links of a chain | the author links to the source, nobody checked it | the origin card, `text_weak`; without a circle, which at the text's height made it read as the slash of "harmful" |
 | clock | waits for you; an update not on the list yet | list entries and the strip in `warn`; the origin card in `info` |
 
 Two line icons join them where the card and the footer need them: the anvil of the sidebar's
@@ -194,7 +197,7 @@ and the list's `reason` stays as the team wrote it, in English.
 |---|---|---|---|---|
 | listed, `reviewed` | shield with a tick | `good` | On the Anvil team's list | The team read the code of this exact version. Code: `{owner/repo}` `@{short commit}` |
 | listed, `baseline` | shield with a tick | `good` | On the Anvil team's list | One of the team's own plugins. Code: `{owner/repo}` `@{short commit}` |
-| declared | circle with a link | none | Not on the team's list | The author links to `{url}`, but nobody has checked it. |
+| declared | two links of a chain | none | Not on the team's list | The author links to `{url}`, but nobody has checked it. |
 | no source | triangle | `warn` | No source code | Nobody can check what this plugin does. Only approve it if you trust where you got it. ("install" in the install dialog) |
 | withdrawn | shield with "!" | `bad` for `security`, else `warn` | Withdrawn from the team's list · {kind} | The Anvil team pulled this version on {date}. We don't recommend approving it. ("installing"; the second sentence is left out in the Plugins detail) + reason |
 | withdrawn, kept | shield with "!", weak | none | Withdrawn · {kind} · you kept it | No more reminders at start. + reason |

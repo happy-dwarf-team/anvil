@@ -185,19 +185,52 @@ std::string profile_option_label(const PluginSnap& plugin, const std::string& na
 
 // ---- the lines above the list ---------------------------------------------------------
 
-void PluginsTab::draw_waiting(const Snapshot& model) {
-    if (to_approve(model) == 0) return;
-    begin_banner("waiting", Tone::Warn);
-    ImGui::TextUnformatted(tr("Waiting for your approval:"));
-    for (size_t i = 0; i < model.plugins.size(); ++i) {
-        const PluginSnap& p = model.plugins[i];
-        if (!waits_for_approval(p)) continue;
+namespace {
+
+// A pill of the strip says why in its tooltip, as the list entry does.
+const char* look_words(LookItem::Why why) {
+    switch (why) {
+        case LookItem::Why::Harmful: return tr("known to be harmful");
+        case LookItem::Why::WithdrawnSecurity: return tr("withdrawn · security problem");
+        case LookItem::Why::Withdrawn: return tr("withdrawn");
+        case LookItem::Why::Waits: break;
+    }
+    return tr("waits for you");
+}
+
+}  // namespace
+
+void PluginsTab::draw_needs_look(const Snapshot& model) {
+    const std::vector<LookItem> items = needs_look(model);
+    if (items.empty()) return;
+    begin_banner("needs-look", Tone::Warn);
+    ImGui::TextUnformatted(tr("Needs a look:"));
+    const float font = ImGui::GetFontSize();
+    const float line = ImGui::GetTextLineHeight();
+    const float pad = std::round(font * 0.5f), gap = std::round(font * 0.3f);
+    for (const LookItem& item : items) {
+        const PluginSnap& p = model.plugins[item.index];
         // The version that waits: its row and its detail say whether it is an update.
-        const std::string label = p.name + " " + (p.update_waits.empty() ? p.version : p.update_waits);
-        const std::string key = entry_key(model, i);
+        const std::string label = p.name + " " + item.version;
+        const std::string key = entry_key(model, item.index);
+        const ImVec2 text = ImGui::CalcTextSize(label.c_str());
+        const ImVec2 size(pad * 2 + line + gap + text.x, ImGui::GetFrameHeight());
         ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x < button_width(label.c_str())) ImGui::NewLine();
-        if (text_button((label + "##wait-" + key).c_str())) selected = key;
+        if (ImGui::GetContentRegionAvail().x < size.x) ImGui::NewLine();
+        ImGui::PushID(key.c_str());
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("pill", size, ImGuiButtonFlags_EnableNav)) selected = key;
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered) ImGui::SetTooltip("%s", look_words(item.why));
+        const bool chosen = selected == key;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 end(at.x + size.x, at.y + size.y);
+        const ImVec4 fill = chosen ? with_alpha(kEmber, 0.16f) : hovered ? kFrameHovered : ImVec4(0, 0, 0, 0);
+        draw->AddRectFilled(at, end, ImGui::GetColorU32(fill), size.y * 0.5f);
+        draw->AddRect(at, end, ImGui::GetColorU32(chosen ? kEmber : kBorder), size.y * 0.5f);
+        draw_icon(draw, ImVec2(at.x + pad, at.y + (size.y - line) * 0.5f), line, look_icon(item.why), ImGui::GetColorU32(look_color(item.why)));
+        draw->AddText(ImVec2(at.x + pad + line + gap, at.y + (size.y - text.y) * 0.5f), ImGui::GetColorU32(kText), label.c_str());
+        ImGui::PopID();
     }
     end_banner(Tone::Warn);
 }
@@ -218,29 +251,52 @@ void PluginsTab::draw_pending(const Snapshot& model, PluginsHost& host) {
     end_banner(Tone::Info);
 }
 
+// "It won't load from the next start, and neither will Anvil Map, which needs it."
+std::string revoke_question(const Snapshot& model, const std::vector<std::string>& needed_by) {
+    if (needed_by.empty()) return tr("It won't load from the next start.");
+    std::string names;
+    for (const std::string& id : needed_by) {
+        const PluginSnap* p = find_plugin(model, id);
+        names += (names.empty() ? "" : ", ") + (p != nullptr ? p->name : id);
+    }
+    return trn("It won't load from the next start, and neither will {1}, which needs it.|"
+               "It won't load from the next start, and neither will {1}, which need it.",
+               static_cast<long long>(needed_by.size()), {names});
+}
+
+std::string waits_text(const std::string& update, const std::string& running) {
+    return update.empty() ? std::string(tr("Waits for your approval. It doesn't load yet."))
+                          : trf("Update {0} waits for you. {1} runs until then.", {update, running});
+}
+
+void approval_line(const std::string& date, bool next_start) {
+    const float line = ImGui::GetTextLineHeight();
+    glyph_item(Glyph::On);
+    ImGui::SameLine();
+    // An approval made in this game has no date in the record yet.
+    weak(date.empty() ? std::string(tr("Approved by you")) : trf("Approved by you · {0}", {date}));
+    if (next_start) {
+        ImGui::SameLine();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        draw_pending_dot(ImGui::GetWindowDrawList(), ImVec2(at.x + line * 0.3f, at.y + line * 0.5f), line * 0.18f);
+        ImGui::Dummy(ImVec2(line * 0.6f, line));
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::TextColored(kInfo, "%s", tr("loads at the next start"));
+    }
+}
+
 ModAction draw_mod_approval(const ModApproval& a) {
     ModAction action = ModAction::None;
-    if (a.good) {
-        state_row(Glyph::On, a.state);
-    } else {
+    ImGui::BeginDisabled(a.disabled);
+    if (a.shown) {
         begin_banner("mod-state", a.tone);
         wrapped(a.state);
+        for (const std::string& detail : a.details) weak_wrapped(detail);
+        if (a.can_approve && primary_button(tr("Approve..."))) action = ModAction::Approve;
+        end_banner(a.tone);
     }
-    for (const std::string& detail : a.details) weak_wrapped(detail);
-    // When it was approved and where it comes from, on one line where it fits.
-    if (!a.approved.empty()) weak(a.approved);
-    if (!a.repository.empty()) {
-        if (!a.approved.empty()) same_line_if_fits(button_width(tr("Open its repository")));
-        if (text_button(tr("Open its repository"))) action = ModAction::OpenRepository;
-    }
-    ImGui::BeginDisabled(a.disabled);
-    if (a.can_approve && primary_button(a.update ? tr("Approve the update...") : tr("Approve..."))) action = ModAction::Approve;
-    if (a.can_revoke) {
-        if (a.can_approve) ImGui::SameLine();
-        if (ImGui::Button(tr("Revoke the approval"))) action = ModAction::Revoke;
-    }
+    if (a.can_revoke && text_button(tr("Revoke approval..."))) action = ModAction::Revoke;
     ImGui::EndDisabled();
-    if (!a.good) end_banner(a.tone);
     return action;
 }
 
@@ -515,6 +571,10 @@ void PluginsTab::draw_detail(const Snapshot& model, size_t i, PluginsHost& host)
     ImGui::BeginChild("body", ImVec2(0, 0), ImGuiChildFlags_None);
     // What the player needs to know about it, in the order it matters.
     host.draw_facts(i);
+    // Where its code comes from and what the team's list says (ui-guidelines §2), then
+    // where an approval stands, above its normal controls.
+    if (const std::string link = draw_origin_card("origin", p.source, OriginPlace::Detail); !link.empty()) host.open_link(link);
+    host.draw_approval(i);
     if (v.load.why == LoadState::Why::CannotLoad) {
         banner("cannot-load", Tone::Bad,
                v.load.reason.empty() ? std::string(tr("It cannot load.")) : trf("It cannot load: {0}", {v.load.reason}));
@@ -872,6 +932,7 @@ void PluginsTab::draw_setting(const Snapshot& model, size_t i, size_t s, bool di
 
 void PluginsTab::ask(Confirm confirm) {
     confirm_ = std::move(confirm);
+    confirm_ack_ = false;
     open_confirm_ = true;
 }
 
@@ -928,11 +989,26 @@ void PluginsTab::draw_confirm(PluginsHost& host) {
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 34, 0), ImGuiCond_Always);
     if (!confirm_) return;
-    if (!begin_dialog("###confirm", confirm_->title)) return;
-    for (const std::string& line : confirm_->lines) bullet(line);
-    dialog_buttons({confirm_->button.c_str(), tr("Cancel")});
-    ImGui::BeginDisabled(host.read_only() || (confirm_->edits.empty() && !confirm_->action));
-    if (primary_button(confirm_->button.c_str())) {
+    const bool opened = confirm_->prompt ? begin_dialog_captioned("###confirm", confirm_->title) : begin_dialog("###confirm", confirm_->title);
+    if (!opened) return;
+    const bool can_act = !host.read_only() && (!confirm_->edits.empty() || confirm_->action);
+    DialogAnswer answer = DialogAnswer::None;
+    if (confirm_->prompt) {
+        const PluginPrompt& prompt = *confirm_->prompt;
+        if (const std::string link = draw_prompt_top(prompt, &confirm_ack_); !link.empty()) host.open_link(link);
+        for (const std::string& line : confirm_->lines) banner("prompt-note", Tone::Bad, line);
+        draw_prompt_bottom(prompt);
+        answer = prompt_buttons(prompt, confirm_ack_, can_act);
+    } else {
+        if (confirm_->lines.size() == 1) {
+            wrapped(confirm_->lines.front());
+        } else {
+            for (const std::string& line : confirm_->lines) bullet(line);
+        }
+        for (const std::string& note : confirm_->notes) weak_wrapped(note);
+        answer = dialog_row(tr("Cancel"), confirm_->button.c_str(), confirm_->style, can_act);
+    }
+    if (answer == DialogAnswer::Act) {
         // The action may ask again: take this question first.
         Confirm c = std::move(*confirm_);
         confirm_.reset();
@@ -942,10 +1018,7 @@ void PluginsTab::draw_confirm(PluginsHost& host) {
         } else {
             host.apply(c.edits, c.on_refusal);
         }
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) {
+    } else if (answer == DialogAnswer::Cancel) {
         confirm_.reset();
         ImGui::CloseCurrentPopup();
     }

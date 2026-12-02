@@ -25,6 +25,8 @@ struct PluginZipCheck {
     cli::CheckReport report;
     std::string id;       // from plugin.toml
     std::string version;  // from plugin.toml
+    // The plugin folder's hash (design §14.1) as it would be installed; "" when it cannot be hashed.
+    std::string hash;
     // The loader would skip it (report.skip_reason): the player confirms.
     bool would_skip = false;
     // anvil/plugins/<folder> that holds this id now, and its version.

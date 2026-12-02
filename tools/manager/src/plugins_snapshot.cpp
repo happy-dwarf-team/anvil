@@ -62,6 +62,8 @@ void fill_from_manifest(mui::PluginSnap& p, PluginSource& source, const Manifest
     p.offers = {m.allow_ironman == Allow::OptIn, m.allow_multiplayer == Allow::OptIn};
     p.saved = {!listed(toml.disabled_plugins, m.id), listed(toml.allow_ironman, m.id), listed(toml.allow_multiplayer, m.id)};
     p.requires_ids = required(m);
+    // Where its code comes from, as plugin.toml says it; the team's list adds its word later (ADR 0016).
+    p.source = mui::declared_origin(m.repository);
     for (const Module& mod : m.modules) {
         const std::string key = module_key(m, mod);
         mui::ModuleSnap s;
@@ -192,6 +194,7 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
             fill_from_manifest(p, source, *planned->manifest, toml, text);
             source.standard = listed(standard_plugins, planned->id);
             p.origin = source.standard ? mui::Origin::WithAnvil : mui::Origin::Own;
+            p.source.standard = source.standard;
             fill_settings(p, source, game_dir, text);
             fill_profile(p, source, planned, toml, text);
         } else {
@@ -230,6 +233,8 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         p.approved = !mod.approved_hash.empty() && mod.state != ModPluginState::Pending;
         p.approved_in_effect = p.approved;
         if (update_waits) p.update_waits = mod.version;
+        // The card of an update speaks of the files that wait, not of the copy that runs.
+        if (const auto& offered = mod.offered().manifest) p.source = mui::declared_origin(offered->repository);
         if (planned != nullptr) {
             p.next = verdict(*planned);
         } else {

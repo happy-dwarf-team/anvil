@@ -11,7 +11,7 @@ mod that the local Camera shadows (its settings shown read-only), a retired sett
 the next start moves into anvil.toml (ADR 0013, point 4), which turns its module
 off (ADR 0014), and Pacing, whose settings profile Automatic resolves to the
 profile of the enabled Fixture mod 2.4 (ADR 0015; --select pacing). <out>/user is EU4's user folder (game/userdir.txt
-names it).
+names it). <out>/zips holds a plugin zip for the install dialog.
 
 eu4.exe is a stand-in (the build's anvil.exe), so run the Manager with
 --build eu4-1.37.5-steam-win64. The standard plugins lose their `symbols` line:
@@ -208,6 +208,7 @@ write(game / "anvil" / "anvil.log", "".join(f"[{ms:9.1f} ms] {level:<5} [{source
 
 plugin(user / "mod" / "fixture-mod" / "anvil" / "sieges", "sieges", "Siege overview", '''description = "A list of every siege the player's armies hold."
 affects_gameplay = false
+repository = "https://github.com/example/fixture-plugin"
 ''')
 # The same id as the local Camera, with a setting of its own: the local one loads instead,
 # and this entry's settings (the same player's file, read with its schema) are shown read-only.
@@ -228,6 +229,25 @@ label = "Move the map at the screen's edge"
 write(game / "anvil" / "data" / "camera" / "settings.toml", "zoom_speed = 1.5\n")
 write(user / "mod" / "fixture-mod.mod", 'name="Fixture mod"\nversion="2.4"\npath="mod/fixture-mod"\n')
 write(user / "dlc_load.json", '{"enabled_mods":["mod/fixture-mod.mod"],"disabled_dlcs":[]}')
+
+# A plugin zip for the install dialog (--dialog zip:<out>/zips/army-colors-2.1.0.zip), outside
+# the game folder: a plugin folder with a module, and a release's checksum file next to it.
+zips = out / "zips"
+plugin(zips / "army-colors", "army-colors", "Army colours", '''description = "Each army in its country's colour on the map."
+affects_gameplay = false
+repository = "https://github.com/example/army-colors"
+
+[[modules]]
+id = "labels"
+name = "Coloured labels"
+description = "Army labels in the country colour too."
+affects_gameplay = false
+''')
+with zipfile.ZipFile(zips / "army-colors-2.1.0.zip", "w") as z:
+    for f in sorted((zips / "army-colors").rglob("*")):
+        z.write(f, "army-colors/" + f.relative_to(zips / "army-colors").as_posix())
+    z.writestr("SHA256SUMS.txt", "0" * 64 + "  army-colors.dll\n")
+shutil.rmtree(zips / "army-colors")
 
 # A kept benchmark report, the receiver's example, for the Benchmark page's list
 # and its Send line (--tab Benchmark --dialog send-<status>[-tomorrow]).

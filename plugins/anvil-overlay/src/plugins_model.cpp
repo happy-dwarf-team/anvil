@@ -214,6 +214,8 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         p.name = row.name.empty() ? row.id : control.plugin_text(row.id, row.name.c_str());
         p.version = row.version;
         p.origin = listed(standard, row.id) ? mui::Origin::WithAnvil : mui::Origin::Own;
+        // The core does not report a local plugin's repository: its card says what is known.
+        p.source = mui::declared_origin(std::string(), p.origin == mui::Origin::WithAnvil);
         p.changes_game = row.gameplay;
         p.offers = {row.offers_ironman, row.offers_multiplayer};
         const SwitchPair sw = switches_of(control, row.id, !row.disabled, !row.disabled_next);
@@ -244,6 +246,7 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         p.version = m.state == "update-pending" && !m.approved_version.empty() ? m.approved_version : m.version;
         p.description = m.description;
         p.origin = mui::Origin::FromMod;
+        p.source = mui::declared_origin(m.repository);
         p.changes_game = m.gameplay;
         if (row != plugins.end()) {
             source.known = control.has_switches() && control.switch_state(m.id, ANVIL_CONTROL_SWITCH_ON).has_value();

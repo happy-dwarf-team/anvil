@@ -8,6 +8,7 @@
 #pragma once
 
 #include "ui/forge_widgets.hpp"
+#include "ui/origin_view.hpp"
 #include "ui/plugin_model.hpp"
 
 #include <imgui.h>
@@ -55,44 +56,61 @@ public:
     virtual bool in_game() const { return false; }
 
     // Parts of the detail only the app knows, in their place: buttons after
-    // Reset in the header; facts under the header (id, authors, approval);
-    // notes after the description (problems, updates).
+    // Reset in the header; facts under the header (authors, the mod, the
+    // approval line); under the origin card where a plugin from a mod stands
+    // (draw_mod_approval); notes after the description (problems, updates).
     // draw_header_buttons draws them on one line, without a SameLine before the first;
     // header_buttons_width is that line's width, so the switch keeps its place.
     virtual bool has_header_buttons(std::size_t /*plugin*/) const { return false; }
     virtual float header_buttons_width(std::size_t /*plugin*/) const { return 0; }
     virtual void draw_header_buttons(std::size_t /*plugin*/) {}
     virtual void draw_facts(std::size_t /*plugin*/) {}
+    virtual void draw_approval(std::size_t /*plugin*/) {}
     virtual void draw_notes(std::size_t /*plugin*/) {}
     // A section without plugins is shown when this says so (the playset's warnings);
     // its note goes under its header.
     virtual bool show_empty_section(Origin /*origin*/) const { return false; }
     virtual void draw_section_note(Origin /*origin*/, const SectionCounts& /*counts*/) {}
+    // A link of the origin card was clicked (a repository, a commit, the author's address).
+    virtual void open_link(const std::string& /*url*/) {}
 };
 
+// "Approved by you · 2026-11-09", with "● loads at the next start" when it waits for it.
+void approval_line(const std::string& date, bool next_start);
+
 // A plugin from a mod: where its approval stands, as both apps draw it in the
-// detail (ui-guidelines §5, "Plugins from mods"). Good: a state row; otherwise
-// a banner in `tone` with the buttons inside it.
+// detail under the origin card (ui-guidelines §5, "Plugins from mods"; design
+// §15, "The detail"). Waiting or not loading: a banner in `tone` with
+// [Approve...] inside it; an approval: the text button "Revoke approval...".
 struct ModApproval {
-    bool good = false;
+    bool shown = false;               // false: nothing to say (approved, and it loads)
     Tone tone = Tone::Warn;
-    std::string state;                // "An update to 1.8.0 waits for your approval; the approved 1.4.0 loads."
+    std::string state;                // "Waits for your approval. It doesn't load yet."
     std::vector<std::string> details; // only what the state does not already say
-    std::string approved;             // "Approved 1.4.0 on 2026-11-09, hash 48e37e44"; "" when it is not
-    std::string repository;           // its source, opened by a text button; "" when unknown
     bool can_approve = false;
-    bool update = false;              // "Approve the update..." rather than "Approve..."
     bool can_revoke = false;
     bool disabled = false;
 };
-enum class ModAction { None, Approve, Revoke, OpenRepository };
+enum class ModAction { None, Approve, Revoke };
 ModAction draw_mod_approval(const ModApproval& approval);
+// What waits, in the player's words: "Waits for your approval. It doesn't load yet." or
+// "Update 2.4.0 waits for you. 2.3.0 runs until then."
+std::string waits_text(const std::string& update, const std::string& running);
+// The Revoke confirmation's question: "It won't load from the next start, and
+// neither will Anvil Map, which needs it." (`needed_by`: plugin ids).
+std::string revoke_question(const Snapshot& model, const std::vector<std::string>& needed_by);
 
-// A question before edits or another action (ui-guidelines §4).
+// A question before edits or another action (ui-guidelines §4). With
+// `prompt`, it is the approval prompt (the overlay's confirmation): the card,
+// the chips, the footer and Details instead of the lines, and the button that
+// the prompt's origin asks for.
 struct Confirm {
     std::string title;
     std::string button;
-    std::vector<std::string> lines;
+    ActStyle style = ActStyle::Primary;  // Danger for Revoke
+    std::vector<std::string> lines;      // with a prompt: banners under its card ("Anvil would still skip it")
+    std::vector<std::string> notes;      // weak lines under them
+    std::optional<PluginPrompt> prompt;
     std::vector<Edit> edits;
     OnRefusal on_refusal = OnRefusal::Stop;  // GoOn for a reset; a chain stops
     std::function<void()> action;  // instead of the edits (the Manager's Remove)
@@ -105,8 +123,8 @@ public:
     std::string find;
     unsigned chips = 0;
 
-    // "Waiting for your approval: [Name] [Other (update to 1.1.0)]".
-    void draw_waiting(const Snapshot& model);
+    // The "Needs a look" strip: a pill per plugin the player should act on.
+    void draw_needs_look(const Snapshot& model);
     // "n change(s) wait for the next start. [Undo them]".
     void draw_pending(const Snapshot& model, PluginsHost& host);
     // The list and the detail side by side, filling the rest of the window.
@@ -130,6 +148,7 @@ private:
 
     std::optional<Confirm> confirm_;
     bool open_confirm_ = false;
+    bool confirm_ack_ = false;  // the prompt's checkbox of a blocked hash
     float toggle_left_ = 0;  // the plugin's toggle, in screen x: the modules' toggles line up under it
 };
 

@@ -6,10 +6,12 @@
 //   AnvilManager.exe --check-package          exit code 0 when the package and the catalog it carries are sound
 //   AnvilManager.exe --remove-after-exit <exe> <pid>   (internal: the uninstall's last step)
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
-//                    [--tab <name>] [--select <plugin>] [--build <id>] [--dialog install|uninstall]
+//                    [--tab <name>] [--select <plugin>] [--build <id>] [--dialog install|uninstall|approve|zip:<file>]
+//                    [--origin <case>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
 //       writes <dir>/<tab>.png and exits; it reads the folder and writes nothing
-//       else. --build takes a fixture's eu4.exe for that game build.
+//       else. --build takes a fixture's eu4.exe for that game build; --origin gives the
+//       selected plugin and the prompts a sample case of the origin card (manager_app.hpp).
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "i18n/cjk_font.hpp"
@@ -381,7 +383,8 @@ struct ShotOptions {
     std::string tab;     // English name; "" for every tab
     std::string select;  // plugin id
     std::string build;
-    std::string dialog;  // "install" or "uninstall": the shot shows that dialog over the page
+    std::string dialog;  // "install", "uninstall", "approve", "zip:<file>": the shot shows that dialog over the page
+    std::string origin;  // ManagerApp::Screenshot::origin
     int scale = 100;
     int width = 1040;  // the window's width at 100 %: a narrower one shows the sidebar's rail
 };
@@ -440,6 +443,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (args[i] == L"--select" && i + 1 < args.size()) shot_options().select = anvil::narrow(args[++i]);
         if (args[i] == L"--build" && i + 1 < args.size()) shot_options().build = anvil::narrow(args[++i]);
         if (args[i] == L"--dialog" && i + 1 < args.size()) shot_options().dialog = anvil::narrow(args[++i]);
+        if (args[i] == L"--origin" && i + 1 < args.size()) shot_options().origin = anvil::narrow(args[++i]);
         if (args[i] == L"--scale" && i + 1 < args.size()) shot_options().scale = std::max(50, _wtoi(args[++i].c_str()));
         if (args[i] == L"--width" && i + 1 < args.size()) shot_options().width = std::max(720, _wtoi(args[++i].c_str()));
         // The Manager's own language, which every later choice of it honours. Not
@@ -512,7 +516,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ImGui_ImplDX11_Init(graphics.device, graphics.context);
 
     std::optional<ManagerApp::Screenshot> screenshot;
-    if (shot) screenshot = ManagerApp::Screenshot{shot->build};
+    if (shot) screenshot = ManagerApp::Screenshot{shot->build, shot->origin};
     auto app = std::make_unique<ManagerApp>(window, std::move(package), package_error, game, screenshot);
     g_app = app.get();
 
@@ -577,7 +581,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             shot_frames = app->settled() ? shot_frames + 1 : 0;
             if (!shot->dialog.empty()) Sleep(16);
             if (shot_frames >= (shot->dialog.empty() ? 5 : 30)) {
-                const std::string dialog = shot->dialog.empty() ? std::string() : "-" + lower(shot->dialog);
+                // "zip:<file>" names the shot after the dialog, not the file.
+                const std::string dialog = shot->dialog.empty() ? std::string() : "-" + lower(shot->dialog.substr(0, shot->dialog.find(':')));
                 const fs::path file = shot->out / anvil::widen(lower(shot_tabs[shot_index]) + dialog + ".png");
                 if (!write_png(graphics, file)) ++shot_failed;
                 shot_frames = 0;

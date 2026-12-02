@@ -8,6 +8,7 @@
 #include "i18n/translate.hpp"
 #include "ui/forge_widgets.hpp"
 #include "ui/frame_recovery.hpp"
+#include "ui/origin_view.hpp"
 #include "ui/plugin_widgets.hpp"
 #include "ui/plugins_view.hpp"
 
@@ -16,6 +17,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -93,6 +95,64 @@ struct Host final : anvil::ui::PluginsHost {
     float header_buttons_width(std::size_t) const override { return anvil::ui::button_width("Remove..."); }
     void draw_header_buttons(std::size_t) override { ImGui::Button("Remove..."); }
 };
+
+// A host that records the links its detail's origin card opens.
+struct LinkHost final : anvil::ui::PluginsHost {
+    std::vector<std::string> opened;
+    bool read_only() const override { return false; }
+    void apply(const std::vector<anvil::ui::Edit>&, anvil::ui::OnRefusal) override {}
+    bool known(std::size_t) const override { return true; }
+    void draw_setting_control(std::size_t, std::size_t, bool) override {}
+    std::string shown_value(std::size_t, std::size_t, const std::string& value) const override { return value; }
+    void open_link(const std::string& url) override { opened.push_back(url); }
+};
+
+// A click: the mouse moves there, goes down and up, then leaves.
+void click(ImVec2 at, const std::function<void()>& body, ImVec2 size = ImVec2(400, 200)) {
+    frame(at, body, size);
+    ImGui::GetIO().AddMouseButtonEvent(0, true);
+    frame(at, body, size);
+    ImGui::GetIO().AddMouseButtonEvent(0, false);
+    frame(at, body, size);
+    frame(ImVec2(-100, -100), body, size);
+}
+
+const char* kRepository = "https://github.com/example/fixture-plugin";
+const char* kCommit = "3f9c2a71d04be5c8a6e1f0b2d9c7e4a5b6c8d0e1";
+
+anvil::ui::OriginFacts listed(anvil::ui::ListBasis basis = anvil::ui::ListBasis::Reviewed) {
+    anvil::ui::OriginFacts o;
+    o.level = anvil::ui::SourceLevel::Verified;
+    o.repository = kRepository;
+    o.commit = kCommit;
+    o.basis = basis;
+    return o;
+}
+
+anvil::ui::OriginFacts withdrawn(anvil::ui::WithdrawalKind kind, bool kept = false) {
+    anvil::ui::OriginFacts o = listed();
+    o.withdrawn = anvil::ui::Withdrawal{"2026-12-05", kind, "Crashes on load.", kept};
+    return o;
+}
+
+anvil::ui::OriginFacts blocked() {
+    anvil::ui::OriginFacts o;
+    o.blocked = anvil::ui::Blocked{"2026-12-07", "Sends files away."};
+    return o;
+}
+
+// The text of a card's line, links and all.
+std::string line_text(const anvil::ui::OriginCard& c) {
+    std::string out;
+    for (const anvil::ui::Run& r : c.line) out += r.text;
+    return out;
+}
+
+std::size_t link_count(const anvil::ui::OriginCard& c) {
+    std::size_t n = 0;
+    for (const anvil::ui::Run& r : c.line) n += r.url.empty() ? 0 : 1;
+    return n;
+}
 
 anvil::ui::Snapshot header_snapshot() {
     anvil::ui::PluginSnap p;
@@ -230,6 +290,187 @@ int main() {
             }
         }
         anvil::i18n::set_language(anvil::i18n::Language::English);
+    });
+
+    run("origin card: each case's title, line, links and checkbox", [] {
+        using anvil::ui::OriginCase;
+        using anvil::ui::OriginPlace;
+        using anvil::ui::origin_card;
+        using anvil::ui::WithdrawalKind;
+        const auto reviewed = origin_card(listed(), OriginPlace::Detail);
+        CHECK(reviewed.which == OriginCase::Listed && reviewed.title == "On the Anvil team's list");
+        CHECK(line_text(reviewed) == "The team read the code of this exact version. Code: example/fixture-plugin @3f9c2a7");
+        CHECK(link_count(reviewed) == 2 && reviewed.line[1].url == kRepository &&
+              reviewed.line[3].url == std::string(kRepository) + "/tree/" + kCommit);
+        const auto baseline = origin_card(listed(anvil::ui::ListBasis::Baseline), OriginPlace::Prompt);
+        CHECK(line_text(baseline) == "One of the team's own plugins. Code: example/fixture-plugin @3f9c2a7");
+        const auto declared = origin_card(anvil::ui::declared_origin(kRepository), OriginPlace::Prompt);
+        CHECK(declared.which == OriginCase::Declared && declared.title == "Not on the team's list");
+        CHECK(line_text(declared) == "The author links to github.com/example/fixture-plugin, but nobody has checked it.");
+        CHECK(link_count(declared) == 1 && declared.checkbox.empty());
+        const auto none_prompt = origin_card(anvil::ui::declared_origin(""), OriginPlace::Prompt);
+        const auto none_install = origin_card(anvil::ui::declared_origin(""), OriginPlace::Install);
+        const auto none_detail = origin_card(anvil::ui::declared_origin(""), OriginPlace::Detail);
+        CHECK(none_prompt.title == "No source code" && link_count(none_prompt) == 0);
+        CHECK(line_text(none_prompt) == "Nobody can check what this plugin does. Only approve it if you trust where you got it.");
+        CHECK(line_text(none_install) == "Nobody can check what this plugin does. Only install it if you trust where you got it.");
+        CHECK(line_text(none_detail) == "Nobody can check what this plugin does.");
+        const auto security = origin_card(withdrawn(WithdrawalKind::Security), OriginPlace::Prompt);
+        CHECK(security.which == OriginCase::Withdrawn && security.title == "Withdrawn from the team's list · security problem");
+        CHECK(line_text(security) == "The Anvil team pulled this version on 2026-12-05. We don't recommend approving it.");
+        CHECK(security.reason == "Crashes on load." && security.checkbox.empty());
+        CHECK(origin_card(withdrawn(WithdrawalKind::Crash), OriginPlace::Install).title == "Withdrawn from the team's list · crashes the game");
+        CHECK(line_text(origin_card(withdrawn(WithdrawalKind::Crash), OriginPlace::Install)) ==
+              "The Anvil team pulled this version on 2026-12-05. We don't recommend installing it.");
+        CHECK(origin_card(withdrawn(WithdrawalKind::Gameplay), OriginPlace::Detail).title == "Withdrawn from the team's list · breaks the game");
+        CHECK(origin_card(withdrawn(WithdrawalKind::Other), OriginPlace::Detail).title == "Withdrawn from the team's list");
+        CHECK(line_text(origin_card(withdrawn(WithdrawalKind::Other), OriginPlace::Detail)) == "The Anvil team pulled this version on 2026-12-05.");
+        const auto kept = origin_card(withdrawn(WithdrawalKind::Crash, true), OriginPlace::Detail);
+        CHECK(kept.which == OriginCase::WithdrawnKept && kept.title == "Withdrawn · crashes the game · you kept it");
+        CHECK(line_text(kept) == "No more reminders at start.");
+        CHECK(origin_card(withdrawn(WithdrawalKind::Other, true), OriginPlace::Detail).title == "Withdrawn · you kept it");
+        const auto harmful = origin_card(blocked(), OriginPlace::Prompt);
+        CHECK(harmful.which == OriginCase::Blocked && harmful.title == "Known to be harmful");
+        CHECK(line_text(harmful) == "Never on the Anvil team's list. Flagged on 2026-12-07." && harmful.reason == "Sends files away.");
+        CHECK(harmful.checkbox == "I know it's harmful and want to approve it anyway");
+        CHECK(origin_card(blocked(), OriginPlace::Install).checkbox == "I know it's harmful and want to install it anyway");
+        CHECK(origin_card(blocked(), OriginPlace::Detail).checkbox.empty());
+        anvil::ui::OriginFacts update = anvil::ui::declared_origin(kRepository);
+        update.update_not_listed = "2.2.0";
+        update.keeps_running = "2.1.0";
+        const auto waiting = origin_card(update, OriginPlace::Detail);
+        CHECK(waiting.title == "Not on the team's list yet");
+        CHECK(line_text(waiting) == "2.1.0 keeps running until the team lists 2.2.0, or until you approve it yourself.");
+        const auto standard = origin_card(anvil::ui::declared_origin("", true), OriginPlace::Detail);
+        CHECK(standard.title == "Part of Anvil" && line_text(standard) == "Comes with Anvil itself.");
+    });
+
+    run("runs_of: the placeholders become the links, in the translation's order", [] {
+        const std::vector<anvil::ui::Run> links{{"repo", "https://a"}, {"@abc", "https://b"}};
+        const std::vector<anvil::ui::Run> runs = anvil::ui::runs_of("{1} at {0}.", links);
+        CHECK(runs.size() == 4 && runs[0].url == "https://b" && runs[1].text == " at " && runs[2].url == "https://a" &&
+              runs[3].text == "." && runs[3].url.empty());
+        // A link without text (no commit) leaves nothing; an unknown placeholder stays text.
+        const std::vector<anvil::ui::Run> none = anvil::ui::runs_of("Code: {0} {1} {2}", {{"repo", "https://a"}, {}});
+        CHECK(none.size() == 3 && none[1].url == "https://a" && none[2].text == "  {2}");
+        CHECK(anvil::ui::shown_url("https://github.com/example/x/") == "github.com/example/x");
+    });
+
+    run("dialog row: Cancel first, the action last, both at the right edge", [] {
+        for (const anvil::ui::ActStyle style : {anvil::ui::ActStyle::Primary, anvil::ui::ActStyle::Danger}) {
+            anvil::ui::DialogAnswer answer = anvil::ui::DialogAnswer::None;
+            float right = 0;
+            const auto body = [&] {
+                right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+                const anvil::ui::DialogAnswer a = anvil::ui::dialog_row("Cancel", "Approve anyway", style);
+                if (a != anvil::ui::DialogAnswer::None) answer = a;
+            };
+            frame(ImVec2(-100, -100), body);
+            const std::vector<ImRect> cancel = items("Cancel"), act = items("Approve anyway");
+            CHECK(cancel.size() == 1 && act.size() == 1);
+            if (cancel.size() != 1 || act.size() != 1) continue;
+            CHECK(cancel[0].Max.x <= act[0].Min.x);
+            CHECK(std::fabs(act[0].Max.x - right) < 1.5f);
+            CHECK(std::fabs(cancel[0].Min.y - act[0].Min.y) < 0.5f);
+            click(act[0].GetCenter(), body);
+            CHECK(answer == anvil::ui::DialogAnswer::Act);
+            answer = anvil::ui::DialogAnswer::None;
+            click(cancel[0].GetCenter(), body);
+            CHECK(answer == anvil::ui::DialogAnswer::Cancel);
+        }
+    });
+
+    run("prompt buttons: Approve, a danger Approve anyway, and a blocked hash waits for its checkbox", [] {
+        anvil::ui::PluginPrompt prompt;
+        prompt.origin = anvil::ui::declared_origin(kRepository);
+        bool ack = false;
+        anvil::ui::DialogAnswer answer = anvil::ui::DialogAnswer::None;
+        const auto body = [&] {
+            const anvil::ui::DialogAnswer a = anvil::ui::prompt_buttons(prompt, ack, true);
+            if (a != anvil::ui::DialogAnswer::None) answer = a;
+        };
+        frame(ImVec2(-100, -100), body);
+        CHECK(items("Approve").size() == 1 && items("Approve anyway").empty());
+        prompt.place = anvil::ui::OriginPlace::Install;
+        frame(ImVec2(-100, -100), body);
+        CHECK(items("Install").size() == 1);
+        prompt.origin = withdrawn(anvil::ui::WithdrawalKind::Crash);
+        frame(ImVec2(-100, -100), body);
+        CHECK(items("Install anyway").size() == 1);
+        prompt.place = anvil::ui::OriginPlace::Prompt;
+        prompt.origin = blocked();
+        frame(ImVec2(-100, -100), body);
+        const std::vector<ImRect> act = items("Approve anyway");
+        CHECK(act.size() == 1);
+        if (act.size() != 1) return;
+        click(act[0].GetCenter(), body);
+        CHECK(answer == anvil::ui::DialogAnswer::None);  // disabled until the box is ticked
+        ack = true;
+        click(act[0].GetCenter(), body);
+        CHECK(answer == anvil::ui::DialogAnswer::Act);
+    });
+
+    run("prompt chips: changes the game, modules and hooks, counted", [] {
+        anvil::ui::PluginPrompt prompt;
+        prompt.changes_game = true;
+        prompt.modules = 3;
+        prompt.hooks = 1;
+        const std::vector<anvil::ui::FactChip> chips = anvil::ui::prompt_chips(prompt);
+        CHECK(chips.size() == 3 && chips[0].text == "Changes the game" && chips[0].warn);
+        CHECK(chips.size() == 3 && chips[1].text == "3 modules" && chips[2].text == "1 game hook");
+        prompt.changes_game = false;
+        prompt.modules = 0;
+        prompt.hooks = 0;
+        const std::vector<anvil::ui::FactChip> calm = anvil::ui::prompt_chips(prompt);
+        CHECK(calm.size() == 1 && calm[0].text == "Doesn't change the game" && !calm[0].warn);
+        CHECK(anvil::ui::prompt_byline("Fixture", "Hello") == "by Fixture · from the mod Hello");
+        CHECK(anvil::ui::prompt_byline("Fixture", "") == "by Fixture · from a zip");
+        CHECK(anvil::ui::prompt_byline("", "Hello") == "from the mod Hello");
+        CHECK(anvil::ui::mod_detail("Hello", "3290499798") == "Hello (Workshop 3290499798)");
+        CHECK(anvil::ui::mod_detail("Hello", "") == "Hello (local mod)");
+    });
+
+    run("needs a look: a pill selects its plugin", [] {
+        anvil::ui::Snapshot snapshot;
+        anvil::ui::PluginSnap fine;
+        fine.id = "fine";
+        fine.name = "Fine";
+        fine.next.loads = true;
+        anvil::ui::PluginSnap waits = fine;
+        waits.id = "hello";
+        waits.name = "Hello";
+        waits.version = "1.0.0";
+        waits.origin = anvil::ui::Origin::FromMod;
+        waits.next.loads = false;
+        waits.next.why = anvil::ui::LoadState::Why::WaitsForApproval;
+        snapshot.plugins = {fine, waits};
+        anvil::ui::PluginsTab tab;
+        const auto body = [&] { tab.draw_needs_look(snapshot); };
+        frame(ImVec2(-100, -100), body);
+        const std::vector<ImRect> pills = items("pill");
+        CHECK(pills.size() == 1);
+        if (pills.size() != 1) return;
+        click(pills[0].GetCenter(), body);
+        CHECK(tab.selected == anvil::ui::entry_key(snapshot, 1));
+        snapshot.plugins = {fine};
+        frame(ImVec2(-100, -100), body);
+        CHECK(items("pill").empty());
+    });
+
+    run("detail: the origin card's link goes to the host", [] {
+        anvil::ui::Snapshot snapshot = header_snapshot();
+        snapshot.plugins[0].source = listed();
+        LinkHost host;
+        anvil::ui::PluginsTab tab;
+        tab.selected = anvil::ui::entry_key(snapshot, 0);
+        const auto body = [&] { tab.draw_panes(snapshot, host); };
+        frame(ImVec2(-100, -100), body, ImVec2(780, 500));
+        frame(ImVec2(-100, -100), body, ImVec2(780, 500));
+        const std::vector<ImRect> repo = items("example/fixture-plugin");
+        CHECK(repo.size() == 1);
+        if (repo.size() != 1) return;
+        click(repo[0].GetCenter(), body, ImVec2(780, 500));
+        CHECK(host.opened.size() == 1 && host.opened[0] == kRepository);
     });
 
     run("end_failed_frame: a frame an exception left half drawn pops what it pushed and reports no user error", [] {

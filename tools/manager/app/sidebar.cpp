@@ -29,11 +29,8 @@ void draw_nav_icon(ImDrawList* draw, ImVec2 at, float size, NavIcon icon, ImU32 
     const float dot = std::max(1.0f, size * 0.06f);
     switch (icon) {
         case NavIcon::Anvil: {
-            // The anvil mark of the window's icon: horn, face, waist and foot.
-            const ImVec2 points[] = {p(2, 10.5f), p(9, 8),     p(28, 8),    p(28, 13),   p(22, 15),
-                                     p(22, 19),   p(25.5f, 23), p(25.5f, 26), p(8.5f, 26), p(8.5f, 23),
-                                     p(12, 19),   p(12, 15),   p(7.5f, 14.3f), p(4.5f, 12.8f)};
-            draw->AddConcavePolyFilled(points, static_cast<int>(std::size(points)), color);
+            // The anvil mark of the window's icon, as the origin card draws it.
+            draw_icon(draw, at, size, Icon::Anvil, color);
             break;
         }
         case NavIcon::Plugins:

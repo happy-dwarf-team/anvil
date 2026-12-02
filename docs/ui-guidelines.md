@@ -128,7 +128,7 @@ order: what does this do to my game, is it on now, and when does my change take 
 - **Where a plugin comes from has six shapes**, one per meaning, drawn like the status
   glyphs: a shield with a tick (on the team's list; small and in the info colour, "approved
   by the team's list"), a shield with "!" (withdrawn), a circle with a slash (known to be
-  harmful), a circle with a link (the author's link, which nobody checked), a clock (waits
+  harmful), two links of a chain (the author's link, which nobody checked), a clock (waits
   for you, or an update not on the list yet) and the triangle (no source code, needs a
   look). A shape keeps its meaning wherever it appears: the origin card, a list entry, a
   pill of the strip, a notice's row.
@@ -423,5 +423,8 @@ How a plugin's manifest makes this UI work. `anvil check` enforces what it can.
       CI keeps the Manager's as the artefact `anvil-manager-screenshots-<sha>`, drawn from
       the folder `tools/manager/screenshots/fixture.py` lays out, one set in a narrow
       window (`--width 820`) for the sidebar's rail, and the Anvil page's dialogs
-      (`--tab Anvil --dialog install|uninstall`); the overlay's are taken in the game until
-      its test host exists.
+      (`--tab Anvil --dialog install|uninstall`). The approval prompt opens with
+      `--tab Plugins --select sieges --dialog approve`, the zip install dialog with
+      `--dialog zip:<out>/zips/army-colors-2.1.0.zip`, and `--origin <case>` gives them and
+      the selected plugin's detail a case of the origin card until the team's list exists;
+      the overlay's are taken in the game until its test host exists.
