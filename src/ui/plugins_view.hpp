@@ -35,6 +35,23 @@ std::string allow_word(bool on);
 // "Automatic (<the profile it gives>)", "Custom", or the profile's `label`.
 std::string profile_option_label(const PluginSnap& plugin, const std::string& name, const std::string& label);
 
+// What the From mods section page shows of the opt-in.
+struct ListOptIn {
+    bool on = false;
+    std::string refusal;       // why the switch cannot change now; "" when it can
+    std::size_t approved = 0;  // plugins the list approved: turning it off asks first
+    std::size_t mods = 0;      // the mods the section's plugins come from
+    std::string copy_line;     // the copy of the list in use ("The team's list: from GitHub, today 18:02.")
+    bool copy_warning = false;
+};
+
+// What the team's list did at this start, for the lines under the strip.
+struct ListNews {
+    std::vector<std::string> approved;  // plugin ids the list approved at this start
+    bool failed = false;  // the opt-in's request brought no list: it approved nothing
+    bool in_game = false;  // the overlay: "They load after a restart."
+};
+
 class PluginsHost {
 public:
     virtual ~PluginsHost() = default;
@@ -87,10 +104,24 @@ public:
     // What a revocation just did, where the player clicked: drawn under the origin
     // card whether or not a warning stays (the overlay's [Later] [Restart game...]).
     virtual void draw_revoked(std::size_t /*plugin*/) {}
+
+    // Approve from the team's list (ADR 0016 points 17-24; design §15, "The From
+    // mods section page"): the switch's state, or nullopt where the app has no
+    // section page. set_list_opt_in writes the switch after its confirmation.
+    virtual std::optional<ListOptIn> list_opt_in() const;
+    virtual void set_list_opt_in(bool /*on*/) {}
 };
 
-// "Approved by you · 2026-11-09", with "● loads at the next start" when it waits for it.
-void approval_line(const std::string& date, bool next_start);
+// "Approved by you · 2026-11-09" or "Approved by the team's list · 2026-11-09", with
+// "● loads at the next start" when it waits for it.
+void approval_line(const std::string& date, bool next_start, bool by_list = false);
+
+// After the player approved a listed version with the opt-in off (design §14):
+// "✓ Bellows 2.4.0 approved. ..." and "Next time, skip this? ..." with
+// [Turn it on...] and [Not now], where the player clicked.
+enum class OfferAnswer { None, TurnOn, NotNow };
+OfferAnswer draw_approved_offer(const std::string& name, const std::string& version, const std::string& plugin_name,
+                                bool in_game);
 
 // A plugin from a mod: where its approval stands, as both apps draw it in the
 // detail under the origin card (ui-guidelines §5, "Plugins from mods"; design
@@ -129,7 +160,16 @@ struct Confirm {
     OnRefusal on_refusal = OnRefusal::Stop;  // GoOn for a reset; a chain stops
     std::function<void()> action;  // instead of the edits (the Manager's Remove)
     std::function<void(PluginsHost&)> host_action;  // instead of both, with the host of that frame
+    // Rows with an icon each, above the lines (the opt-in's confirmation), and
+    // the "(?)" after the notes; both empty for most questions.
+    std::vector<std::pair<Icon, std::string>> rows;
+    std::string notes_help;
 };
+
+// The confirmations of the opt-in (design §15, "Confirmations"): turning it on
+// always asks; turning it off asks when the list approved `approved` plugins.
+Confirm list_on_confirm();
+Confirm list_off_confirm(std::size_t approved);
 
 // The weak warning line above the list after a `schema` bump this Anvil cannot
 // read (design §15): "The team's list needs a newer Anvil. ..."; `newest` is the
@@ -151,6 +191,13 @@ public:
     void draw_needs_look(const Snapshot& model);
     // "n change(s) wait for the next start. [Undo them]".
     void draw_pending(const Snapshot& model, PluginsHost& host);
+    // Under the strip (design §15): after a failed request of the opt-in, "Couldn't
+    // download the team's list, so it approved nothing."; what the list approved at
+    // this start (the names select); and, with the opt-in off, the offer of it.
+    void draw_list_lines(const Snapshot& model, PluginsHost& host, const ListNews& news);
+
+    // The From mods section page's key in `selected` ('#' is in no plugin id).
+    static constexpr const char* kModsPage = "#mods";
     // The list and the detail side by side, filling the rest of the window.
     void draw_panes(const Snapshot& model, PluginsHost& host);
     // Once per frame, where the app draws its modals.
@@ -163,6 +210,9 @@ public:
 private:
     void draw_list(const Snapshot& model, PluginsHost& host);
     void draw_detail(const Snapshot& model, std::size_t i, PluginsHost& host);
+    void draw_mods_page(const Snapshot& model, PluginsHost& host, const ListOptIn& opt_in);
+    // The From mods header's "{shield} on >" or "off >", at the right of the row.
+    void draw_mods_page_link(const ListOptIn& opt_in, float right);
     // The team's warning's actions under the origin card (warned_origin).
     void draw_warning(const Snapshot& model, std::size_t i, PluginsHost& host);
     void draw_where(const Snapshot& model, std::size_t i, std::string_view module, const Switches& saved, const Offers& offers,

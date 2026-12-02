@@ -27,7 +27,8 @@ enum class Icon {
     Clock,      // waits for you; an update not on the list yet
     NoSource,   // the triangle: no source code, needs a look
     Anvil,      // comes with Anvil
-    Pc          // the footer line: plugins run with full access to your PC
+    Pc,         // the footer line: plugins run with full access to your PC
+    Folder      // the plugin's own folder (the opt-in's confirmation)
 };
 
 // Draws `icon` in a square of side `size` with its top-left corner at `at`, on
@@ -97,6 +98,13 @@ inline void draw_icon(ImDrawList* draw, ImVec2 at, float size, Icon icon, ImU32 
             draw->AddLine(p(16, 22), p(16, 26.5f), color, t);
             draw->AddLine(p(10, 27), p(22, 27), color, t);
             break;
+        case Icon::Folder: {
+            // A folder with its tab, outlined.
+            const ImVec2 points[] = {p(4, 8), p(12, 8), p(15, 11), p(28, 11), p(28, 26), p(4, 26)};
+            draw->AddPolyline(points, 6, color, t, ImDrawFlags_Closed);
+            draw->AddLine(p(4, 14), p(28, 14), color, t);
+            break;
+        }
     }
 }
 

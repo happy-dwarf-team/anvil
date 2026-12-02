@@ -767,6 +767,41 @@ void origin_tests() {
         calm.plugins = {plugin("fine"), kept};
         CHECK(needs_look(calm).empty());
     });
+    run("the team's list's offer: waiting versions it would approve (#661)", [] {
+        CHECK(list_would_approve(listed_origin()));
+        CHECK(!list_would_approve(withdrawn_origin(WithdrawalKind::Crash)));
+        CHECK(!list_would_approve(blocked_origin()));
+        CHECK(!list_would_approve(OriginFacts{}));
+        OriginFacts standard = listed_origin();
+        standard.standard = true;
+        CHECK(!list_would_approve(standard));
+        Snapshot s;
+        PluginSnap listed = plugin("listed");
+        listed.origin = Origin::FromMod;
+        listed.next = not_loading(LoadState::Why::WaitsForApproval);
+        listed.source = listed_origin();
+        PluginSnap update = plugin("update");
+        update.origin = Origin::FromMod;
+        update.approved = true;
+        update.update_waits = "1.1.0";
+        update.source = listed_origin();  // the card of an update speaks of the files that wait
+        PluginSnap unlisted = listed;
+        unlisted.id = "unlisted";
+        unlisted.source = {};
+        PluginSnap withdrawn = listed;
+        withdrawn.id = "withdrawn";
+        withdrawn.source = withdrawn_origin(WithdrawalKind::Gameplay);
+        PluginSnap approved = plugin("approved");  // loads: nothing waits
+        approved.origin = Origin::FromMod;
+        approved.approved = true;
+        approved.source = listed_origin();
+        s.plugins = {plugin("own"), listed, unlisted, withdrawn, update, approved};
+        const std::vector<LookItem> items = listed_waiting(s);
+        CHECK(items.size() == 2);
+        if (items.size() != 2) return;
+        CHECK(s.plugins[items[0].index].id == "listed" && items[0].version == "1.0.0");
+        CHECK(s.plugins[items[1].index].id == "update" && items[1].version == "1.1.0");
+    });
 }
 
 // The team's warnings (#660): who is warned, the counts, the rows, and the

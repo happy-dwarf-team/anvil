@@ -84,6 +84,11 @@ struct CatalogFetch {
 };
 CatalogFetch fetch_catalog();
 
+// The opt-in's request (ADR 0016 point 27): GET catalog/trusted.json of main
+// alone, at the Manager's start with Approve from the team's list on and when
+// the player turns it on. Runs on a worker thread.
+TeamListFetch fetch_team_list();
+
 // "Install": GET the pinned zip, on the player's confirmation. `bytes` is
 // set only when the size and SHA-256 equal the pin. Runs on a worker thread.
 struct ZipDownload {

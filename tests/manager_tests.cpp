@@ -1568,6 +1568,30 @@ int main(int argc, char** argv) {
         CHECK(pinned_hash_refusal(std::string(64, 'a'), list).empty() && pinned_hash_refusal("", list).empty());
     });
 
+    run("the opt-in's request: only its list approves (#661)", [] {
+        std::string fixture = read(fs::path(ANVIL_SOURCE_DIR) / "tests" / "fixtures" / "catalog" / "trusted.json");
+        std::erase(fixture, '\r');
+        CHECK(approves(TeamListConsent::OptIn) && approves(TeamListConsent::TurnOn));
+        CHECK(!approves(TeamListConsent::ReleaseCheck) && !approves(TeamListConsent::GetCurrentList));
+        trusted::Copies copies{trusted::List{}};
+        TeamListFetch good;
+        good.body = fixture;
+        TeamListTaken taken = take_team_list(good, TeamListConsent::ReleaseCheck, copies);
+        CHECK(taken.replaced && copies.approving() == nullptr);
+        taken = take_team_list(good, TeamListConsent::OptIn, copies);
+        CHECK(taken.replaced && copies.approving() != nullptr);
+        CHECK(contains(taken.log, "(Approve from the team's list) -> 200, ") && contains(taken.log, "it approves listed versions"));
+        trusted::Copies turned{trusted::List{}};
+        taken = take_team_list(good, TeamListConsent::TurnOn, turned);
+        CHECK(turned.approving() != nullptr && contains(taken.log, "(Approve from the team's list, turned on)"));
+        // Offline: nothing approves, and the log says the copy in use stays.
+        trusted::Copies offline_copies{trusted::List{}};
+        TeamListFetch offline;
+        offline.error = offline.english_error = "cannot reach GitHub (error 12007)";
+        taken = take_team_list(offline, TeamListConsent::OptIn, offline_copies);
+        CHECK(!taken.replaced && offline_copies.approving() == nullptr);
+    });
+
     run("the Manager's anvil.log lines: appended while the game is not running, never into a folder without anvil/", [] {
         const std::string line = manager_log_line(ANVIL_LOG_WARNING, 1234.56, "team's list: GET x (release check) -> no list");
         CHECK(line == "[   1234.6 ms] WARN  [manager] team's list: GET x (release check) -> no list\r\n");

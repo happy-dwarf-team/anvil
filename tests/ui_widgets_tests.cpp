@@ -117,6 +117,19 @@ void click(ImVec2 at, const std::function<void()>& body, ImVec2 size = ImVec2(40
     frame(ImVec2(-100, -100), body, size);
 }
 
+// A host with the From mods section page (#661): the switch's state and what was written.
+struct OptInHost final : anvil::ui::PluginsHost {
+    anvil::ui::ListOptIn state;
+    std::vector<bool> written;
+    bool read_only() const override { return false; }
+    void apply(const std::vector<anvil::ui::Edit>&, anvil::ui::OnRefusal) override {}
+    bool known(std::size_t) const override { return true; }
+    void draw_setting_control(std::size_t, std::size_t, bool) override {}
+    std::string shown_value(std::size_t, std::size_t, const std::string& value) const override { return value; }
+    std::optional<anvil::ui::ListOptIn> list_opt_in() const override { return state; }
+    void set_list_opt_in(bool on) override { written.push_back(on); }
+};
+
 const char* kRepository = "https://github.com/example/fixture-plugin";
 const char* kCommit = "3f9c2a71d04be5c8a6e1f0b2d9c7e4a5b6c8d0e1";
 
@@ -455,6 +468,61 @@ int main() {
         snapshot.plugins = {fine};
         frame(ImVec2(-100, -100), body);
         CHECK(items("pill").empty());
+    });
+
+    run("the From mods section page: its header link opens it; the switch asks, or turns off at once (#661)", [] {
+        anvil::ui::Snapshot snapshot;
+        anvil::ui::PluginSnap mod;
+        mod.id = "hello";
+        mod.name = "Hello";
+        mod.version = "1.0.0";
+        mod.origin = anvil::ui::Origin::FromMod;
+        mod.approved = true;
+        mod.approved_by_list = true;
+        mod.next.loads = true;
+        snapshot.plugins = {mod};
+        OptInHost host;
+        host.state.mods = 1;
+        host.state.copy_line = "The team's list: from GitHub, today 18:02.";
+        anvil::ui::PluginsTab tab;
+        const auto body = [&] {
+            tab.draw_panes(snapshot, host);
+            tab.draw_confirm(host);
+        };
+        const ImVec2 size(780, 500);
+        frame(ImVec2(-100, -100), body, size);
+        frame(ImVec2(-100, -100), body, size);
+        std::vector<ImRect> link = items("##mods-page");
+        CHECK(link.size() == 1);
+        if (link.size() != 1) return;
+        click(link[0].GetCenter(), body, size);
+        CHECK(std::string(tab.selected) == anvil::ui::PluginsTab::kModsPage);
+        // Off: turning it on always asks first, and writes nothing yet.
+        std::vector<ImRect> toggle = items("##list-opt-in");
+        CHECK(toggle.size() == 1);
+        if (toggle.size() != 1) return;
+        click(toggle[0].GetCenter(), body, size);
+        frame(ImVec2(-100, -100), body, size);
+        CHECK(host.written.empty());
+        const std::vector<ImRect> turn_on = items("Turn on");
+        CHECK(turn_on.size() == 1);
+        if (turn_on.size() == 1) click(turn_on[0].GetCenter(), body, size);
+        CHECK(host.written == std::vector<bool>{true});
+        // On, with nothing the list approved: off at once.
+        host.state.on = true;
+        host.written.clear();
+        frame(ImVec2(-100, -100), body, size);
+        toggle = items("##list-opt-in");
+        if (toggle.size() == 1) click(toggle[0].GetCenter(), body, size);
+        CHECK(host.written == std::vector<bool>{false});
+        // On, with a plugin the list approved: it asks first.
+        host.state.approved = 1;
+        host.written.clear();
+        frame(ImVec2(-100, -100), body, size);
+        toggle = items("##list-opt-in");
+        if (toggle.size() == 1) click(toggle[0].GetCenter(), body, size);
+        frame(ImVec2(-100, -100), body, size);
+        CHECK(host.written.empty() && items("Turn off").size() == 1);
     });
 
     run("detail: the origin card's link goes to the host", [] {

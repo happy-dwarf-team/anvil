@@ -324,6 +324,8 @@ void ManagerApp::choose_game(const fs::path& dir) {
     running_elsewhere_.clear();
     anvil_missed_ = false;
     launcher_opened_ = false;
+    list_due_ = true;  // the team's list approves here once the folder is read (opt-in on)
+    list_approved_.clear();
     // A player who answered the release question in the game (the overlay's
     // setting) is not asked again here (design §15).
     if (!settings_.asked_releases) {
@@ -419,6 +421,7 @@ void ManagerApp::poll() {
     }
     if (benchmark_busy_ && !benchmark_.busy()) refresh();
     benchmark_busy_ = benchmark_.busy();
+    list_step();
     // The Manager's lines for anvil.log go into the folder only while no game of it runs (ADR 0013 point 6),
     // once the first check of its processes is made, and never between the starts of a benchmark series.
     const bool checked = running_checked_ != std::chrono::steady_clock::time_point{};
@@ -429,6 +432,89 @@ void ManagerApp::log_to_folder(AnvilLogLevel level, const std::string& message) 
     if (screenshot_) return;  // the screenshot mode writes nothing
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started_).count();
     folder_log_.add(manager_log_line(level, ms, message));
+}
+
+void ManagerApp::list_step() {
+    using namespace std::chrono;
+    if (screenshot_) return;  // nothing is fetched or written in the screenshot mode
+    if (optin_fetch_.valid() && optin_fetch_.wait_for(0s) == std::future_status::ready) {
+        const TeamListFetch fetch = optin_fetch_.get();
+        take_list(fetch, optin_consent_);
+        if (trusted::run_copies().approving() == nullptr) {
+            // Offline, or a list that does not validate: plugins wait for the player (ADR 0016 point 18).
+            optin_error_ = team_list_.error.empty() ? fetch.error : team_list_.error;
+            list_due_ = false;
+            log_to_folder(ANVIL_LOG_INFO, "team's list: approved nothing, since no list was fetched under the opt-in");
+        } else {
+            optin_error_.clear();
+        }
+    }
+    if (list_approving_.valid() && list_approving_.wait_for(0s) == std::future_status::ready) {
+        const ListApprovalRun run = list_approving_.get();
+        if (!run.error.empty()) log_to_folder(ANVIL_LOG_WARNING, "team's list: " + run.error);
+        for (const ListApproved& a : run.approved) {
+            log_to_folder(ANVIL_LOG_INFO, list_approval_line(a) + "; it loads when the game starts");
+            list_approved_.push_back(a);
+        }
+        for (const ListApproved& a : run.failed) log_to_folder(ANVIL_LOG_WARNING, list_approval_line(a));
+        if (!run.approved.empty() || !run.failed.empty()) refresh();
+    }
+    if (!list_due_ || optin_fetch_.valid() || list_approving_.valid()) return;
+    // The folder read, its processes checked: the Manager approves only while the game of the folder
+    // does not run and no benchmark series is on (ADR 0013 point 6).
+    const bool checked = running_checked_ != steady_clock::time_point{};
+    if (game_.empty() || !snapshot_ || !snapshot_->report || pending_.valid() || !checked || running_ ||
+        benchmark_.busy()) {
+        return;
+    }
+    const cli::GameReport& report = *snapshot_->report;
+    if (!report.choices.anvil_toml.trusted_list) {
+        list_due_ = false;
+        return;
+    }
+    const std::shared_ptr<const trusted::List> list = trusted::run_copies().approving();
+    if (list == nullptr) {
+        if (optin_requested_) {
+            list_due_ = false;  // the request of this start brought nothing: no retry
+            return;
+        }
+        optin_requested_ = true;
+        optin_consent_ = TeamListConsent::OptIn;
+        optin_fetch_ = std::async(std::launch::async, fetch_team_list);
+        return;
+    }
+    list_due_ = false;
+    const fs::path user = report.user_dir.empty() ? eu4_user_dir(game_) : fs::path(widen(report.user_dir));
+    list_approving_ = std::async(std::launch::async, [game = game_, user, ids = report.inventory.local_ids(), list] {
+        return approve_listed(game, user, ids, *list);
+    });
+}
+
+void ManagerApp::set_list_opt_in(bool on) {
+    // The game may have started since the page was drawn: it writes the switch then (one writer, ADR 0013 point 6).
+    if (game_.empty() || read_only() || game_running(game_)) {
+        running_ = running_ || (!game_.empty() && game_running(game_));
+        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
+        return;
+    }
+    std::string error;
+    if (!set_trusted_list(game_ / "anvil" / "anvil.toml", on, error)) {
+        failed(tr("anvil.toml was not changed"), error, error.find("error 5)") != std::string::npos);
+        return;
+    }
+    log_to_folder(ANVIL_LOG_INFO, on ? "the player turned on Approve from the team's list (trusted_list in anvil.toml)"
+                                     : "the player turned off Approve from the team's list (trusted_list in anvil.toml); "
+                                       "its approvals stay");
+    if (on) {
+        offer_id_.clear();  // the offer of the switch is answered
+        // Turning it on requests the list and approves at once (ADR 0016 point 24).
+        if (!optin_fetch_.valid()) {
+            optin_consent_ = TeamListConsent::TurnOn;
+            optin_fetch_ = std::async(std::launch::async, fetch_team_list);
+        }
+        list_due_ = true;
+    }
+    refresh();
 }
 
 void ManagerApp::take_list(const TeamListFetch& fetch, TeamListConsent consent) {
@@ -489,6 +575,25 @@ void ManagerApp::draw() {
                 download_ = plugin;
                 open_download_ = true;
             }
+        }
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_.starts_with("list-") && settled() && snapshot_ && snapshot_->report) {
+        const std::string& selected = plugins_tab_.selected;
+        if (shot_dialog_ == "list-on") plugins_tab_.ask(mui::list_on_confirm());
+        if (shot_dialog_ == "list-off") {
+            size_t approved = 0;
+            for (const cli::GameModPlugin& m : snapshot_->report->mod_plugins) approved += m.approved_by == "list" ? 1 : 0;
+            plugins_tab_.ask(mui::list_off_confirm(std::max<size_t>(approved, 1)));
+        }
+        if (shot_dialog_ == "list-failed") optin_error_ = team_list_.error.empty() ? std::string("12007") : team_list_.error;
+        for (const cli::GameModPlugin& m : snapshot_->report->mod_plugins) {
+            if (m.id != selected) continue;
+            if (shot_dialog_ == "list-offer") {
+                offer_id_ = m.id;
+                offer_version_ = m.version;
+            }
+            if (shot_dialog_ == "list-approved") list_approved_.push_back(ListApproved{0, m.id, m.version, m.mod, m.hash, ""});
         }
         shot_dialog_.clear();
     }
@@ -1151,6 +1256,12 @@ void ManagerApp::draw_approve_modal() {
             failed(tr("The plugin was not approved"), error, false);
             refresh();
             return;
+        }
+        // A listed version approved by hand with the opt-in off: the result offers it (design §14).
+        offer_id_.clear();
+        if (!snapshot_->report->choices.anvil_toml.trusted_list && mui::list_would_approve(prompt.origin)) {
+            offer_id_ = p.id;
+            offer_version_ = p.version;
         }
         approve_.reset();
         refresh();

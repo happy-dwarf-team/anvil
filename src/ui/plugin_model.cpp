@@ -181,6 +181,19 @@ LookCounts look_counts(const Snapshot& snapshot) {
     return c;
 }
 
+bool list_would_approve(const OriginFacts& origin) {
+    return origin.level == SourceLevel::Verified && !origin.standard && !origin.withdrawn && !origin.blocked;
+}
+
+std::vector<LookItem> listed_waiting(const Snapshot& snapshot) {
+    std::vector<LookItem> items = needs_look(snapshot);
+    std::erase_if(items, [&](const LookItem& item) {
+        const PluginSnap& p = snapshot.plugins[item.index];
+        return item.why != LookItem::Why::Waits || p.origin != Origin::FromMod || !list_would_approve(p.source);
+    });
+    return items;
+}
+
 const OriginFacts* warned_origin(const PluginSnap& p) {
     const OriginFacts* o = &p.source;
     if (p.origin == Origin::FromMod) {

@@ -129,7 +129,8 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
         weak_wrapped(mui::prompt_byline(authors, m.mod));
         if (!m.approved_hash.empty() && m.state != ModPluginState::Pending) {
             const mui::PluginSnap& p = app.plugins_->model.plugins[i];
-            mui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect || m.copy_missing);
+            mui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect || m.copy_missing,
+                               m.approved_by == "list");
         }
     }
 
@@ -153,9 +154,40 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
         if (!source(i).folder.empty() && ImGui::Button(tr("Remove..."))) app.ask_remove(source(i).folder);
     }
     void draw_revoked(size_t i) override {
+        const mui::PluginSnap& p = app.plugins_->model.plugins[i];
+        // The offer after the player approved a listed version with the opt-in off (design §14).
+        if (!app.offer_id_.empty() && app.offer_id_ == p.id && p.origin == mui::Origin::FromMod) {
+            switch (mui::draw_approved_offer(p.name, app.offer_version_, p.name, false)) {
+            case mui::OfferAnswer::TurnOn:
+                app.offer_id_.clear();
+                app.plugins_tab_.ask(mui::list_on_confirm());
+                break;
+            case mui::OfferAnswer::NotNow: app.offer_id_.clear(); break;
+            case mui::OfferAnswer::None: break;
+            }
+        }
         if (app.revoked_entry_.empty() || app.revoked_entry_ != mui::entry_key(app.plugins_->model, i)) return;
         mui::banner("revoked", Tone::Good, trf("{0} revoked. It won't load from the next start.", {app.revoked_name_}));
     }
+
+    // The From mods section page (design §15): Approve from the team's list.
+    std::optional<mui::ListOptIn> list_opt_in() const override {
+        const cli::GameReport& report = *app.snapshot_->report;
+        mui::ListOptIn o;
+        o.on = report.choices.anvil_toml.trusted_list;
+        std::set<std::string> mods;
+        for (const cli::GameModPlugin& m : report.mod_plugins) {
+            mods.insert(m.mod);
+            if (!m.approved_hash.empty() && m.approved_by == "list") ++o.approved;
+        }
+        o.mods = mods.size();
+        // The copy of the team's list in use (ADR 0016 point 30, design §15), always shown.
+        const TeamListLine line = team_list_line(app.team_list_, app.shown_now(), ANVIL_VERSION);
+        o.copy_line = line.text;
+        o.copy_warning = line.warning;
+        return o;
+    }
+    void set_list_opt_in(bool on) override { app.set_list_opt_in(on); }
 
     void draw_notes(size_t i) override {
         const mui::PluginSnap& p = app.plugins_->model.plugins[i];
@@ -201,10 +233,6 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
     }
     void draw_section_note(mui::Origin origin, const mui::SectionCounts&) override {
         if (origin != mui::Origin::FromMod) return;
-        // The copy of the team's list in use (ADR 0016 point 30, design §15), always shown.
-        const TeamListLine line = team_list_line(app.team_list_, app.shown_now(), ANVIL_VERSION);
-        if (line.warning) colored_wrapped(::anvil::ui::kWarn, line.text);
-        else weak_wrapped(line.text);
         // The header counts what waits and what cannot load (docs/ui-design-system.md,
         // "Section header"); only the playset's warnings are added here.
         const cli::GameReport& report = *app.snapshot_->report;
@@ -343,6 +371,11 @@ void ManagerApp::draw_plugins_tab() {
     // A fetch refused for a newer `schema`: what the copy in hand cannot warn about (design §15).
     if (trusted::run_copies().newer_schema_seen()) mui::draw_schema_line(mui::newest_date(*trusted::run_copies().freshest()));
     plugins_tab_.draw_needs_look(model);
+    // What the team's list did at this start, and its offer (design §15).
+    mui::ListNews news;
+    for (const ListApproved& a : list_approved_) news.approved.push_back(a.id);
+    news.failed = report->choices.anvil_toml.trusted_list && !optin_error_.empty();
+    plugins_tab_.draw_list_lines(model, host, news);
     plugins_tab_.draw_pending(model, host);
     ImGui::Spacing();
     plugins_tab_.draw_panes(model, host);
@@ -478,12 +511,19 @@ void ManagerApp::ask_revoke(size_t i) {
     const cli::GameModPlugin& m = *plugins_->sources[i].mod;
     const mui::PluginSnap& p = plugins_->model.plugins[i];
     const std::vector<std::string> needed_by = mui::view(plugins_->model, p).needed_by;
+    // A revocation of a version the team does not warn about is the player's refusal: the list
+    // does not approve the plugin from this mod again (ADR 0016 point 19). One from a warning
+    // records nothing.
+    const bool declined = mui::warned_origin(p) == nullptr;
     mui::Confirm c;
     c.title = trf("Revoke {0}?", {p.name});
     c.button = tr("Revoke");
     c.style = ActStyle::Danger;
     c.lines = {mui::revoke_question(plugins_->model, needed_by)};
-    c.action = [this, m, key = mui::entry_key(plugins_->model, i), name = p.name] {
+    if (declined && snapshot_->report->choices.anvil_toml.trusted_list) {
+        c.notes = {tr("The team's list won't approve it again until you do.")};
+    }
+    c.action = [this, m, declined, key = mui::entry_key(plugins_->model, i), name = p.name] {
         // The game may have started since the page was drawn: it has this copy loaded.
         if (game_running(game_)) {
             running_ = true;
@@ -491,7 +531,7 @@ void ManagerApp::ask_revoke(size_t i) {
             return;
         }
         std::string error;
-        if (!revoke_shown_plugin(game_, m, error)) {
+        if (!revoke_shown_plugin(game_, m, error, declined)) {
             failed(tr("The approval was not revoked"), error, false);
         } else {
             revoked_entry_ = key;
