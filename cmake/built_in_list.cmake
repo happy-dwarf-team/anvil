@@ -14,6 +14,11 @@ else()
 endif()
 string(LENGTH "${bytes}" hex_length)
 math(EXPR size "${hex_length} / 2")
+if(size EQUAL 0)
+    # An empty file: one byte in the array, so it compiles, and none in the
+    # list, which then does not validate (a test fails the build's CI).
+    set(bytes "00")
+endif()
 string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
 # 24 bytes a line (CMake's regular expressions have no {n}).
 string(REPEAT "0x[0-9a-f][0-9a-f]," 24 line)

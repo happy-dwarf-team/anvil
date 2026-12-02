@@ -2,7 +2,6 @@
 
 #include "json.hpp"
 #include "manifest.hpp"
-#include "semver.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -46,18 +45,66 @@ bool is_date(std::string_view text) {
     return day <= kDays[month - 1] + (month == 2 && leap ? 1 : 0);
 }
 
-// One line of 1 to kMaxReason characters with no white space around it.
-bool is_reason(std::string_view text) {
-    if (text.empty()) return false;
-    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'; };
-    if (space(text.front()) || space(text.back())) return false;
-    size_t characters = 0;
-    for (const char c : text) {
-        const auto u = static_cast<unsigned char>(c);
-        if (u < 0x20 || u == 0x7F) return false;
-        if ((u & 0xC0) != 0x80) ++characters;  // UTF-8: count lead bytes
+// The code points of UTF-8 text (the JSON reader checked the encoding).
+std::vector<char32_t> code_points(std::string_view text) {
+    std::vector<char32_t> out;
+    for (size_t i = 0; i < text.size();) {
+        const auto u = static_cast<unsigned char>(text[i]);
+        const size_t length = u < 0x80 ? 1 : u < 0xE0 ? 2 : u < 0xF0 ? 3 : 4;
+        char32_t c = length == 1 ? u : length == 2 ? (u & 0x1F) : length == 3 ? (u & 0x0F) : (u & 0x07);
+        for (size_t k = 1; k < length && i + k < text.size(); ++k) c = (c << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3F);
+        out.push_back(c);
+        i += length;
     }
-    return characters <= kMaxReason;
+    return out;
+}
+
+// What Python's str.strip() removes, as the list's CI strips a reason.
+bool is_python_space(char32_t c) {
+    return (c >= 0x09 && c <= 0x0D) || (c >= 0x1C && c <= 0x20) || c == 0x85 || c == 0xA0 || c == 0x1680 ||
+           (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+// One line of 1 to kMaxReason characters with no white space around it, as
+// update.py's valid_reason: no character below U+0020, and nothing str.strip()
+// would remove at either end.
+bool is_reason(std::string_view text) {
+    const std::vector<char32_t> chars = code_points(text);
+    if (chars.empty() || chars.size() > kMaxReason) return false;
+    if (is_python_space(chars.front()) || is_python_space(chars.back())) return false;
+    return std::none_of(chars.begin(), chars.end(), [](char32_t c) { return c < 0x20; });
+}
+
+// SemVer 2.0 as update.py's SEMVER pattern: MAJOR.MINOR.PATCH without leading
+// zeros, an optional pre-release of dot-separated identifiers (numeric ones
+// without leading zeros) and optional build metadata. Stricter than
+// Version::parse, which trims and ignores what follows '+'.
+bool is_semver(std::string_view text) {
+    const auto numeric = [](std::string_view part) {
+        return !part.empty() && std::all_of(part.begin(), part.end(), is_digit) && (part.size() == 1 || part[0] != '0');
+    };
+    const auto identifiers = [](std::string_view list, bool pre) {
+        size_t at = 0;
+        while (true) {
+            const size_t dot = list.find('.', at);
+            const std::string_view id = list.substr(at, dot == std::string_view::npos ? std::string_view::npos : dot - at);
+            if (id.empty() || !std::all_of(id.begin(), id.end(), [](char c) { return is_alnum(c) || c == '-'; })) return false;
+            if (pre && std::all_of(id.begin(), id.end(), is_digit) && id.size() > 1 && id[0] == '0') return false;
+            if (dot == std::string_view::npos) return true;
+            at = dot + 1;
+        }
+    };
+    const size_t plus = text.find('+');
+    if (plus != std::string_view::npos && !identifiers(text.substr(plus + 1), false)) return false;
+    std::string_view core = text.substr(0, plus);
+    const size_t dash = core.find('-');
+    if (dash != std::string_view::npos && !identifiers(core.substr(dash + 1), true)) return false;
+    core = core.substr(0, dash);
+    const size_t first = core.find('.');
+    const size_t second = first == std::string_view::npos ? first : core.find('.', first + 1);
+    if (second == std::string_view::npos) return false;
+    return numeric(core.substr(0, first)) && numeric(core.substr(first + 1, second - first - 1)) &&
+           numeric(core.substr(second + 1));
 }
 
 // A Workshop item id: 1 to 20 digits, not starting with 0.
@@ -174,7 +221,7 @@ ListedVersion read_version(const Json& value, const std::string& where) {
     object(value, where);
     ListedVersion v;
     v.version = text(value, "version", where);
-    if (!Version::parse(v.version)) fail(where + ": version '" + v.version + "' is not a SemVer version");
+    if (!is_semver(v.version)) fail(where + ": version '" + v.version + "' is not a SemVer version");
     v.hash = text(value, "hash", where);
     if (!is_lower_hex(v.hash, 64)) fail(where + ": hash is not 64 lower-case hex digits");
     v.commit = text(value, "commit", where);

@@ -242,22 +242,23 @@ set(ANVIL_STANDARD_PLUGINS anvil-game anvil-overlay anvil-log-throttle anvil-map
 # version.dll links none of it.
 set(ANVIL_TRUSTED_LIST ${PROJECT_SOURCE_DIR}/catalog/trusted.json)
 set(ANVIL_BUILT_IN_LIST_CPP ${CMAKE_CURRENT_BINARY_DIR}/generated/built_in_list.cpp)
-set(_built_in_list_depends ${PROJECT_SOURCE_DIR}/cmake/built_in_list.cmake ${PROJECT_SOURCE_DIR}/cmake/empty_trusted.json)
-if(EXISTS ${ANVIL_TRUSTED_LIST})
-    list(APPEND _built_in_list_depends ${ANVIL_TRUSTED_LIST})
-else()
+if(NOT EXISTS ${ANVIL_TRUSTED_LIST})
     message(STATUS "catalog/trusted.json does not exist yet: Anvil builds in an empty team's list")
 endif()
-# A list that appears later configures the build again.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/catalog)
 string(REPLACE ";" "," _standard_ids "${ANVIL_STANDARD_PLUGINS}")
-add_custom_command(OUTPUT ${ANVIL_BUILT_IN_LIST_CPP}
-    COMMAND ${CMAKE_COMMAND} -DLIST=${ANVIL_TRUSTED_LIST} -DSTANDARD=${_standard_ids} -DOUT=${ANVIL_BUILT_IN_LIST_CPP}
-            -P ${PROJECT_SOURCE_DIR}/cmake/built_in_list.cmake
-    DEPENDS ${_built_in_list_depends}
+set(_built_in_list_command ${CMAKE_COMMAND} -DLIST=${ANVIL_TRUSTED_LIST} -DSTANDARD=${_standard_ids}
+    -DOUT=${ANVIL_BUILT_IN_LIST_CPP} -P ${PROJECT_SOURCE_DIR}/cmake/built_in_list.cmake)
+# Written once now, so the source exists, and then at every build: the script
+# rewrites it only when the list changed (or appeared, or went away), so an
+# unchanged list compiles nothing again.
+execute_process(COMMAND ${_built_in_list_command} COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(anvil_built_in_list
+    COMMAND ${_built_in_list_command}
+    BYPRODUCTS ${ANVIL_BUILT_IN_LIST_CPP}
     COMMENT "Building the team's list into anvil_core"
     VERBATIM)
 target_sources(anvil_core PRIVATE ${ANVIL_BUILT_IN_LIST_CPP})
+add_dependencies(anvil_core anvil_built_in_list)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 add_subdirectory(plugins/anvil-game)
 # anvil-overlay, the standard plugin of design §15 (notifications and the

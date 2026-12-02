@@ -139,6 +139,14 @@ int main() {
         CHECK(refused(changed("\"workshop\": \"1234567890\"", "\"workshop\": \"0123\""), "workshop is not"));
         CHECK(refused(changed("\"workshop\": \"987654321\"", "\"workshop\": 987654321"), "workshop is not a string"));
         CHECK(refused(changed("\"version\": \"1.1.0\"", "\"version\": \"1.1\""), "is not a SemVer version"));
+        // SemVer exactly as update.py's pattern takes it, stricter than Version::parse.
+        for (const char* bad : {" 1.1.0", "1.1.0 ", "1.1.0+", "1.1.0-01", "1.1.0-a..b", "1.1.0-\xC3\xA9", "1.1.0+a+b", "01.1.0",
+                                "1.1.0-", "1.1.0.0", "v1.1.0"}) {
+            CHECK(refused(changed("\"version\": \"1.1.0\"", std::string("\"version\": \"") + bad + "\""), "is not a SemVer version"));
+        }
+        for (const char* good : {"1.1.0-rc.1", "1.1.0-0a.1", "1.1.0+build.007", "1.1.0-rc.1+b", "4294967296.0.0", "1.1.0-x-y"}) {
+            CHECK(trusted::parse_list(changed("\"version\": \"1.1.0\"", std::string("\"version\": \"") + good + "\"")).list);
+        }
         CHECK(refused(changed(kNewHash, std::string(kNewHash).substr(0, 63)), "hash is not 64 lower-case hex digits"));
         CHECK(refused(changed(kNewHash, std::string(64, 'A')), "hash is not 64 lower-case hex digits"));
         CHECK(refused(changed(std::string(40, 'b'), std::string(39, 'b')), "commit is not 40"));
@@ -162,6 +170,13 @@ int main() {
         std::string polish;
         for (int i = 0; i < 500; ++i) polish += "\xC5\x82";
         CHECK(trusted::parse_list(changed("Crashes on load with another plugin.", polish)).list);
+        // As update.py's valid_reason: DEL is allowed, what str.strip() removes is not at either end.
+        CHECK(trusted::parse_list(changed("Crashes on load with another plugin.", "a\\u007fb")).list);
+        for (const char* end : {"\\u00a0", "\\u0085", "\\u2028", "\\u3000", "\\u2009"}) {
+            CHECK(refused(changed("Crashes on load with another plugin.", std::string("Crashes.") + end), "reason is not one line"));
+            CHECK(refused(changed("Crashes on load with another plugin.", std::string(end) + "Crashes."), "reason is not one line"));
+        }
+        CHECK(trusted::parse_list(changed("Crashes on load with another plugin.", "Crashes\\u00a0on load.")).list);
         CHECK(refused(changed("\"withdrawn\": {", "\"withdrawn\": 1, \"x\": {"), "withdrawn: not an object"));
         CHECK(refused("{\"schema\": 1, \"plugins\": [{\"game\": \"eu4\", \"id\": \"a\", \"repository\": "
                       "\"https://github.com/o/a\", \"repository_id\": 1, \"workflow\": \".github/workflows/r.yml\", "
