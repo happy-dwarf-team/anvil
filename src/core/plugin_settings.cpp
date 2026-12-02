@@ -210,20 +210,36 @@ void PluginSettings::drop_subscriptions() {
     for (auto& slot : slots_) slot->subscribers.clear();
 }
 
-PluginSettings::Change PluginSettings::set(AnvilSetting id, const SettingValue& value) {
+PluginSettings::Change PluginSettings::check(AnvilSetting id, const SettingValue& value) const {
     Change change;
     const Setting* s = schema_.get(id);
     if (s == nullptr) {
         change.result = ANVIL_ERROR_NOT_DECLARED;
         change.error = "setting " + std::to_string(id) + " is not declared";
-        return change;
-    }
-    const SettingValue v = normalized(*s, value);
-    if (std::string problem = check_setting_value(*s, v); !problem.empty()) {
+    } else if (std::string problem = check_setting_value(*s, normalized(*s, value)); !problem.empty()) {
         change.result = ANVIL_ERROR_INVALID_ARGUMENT;
         change.error = s->name + ": " + problem;
-        return change;
     }
+    return change;
+}
+
+PluginSettings::Change PluginSettings::check_text(AnvilSetting id, std::string_view text) const {
+    const Setting* s = schema_.get(id);
+    if (s == nullptr) return check(id, {});
+    Change change;
+    std::string error;
+    if (!parse_setting_text(*s, text, error)) {
+        change.result = ANVIL_ERROR_INVALID_ARGUMENT;
+        change.error = s->name + ": " + error;
+    }
+    return change;
+}
+
+PluginSettings::Change PluginSettings::set(AnvilSetting id, const SettingValue& value) {
+    if (Change refused = check(id, value); refused.result != ANVIL_OK) return refused;
+    Change change;
+    const Setting* s = schema_.get(id);
+    const SettingValue v = normalized(*s, value);
     std::vector<Slot::Subscriber> notify;
     {
         const std::lock_guard lock(mutex_);
@@ -260,17 +276,9 @@ PluginSettings::Change PluginSettings::set(AnvilSetting id, const SettingValue& 
 }
 
 PluginSettings::Change PluginSettings::set_text(AnvilSetting id, std::string_view text) {
-    const Setting* s = schema_.get(id);
-    if (s == nullptr) return set(id, {});
+    if (Change refused = check_text(id, text); refused.result != ANVIL_OK) return refused;
     std::string error;
-    const auto value = parse_setting_text(*s, text, error);
-    if (!value) {
-        Change change;
-        change.result = ANVIL_ERROR_INVALID_ARGUMENT;
-        change.error = s->name + ": " + error;
-        return change;
-    }
-    return set(id, *value);
+    return set(id, *parse_setting_text(*schema_.get(id), text, error));
 }
 
 PluginSettings::Change PluginSettings::reset(AnvilSetting id) {
