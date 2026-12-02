@@ -346,6 +346,10 @@ if(ANVIL_BUILD_TESTS)
         add_test(NAME anvil_catalog_update_tests
                  COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/catalog_update_tests.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/catalog/update.py)
+        # catalog/weekly.py, the weekly check of the list and the team's Workshop items, without the network.
+        add_test(NAME anvil_catalog_weekly_tests
+                 COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/catalog_weekly_tests.py
+                         ${CMAKE_CURRENT_SOURCE_DIR}/catalog/weekly.py)
     endif()
 
     add_executable(anvil_game_tests tests/game_tests.cpp)
