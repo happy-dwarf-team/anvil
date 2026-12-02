@@ -18,3 +18,7 @@
   contributors get a review and a recommendation; the maintainer decides on merging them.
   Do not bypass CI or branch protection, and do not change repository settings beyond what
   auto-merge needs.
+- A pull request that changes `catalog/trusted.json` (a listed version, a withdrawal or a
+  block) is prepared by the agent and **never merged by it**: the maintainer merges it by hand
+  after reading the source diff ([ADR 0016](docs/adr/0016-team-reviewed-plugin-list.md)
+  point 8, `.github/CODEOWNERS`). Mark it ready and leave it; do not enable auto-merge on it.

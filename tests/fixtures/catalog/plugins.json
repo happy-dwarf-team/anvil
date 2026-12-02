@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "demo",
+      "repo": "https://github.com/happy-dwarf-team/demo",
+      "version": "1.1.0",
+      "zip": {
+        "url": "https://github.com/happy-dwarf-team/demo/releases/download/v1.1.0/demo-windows-x64.zip",
+        "size": 530,
+        "sha256": "3efc149a6d3c107f7fc7006c21408acbcf7389a3fb97741f6eba45ced84ae2ba"
+      }
+    }
+  ]
+}

@@ -159,6 +159,97 @@ version, the Anvil range, `affects_gameplay` and the builds from its
 or link changes by hand. Players get the new list with "Get the current list";
 the copy inside the Manager follows with the next Anvil release.
 
+### The trusted list
+
+`catalog/trusted.json` lists the plugin versions the team reviewed, by folder
+hash ([ADR 0016](docs/adr/0016-team-reviewed-plugin-list.md); the format in
+[design §14.2](docs/design.md#142-the-teams-list), the review in
+[catalog/REVIEW.md](catalog/REVIEW.md)). Its pull requests are
+`chore(catalog)`, so no Anvil release starts.
+
+**Only the maintainer merges a pull request that changes `trusted.json`**, a
+withdrawal or a block included (`.github/CODEOWNERS`). An agent prepares it,
+marks it ready when its checks pass and never merges it; the maintainer merges
+it by hand after reading the source diff. CI compares with the base as it was
+when it ran: when another change to `trusted.json` reached `main` since, update
+the branch and let CI run again before merging.
+
+The `Catalog` step of the `windows` job runs `update.py --check --base <file>`,
+where the file is `trusted.json` of the checked-out commit's first parent (the
+base branch in a pull request), or empty when that commit has none. Until the
+list exists the step only checks the pins. Run it locally against `main`:
+
+```powershell
+git show origin/main:catalog/trusted.json > $env:TEMP\trusted-base.json   # or an empty file before the list exists
+python catalog/update.py --check --base $env:TEMP\trusted-base.json
+```
+
+Without `--base` it verifies every version and skips the checks against the
+base. Every run checks the whole file, without downloads:
+
+- the schema strictly: an unknown key, a key twice in one object, a missing
+  one or a value of the wrong form fails (`schema` 1, `game` from `eu4`, a plugin id, `https://github.com/<owner>/<name>`,
+  a numeric `repository_id`, `.github/workflows/<name>.yml`, SemVer versions,
+  64 lower-case hex digits for hashes, 40 for commits, a release asset URL
+  ending in `.zip`, UTC dates, `basis` `reviewed` or `baseline`, `withdrawn.kind`
+  `security`, `crash`, `gameplay` or `other`, a reason of one line and at most
+  500 characters, a withdrawal dated no earlier than the listing);
+- the order: plugins by `game`, then `id`; versions newest first by SemVer
+  precedence; `blocked` by `game`, `id`, then `hash`;
+- uniqueness: `game` + `id`, a version within a plugin, and a hash across all
+  versions and `blocked`;
+- retention: at most 10 versions per plugin that are not withdrawn;
+- the catalog: a version `plugins.json` pins has the same zip `sha256` in both
+  files, and the pin is never a withdrawn version. Each pin's downloaded zip is
+  also hashed, and a pin whose folder hash is withdrawn or blocked fails.
+
+Against the base:
+
+- **finality:** a `blocked` entry, a withdrawn version or its `withdrawn` is
+  never removed, and a withdrawn version keeps its hash; removing the file
+  fails too; a listed version is withdrawn, never moved to `blocked`;
+- **a listed version never changes** except by gaining `withdrawn`: a new
+  build is a new version;
+- **`basis`:** never changes; a version added as `baseline` passes only in the
+  pull request that creates `trusted.json`, only for a `happy-dwarf-team`
+  repository and only for the version `plugins.json` pins;
+- **a new repository:** when a plugin's `repository_id` changes, its older
+  versions that are not withdrawn are removed in the same pull request;
+- **a rename or transfer:** a new `repository` with the same `repository_id`
+  must be where GitHub has that id now (`gh api repositories/<id>`);
+- **a new signer:** when `workflow` changes, the versions that stay and are not
+  withdrawn are verified again with it (checks 1–5).
+
+Each version added is downloaded and verified:
+
+1. `zip.url` is a release asset of the plugin's `repository` and has
+   `zip.sha256` (a version verified again after a rename keeps its old URL,
+   which GitHub redirects);
+2. `gh attestation verify <zip> --repo <owner/name> --signer-workflow <owner/name>/<workflow> --deny-self-hosted-runners --source-digest <commit> --format json`
+   passes, and every attestation names `repository_id`, `commit`, a
+   GitHub-hosted runner and exactly that workflow as its signer;
+3. the release tag in the URL points to `commit`;
+4. the zip's top level holds `<id>/` and at most `SHA256SUMS.txt`; no entry has
+   a backslash, an empty, `.` or `..` part, a name Windows cannot hold (a
+   device name included), a name not marked as UTF-8, or a name the Workshop
+   upload drops (`.git*`, `*.vdf`, `workshop.toml`); no link, no two files that
+   differ only in case (in any script, as NTFS folds them), at most
+   4096 files and 256 MB; the folder hash of `<id>/` (design §14.1) is `hash`;
+   `plugin.toml` has the entry's `id` and `version`, and, for an added version,
+   its `repository` (older versions keep their URL after a rename);
+5. every build in the folder's `symbols.toml` starts with `<game>-`;
+6. (the whole-file pin check above);
+7. (the `basis` rules above);
+8. a version added as `reviewed` has an immutable release:
+   `gh release verify <tag> -R <owner/name>` passes. `baseline` versions are
+   exempt.
+
+Unchanged versions are not downloaded, so a release zip that disappeared never
+blocks an unrelated pull request, and a pull request that only withdraws
+versions, adds `blocked` entries or removes versions passes without downloads.
+`tests/tools/catalog_update_tests.py` (in `ctest`) covers each refusal without
+the network.
+
 ## Versions and releases
 
 Releases are automated with

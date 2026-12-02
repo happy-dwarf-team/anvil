@@ -315,6 +315,10 @@ if(ANVIL_BUILD_TESTS)
         add_test(NAME anvil_symbols_to_digest_tests
                  COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/symbols_to_digest_tests.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/tools/symbols-to-digest.py)
+        # catalog/update.py's checks of the trusted list (ADR 0016), without the network.
+        add_test(NAME anvil_catalog_update_tests
+                 COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/catalog_update_tests.py
+                         ${CMAKE_CURRENT_SOURCE_DIR}/catalog/update.py)
     endif()
 
     add_executable(anvil_game_tests tests/game_tests.cpp)

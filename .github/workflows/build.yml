@@ -106,14 +106,30 @@ jobs:
       # The plugin catalog (ADR 0002): every pinned zip has the size and SHA-256
       # of its entry, the build provenance of its plugin's repository and the
       # manifest the entry describes. The Manager trusts only these pins.
+      # The trusted list (ADR 0016): the whole file every run; the versions added
+      # or changed against the base commit (the checked-out commit's first parent:
+      # the base branch in a pull request, the previous commit on main) are
+      # downloaded and verified, and withdrawals and blocks stay. An empty base
+      # file means the base has no trusted.json yet. CONTRIBUTING.md lists the
+      # checks.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
 
       - name: Catalog
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python -I catalog/update.py --check
+        run: |
+          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          git fetch --no-tags --depth=1 origin "$base"
+          if git cat-file -e "$base:catalog/trusted.json" 2>/dev/null; then
+            git show "$base:catalog/trusted.json" > "$RUNNER_TEMP/trusted-base.json"
+          else
+            : > "$RUNNER_TEMP/trusted-base.json"
+          fi
+          echo "base: $base"
+          python -X utf8 -I catalog/update.py --check --base "$RUNNER_TEMP/trusted-base.json"
 
       # Rust (design §9): the bindings match the headers, anvil gen's Rust output
       # compiles, both crates package, and the Rust examples build and load in the
