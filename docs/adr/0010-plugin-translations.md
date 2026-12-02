@@ -8,7 +8,7 @@ The overlay and the Manager speak eight languages besides English ([#158](https:
 
 1. **A plugin translation is a file of the plugin package:** `translations/<code>.toml` next to `plugin.toml`, one per language, with the codes of `ANVIL_LANGUAGE`: `fr`, `de`, `es`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `pl`. English has no file: `plugin.toml` and `settings.toml` are the source. The plugin versions and releases its translations with its texts.
 2. **No new key in `plugin.toml` or `settings.toml`.** Both files refuse unknown keys, and an older Anvil skips a plugin whose file it cannot read (as with `absent`, design §5.2). A folder no older Anvil reads changes nothing there: the plugin shows English and loads as before, so a plugin adds translations without raising its `anvil` range.
-3. **A text is looked up by its English words**, as the catalogs of Anvil's own texts are (`src/i18n/catalog_*.cpp`):
+3. **A text is looked up by its English words**, as the catalogs of Anvil's own texts are (`src/i18n/catalog_*.cpp` then; since 2026-12-03 `src/i18n/translations/<code>.toml`, this format with a review status per entry, design §15):
 
    ```toml
    status = "draft"            # "checked" once a native speaker checked it

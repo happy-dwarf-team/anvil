@@ -9,10 +9,10 @@ atlas, merged into the Latin font.
 
 | File | Language | Face of Source Han Sans 2.005R |
 | --- | --- | --- |
-| `anvil-cjk-sc.otf` | Simplified Chinese (`catalog_zh_hans.cpp`) | SC Regular |
-| `anvil-cjk-tc.otf` | Traditional Chinese (`catalog_zh_hant.cpp`) | TC Regular |
-| `anvil-cjk-jp.otf` | Japanese (`catalog_ja.cpp`) | J Regular |
-| `anvil-cjk-kr.otf` | Korean (`catalog_ko.cpp`) | K Regular |
+| `anvil-cjk-sc.otf` | Simplified Chinese (`translations/zh-Hans.toml`) | SC Regular |
+| `anvil-cjk-tc.otf` | Traditional Chinese (`translations/zh-Hant.toml`) | TC Regular |
+| `anvil-cjk-jp.otf` | Japanese (`translations/ja.toml`) | J Regular |
+| `anvil-cjk-kr.otf` | Korean (`translations/ko.toml`) | K Regular |
 
 Each is a subset with the characters of its catalog and of `catalog/plugins.json` beyond Latin Extended-A (a few hundred,
 35–115 KB), without hinting and OpenType layout, which ImGui does not use. A region's own

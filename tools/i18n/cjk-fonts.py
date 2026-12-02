@@ -1,7 +1,7 @@
 """Writes the overlay's and the Manager's CJK fonts (src/i18n/fonts/README.md).
 
 Each font is the subset of one Source Han Sans Regular face that holds the
-characters its catalog uses (src/i18n/catalog_<code>.cpp) and those of the
+characters its catalog uses (src/i18n/translations/<code>.toml) and those of the
 language's texts in the plugin catalog (catalog/plugins.json, which the
 Manager's Catalog page shows) beyond the Latin font: Simplified Chinese from the SC face, Traditional Chinese from TC,
 Japanese from the default (J) face and Korean from K. The subsets are
@@ -21,8 +21,8 @@ Needs fontTools (pip install fonttools==4.55.3).
 import hashlib
 import json
 import pathlib
-import re
 import sys
+import tomllib
 
 from fontTools import subset
 from fontTools.ttLib import TTCollection
@@ -31,12 +31,12 @@ TTC_SHA256 = "1382ea173f57af2ef9de32b41ce24d9c33fe69b8f4f2eae7cf05e64a4efd8aef"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "src" / "i18n" / "fonts"
 
-# catalog, face index in the collection, region, output file, code in catalog/plugins.json
+# language code (its catalog and its key in catalog/plugins.json), face index in the collection, region, output file
 FONTS = [
-    ("zh_hans", 17, "SC", "anvil-cjk-sc.otf", "zh-Hans"),
-    ("zh_hant", 18, "TC", "anvil-cjk-tc.otf", "zh-Hant"),
-    ("ja", 15, "JP", "anvil-cjk-jp.otf", "ja"),
-    ("ko", 16, "KR", "anvil-cjk-kr.otf", "ko"),
+    ("zh-Hans", 17, "SC", "anvil-cjk-sc.otf"),
+    ("zh-Hant", 18, "TC", "anvil-cjk-tc.otf"),
+    ("ja", 15, "JP", "anvil-cjk-jp.otf"),
+    ("ko", 16, "KR", "anvil-cjk-kr.otf"),
 ]
 
 
@@ -47,11 +47,12 @@ def latin(cp: int) -> bool:
 
 
 def catalog_characters(code: str) -> set[int]:
-    text = (ROOT / "src" / "i18n" / f"catalog_{code}.cpp").read_text(encoding="utf-8")
-    literals = re.findall(r'"((?:[^"\\]|\\.)*)"', text)
+    """The characters of the language's translations (entries are strings or {text, status})."""
+    data = tomllib.loads((ROOT / "src" / "i18n" / "translations" / f"{code}.toml").read_text(encoding="utf-8"))
     chars = set()
-    for literal in literals:
-        chars.update(ord(c) for c in literal if not latin(ord(c)) and ord(c) >= 0x20)
+    for value in data.get("text", {}).values():
+        text = value if isinstance(value, str) else value["text"]
+        chars.update(ord(c) for c in text if not latin(ord(c)) and ord(c) >= 0x20)
     return chars
 
 
@@ -103,8 +104,8 @@ def main() -> int:
         print(f"{ttc}: SHA-256 {digest}, expected {TTC_SHA256}")
         return 1
     collection = TTCollection(str(ttc), lazy=False)
-    for code, index, region, file, language in FONTS:
-        chars = catalog_characters(code) | plugin_catalog_characters(language)
+    for code, index, region, file in FONTS:
+        chars = catalog_characters(code) | plugin_catalog_characters(code)
         font = collection.fonts[index]
         options = subset.Options()
         options.layout_features = []

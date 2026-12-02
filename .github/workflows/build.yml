@@ -229,6 +229,16 @@ jobs:
             ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
           ctest --test-dir build -C Release --output-on-failure
 
+      # What each language lacks or keeps stale (CONTRIBUTING.md, "Texts for
+      # players and translations"): a list for translators, never a failure.
+      - name: Translations
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          if (Test-Path build/Release/anvil_i18n_tests.exe) {
+            build/Release/anvil_i18n_tests.exe --report . >> $env:GITHUB_STEP_SUMMARY
+          }
+
       # Microbenchmarks (design §17): three runs, gated on each case's ratio to a
       # plain call against bench/baseline-ci.json for this runner's CPU model.
       - name: Benchmark

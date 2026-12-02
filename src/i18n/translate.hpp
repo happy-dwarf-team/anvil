@@ -1,6 +1,7 @@
 // The player's language in the overlay and the Manager (issue #158, design
-// §15). Texts are looked up by their English words in the catalogs
-// (i18n/catalog_*.cpp); a text without a translation stays English. anvil.log
+// §15). Texts are looked up by their English words in the catalogs, tables
+// the build makes from src/i18n/translations/<code>.toml (catalog_file.hpp);
+// a text without a translation stays English. anvil.log
 // and `anvil check` never go through here.
 #pragma once
 
@@ -39,7 +40,7 @@ int plural_form(Language language, long long n);
 
 // Marks an English text for the catalogs where it is translated later (an
 // array of texts, a ternary): the tests find every tr("..."), trf("...") and
-// N_("...") in the sources and check that each catalog translates it.
+// N_("...") in the sources and list those a catalog does not translate yet.
 constexpr const char* N_(const char* english) { return english; }
 
 // A message in language(), or in `language`. An unknown code gives its English form.

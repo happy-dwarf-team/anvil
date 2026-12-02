@@ -3,6 +3,7 @@
 #include "core/control.hpp"
 #include "core/plugin_translation.hpp"
 #include "core/settings.hpp"
+#include "i18n/catalog_file.hpp"
 #include "test_support.hpp"
 
 #include <windows.h>
@@ -86,6 +87,54 @@ void translation_tests() {
         CHECK(!parse_plugin_translation("status = \"draft\"\ntext = \"x\"\n").translation);
         const auto broken = parse_plugin_translation("status = \"draft\"\n[text\n");
         CHECK(!broken.translation && broken.line == 2);
+    });
+
+    // Anvil's own translations (src/i18n/translations/<code>.toml) use the
+    // same format with a review status per entry (i18n/catalog_file.hpp).
+    run("translations: Anvil's own files, a status per entry", [] {
+        using namespace anvil::i18n;
+        const auto r = parse_catalog_file(
+            "\xEF\xBB\xBFstatus = \"checked\"\n[text]\n\"Off\" = \"Aus\"\n"
+            "\"Mode\" = { text = \"Modus\", status = \"draft\" }\n\"Line\\nbreak\" = { text = \"Zeilen\\numbruch\" }\n");
+        CHECK(r.file.has_value());
+        if (!r.file) return;
+        CHECK(r.file->status == Review::Checked && r.file->entries.size() == 3);
+        if (r.file->entries.size() != 3) return;
+        // Sorted by the English, the way the build's tables are.
+        CHECK(r.file->entries[0].english == "Line\nbreak" && r.file->entries[0].translated == "Zeilen\numbruch");
+        CHECK(r.file->entries[0].status == Review::Checked);  // a table without status has the file's
+        CHECK(r.file->entries[1].english == "Mode" && r.file->entries[1].status == Review::Draft && r.file->entries[1].line == 4);
+        CHECK(r.file->entries[2].translated == "Aus" && r.file->entries[2].status == Review::Checked);
+        // A plugin's translation file is one of these too.
+        CHECK(parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = \"Modus\"\n").file.has_value());
+        CHECK(parse_catalog_file("status = \"draft\"\n").file->entries.empty());
+    });
+
+    run("translations: Anvil's own files, what does not parse", [] {
+        using namespace anvil::i18n;
+        CHECK(parse_catalog_file("[text]\n\"Mode\" = \"Modus\"\n").error.find("missing status") != std::string::npos);
+        CHECK(parse_catalog_file("status = \"done\"\n").line == 1);
+        CHECK(parse_catalog_file("status = \"draft\"\nlanguage = \"de\"\n").error.find("unknown key 'language'") != std::string::npos);
+        const auto bad_status = parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = { text = \"Modus\", status = \"ok\" }\n");
+        CHECK(!bad_status.file && bad_status.line == 3);
+        CHECK(!parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = { status = \"draft\" }\n").file);
+        CHECK(!parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = { text = \"M\", note = \"x\" }\n").file);
+        CHECK(!parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = 1\n").file);
+        CHECK(parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = \"\"\n").error.find("empty") != std::string::npos);
+        CHECK(!parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = \"a\\u0000b\"\n").file);
+        CHECK(!parse_catalog_file("status = \"draft\"\n[text]\n\"Mode\" = \"a\"\n\"Mode\" = \"b\"\n").file);  // twice
+    });
+
+    run("translations: the build's table of Anvil's own file", [] {
+        using namespace anvil::i18n;
+        const auto r = parse_catalog_file("status = \"draft\"\n[text]\n\"Say \\\"{0}\\\"\\n\" = \"\\u0001x\\\\y\"\n");
+        CHECK(r.file.has_value());
+        if (!r.file) return;
+        const std::string source = catalog_source(*r.file, "kTest", "src/i18n/translations/xx.toml");
+        CHECK(source.find("{\"Say \\\"{0}\\\"\\n\", \"\\001x\\\\y\"},") != std::string::npos);
+        CHECK(source.find("extern const size_t kTestSize = 1;") != std::string::npos);
+        const std::string empty = catalog_source(*parse_catalog_file("status = \"draft\"\n").file, "kTest", "x");
+        CHECK(empty.find("{nullptr, nullptr}") != std::string::npos && empty.find("kTestSize = 0;") != std::string::npos);
     });
 
     run("translations: the texts of a plugin, each once", [] {

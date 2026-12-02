@@ -60,6 +60,10 @@ order: what does this do to my game, is it on now, and when does my change take 
   `CalcTextSize` of the translated text, as the overlay's "Next start" column does, and
   wrapped text goes through `text_wrapped` (`src/ui/text_wrap.hpp`), which breaks Chinese and
   Japanese between characters and a path after its separators.
+- **English first.** A new or changed string is written in English in the source and nowhere
+  else; other languages show it in English until `src/i18n/translations/<code>.toml` has it
+  (CONTRIBUTING.md, "Texts for players and translations"). So a layout must hold the English
+  words in every language, CJK fonts included.
 - **Wrap, do not clip.** Text that carries meaning (a name, a description, a reason) wraps
   to the width it has. A longer explanation sits behind a "More" link or in a tooltip, never
   behind an ellipsis the player cannot open.
@@ -418,8 +422,8 @@ How a plugin's manifest makes this UI work. `anvil check` enforces what it can.
 - [ ] The Manager and the overlay draw the change from the same view model.
 - [ ] Dependencies: what stops with a plugin is named; turning on a chain asks first.
 - [ ] Changed settings show their default; a reset of more than one value confirms.
-- [ ] Screenshots before and after, in English, German and one CJK language, at 100 % and
-      150 % scaling, from the screenshot mode (`AnvilManager.exe --screenshot`, ADR 0013).
+- [ ] Screenshots before and after, in English, German and one CJK language (a text not yet
+      translated shows in English there), at 100 % and 150 % scaling, from the screenshot mode (`AnvilManager.exe --screenshot`, ADR 0013).
       CI keeps the Manager's as the artefact `anvil-manager-screenshots-<sha>`, drawn from
       the folder `tools/manager/screenshots/fixture.py` lays out, one set in a narrow
       window (`--width 820`) for the sidebar's rail, and the Anvil page's dialogs
