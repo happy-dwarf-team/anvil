@@ -1,0 +1,108 @@
+name: Apply for the trusted list
+description: Ask the team to review a plugin version for the trusted list, so Anvil can approve it without the player's prompt.
+title: "Trusted list: <plugin id> <version>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The trusted list (`catalog/trusted.json`, "the team's list" for players) names plugin versions by their folder hash. A player who turned the list on gets those versions approved without the approval prompt. An entry says that this exact version was checked for malice and for doing what it declares, and that GitHub Actions built it from its source. It is not a recommendation, and it does not put the plugin in the Manager's Catalog tab, which stays the team's.
+
+        Read [catalog/REVIEW.md](https://github.com/happy-dwarf-team/anvil/blob/main/catalog/REVIEW.md) first: a version is listed only if it meets "The bar" there. This form is for a plugin's first application; each later version is a pull request written by `catalog/update.py`. The team answers on a best-effort basis, with no response time promised; until a version is listed, players approve it by hand.
+
+        Fill in every field. "None" is a valid answer where it applies, and the review still checks it against the code.
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin
+      description: The `id` and `version` from the plugin's `plugin.toml`, and its name.
+      placeholder: "my-plugin 1.2.0 (My Plugin)"
+    validations:
+      required: true
+  - type: input
+    id: repository
+    attributes:
+      label: Repository
+      description: The public GitHub repository the release is built from. It must equal `repository` in `plugin.toml`.
+      placeholder: https://github.com/<owner>/<name>
+    validations:
+      required: true
+  - type: input
+    id: workflow
+    attributes:
+      label: Workflow
+      description: The workflow that attests the release zip, on a GitHub-hosted runner. It becomes the entry's signer, so name the workflow that calls `actions/attest-build-provenance`, not a reusable workflow it calls.
+      placeholder: .github/workflows/release.yml
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: The release whose zip should be listed. The zip's top level holds `<id>/` and at most `SHA256SUMS.txt`, and the release is immutable (GitHub's immutable releases were on when it was published).
+      placeholder: https://github.com/<owner>/<name>/releases/tag/v1.2.0
+    validations:
+      required: true
+  - type: input
+    id: licence
+    attributes:
+      label: Licence
+      description: An OSI-approved open-source licence, as its SPDX id.
+      placeholder: MIT
+    validations:
+      required: true
+  - type: input
+    id: security-channel
+    attributes:
+      label: Security channel
+      description: Where a security problem is reported privately. GitHub private vulnerability reporting on the repository, or a `SECURITY.md` with another channel.
+      placeholder: Private vulnerability reporting is on
+    validations:
+      required: true
+  - type: textarea
+    id: network
+    attributes:
+      label: Network and data use
+      description: Every host the plugin contacts, when, what it sends and receives, the consent the player gives and the README text that discloses it. Also any data it collects or keeps. Write "None" if it uses no network and keeps no data beyond its settings.
+    validations:
+      required: true
+  - type: dropdown
+    id: affects-gameplay
+    attributes:
+      label: affects_gameplay
+      description: The value in `plugin.toml`. If the plugin has modules, give each module's value under "Anything else" below. Anvil suspends a plugin or module with `true` in ironman and multiplayer unless the player opts in (design §13).
+      options:
+        - "true"
+        - "false"
+    validations:
+      required: true
+  - type: textarea
+    id: workshop
+    attributes:
+      label: Workshop item and how it is uploaded
+      description: The Workshop item's link, or "None". If there is one, how its `anvil/<id>/` is uploaded (best by CI from the release zip, for example with the `paradox-workshop-publish` action) and whether anything changes the folder between the release and the upload.
+    validations:
+      required: true
+  - type: textarea
+    id: outside-files
+    attributes:
+      label: Files outside the plugin folder
+      description: "What the plugin reads outside `<mod>/anvil/<id>/`, why, and how it parses it: the game's or the mods' files, the game's user folder, its data folder. Also code that points the game at paths outside the folder. Write \"None\" if it reads nothing there."
+      placeholder: "What, why, how parsed."
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else the reviewer should know
+      description: Dependencies on other plugins (`depends`), modules, prebuilt files you know of, or parts of the code you want the reviewer to look at first.
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Terms
+      options:
+        - label: I read [catalog/REVIEW.md](https://github.com/happy-dwarf-team/anvil/blob/main/catalog/REVIEW.md), and this version meets its bar as far as I know.
+          required: true
+        - label: I accept that the team may withdraw a listed version with a stated reason, and that a reported vulnerability left without my answer for 30 days gets the affected versions withdrawn.
+          required: true
+        - label: I understand that the team keeps an archive fork of my repository at the reviewed commits.
+          required: true
