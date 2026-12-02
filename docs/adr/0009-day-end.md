@@ -31,7 +31,7 @@ A mid hook at `+0xABE` was the other choice (#131): it runs with the day's flag 
 
 ## Why gameplay plugins only
 
-The Day end runs inside a command that every client runs and right before the day's checksum. Code there changes the campaign or can, and a plugin that only reads has `anvil-game.day`, which is enough for it and runs outside the tick. So the gate of ADR 0008 holds as it is: a plugin with `affects_gameplay = false` gets `ANVIL_ERROR_WRONG_KIND`, and a suspended owner is skipped at each Day end, asked through `anvil.control` each time. A client with the plugin suspended skips the callback, as one without the plugin does.
+The Day end runs inside a command that every client runs and right before the day's checksum. Code there changes the campaign or can, and a plugin that only reads has `anvil-game.day`, which is enough for it and runs outside the tick. So the gate of ADR 0008 holds as it is: a plugin with `affects_gameplay = false` gets `ANVIL_ERROR_WRONG_KIND`, and a suspended owner is skipped at each Day end, asked through `anvil.control` each time (amended 2026-12-03, Anvil 1.29: asked at each session event, as for effects; ADR 0008). A client with the plugin suspended skips the callback, as one without the plugin does.
 
 ## Why a fixed order and a closed list
 
