@@ -346,12 +346,19 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         // Alt+F4 closes the game as in any window, also while a text field has the keyboard.
         const bool alt_f4 = message == WM_SYSKEYDOWN && wparam == VK_F4;
         if (keyboard && is_key_message(message) && message != WM_KEYUP && message != WM_SYSKEYUP && !alt_f4) return 0;
+        // The same for raw input: a mouse or keyboard packet that lifts a
+        // button or a key goes on to the game. A packet larger than RAWINPUT
+        // (a HID device) is neither and goes on as before.
         if (message == WM_INPUT && (mouse || keyboard)) {
-            RAWINPUTHEADER header{};
-            UINT size = sizeof(header);
-            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_HEADER, &header, &size, sizeof(header)) ==
-                    sizeof(header) &&
-                ((header.dwType == RIM_TYPEMOUSE && mouse) || (header.dwType == RIM_TYPEKEYBOARD && keyboard))) {
+            RAWINPUT raw{};
+            UINT size = sizeof(raw);
+            const UINT read = GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, &raw, &size,
+                                              sizeof(RAWINPUTHEADER));
+            if (read != static_cast<UINT>(-1) && read >= sizeof(RAWINPUTHEADER) &&
+                ((raw.header.dwType == RIM_TYPEMOUSE && mouse &&
+                  !overlay::raw_mouse_releases(raw.data.mouse.usButtonFlags)) ||
+                 (raw.header.dwType == RIM_TYPEKEYBOARD && keyboard &&
+                  !overlay::raw_key_releases(raw.data.keyboard.Flags)))) {
                 return DefWindowProcW(window, message, wparam, lparam);  // frees the input
             }
         }

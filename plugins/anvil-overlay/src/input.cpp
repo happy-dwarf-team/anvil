@@ -35,6 +35,15 @@ bool InputRouter::valid_code(std::int64_t code) {
 
 bool InputRouter::is_mouse(unsigned vk) { return vk == 0x01 || vk == 0x02 || vk == 0x04 || vk == 0x05 || vk == 0x06; }
 
+bool raw_mouse_releases(std::uint16_t button_flags) {
+    // RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_UP,
+    // RI_MOUSE_BUTTON_4_UP, RI_MOUSE_BUTTON_5_UP
+    constexpr std::uint16_t kUp = 0x0002 | 0x0008 | 0x0020 | 0x0080 | 0x0200;
+    return (button_flags & kUp) != 0;
+}
+
+bool raw_key_releases(std::uint16_t key_flags) { return (key_flags & 0x0001) != 0; }  // RI_KEY_BREAK
+
 const AnvilInputBinding* InputRouter::holder(std::int64_t code, const AnvilInputBinding* self) const {
     if (code == 0) return nullptr;
     for (const auto& b : bindings_) {
