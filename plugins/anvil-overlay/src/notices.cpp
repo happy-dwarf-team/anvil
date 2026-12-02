@@ -135,7 +135,7 @@ std::string waiting_for_build_text(size_t plugins) {
                {std::to_string(plugins)});
 }
 
-std::vector<Notice> start_notices(const StartFacts& facts) {
+std::vector<Notice> known_notices(const StartFacts& facts) {
     std::vector<Notice> notices;
     const bool new_crash = facts.crash && facts.crash->is_new;
 
@@ -233,7 +233,11 @@ std::vector<Notice> start_notices(const StartFacts& facts) {
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Details")});
         notices.push_back(std::move(n));
     }
+    return notices;
+}
 
+std::vector<Notice> look_notices(const StartFacts& facts) {
+    std::vector<Notice> notices;
     // The plugins that need a look (design §15, "The in-game notice"): one
     // notice, grouped by kind, that leads to the Plugins tab; nothing is
     // approved, revoked or kept from the notice.
@@ -321,6 +325,16 @@ std::vector<Notice> start_notices(const StartFacts& facts) {
         notices.push_back(std::move(n));
     }
     return notices;
+}
+
+std::vector<Notice> start_notices(const StartFacts& facts) {
+    std::vector<Notice> notices = known_notices(facts);
+    for (Notice& n : look_notices(facts)) notices.push_back(std::move(n));
+    return notices;
+}
+
+uint64_t seen_ms(uint64_t frame_ms, bool foreground) {
+    return foreground ? std::min<uint64_t>(frame_ms, kMaxSeenFrameMs) : 0;
 }
 
 std::string list_warning_log_line(const ListWarning& w) {
