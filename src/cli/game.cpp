@@ -5,6 +5,7 @@
 #include "core/game_build.hpp"
 #include "core/pe_image.hpp"
 #include "core/platform.hpp"
+#include "core/plugin_hash.hpp"
 #include "core/resolver.hpp"
 #include "core/start_plan.hpp"
 
@@ -104,6 +105,53 @@ void take_host_version(const GameOptions& options, GameReport& report) {
     }
     report.host_version = Version::parse(ANVIL_VERSION)->to_string();
     report.host_source = HostVersionSource::Tool;
+}
+
+// A withdrawal or a block of a plugin's hash, as a warning of the report.
+void list_warnings(const trusted::HashFacts& facts, const std::string& who, const std::string& file,
+                   std::vector<Problem>& out) {
+    if (facts.blocked) {
+        out.push_back({file, 0, who + ": the team's list knows this plugin folder to be harmful (blocked on " +
+                                    facts.blocked->date + "): " + facts.blocked->reason});
+    }
+    if (facts.withdrawn) {
+        out.push_back({file, 0, who + ": the team withdrew this version from its list on " + facts.withdrawn->date + " (" +
+                                    trusted::kind_name(facts.withdrawn->kind) + "): " + facts.withdrawn->reason});
+    }
+}
+
+// The team's list on every plugin (design §16): the source level of its folder
+// hash, and any withdrawal or block, from the copy built into this anvil. Local
+// plugins are hashed here; the loader never does it for the list.
+void take_list_facts(const GameOptions& options, GameReport& report) {
+    const std::shared_ptr<const trusted::List> list = options.list ? options.list : trusted::run_copies().freshest();
+    for (size_t i = 0; i < report.plugins.size(); ++i) {
+        GamePlugin& plugin = report.plugins[i];
+        const InventoryPlugin& local = report.inventory.local[i];
+        plugin.hash = hash_plugin_folder(local.folder).sha256;
+        const auto& manifest = plugin.report.manifest;
+        const std::string id = manifest ? manifest->id : plugin.folder;
+        plugin.list = trusted::facts_of(plugin.hash, manifest ? std::string_view(manifest->repository) : std::string_view(),
+                                        *list, trusted::is_standard_plugin(id));
+        const std::string who = manifest ? id + " " + manifest->version.to_string() : plugin.folder;
+        list_warnings(plugin.list, who, shown(local.folder / "plugin.toml"), report.list_warnings);
+    }
+    for (size_t i = 0; i < report.mod_plugins.size(); ++i) {
+        GameModPlugin& gm = report.mod_plugins[i];
+        const ModPlugin& p = report.plan.mods[i];
+        gm.list = trusted::facts_of(gm.hash, p.manifest ? std::string_view(p.manifest->repository) : std::string_view(), *list);
+        const std::string label = "mod '" + gm.mod + "'";
+        const std::string file = gm.folder + "/plugin.toml";
+        list_warnings(gm.list, gm.id + (gm.version.empty() ? "" : " " + gm.version) + " in " + label, file,
+                      report.list_warnings);
+        if (!gm.approved_hash.empty() && gm.approved_hash != gm.hash) {
+            const auto& approved = gm.report.manifest;
+            gm.approved_list = trusted::facts_of(
+                gm.approved_hash, approved ? std::string_view(approved->repository) : std::string_view(), *list);
+            list_warnings(*gm.approved_list, "the approved copy of " + gm.id + " " + gm.approved_version + " from " + label,
+                          gm.loads_from.empty() ? file : gm.loads_from + "/plugin.toml", report.list_warnings);
+        }
+    }
 }
 
 }  // namespace
@@ -218,6 +266,7 @@ GameReport check_game(const GameOptions& options) {
             gm.approved_version = p.approval->version;
             gm.approved_hash = p.approval->hash;
             gm.approved_date = p.approval->approved;
+            gm.approved_by = p.approval->by.empty() ? "player" : p.approval->by;
         }
         if (p.loads()) gm.loads_from = shown(p.load_folder);
         gm.copy_missing = p.copy_missing;
@@ -237,6 +286,8 @@ GameReport check_game(const GameOptions& options) {
         }
         report.mod_plugins.push_back(std::move(gm));
     }
+
+    take_list_facts(options, report);
 
     std::vector<const CheckReport*> loaded;
     for (const PlannedPlugin& p : report.plan.load) {
@@ -397,6 +448,40 @@ std::string host_line(const GameReport& report) {
     return head + ", the version of this anvil check: " + report.host_note + " (--host-version picks another)";
 }
 
+// {"level": …, "repository": …, "commit": …}: the list's repository and
+// commit for verified, plugin.toml's repository for declared (design §16).
+std::string source_json(const trusted::Source& source) {
+    std::string out = "{\"level\": " + json_string(trusted::level_name(source.level));
+    if (source.level != trusted::Level::None) out += ", \"repository\": " + json_string(source.repository);
+    if (source.level == trusted::Level::Verified) {
+        out += ", \"commit\": " + json_string(source.commit);
+        if (source.basis) out += ", \"basis\": " + json_string(trusted::basis_name(*source.basis));
+    }
+    if (source.standard) out += ", \"standard\": true";
+    return out + "}";
+}
+
+// `withdrawn` and `blocked`, each only when the list says so.
+JsonMembers warning_members(const trusted::HashFacts& facts) {
+    JsonMembers members;
+    if (facts.withdrawn) {
+        members.emplace_back("withdrawn", "{\"date\": " + json_string(facts.withdrawn->date) + ", \"kind\": " +
+                                              json_string(trusted::kind_name(facts.withdrawn->kind)) +
+                                              ", \"reason\": " + json_string(facts.withdrawn->reason) + "}");
+    }
+    if (facts.blocked) {
+        members.emplace_back("blocked", "{\"date\": " + json_string(facts.blocked->date) + ", \"reason\": " +
+                                            json_string(facts.blocked->reason) + "}");
+    }
+    return members;
+}
+
+JsonMembers list_members(const std::string& hash, const trusted::HashFacts& facts) {
+    JsonMembers members{{"hash", hash.empty() ? std::string("null") : json_string(hash)}, {"source", source_json(facts.source)}};
+    for (auto& member : warning_members(facts)) members.push_back(std::move(member));
+    return members;
+}
+
 std::string game_json(const GameReport& report) {
     const char* result = report.exit_code == kExitCannotCheck ? "cannot-check"
                          : report.exit_code == kExitOk         ? "ok"
@@ -420,7 +505,7 @@ std::string game_json(const GameReport& report) {
     for (size_t i = 0; i < toml.disabled_plugins.size(); ++i) {
         out += (i == 0 ? "" : ", ") + json_string(toml.disabled_plugins[i]);
     }
-    out += "]},\n  \"problems\": [";
+    out += "], \"trusted_list\": " + std::string(toml.trusted_list ? "true" : "false") + "},\n  \"problems\": [";
     for (size_t i = 0; i < report.problems.size(); ++i) {
         const Problem& p = report.problems[i];
         out += std::string(i == 0 ? "\n" : ",\n") + "    {\"file\": " + json_string(p.file) +
@@ -431,7 +516,8 @@ std::string game_json(const GameReport& report) {
     out += "  \"plugins\": [";
     for (size_t i = 0; i < report.plugins.size(); ++i) {
         const GamePlugin& p = report.plugins[i];
-        out += std::string(i == 0 ? "\n    " : ",\n    ") + report_json(p.report, "    ", p.folder, status_name(planned(report, p)));
+        out += std::string(i == 0 ? "\n    " : ",\n    ") +
+               report_json(p.report, "    ", p.folder, status_name(planned(report, p)), list_members(p.hash, p.list));
     }
     out += report.plugins.empty() ? "],\n" : "\n  ],\n";
 
@@ -455,11 +541,19 @@ std::string game_json(const GameReport& report) {
         if (!skipped_because.empty()) out += in + "\"skip_reason\": " + json_string(skipped_because) + ",\n";
         out += in + "\"version\": " + string_or_null(p.version) + ",\n";
         out += in + "\"hash\": " + string_or_null(p.hash) + ",\n";
-        out += in + "\"approved\": " +
-               (p.approved_hash.empty() ? std::string("null")
-                                        : "{\"version\": " + json_string(p.approved_version) + ", \"hash\": " +
-                                              json_string(p.approved_hash) + ", \"date\": " + json_string(p.approved_date) + "}") +
-               ",\n";
+        out += in + "\"source\": " + source_json(p.list.source) + ",\n";
+        for (const auto& [key, value] : warning_members(p.list)) out += in + json_string(key) + ": " + value + ",\n";
+        std::string approved = "null";
+        if (!p.approved_hash.empty()) {
+            approved = "{\"version\": " + json_string(p.approved_version) + ", \"hash\": " + json_string(p.approved_hash) +
+                       ", \"date\": " + json_string(p.approved_date) + ", \"by\": " + json_string(p.approved_by);
+            // The approved copy that loads while another hash waits: its own withdrawal or block.
+            if (p.approved_list) {
+                for (const auto& [key, value] : warning_members(*p.approved_list)) approved += ", " + json_string(key) + ": " + value;
+            }
+            approved += "}";
+        }
+        out += in + "\"approved\": " + approved + ",\n";
         out += in + "\"loads_from\": " + string_or_null(p.loads_from) + ",\n";
         out += in + "\"copy_missing\": " + (p.copy_missing ? "true" : "false") + ",\n";
         out += in + "\"others\": [";
@@ -593,7 +687,7 @@ std::string format_game_report(const GameReport& report, Format format) {
                    github_escape(s->id + " is skipped: " + s->reason, false) + "\n";
         }
     }
-    std::vector<Problem> warnings;
+    std::vector<Problem> warnings = report.list_warnings;
     for (const OverlapWarning& w : report.warnings) warnings.push_back({w.file, w.line, w.message});
     out += problem_lines(warnings, format, "warning");
     // The next start (ADR 0014): safe mode, and what it writes before any plugin loads.
@@ -619,7 +713,9 @@ std::string format_game_report(const GameReport& report, Format format) {
         out += ", " + std::to_string(report.mod_plugins.size()) + " in mods (" + std::to_string(waiting) +
                " waiting for the player)";
     }
-    if (!report.warnings.empty()) out += ", " + std::to_string(report.warnings.size()) + " warning(s)";
+    if (const size_t count = report.warnings.size() + report.list_warnings.size(); count != 0) {
+        out += ", " + std::to_string(count) + " warning(s)";
+    }
     if (report.exit_code == kExitCannotCheck) {
         out += ": cannot check completely\n";
     } else {

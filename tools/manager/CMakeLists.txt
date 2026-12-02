@@ -38,7 +38,6 @@ add_library(anvil_manager_core STATIC
     src/crash_summaries.cpp
     src/game.cpp
     src/install.cpp
-    src/json.cpp
     src/mods.cpp
     src/plugin_zip.cpp
     src/plugins_snapshot.cpp

@@ -18,7 +18,8 @@ struct TrustEntry {
     std::string workshop_id;  // "" for a local mod
     std::string hash;         // hash_plugin_folder, lower-case hex
     std::string approved;     // UTC, "2026-10-20T18:05:11Z"
-    uint32_t line = 0;        // of its [[plugin]] table
+    std::string by;           // "list" when the team's list approved it (ADR 0016); "" when the player did
+    uint32_t line = 0;       // of its [[plugin]] table
 };
 
 struct TrustFile {
@@ -32,8 +33,8 @@ struct TrustFile {
     const TrustEntry* find(std::string_view id) const;
 };
 
-// [[plugin]] tables with every key above (approved: an offset date-time in
-// UTC); an unknown key, a missing one, an id that is not a plugin
+// [[plugin]] tables with every key above but the optional `by`, which may only
+// be "list" (approved: an offset date-time in UTC); an unknown key, a missing one, an id that is not a plugin
 // id, a hash that is not 64 hex digits or the same id twice is an error.
 TrustFile parse_trust_text(std::string_view text);
 TrustFile read_trust(const std::filesystem::path& file);

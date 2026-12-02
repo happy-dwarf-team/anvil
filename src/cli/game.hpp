@@ -6,9 +6,11 @@
 #include "core/safe_mode.hpp"
 #include "core/semver.hpp"
 #include "core/start_plan.hpp"
+#include "core/trusted_list.hpp"
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +30,9 @@ struct GameOptions {
     // checked against. nullopt: the installed <game_dir>/version.dll's, or
     // this build's when the folder has no Anvil version.dll (issue #544).
     std::optional<Version> host_version;
+    // The copy of the team's list the report reads (design §16): null for the
+    // one built into this anvil, which never fetches; another only in tests.
+    std::shared_ptr<const trusted::List> list;
 };
 
 // Where the report's host version comes from.
@@ -44,6 +49,8 @@ const char* host_source_name(HostVersionSource source);
 struct GamePlugin {
     std::string folder;  // the folder's name
     CheckReport report;  // the plugin as `anvil check <folder> --exe <eu4.exe>` sees it
+    std::string hash;    // the folder hash (design §14.1); "" when it cannot be hashed
+    trusted::HashFacts list;  // what the team's list says of `hash` (ADR 0016)
 };
 
 // A plugin in <mod>/anvil/<id>/ of a mod enabled in the playset (design §14),
@@ -62,7 +69,12 @@ struct GameModPlugin {
     std::string problem;      // why the folder in the mod cannot be approved; "" when it can
     // trust.toml's approval of the id for this mod; empty when there is none.
     std::string approved_version, approved_hash, approved_date;
-    std::string loads_from;   // the approved copy for approved and update-pending; "" otherwise
+    std::string approved_by;  // "player" or "list" with an approval
+    // What the team's list says of `hash`, and of `approved_hash` when that is
+    // another hash (the copy that loads while an update waits).
+    trusted::HashFacts list;
+    std::optional<trusted::HashFacts> approved_list;
+    std::string loads_from;  // the approved copy for approved and update-pending; "" otherwise
     bool copy_missing = false;  // approved, and the copy is made at the next start
     std::vector<std::string> others;  // conflict, shadowed: the other mods with this id
     // The folder that loads (the approved copy, or the mod's folder while the
@@ -114,6 +126,9 @@ struct GameReport {
     std::vector<GamePlugin> plugins;         // by inventory.local
     std::vector<GameModPlugin> mod_plugins;  // by plan.mods
     std::vector<OverlapWarning> warnings;
+    // Withdrawn versions and blocked hashes among the plugins, which text and
+    // github print as warnings; they never change the exit code (design §16).
+    std::vector<Problem> list_warnings;
     std::string user_dir;
     std::vector<std::string> mod_warnings;   // the playset's mods that cannot be read
 };

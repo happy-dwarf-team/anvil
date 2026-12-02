@@ -60,6 +60,8 @@ AnvilSettings read_anvil_settings(const std::filesystem::path& file) {
         else if (level == "warning") s.log_level = ANVIL_LOG_WARNING;
         else if (level == "error") s.log_level = ANVIL_LOG_ERROR;
         s.profile = t["profile"].value_or(false);
+        // Only the Manager and the overlay act on it; anything but true is off.
+        s.trusted_list = t["trusted_list"].value_or(false);
     } catch (const toml::parse_error& e) {
         s = AnvilSettings{};
         s.error = std::string(e.description());

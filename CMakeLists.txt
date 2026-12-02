@@ -118,7 +118,9 @@ add_library(anvil_core STATIC
     src/core/settings.cpp
     src/core/start_plan.cpp
     src/core/symbols.cpp
-    src/core/trust.cpp)
+    src/core/json.cpp
+    src/core/trust.cpp
+    src/core/trusted_list.cpp)
 target_include_directories(anvil_core PUBLIC include src)
 target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver tomlplusplus::tomlplusplus Zydis bcrypt)
 target_compile_definitions(anvil_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
@@ -232,6 +234,31 @@ endif()
 # The plugins that come with Anvil: the overlay lists them apart (ADR 0013).
 set(ANVIL_STANDARD_PLUGINS anvil-game anvil-overlay anvil-log-throttle anvil-map anvil-script anvil-inspector
     anvil-script-profiler anvil-model-reload)
+
+# The team's list built into anvil_core (ADR 0016 point 18): catalog/trusted.json
+# of this build, which the Manager, anvil-overlay and anvil check read, and the
+# standard plugins above. Before the first list exists the build carries an
+# empty one (trusted::built_in_is_placeholder). The loader never refers to it, so
+# version.dll links none of it.
+set(ANVIL_TRUSTED_LIST ${PROJECT_SOURCE_DIR}/catalog/trusted.json)
+set(ANVIL_BUILT_IN_LIST_CPP ${CMAKE_CURRENT_BINARY_DIR}/generated/built_in_list.cpp)
+if(NOT EXISTS ${ANVIL_TRUSTED_LIST})
+    message(STATUS "catalog/trusted.json does not exist yet: Anvil builds in an empty team's list")
+endif()
+string(REPLACE ";" "," _standard_ids "${ANVIL_STANDARD_PLUGINS}")
+set(_built_in_list_command ${CMAKE_COMMAND} -DLIST=${ANVIL_TRUSTED_LIST} -DSTANDARD=${_standard_ids}
+    -DOUT=${ANVIL_BUILT_IN_LIST_CPP} -P ${PROJECT_SOURCE_DIR}/cmake/built_in_list.cmake)
+# Written once now, so the source exists, and then at every build: the script
+# rewrites it only when the list changed (or appeared, or went away), so an
+# unchanged list compiles nothing again.
+execute_process(COMMAND ${_built_in_list_command} COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(anvil_built_in_list
+    COMMAND ${_built_in_list_command}
+    BYPRODUCTS ${ANVIL_BUILT_IN_LIST_CPP}
+    COMMENT "Building the team's list into anvil_core"
+    VERBATIM)
+target_sources(anvil_core PRIVATE ${ANVIL_BUILT_IN_LIST_CPP})
+add_dependencies(anvil_core anvil_built_in_list)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 add_subdirectory(plugins/anvil-game)
 # anvil-overlay, the standard plugin of design §15 (notifications and the
@@ -332,6 +359,13 @@ if(ANVIL_BUILD_TESTS)
     target_link_libraries(anvil_workshop_tests PRIVATE anvil_core)
     target_compile_definitions(anvil_workshop_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_workshop_tests COMMAND anvil_workshop_tests)
+
+    # The team's list reader (ADR 0016): validation, source levels, withdrawals,
+    # blocks, the built-in copy and the copies of a run, on the list CI's fixture.
+    add_executable(anvil_trusted_list_tests tests/trusted_list_tests.cpp)
+    target_link_libraries(anvil_trusted_list_tests PRIVATE anvil_tool)
+    target_compile_definitions(anvil_trusted_list_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME anvil_trusted_list_tests COMMAND anvil_trusted_list_tests)
 
     # The loader's start-up with plugins in mods, in child processes of the
     # test (tests/startup_tests.cpp), with mod-probe: a plugin without symbols.

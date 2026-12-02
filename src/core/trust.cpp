@@ -18,7 +18,7 @@ namespace anvil {
 
 namespace {
 
-const std::set<std::string, std::less<>> kKeys = {"id", "version", "mod", "mod_name", "workshop_id", "hash", "approved"};
+const std::set<std::string, std::less<>> kKeys = {"id", "version", "mod", "mod_name", "workshop_id", "hash", "approved", "by"};
 
 struct Fail {
     std::string message;
@@ -105,6 +105,13 @@ TrustFile parse_trust_text(std::string_view text) {
                 } else {
                     throw Fail{"approved must be a date-time", line_of(approved->source())};
                 }
+                // by: only "list", when the team's list approved it (ADR 0016 point 20).
+                if (const toml::node* by = t.get("by")) {
+                    if (!by->is_string() || by->value<std::string>() != "list") {
+                        throw Fail{"by must be \"list\" (or left out when the player approved)", line_of(by->source())};
+                    }
+                    e.by = "list";
+                }
                 file.entries.push_back(std::move(e));
             }
         }
@@ -136,8 +143,9 @@ TrustFile read_trust(const std::filesystem::path& file) {
 std::string trust_text(std::vector<TrustEntry> entries) {
     std::sort(entries.begin(), entries.end(), [](const TrustEntry& a, const TrustEntry& b) { return a.id < b.id; });
     std::string out =
-        "# Plugins from mods that the player approved (design §14). Anvil writes this\n"
-        "# file when a plugin is approved or revoked in the overlay or AnvilManager.exe.\n"
+        "# Plugins from mods that the player approved, or the team's list (by = \"list\";\n"
+        "# design §14). Anvil writes this file when a plugin is approved or revoked in\n"
+        "# the overlay or AnvilManager.exe.\n"
         "# A plugin loads only while its folder hash matches, and only from its\n"
         "# approved copy in anvil/data/anvil/approved/<id>/<hash>/.\n";
     for (const TrustEntry& e : entries) {
@@ -149,6 +157,7 @@ std::string trust_text(std::vector<TrustEntry> entries) {
         out += "workshop_id = " + toml_string(e.workshop_id) + "\n";
         out += "hash = " + toml_string(e.hash) + "\n";
         out += "approved = " + (e.approved.empty() ? toml_string("") : e.approved) + "\n";
+        if (!e.by.empty()) out += "by = " + toml_string(e.by) + "\n";
     }
     return out;
 }

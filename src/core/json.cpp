@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
-namespace anvil::manager {
+namespace anvil {
 namespace {
 
 const Json kNull;
@@ -438,4 +438,4 @@ std::string write_json(const Json& value, bool pretty) {
     return out;
 }
 
-}  // namespace anvil::manager
+}  // namespace anvil
