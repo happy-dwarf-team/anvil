@@ -29,8 +29,9 @@ and that it was built from its source by GitHub Actions (ADR 0016 point 10).
 
 - [ ] The reviewer is not the plugin's author. An author never reviews their own entry (point 13).
 - [ ] The review is recorded in the pull request: the ticked checklist and the review report (below).
-- [ ] The maintainer reads the report and, in person, the parts named in [What the maintainer reads](#what-the-maintainer-reads),
-  and merges. An agent prepares a pull request that changes `trusted.json` and never merges it (point 8).
+- [ ] The maintainer reads the report and, in person, the parts named in
+  [What the maintainer reads](#what-the-maintainer-reads), and merges. An agent prepares a pull request
+  that changes `trusted.json` and never merges it (point 8).
 
 No response time is promised. Until a version is listed, players approve it by hand.
 
@@ -52,8 +53,9 @@ Not accepted: another CI, a self-hosted runner, a local build, or a reproducible
 ### Source and licence
 
 - [ ] A public GitHub repository, and the release is made from a tag at the entry's `commit`.
-- [ ] The release is immutable (GitHub's immutable releases were on when it was published), so the zip's URL can never
-  serve other bytes ([#648](https://github.com/happy-dwarf-team/anvil/issues/648) decision 7). The list's CI checks it for every `reviewed` version.
+- [ ] The release is immutable (GitHub's immutable releases were on when it was published), so the zip's URL can
+  never serve other bytes ([#648](https://github.com/happy-dwarf-team/anvil/issues/648) decision 7). The list's CI checks it for
+  every `reviewed` version.
 - [ ] An OSI-approved licence, which lets the team and players read and build the code and the team keep a copy.
 - [ ] The author keeps a channel for security reports (GitHub private vulnerability reporting or a `SECURITY.md`)
   and open issues.
@@ -124,7 +126,8 @@ need it.
 
 ### The review report
 
-The report goes in the pull request, next to the ticked checklist, and lists ([#649](https://github.com/happy-dwarf-team/anvil/issues/649) decision 6):
+The report goes in the pull request, next to the ticked checklist, and lists
+([#649](https://github.com/happy-dwarf-team/anvil/issues/649) decision 6):
 
 - [ ] every code-loading import and call: `LoadLibrary*`, `CreateProcess*`, `ShellExecute*` and `*DllDirectory`,
   each with its file and line, or "none";
@@ -172,8 +175,8 @@ On top of the bar and the full read:
 - [ ] The author accepts that the team may withdraw a version with a stated reason.
 - [ ] The team creates an archive fork of the repository in the `happy-dwarf-team` organisation, holding the
   reviewed commit, and keeps it updated with every later listed version (point 16).
-- [ ] Being listed does not put the plugin in the Manager's Catalog tab, which stays the team's ([ADR 0002](../docs/adr/0002-manager-plugin-catalog.md)); say so if
-  the author asks.
+- [ ] Being listed does not put the plugin in the Manager's Catalog tab, which stays the team's
+  ([ADR 0002](../docs/adr/0002-manager-plugin-catalog.md)); say so if the author asks.
 
 ## `baseline`
 
