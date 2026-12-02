@@ -108,6 +108,7 @@ std::vector<PluginRow> ControlClient::plugins() const {
             row.offers_ironman = p.offers_ironman != 0;
             row.offers_multiplayer = p.offers_multiplayer != 0;
         }
+        if (p.size > offsetof(AnvilControlPlugin, repository)) row.repository = text_or_empty(p.repository);
         if (has_modules(service_)) {
             const uint32_t count = service_->module_count(row.id.c_str());
             for (uint32_t k = 0; k < count; ++k) {
@@ -399,6 +400,23 @@ std::string ControlClient::profile_to_custom(const std::string& plugin) const {
     AnvilControlResult out{};
     out.size = sizeof(out);
     return result_text(service_->profile_to_custom(plugin.c_str(), &out), out);
+}
+
+bool ControlClient::has_list_calls() const {
+    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, keep_withdrawn) + sizeof(void*);
+}
+
+std::string ControlClient::plugin_hash(const std::string& plugin) const {
+    std::string hash;
+    if (has_list_calls()) service_->plugin_hash(plugin.c_str(), to_string, &hash);
+    return hash;
+}
+
+std::string ControlClient::keep_withdrawn(const std::string& hash) const {
+    if (!has_list_calls()) return "this Anvil cannot record a kept version";
+    AnvilControlResult out{};
+    out.size = sizeof(out);
+    return result_text(service_->keep_withdrawn(hash.c_str(), &out), out);
 }
 
 std::vector<std::string> split_list(const std::string& text) {

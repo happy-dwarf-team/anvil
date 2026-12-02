@@ -7,12 +7,16 @@
 #include "core/anvil_toml_edit.hpp"
 #include "core/retired_move.hpp"
 #include "core/log.hpp"
+#include "core/trusted_list.hpp"
+#include "core/withdrawn_kept.hpp"
 #include "i18n/translate.hpp"
 #include "manager_app.hpp"
 #include "mods.hpp"
 #include "platform.hpp"
 #include "ui.hpp"
+#include "ui/list_origin.hpp"
 #include "ui/plugin_widgets.hpp"
+#include "ui/plugins_view.hpp"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -135,6 +139,24 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
 
     void open_link(const std::string& url) override { open_url(url); }
 
+    // The team's warnings (design §15, "The detail").
+    bool can_revoke(size_t i) const override { return source(i).mod != nullptr && !source(i).mod->approved_hash.empty(); }
+    void ask_revoke(size_t i) override { app.ask_revoke(i); }
+    void keep_withdrawn(size_t, const std::string& hash) override { app.keep_withdrawn(hash); }
+    void draw_local_actions(size_t i) override {
+        const mui::PluginSnap& p = app.plugins_->model.plugins[i];
+        const std::vector<const CatalogPlugin*> updates = app.catalog_updates_here();
+        if (std::any_of(updates.begin(), updates.end(), [&](const CatalogPlugin* c) { return c->id == p.id; })) {
+            if (ImGui::Button(tr("Update"))) app.page_ = "Catalog";
+            ImGui::SameLine();
+        }
+        if (!source(i).folder.empty() && ImGui::Button(tr("Remove..."))) app.ask_remove(source(i).folder);
+    }
+    void draw_revoked(size_t i) override {
+        if (app.revoked_entry_.empty() || app.revoked_entry_ != mui::entry_key(app.plugins_->model, i)) return;
+        mui::banner("revoked", Tone::Good, trf("{0} revoked. It won't load from the next start.", {app.revoked_name_}));
+    }
+
     void draw_notes(size_t i) override {
         const mui::PluginSnap& p = app.plugins_->model.plugins[i];
         const PluginSource& src = source(i);
@@ -206,7 +228,7 @@ void ManagerApp::rebuild_plugins() {
     // The screenshot mode's sample case of the origin card, on the selected plugin.
     if (screenshot_ && !screenshot_->origin.empty()) {
         for (mui::PluginSnap& p : plugins_->model.plugins) {
-            if (p.id == plugins_tab_.selected) p.source = shown_origin(std::string());
+            if (p.id == plugins_tab_.selected) p.source = shown_origin(trusted::HashFacts{}, std::string());
         }
     }
     setting_texts_.clear();
@@ -318,6 +340,8 @@ void ManagerApp::draw_plugins_tab() {
     PluginsHost host(*this);
     const mui::Snapshot& model = plugins_->model;
     // What waits for the player shows from anywhere (ui-guidelines §5, "Plugins from mods").
+    // A fetch refused for a newer `schema`: what the copy in hand cannot warn about (design §15).
+    if (trusted::run_copies().newer_schema_seen()) mui::draw_schema_line(mui::newest_date(*trusted::run_copies().freshest()));
     plugins_tab_.draw_needs_look(model);
     plugins_tab_.draw_pending(model, host);
     ImGui::Spacing();
@@ -436,7 +460,8 @@ void ManagerApp::draw_mod_approval(size_t i) {
     if (!m.others.empty()) a.details.push_back(trf("Other mods with this id: {0}", {join(m.others)}));
     for (const cli::Problem& problem : problems_shown(m.offered())) a.details.push_back(problem.message);
     a.can_approve = can_approve_shown(m);
-    a.can_revoke = !m.approved_hash.empty();
+    // A warned plugin's Revoke... is the danger button under its origin card (draw_warning).
+    a.can_revoke = !m.approved_hash.empty() && mui::warned_origin(plugins_->model.plugins[i]) == nullptr;
     a.disabled = read_only();
     switch (mui::draw_mod_approval(a)) {
     case mui::ModAction::Approve:
@@ -444,30 +469,52 @@ void ManagerApp::draw_mod_approval(size_t i) {
         approve_ack_ = false;
         open_approve_ = true;
         break;
-    case mui::ModAction::Revoke: {
-        const mui::PluginSnap& p = plugins_->model.plugins[i];
-        const std::vector<std::string> needed_by = mui::view(plugins_->model, p).needed_by;
-        mui::Confirm c;
-        c.title = trf("Revoke {0}?", {p.name});
-        c.button = tr("Revoke");
-        c.style = ActStyle::Danger;
-        c.lines = {mui::revoke_question(plugins_->model, needed_by)};
-        c.action = [this, m] {
-            // The game may have started since the page was drawn: it has this copy loaded.
-            if (game_running(game_)) {
-                running_ = true;
-                show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-                return;
-            }
-            std::string error;
-            if (!revoke_shown_plugin(game_, m, error)) failed(tr("The approval was not revoked"), error, false);
-            refresh();
-        };
-        plugins_tab_.ask(std::move(c));
-        break;
-    }
+    case mui::ModAction::Revoke: ask_revoke(i); break;
     case mui::ModAction::None: break;
     }
+}
+
+void ManagerApp::ask_revoke(size_t i) {
+    const cli::GameModPlugin& m = *plugins_->sources[i].mod;
+    const mui::PluginSnap& p = plugins_->model.plugins[i];
+    const std::vector<std::string> needed_by = mui::view(plugins_->model, p).needed_by;
+    mui::Confirm c;
+    c.title = trf("Revoke {0}?", {p.name});
+    c.button = tr("Revoke");
+    c.style = ActStyle::Danger;
+    c.lines = {mui::revoke_question(plugins_->model, needed_by)};
+    c.action = [this, m, key = mui::entry_key(plugins_->model, i), name = p.name] {
+        // The game may have started since the page was drawn: it has this copy loaded.
+        if (game_running(game_)) {
+            running_ = true;
+            show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
+            return;
+        }
+        std::string error;
+        if (!revoke_shown_plugin(game_, m, error)) {
+            failed(tr("The approval was not revoked"), error, false);
+        } else {
+            revoked_entry_ = key;
+            revoked_name_ = name;
+        }
+        refresh();
+    };
+    plugins_tab_.ask(std::move(c));
+}
+
+void ManagerApp::keep_withdrawn(const std::string& hash) {
+    // The game writes the file while it runs (one writer, design §15): the overlay offers it there.
+    if (game_running(game_)) {
+        running_ = true;
+        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
+        return;
+    }
+    std::string error;
+    if (!add_withdrawn_kept(game_ / "anvil", hash, error)) {
+        failed(tr("The version was not kept"), error, false);
+        return;
+    }
+    rebuild_plugins();
 }
 
 void ManagerApp::save_plugin_settings(size_t i) {

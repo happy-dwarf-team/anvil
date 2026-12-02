@@ -15,50 +15,6 @@
 
 namespace anvil::ui {
 
-// The colour of a state (docs/ui-guidelines.md §3).
-inline ImVec4 glyph_color(Glyph glyph) {
-    switch (glyph) {
-        case Glyph::On: return kGood;
-        case Glyph::Off: return kTextDim;
-        case Glyph::Attention: return kWarn;
-        case Glyph::CannotLoad: return kBad;
-    }
-    return kText;
-}
-
-// Draws `glyph` in a square of side `size` with its top-left corner at `at`:
-// ✓ on, ○ off, ▲ needs attention, ✕ cannot load. Each has its own shape.
-inline void draw_glyph(ImDrawList* draw, ImVec2 at, float size, Glyph glyph) {
-    const ImU32 color = ImGui::GetColorU32(glyph_color(glyph));
-    const float s = size;
-    const float t = std::max(1.5f, s * 0.12f);
-    const ImVec2 c(at.x + s * 0.5f, at.y + s * 0.5f);
-    switch (glyph) {
-        case Glyph::On: {
-            const ImVec2 points[] = {ImVec2(at.x + s * 0.18f, at.y + s * 0.52f), ImVec2(at.x + s * 0.42f, at.y + s * 0.76f),
-                                     ImVec2(at.x + s * 0.84f, at.y + s * 0.26f)};
-            draw->AddPolyline(points, 3, color, t, ImDrawFlags_None);
-            break;
-        }
-        case Glyph::Off: draw->AddCircle(c, s * 0.32f, color, 0, t); break;
-        case Glyph::Attention:
-            draw->AddTriangleFilled(ImVec2(c.x, at.y + s * 0.14f), ImVec2(at.x + s * 0.88f, at.y + s * 0.84f),
-                                    ImVec2(at.x + s * 0.12f, at.y + s * 0.84f), color);
-            break;
-        case Glyph::CannotLoad:
-            draw->AddLine(ImVec2(at.x + s * 0.22f, at.y + s * 0.22f), ImVec2(at.x + s * 0.78f, at.y + s * 0.78f), color, t);
-            draw->AddLine(ImVec2(at.x + s * 0.78f, at.y + s * 0.22f), ImVec2(at.x + s * 0.22f, at.y + s * 0.78f), color, t);
-            break;
-    }
-}
-
-// A glyph as an item on the current line, the height of the text.
-inline void glyph_item(Glyph glyph) {
-    const float size = ImGui::GetTextLineHeight();
-    draw_glyph(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), size, glyph);
-    ImGui::Dummy(ImVec2(size, size));
-}
-
 // Where a plugin comes from has six shapes, one per meaning (ui-guidelines §3;
 // ui-design-system.md, "Status"), plus two line icons for the origin card and
 // the footer line: the anvil (part of Anvil) and a PC. The caller gives the
@@ -142,6 +98,59 @@ inline void draw_icon(ImDrawList* draw, ImVec2 at, float size, Icon icon, ImU32 
             draw->AddLine(p(10, 27), p(22, 27), color, t);
             break;
     }
+}
+
+// The colour of a state (docs/ui-guidelines.md §3).
+inline ImVec4 glyph_color(Glyph glyph) {
+    switch (glyph) {
+        case Glyph::On: return kGood;
+        case Glyph::Off: return kTextDim;
+        case Glyph::Attention: return kWarn;
+        case Glyph::CannotLoad: return kBad;
+        case Glyph::Withdrawn: return kWarn;
+        case Glyph::WithdrawnSecurity: return kBad;
+        case Glyph::Harmful: return kBad;
+        case Glyph::Kept: return kTextWeak;
+    }
+    return kText;
+}
+
+// Draws `glyph` in a square of side `size` with its top-left corner at `at`:
+// ✓ on, ○ off, ▲ needs attention, ✕ cannot load, and the team's list's shield
+// with "!", circle with a slash and the kept version's weak tick. Each has its own shape.
+inline void draw_glyph(ImDrawList* draw, ImVec2 at, float size, Glyph glyph) {
+    const ImU32 color = ImGui::GetColorU32(glyph_color(glyph));
+    const float s = size;
+    const float t = std::max(1.5f, s * 0.12f);
+    const ImVec2 c(at.x + s * 0.5f, at.y + s * 0.5f);
+    switch (glyph) {
+        case Glyph::Kept:
+        case Glyph::On: {
+            const ImVec2 points[] = {ImVec2(at.x + s * 0.18f, at.y + s * 0.52f), ImVec2(at.x + s * 0.42f, at.y + s * 0.76f),
+                                     ImVec2(at.x + s * 0.84f, at.y + s * 0.26f)};
+            draw->AddPolyline(points, 3, color, t, ImDrawFlags_None);
+            break;
+        }
+        case Glyph::Off: draw->AddCircle(c, s * 0.32f, color, 0, t); break;
+        case Glyph::Attention:
+            draw->AddTriangleFilled(ImVec2(c.x, at.y + s * 0.14f), ImVec2(at.x + s * 0.88f, at.y + s * 0.84f),
+                                    ImVec2(at.x + s * 0.12f, at.y + s * 0.84f), color);
+            break;
+        case Glyph::CannotLoad:
+            draw->AddLine(ImVec2(at.x + s * 0.22f, at.y + s * 0.22f), ImVec2(at.x + s * 0.78f, at.y + s * 0.78f), color, t);
+            draw->AddLine(ImVec2(at.x + s * 0.78f, at.y + s * 0.22f), ImVec2(at.x + s * 0.22f, at.y + s * 0.78f), color, t);
+            break;
+        case Glyph::Withdrawn:
+        case Glyph::WithdrawnSecurity: draw_icon(draw, at, s, Icon::Withdrawn, color); break;
+        case Glyph::Harmful: draw_icon(draw, at, s, Icon::Harmful, color); break;
+    }
+}
+
+// A glyph as an item on the current line, the height of the text.
+inline void glyph_item(Glyph glyph) {
+    const float size = ImGui::GetTextLineHeight();
+    draw_glyph(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), size, glyph);
+    ImGui::Dummy(ImVec2(size, size));
 }
 
 // The dot of a change that waits for the next start (info colour).

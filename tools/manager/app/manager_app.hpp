@@ -154,6 +154,11 @@ private:
     void draw_setting_control(size_t i, size_t s, bool disabled);
     void draw_plugins_confirm();
     void draw_mod_approval(size_t i);
+    // The team's warnings (design §15, "The detail"): Revoke..., Keep using it,
+    // and what a revocation did, under the card of the entry it was made in.
+    void ask_revoke(size_t i);
+    void keep_withdrawn(const std::string& hash);
+    std::string revoked_entry_, revoked_name_;
     void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal on_refusal);
     void save_plugin_settings(size_t i);
     void ask_remove(const std::string& folder);
@@ -199,9 +204,9 @@ private:
     bool zip_anyway_ = false;
     bool zip_ack_ = false;      // the origin card's checkbox of a blocked hash
     bool approve_ack_ = false;  // the same in the approval prompt
-    // The origin card of a plugin whose plugin.toml names `repository`, or the
-    // screenshot mode's sample (Screenshot::origin).
-    anvil::ui::OriginFacts shown_origin(const std::string& repository) const;
+    // The origin card of a folder hash from what the team's list says of it
+    // (ADR 0016), or the screenshot mode's sample (Screenshot::origin).
+    anvil::ui::OriginFacts shown_origin(const trusted::HashFacts& facts, const std::string& hash) const;
 
     // The Plugins tab's model, rebuilt from each snapshot; its sources point into snapshot_->report.
     std::optional<PluginsSnapshot> plugins_;

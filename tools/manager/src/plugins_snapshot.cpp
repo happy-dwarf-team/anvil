@@ -1,9 +1,11 @@
 #include "plugins_snapshot.hpp"
 
 #include "core/profiles.hpp"
+#include "core/withdrawn_kept.hpp"
 
 #include "i18n/message.hpp"
 #include "i18n/translate.hpp"
+#include "ui/list_origin.hpp"
 
 #include <algorithm>
 
@@ -185,6 +187,9 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
     // move (ADR 0013, point 4), so a module a retired value turns off shows
     // off before that start, as it will be.
     const AnvilSettings& toml = report.plan.lists;
+    // What the team's list says of each folder hash (ADR 0016): the report read
+    // it from the freshest copy of this run; the versions kept are the player's.
+    const mui::KeptHashes kept = read_withdrawn_kept(game_dir / "anvil");
     for (const cli::GamePlugin& plugin : report.plugins) {
         mui::PluginSnap p;
         PluginSource source;
@@ -197,6 +202,8 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
             p.source.standard = source.standard;
             fill_settings(p, source, game_dir, text);
             fill_profile(p, source, planned, toml, text);
+            p.source = mui::origin_of(plugin.list, plugin.hash, kept);
+            p.source.standard = source.standard;
         } else {
             // A folder whose plugin.toml cannot be read: an entry that cannot load.
             p.id = plugin.folder;
@@ -233,8 +240,17 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         p.approved = !mod.approved_hash.empty() && mod.state != ModPluginState::Pending;
         p.approved_in_effect = p.approved;
         if (update_waits) p.update_waits = mod.version;
-        // The card of an update speaks of the files that wait, not of the copy that runs.
-        if (const auto& offered = mod.offered().manifest) p.source = mui::declared_origin(offered->repository);
+        // The card of an update speaks of the files that wait, not of the copy that runs;
+        // the warning, of the approved copy, which loads until the update is approved.
+        p.source = mui::origin_of(mod.list, mod.hash, kept);
+        if (update_waits && mod.approved_list) {
+            p.approved_source = mui::origin_of(*mod.approved_list, mod.approved_hash, kept);
+            // An update the list does not have yet, of a listed version: it waits for the team or the player.
+            if (p.approved_source->level == mui::SourceLevel::Verified && p.source.level != mui::SourceLevel::Verified) {
+                p.source.update_not_listed = mod.version;
+                p.source.keeps_running = mod.approved_version;
+            }
+        }
         if (planned != nullptr) {
             p.next = verdict(*planned);
         } else {

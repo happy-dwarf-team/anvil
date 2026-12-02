@@ -1,7 +1,7 @@
 #include "trusted_list.hpp"
 
 #include "json.hpp"
-#include "manifest.hpp"
+#include "plugin_id.hpp"
 
 #include <algorithm>
 #include <cstddef>

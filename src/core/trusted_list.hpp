@@ -12,8 +12,9 @@
 // reader. It validates a copy, applies the `schema` rule, keeps the copy built
 // into this build and the freshest one fetched in this run of the program, and
 // answers three questions by folder hash: the source level, a withdrawal and a
-// block. The Manager, anvil-overlay and `anvil check --game` use it; the
-// loader, version.dll and anvil-game never do, and plugins get no API to it.
+// block. It is the library anvil_trusted, with the built-in copy; the
+// Manager, anvil-overlay (through anvil_ui_model) and `anvil check --game` use
+// it; the loader, version.dll and anvil-game never do, and plugins get no API to it.
 // Nothing here touches the network: the fetches are the Manager's and the
 // overlay's (design §19), which hand the bytes to Copies::offer_fetched.
 namespace anvil::trusted {

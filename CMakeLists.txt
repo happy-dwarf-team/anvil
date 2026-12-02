@@ -69,8 +69,10 @@ endif()
 # anvil_ui_model: the view model of the Plugins tab that the Manager and
 # anvil-overlay share (ADR 0013, point 9): what loads, what waits, search,
 # filters, dependency chains and resets. No ImGui, no files.
-add_library(anvil_ui_model STATIC src/ui/plugin_model.cpp)
+add_library(anvil_ui_model STATIC src/ui/plugin_model.cpp src/ui/list_origin.cpp)
 target_include_directories(anvil_ui_model PUBLIC src)
+# What the team's list says of a plugin, as the model's facts (list_origin.hpp).
+target_link_libraries(anvil_ui_model PUBLIC anvil_trusted anvil_semver)
 if(MSVC)
     target_compile_options(anvil_ui_model PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
@@ -118,11 +120,10 @@ add_library(anvil_core STATIC
     src/core/settings.cpp
     src/core/start_plan.cpp
     src/core/symbols.cpp
-    src/core/json.cpp
     src/core/trust.cpp
-    src/core/trusted_list.cpp)
+    src/core/withdrawn_kept_write.cpp)
 target_include_directories(anvil_core PUBLIC include src)
-target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver tomlplusplus::tomlplusplus Zydis bcrypt)
+target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver anvil_trusted tomlplusplus::tomlplusplus Zydis bcrypt)
 target_compile_definitions(anvil_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     ANVIL_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -255,10 +256,18 @@ execute_process(COMMAND ${_built_in_list_command} COMMAND_ERROR_IS_FATAL ANY)
 add_custom_target(anvil_built_in_list
     COMMAND ${_built_in_list_command}
     BYPRODUCTS ${ANVIL_BUILT_IN_LIST_CPP}
-    COMMENT "Building the team's list into anvil_core"
+    COMMENT "Building the team's list into anvil_trusted"
     VERBATIM)
-target_sources(anvil_core PRIVATE ${ANVIL_BUILT_IN_LIST_CPP})
-add_dependencies(anvil_core anvil_built_in_list)
+# anvil_trusted: the list's reader, its built-in copy and withdrawn-kept.txt's
+# reader, part of anvil_core and on their own for anvil-overlay, which reads the
+# list without the rest of the core (design §14.2).
+add_library(anvil_trusted STATIC src/core/trusted_list.cpp src/core/json.cpp src/core/plugin_id.cpp
+    src/core/withdrawn_kept.cpp ${ANVIL_BUILT_IN_LIST_CPP})
+target_include_directories(anvil_trusted PUBLIC src)
+add_dependencies(anvil_trusted anvil_built_in_list)
+if(MSVC)
+    target_compile_options(anvil_trusted PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 add_subdirectory(plugins/anvil-game)
 # anvil-overlay, the standard plugin of design §15 (notifications and the

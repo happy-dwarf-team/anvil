@@ -73,6 +73,20 @@ public:
     virtual void draw_section_note(Origin /*origin*/, const SectionCounts& /*counts*/) {}
     // A link of the origin card was clicked (a repository, a commit, the author's address).
     virtual void open_link(const std::string& /*url*/) {}
+
+    // The team's warnings in the detail (design §15, "The detail"; #644 points
+    // 8, 11, 15): Revoke of a plugin from a mod (the host asks and revokes), Keep
+    // using it (the host records the hash in withdrawn-kept.txt), and a local
+    // plugin's actions besides Disable, which the view writes as a switch edit
+    // (the Manager's Update and Remove..., the overlay's line about the Manager).
+    virtual bool can_revoke(std::size_t /*plugin*/) const { return false; }
+    virtual void ask_revoke(std::size_t /*plugin*/) {}
+    virtual void keep_withdrawn(std::size_t /*plugin*/, const std::string& /*hash*/) {}
+    virtual std::string disable_label() const;  // "Disable"
+    virtual void draw_local_actions(std::size_t /*plugin*/) {}
+    // What a revocation just did, where the player clicked: drawn under the origin
+    // card whether or not a warning stays (the overlay's [Later] [Restart game...]).
+    virtual void draw_revoked(std::size_t /*plugin*/) {}
 };
 
 // "Approved by you · 2026-11-09", with "● loads at the next start" when it waits for it.
@@ -114,7 +128,17 @@ struct Confirm {
     std::vector<Edit> edits;
     OnRefusal on_refusal = OnRefusal::Stop;  // GoOn for a reset; a chain stops
     std::function<void()> action;  // instead of the edits (the Manager's Remove)
+    std::function<void(PluginsHost&)> host_action;  // instead of both, with the host of that frame
 };
+
+// The weak warning line above the list after a `schema` bump this Anvil cannot
+// read (design §15): "The team's list needs a newer Anvil. ..."; `newest` is the
+// newest date of the copy in hand (list_origin.hpp, newest_date).
+void draw_schema_line(const std::string& newest);
+
+// The Keep using it... confirmation of a version withdrawn for a security
+// problem (design §15, "Confirmations"): Cancel the primary, "Keep it" a danger button.
+Confirm keep_confirm(const PluginSnap& plugin, std::size_t index, const std::string& hash);
 
 class PluginsTab {
 public:
@@ -139,6 +163,8 @@ public:
 private:
     void draw_list(const Snapshot& model, PluginsHost& host);
     void draw_detail(const Snapshot& model, std::size_t i, PluginsHost& host);
+    // The team's warning's actions under the origin card (warned_origin).
+    void draw_warning(const Snapshot& model, std::size_t i, PluginsHost& host);
     void draw_where(const Snapshot& model, std::size_t i, std::string_view module, const Switches& saved, const Offers& offers,
                     bool without_off, bool disabled, PluginsHost& host);
     // `settings_shown_only`: the module's settings are another entry's to change (settings_read_only).

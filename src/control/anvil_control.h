@@ -140,6 +140,9 @@ typedef struct AnvilControlPlugin {
      * mod_plugin. */
     int offers_ironman;
     int offers_multiplayer;
+    /* Appended in 1.29 (ADR 0016): plugin.toml `repository` when plugin.toml
+     * is known (the origin card's declared source); may be "". */
+    const char *repository;
 } AnvilControlPlugin;
 
 /* A plugin in <mod>/anvil/<id>/ of an enabled mod, as the start found it
@@ -503,6 +506,17 @@ typedef struct AnvilControlService {
      * setting_set of the selector to "custom" is this call while the player's
      * files hold no custom set (point 12). Only on the player's request. */
     AnvilResult (*profile_to_custom)(const char *plugin_id, AnvilControlResult *out);
+    /* --- the team's list (appended in 1.29, ADR 0016, design §14.2) --- */
+    /* The folder hash (design §14.1, 64 hex digits) of a local plugin of this
+     * start, by id, read now from anvil/plugins: the overlay hashes a local
+     * plugin only when the list names its id. It reads every file of the
+     * folder, so call it off the game's threads. 0 for an id that is not a
+     * local plugin of this start or a folder that cannot be hashed. */
+    int (*plugin_hash)(const char *plugin_id, AnvilControlSink sink, void *context);
+    /* Adds a folder hash to anvil/data/anvil/withdrawn-kept.txt (Keep using
+     * it): the overlay is its writer while the game runs. Only on the
+     * player's request; never for a blocked hash, which the caller checks. */
+    AnvilResult (*keep_withdrawn)(const char *hash, AnvilControlResult *out);
 } AnvilControlService;
 
 #ifdef __cplusplus

@@ -3,6 +3,7 @@
 // input, in the window procedure.
 #include <anvil/anvil.hpp>
 
+#include "core/withdrawn_kept.hpp"
 #include "i18n/cjk_font.hpp"
 #include "notices.hpp"
 #include "overlay.hpp"
@@ -38,6 +39,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -108,6 +110,11 @@ struct Ui {
     // the tab's selection, search and filters.
     std::optional<OverlayPlugins> model;
     bool model_stale = false;  // a write since: read it again before the next frame draws it
+    // The team's list (ADR 0016): the facts the model was built with; a local
+    // plugin's folder hash is computed once per start, when the list names its id.
+    ListFacts lists;
+    std::set<std::string, std::less<>> hashing;  // local plugins whose hash a thread was started for
+    std::string revoked_entry, revoked_name;  // the last revocation, its result shown where it was made
     anvil::ui::PluginsTab plugins_tab;
     // Settings being edited
     std::map<std::string, std::string> text_edits;
@@ -169,6 +176,53 @@ void load_crash() {
     u.crash_loaded = true;
 }
 
+// The folder hashes the hashing threads found ("" when one could not hash).
+struct LocalHashes {
+    std::mutex mutex;
+    std::map<std::string, std::string, std::less<>> done;
+};
+
+LocalHashes& local_hashes() {
+    static LocalHashes h;
+    return h;
+}
+
+// The facts of the team's list for this refresh (design §14.2): the freshest
+// copy, the versions kept, and the folder hashes of the local plugins it warns
+// about. A hash reads the whole folder, so a thread of its own computes it,
+// once per start; until it is done, the plugin's card has its declared source.
+void refresh_lists() {
+    Ui& u = ui();
+    u.lists.list = anvil::trusted::run_copies().freshest();
+    const std::filesystem::path& data = shared().data_dir;  // anvil/data/anvil-overlay
+    u.lists.kept = data.empty() ? anvil::ui::KeptHashes{} : anvil::read_withdrawn_kept(data.parent_path().parent_path());
+    if (!shared().control.has_list_calls()) return;
+    for (const PluginRow& row : u.plugins) {
+        if (!row.mod.empty() || u.hashing.contains(row.id)) continue;
+        if (!anvil::ui::list_warns_about_id(*u.lists.list, row.id)) continue;
+        u.hashing.insert(row.id);
+        try {
+            std::thread([id = row.id] {
+                std::string hash;
+                try {
+                    hash = shared().control.plugin_hash(id);
+                } catch (...) {
+                }
+                try {
+                    std::lock_guard lock(local_hashes().mutex);
+                    local_hashes().done[id] = std::move(hash);
+                } catch (...) {
+                }
+                shared().mark_dirty();
+            }).detach();
+        } catch (const std::exception&) {
+            log_warning(("cannot start the thread that hashes " + row.id).c_str());
+        }
+    }
+    std::lock_guard lock(local_hashes().mutex);
+    u.lists.local_hashes = local_hashes().done;
+}
+
 void refresh(bool force) {
     Ui& u = ui();
     const ULONGLONG now = GetTickCount64();
@@ -179,7 +233,8 @@ void refresh(bool force) {
     u.mods = control.mod_plugins();
     u.warnings = control.warnings();
     static const std::vector<std::string> standard = standard_plugin_ids();
-    u.model = build_overlay_plugins(control, u.status, u.plugins, u.mods, standard);
+    refresh_lists();
+    u.model = build_overlay_plugins(control, u.status, u.plugins, u.mods, standard, u.lists);
     u.model_stale = false;
     load_crash();
     u.refreshed = now;
@@ -1088,14 +1143,17 @@ void approve(const ModRow& m) {
     ui().model_stale = true;
 }
 
-void revoke(const ModRow& m) {
+// The result is drawn under the plugin's origin card (OverlayHost::draw_revoked).
+void revoke(const ModRow& m, const std::string& entry, const std::string& name) {
+    Ui& u = ui();
     const std::string error = shared().control.revoke_mod_plugin(m);
     if (error.empty()) {
-        say(trf("The approval of {0} is revoked; it does not load from the next start.", {m.id}), false);
+        u.revoked_entry = entry;
+        u.revoked_name = name;
     } else {
         say(trf("Cannot revoke {0}: {1}", {m.id, error}), true);
     }
-    ui().model_stale = true;
+    u.model_stale = true;
 }
 
 std::string state_text(const ModRow& m) {
@@ -1347,18 +1405,11 @@ struct OverlayHost final : anvil::ui::PluginsHost {
         // Waiting: the state says what the reason would (the version that waits, the one that loads).
         if (a.shown && !waits && !m.reason_text().empty()) a.details.push_back(m.reason_text());
         a.can_approve = m.can_approve && !m.approved_next;
-        a.can_revoke = m.can_revoke;
+        // A warned plugin's Revoke... is the danger button under its origin card.
+        a.can_revoke = m.can_revoke && anvil::ui::warned_origin(p) == nullptr;
         a.disabled = read_only();
         const anvil::ui::ModAction action = anvil::ui::draw_mod_approval(a);
-        if (action == anvil::ui::ModAction::Revoke) {
-            anvil::ui::Confirm c;
-            c.title = trf("Revoke {0}?", {p.name});
-            c.button = tr("Revoke");
-            c.style = anvil::ui::ActStyle::Danger;
-            c.lines = {anvil::ui::revoke_question(u.model->model, anvil::ui::view(u.model->model, p).needed_by)};
-            c.action = [m] { revoke(m); };
-            u.plugins_tab.ask(std::move(c));
-        }
+        if (action == anvil::ui::ModAction::Revoke) ask_revoke(i);
         if (action == anvil::ui::ModAction::Approve) {
             // The approval prompt (design §15): the Manager's, in the overlay's confirmation.
             anvil::ui::PluginPrompt prompt;
@@ -1383,6 +1434,64 @@ struct OverlayHost final : anvil::ui::PluginsHost {
 
     void open_link(const std::string& url) override { open_repository(url); }
 
+    // The team's warnings (design §15, "The detail").
+    bool can_revoke(size_t i) const override {
+        const OverlaySource& src = source(i);
+        return src.mod && *src.mod < ui().mods.size() && ui().mods[*src.mod].can_revoke;
+    }
+    void ask_revoke(size_t i) override {
+        Ui& u = ui();
+        const OverlaySource& src = source(i);
+        if (!src.mod || *src.mod >= u.mods.size()) return;
+        const ModRow& m = u.mods[*src.mod];
+        const anvil::ui::PluginSnap& p = plugin(i);
+        anvil::ui::Confirm c;
+        c.title = trf("Revoke {0}?", {p.name});
+        c.button = tr("Revoke");
+        c.style = anvil::ui::ActStyle::Danger;
+        c.lines = {anvil::ui::revoke_question(u.model->model, anvil::ui::view(u.model->model, p).needed_by)};
+        c.action = [m, entry = anvil::ui::entry_key(u.model->model, i), name = p.name] { revoke(m, entry, name); };
+        u.plugins_tab.ask(std::move(c));
+    }
+    void keep_withdrawn(size_t, const std::string& hash) override {
+        // The game is the file's one writer while it runs (design §15): through anvil.control.
+        const std::string error = shared().control.keep_withdrawn(hash);
+        if (!error.empty()) say(trf("The version was not kept: {0}", {error}), true);
+        ui().model_stale = true;
+    }
+    std::string disable_label() const override { return tr("Disable at the next start"); }
+    void draw_local_actions(size_t i) override {
+        const Ui& u = ui();
+        const anvil::ui::PluginSnap& p = plugin(i);
+        if (!u.lists.list) return;
+        const std::string newer = anvil::ui::newer_listed(*u.lists.list, p.id, p.version);
+        if (newer.empty()) return;
+        ImGui::AlignTextToFramePadding();
+        weak(trf("{0} is on the team's list. Update it in Anvil Manager.", {newer}));
+    }
+    void draw_revoked(size_t i) override {
+        Ui& u = ui();
+        if (u.revoked_entry.empty() || u.revoked_entry != anvil::ui::entry_key(u.model->model, i)) return;
+        anvil::ui::begin_banner("revoked", Tone::Good);
+        line(trf("{0} revoked. It stays on until you restart.", {u.revoked_name}));
+        const AnvilControlStatus& s = u.status;
+        const bool multiplayer = s.session && s.multiplayer;
+        if (ImGui::Button(tr("Later"))) u.revoked_entry.clear();
+        if (restart_service() != nullptr) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(multiplayer || u.confirm_restart);
+            if (anvil::ui::primary_button(tr("Restart game..."))) {
+                u.confirm_restart = true;
+                u.revoked_entry.clear();
+            }
+            ImGui::EndDisabled();
+            if (multiplayer && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", tr("Leave the multiplayer game first."));
+            }
+        }
+        anvil::ui::end_banner(Tone::Good);
+    }
+
     void draw_notes(size_t i) override {
         Ui& u = ui();
         const anvil::ui::PluginSnap& p = plugin(i);
@@ -1399,6 +1508,10 @@ void draw_plugins() {
     Ui& u = ui();
     draw_status_lines();
     if (!u.model) return;
+    // A fetch refused for a newer `schema`: what the copy in hand cannot warn about (design §15).
+    if (anvil::trusted::run_copies().newer_schema_seen() && u.lists.list) {
+        anvil::ui::draw_schema_line(anvil::ui::newest_date(*u.lists.list));
+    }
     OverlayHost host;
     u.plugins_tab.draw_needs_look(u.model->model);
     u.plugins_tab.draw_pending(u.model->model, host);
@@ -1491,14 +1604,20 @@ void draw_panel() {
         }
         if (ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_DrawSelectedOverline)) {
             // The tab's id stays English, so a tab keeps its place whatever the language.
-            const auto tab = [&](const char* name, Tab which, void (*body)()) {
+            const auto tab = [&](const char* name, Tab which, void (*body)(), std::string shown = {}) {
                 const ImGuiTabItemFlags flags = u.requested_tab == which ? ImGuiTabItemFlags_SetSelected : 0;
-                if (ImGui::BeginTabItem((std::string(tr(name)) + "###" + name).c_str(), nullptr, flags)) {
+                if (shown.empty()) shown = tr(name);
+                if (ImGui::BeginTabItem((shown + "###" + name).c_str(), nullptr, flags)) {
                     body();
                     ImGui::EndTabItem();
                 }
             };
-            tab(N_("Plugins"), Tab::Plugins, draw_plugins);
+            // The plugins of the "Needs a look" strip (design §15, "Counts").
+            const size_t look = u.model ? anvil::ui::look_counts(u.model->model).total() : 0;
+            tab(N_("Plugins"), Tab::Plugins, draw_plugins,
+                look > 0 ? trn(N_("Plugins · {0} needs a look|Plugins · {0} need a look"), static_cast<long long>(look),
+                               {std::to_string(look)})
+                         : std::string());
             tab(N_("Crashes"), Tab::Crash, draw_crash);
             tab(N_("Log"), Tab::Log, draw_log);
             u.requested_tab = Tab::None;

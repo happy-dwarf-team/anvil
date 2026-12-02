@@ -133,6 +133,7 @@ struct Blocked {
 struct OriginFacts {
     bool standard = false;  // comes with Anvil
     SourceLevel level = SourceLevel::None;
+    std::string hash;  // the folder hash these facts are of; "" when unknown (Keep using it records it)
     // Verified: the list's repository and commit; Declared: plugin.toml's
     // `repository` (an https:// address), and no commit.
     std::string repository;
@@ -192,7 +193,21 @@ struct PluginSnap {
     // Where its bytes come from (the origin card of its detail): the files
     // that run, or for an update that waits, the files that wait.
     OriginFacts source;
+    // While an update waits: what the list says of the approved copy, which
+    // loads at the next start until the player approves the update (#644
+    // point 3). Unset otherwise, and when its hash is the update's.
+    std::optional<OriginFacts> approved_source;
 };
+
+// What the team's list warns about in a plugin (#644 points 3-6): the facts of
+// the copy that loads at the next start or runs now, when it is withdrawn or
+// known to be harmful; nullptr when nothing is. A plugin from a mod that waits
+// for a first approval is named by its warning rather than invited for approval
+// (#645: "not invited for approval"); it has nothing to revoke or keep. One
+// whose approval was just revoked, a local plugin that is off or a disabled
+// one, no longer: Revoke, Disable and Remove resolve a warning. A version the
+// player kept is still warned about (its row keeps the mark).
+const OriginFacts* warned_origin(const PluginSnap& plugin);
 
 // The kind of game the overlay draws in ("kept out of this game").
 enum class Game { None, Normal, Ironman, Multiplayer };
@@ -236,8 +251,12 @@ std::string apply_in_order(const std::vector<Edit>& edits, OnRefusal on_refusal,
 
 // --- What the player sees ---------------------------------------------------
 
-// The list entry's glyph: ✓ on, ○ off, ▲ needs attention, ✕ cannot load.
-enum class Glyph { On, Off, Attention, CannotLoad };
+// The list entry's glyph: ✓ on, ○ off, ▲ needs attention, ✕ cannot load; for
+// the team's list (ui-design-system.md, "Status"): a shield with "!" for a
+// withdrawn version (in the bad colour for a security problem), a circle with a
+// slash for one known to be harmful, and a weak tick for a withdrawn version
+// the player kept (it loads).
+enum class Glyph { On, Off, Attention, CannotLoad, Withdrawn, WithdrawnSecurity, Harmful, Kept };
 
 // The list entry's second line: the exception if there is one, else a summary.
 struct EntryLine {
@@ -251,9 +270,13 @@ struct EntryLine {
         WaitsForApproval,
         UpdateWaits,      // `name`: the version that waits
         KeptOutOfIronman,
-        KeptOutOfMultiplayer
+        KeptOutOfMultiplayer,
+        Withdrawn,        // `withdrawal`: its kind
+        WithdrawnKept,    // the player kept it
+        Harmful           // known to be harmful
     } kind = Kind::Summary;
     std::string name;
+    WithdrawalKind withdrawal = WithdrawalKind::Other;
     // Summary: "20 of 25 modules on · 2 changed", "4 settings", "changes the game".
     std::size_t modules_on = 0;
     std::size_t modules = 0;
@@ -338,6 +361,16 @@ struct LookItem {
     std::string version;    // the one the pill names: the version that waits, else the one that runs
 };
 std::vector<LookItem> needs_look(const Snapshot& snapshot);
+// The strip's counts: the Manager's sidebar number and the overlay's tab label
+// (design §15, "Counts"). `bad` when one is harmful or withdrawn for a security
+// problem (the number's bad colour), else the warning colour.
+struct LookCounts {
+    std::size_t waits = 0;   // need approval
+    std::size_t warned = 0;  // withdrawn or harmful, not kept
+    bool bad = false;
+    std::size_t total() const { return waits + warned; }
+};
+LookCounts look_counts(const Snapshot& snapshot);
 
 Where where(const Switches& switches);
 Switches with_where(Switches switches, Where where);
@@ -424,6 +457,8 @@ struct SectionCounts {
     std::size_t plugins = 0;
     std::size_t attention = 0;   // ▲
     std::size_t cannot_load = 0; // ✕
+    std::size_t withdrawn = 0;   // shield "!" (not kept)
+    std::size_t harmful = 0;     // circle with a slash
     std::size_t waits_for_approval = 0;
 };
 SectionCounts section_counts(const Snapshot& snapshot, Origin origin);
