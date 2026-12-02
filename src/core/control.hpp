@@ -3,6 +3,7 @@
 #include "control/anvil_control.h"
 #include "crash_history.hpp"
 #include "gameplay_policy.hpp"
+#include "list_declined.hpp"
 #include "mod_plugins.hpp"
 #include "plugin_inventory.hpp"
 #include "plugin_translation.hpp"
@@ -113,8 +114,19 @@ public:
     // for the next start; what this start loaded stays.
     uint32_t mod_plugin_count() const;
     bool mod_plugin(uint32_t index, AnvilControlModPlugin& out) const;
-    AnvilResult approve_mod_plugin(uint32_t index, std::string_view hash, std::string& error);
-    AnvilResult revoke_mod_plugin(uint32_t index, std::string& error);
+    // `by` List (the team's list, ADR 0016) needs the opt-in on and the
+    // plugin's list_may_approve; trust.toml records `by = "list"`. The
+    // player's approval removes the id and mod from list-declined.toml.
+    AnvilResult approve_mod_plugin(uint32_t index, std::string_view hash, std::string& error,
+                                   ApprovedBy by = ApprovedBy::Player);
+    // `declined`: the player revoked a version that is not withdrawn, so the
+    // list does not approve it from that mod again (list-declined.toml).
+    AnvilResult revoke_mod_plugin(uint32_t index, std::string& error, bool declined = false);
+
+    // The opt-in Approve from the team's list (ADR 0016 point 23): anvil.toml's
+    // `trusted_list`, read on the first call (never at the start), and set.
+    bool trusted_list() const;
+    AnvilResult set_trusted_list(bool on, std::string& error);
 
     // Modules (ADR 0011): of a plugin of this start by id, with their state at
     // this start, and of a plugin in a mod by its index, as declared.
@@ -209,6 +221,7 @@ private:
     struct ModView {
         std::string name, version, authors, description, repository, issues, others;
         std::string approved_version, approved_hash, approved_date;
+        std::string approved_by;  // "list", "player"; "" without an approval at this start
         std::string reason_message;
         uint32_t symbols = 0;
         std::vector<std::string> module_keys;  // "<plugin>.<module>", in plugin.toml order
@@ -217,10 +230,15 @@ private:
     struct Binding {
         std::string mod;
         std::string hash;
+        bool by_list = false;  // trust.toml's `by = "list"`
     };
     std::vector<ModView> mod_views_;
     std::map<std::string, Binding, std::less<>> bindings_;  // under mutex_
     std::string running_hash(const std::string& id) const;  // the approved copy this start loaded for the id
+    // list-declined.toml, read on first use (never at the start); mutex_ held.
+    const ListDeclinedFile& declined_locked() const;
+    mutable std::optional<ListDeclinedFile> declined_;  // under mutex_
+    mutable std::optional<bool> trusted_list_;          // under mutex_: anvil.toml's, read on first use
 
     // The next start's plan, made on first use; mutex_ held. Each write
     // (a switch, disable_next_start, an approval) drops it.

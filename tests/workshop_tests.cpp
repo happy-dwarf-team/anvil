@@ -1,10 +1,13 @@
 // Unit tests for plugins in mods (design §14, #60): the playset (dlc_load.json
 // and .mod descriptors), the folder hash, trust.toml, the decisions
 // (approved, update pending, pending, conflict, shadowed, invalid), approved
-// copies, approval and revocation. Made-up playsets in the temporary folder
+// copies, approval and revocation; since ADR 0016 the team's list's approvals
+// (list_eligible, list_skip, approve_from_list) and list-declined.toml. Made-up playsets in the temporary folder
 // and the descriptors in tests/fixtures/playset; nothing here needs, or
 // touches, a real game or EU4's user folder.
 #include "core/files.hpp"
+#include "core/list_approval.hpp"
+#include "core/list_declined.hpp"
 #include "core/log.hpp"
 #include "core/mod_plugins.hpp"
 #include "core/playset.hpp"
@@ -135,6 +138,38 @@ bool approve(const Playground& g, const std::string& id, const std::string& mod,
     const bool ok = approve_mod_plugin(g.anvil, *p, p->hash, keep, error);
     if (!ok) std::printf("  approve: %s\n", error.c_str());
     return ok;
+}
+
+// A list (schema 1) that lists `hashes` as versions of plugin `id`; `withdrawn`
+// marks some of them withdrawn, `blocked` adds blocked hashes.
+trusted::List list_of(const std::string& id, const std::vector<std::string>& hashes,
+                      const std::vector<std::string>& withdrawn = {}, const std::vector<std::string>& blocked = {}) {
+    trusted::List list;
+    trusted::ListedPlugin plugin;
+    plugin.game = "eu4";
+    plugin.id = id;
+    plugin.repository = "https://github.com/example/" + id;
+    int n = 0;
+    for (const std::string& h : hashes) {
+        trusted::ListedVersion v;
+        v.version = "1.0." + std::to_string(n++);
+        v.hash = h;
+        for (const std::string& w : withdrawn) {
+            if (w == h) v.withdrawn = trusted::Withdrawal{"2026-12-05", trusted::WithdrawalKind::Crash, "crashes"};
+        }
+        plugin.versions.push_back(v);
+    }
+    list.plugins.push_back(plugin);
+    for (const std::string& b : blocked) list.blocked.push_back({"eu4", id, b, "", "2026-12-07", "harmful"});
+    return list;
+}
+
+ListApprovalRun list_run(const Playground& g, const trusted::List& list, const std::set<std::string>& local_ids = {}) {
+    const ModDiscovery d = g.discover(local_ids);
+    const TrustFile trust = read_trust(g.anvil / "trust.toml");
+    return approve_from_list(
+        g.anvil, d.plugins, list, [&](const std::string& id) { return binding_in(trust, id); },
+        [](const std::string&) { return std::string(); });
 }
 
 }  // namespace
@@ -543,6 +578,134 @@ int main() {
         write(g.user / "dlc_load.json", "{");
         d = g.discover();
         CHECK(d.warnings.size() == 1 && contains(d.warnings[0], "no plugins from mods are loaded"));
+    });
+
+    run("the team's list: approves a listed pending plugin with by = \"list\", nothing else", [] {
+        Playground g("list_approves");
+        const fs::path mod = g.mod("M", "111");
+        Playground::plugin(mod, "listed");
+        Playground::plugin(mod, "other", "1.0.0", "MZ other");
+        ModDiscovery d = g.discover();
+        const std::string hash = find(d, "listed", "M")->hash;
+        const ListApprovalRun run = list_run(g, list_of("listed", {hash}));
+        CHECK(run.error.empty() && run.failed.empty() && run.approved.size() == 1);
+        CHECK(run.approved[0].id == "listed" && run.approved[0].version == "1.0.0" && run.approved[0].mod_name == "M");
+        CHECK(contains(list_approval_line(run.approved[0]), "the team's list approved listed 1.0.0 from mod 'M'"));
+        const TrustFile trust = read_trust(g.anvil / "trust.toml");
+        CHECK(trust.find("listed") != nullptr && trust.find("listed")->by == "list" && trust.find("other") == nullptr);
+        CHECK(contains(read(g.anvil / "trust.toml"), "by = \"list\""));
+        CHECK(fs::exists(approved_copy(g.anvil, "listed", hash)));
+        d = g.discover();
+        CHECK(find(d, "listed", "M")->state == ModPluginState::Approved);
+        // Again: already approved, nothing to do.
+        CHECK(list_run(g, list_of("listed", {hash})).approved.empty());
+    });
+
+    run("the team's list: an update in the bound mod, also over the player's approval", [] {
+        Playground g("list_update");
+        const fs::path mod = g.mod("M");
+        Playground::plugin(mod, "p", "1.0.0", "MZ one");
+        CHECK(approve(g, "p", "M"));
+        CHECK(read_trust(g.anvil / "trust.toml").find("p")->by.empty());
+        Playground::plugin(mod, "p", "1.1.0", "MZ two");
+        ModDiscovery d = g.discover();
+        CHECK(find(d, "p", "M")->state == ModPluginState::UpdatePending);
+        const ListApprovalRun run = list_run(g, list_of("p", {find(d, "p", "M")->hash}));
+        CHECK(run.approved.size() == 1 && run.approved[0].version == "1.1.0");
+        CHECK(read_trust(g.anvil / "trust.toml").find("p")->by == "list");
+        // The player's approval of a later version records the player.
+        Playground::plugin(mod, "p", "1.2.0", "MZ three");
+        CHECK(approve(g, "p", "M") && read_trust(g.anvil / "trust.toml").find("p")->by.empty());
+    });
+
+    run("the team's list: never withdrawn, blocked, unlisted, shadowed, conflicting, invalid or rebound", [] {
+        Playground g("list_skips");
+        const fs::path a = g.mod("A");
+        const fs::path b = g.mod("B");
+        const std::string w = hash_plugin_folder(Playground::plugin(a, "withdrawn", "1.0.0", "MZ w")).sha256;
+        const std::string x = hash_plugin_folder(Playground::plugin(a, "harmful", "1.0.0", "MZ x")).sha256;
+        Playground::plugin(a, "unlisted", "1.0.0", "MZ u");
+        const std::string s = hash_plugin_folder(Playground::plugin(a, "shadow", "1.0.0", "MZ s")).sha256;
+        const std::string c1 = hash_plugin_folder(Playground::plugin(a, "twice", "1.0.0", "MZ c1")).sha256;
+        const std::string c2 = hash_plugin_folder(Playground::plugin(b, "twice", "1.0.0", "MZ c2")).sha256;
+        write(a / "anvil" / "broken" / "plugin.toml", "id = ");
+        const std::string i = hash_plugin_folder(a / "anvil" / "broken").sha256;
+        g.local_plugin("shadow");
+        trusted::List list = list_of("withdrawn", {w}, {w});
+        list.blocked.push_back({"eu4", "harmful", x, "", "2026-12-07", "harmful"});
+        for (const std::string& h : {s, c1, c2, i}) list.plugins[0].versions.push_back({"9.9." + h.substr(0, 2), h});
+        const ModDiscovery d = g.discover({"shadow"});
+        const ListDeclinedFile none;
+        const auto skip = [&](const std::string& id, const std::string& mod) {
+            return list_skip(*find(d, id, mod), std::nullopt, list, none);
+        };
+        CHECK(skip("withdrawn", "A") == ListSkip::Withdrawn);
+        CHECK(skip("harmful", "A") == ListSkip::Blocked);
+        CHECK(skip("unlisted", "A") == ListSkip::NotListed);
+        CHECK(skip("shadow", "A") == ListSkip::NotEligible);
+        CHECK(skip("twice", "A") == ListSkip::NotEligible && skip("twice", "B") == ListSkip::NotEligible);
+        CHECK(skip("broken", "A") == ListSkip::NotEligible);
+        CHECK(list_run(g, list, {"shadow"}).approved.empty() && !fs::exists(g.anvil / "trust.toml"));
+        // An id the player bound to another mod is never rebound.
+        Playground h("list_rebind");
+        const fs::path m1 = h.mod("M1");
+        const fs::path m2 = h.mod("M2", "", false);
+        Playground::plugin(m1, "p", "1.0.0", "MZ m1");
+        CHECK(approve(h, "p", "M1"));
+        const std::string other = hash_plugin_folder(Playground::plugin(m2, "p", "1.0.0", "MZ m2")).sha256;
+        h.enabled = {"mod/M2.mod"};
+        h.save();
+        const ModDiscovery e = h.discover();
+        const ModPlugin* p = find(e, "p", "M2");
+        CHECK(p != nullptr && p->state == ModPluginState::Pending);
+        const TrustFile trust = read_trust(h.anvil / "trust.toml");
+        CHECK(list_skip(*p, binding_in(trust, "p"), list_of("p", {other}), none) == ListSkip::BoundElsewhere);
+        CHECK(list_run(h, list_of("p", {other})).approved.empty());
+        CHECK(skip_name(ListSkip::BoundElsewhere) == std::string("bound-elsewhere"));
+    });
+
+    run("list-declined.toml: a revocation by the player keeps the list away from that mod until a hand approval", [] {
+        Playground g("list_declined");
+        const fs::path mod = g.mod("M", "222");
+        const std::string hash = hash_plugin_folder(Playground::plugin(mod, "p")).sha256;
+        const trusted::List list = list_of("p", {hash});
+        CHECK(list_run(g, list).approved.size() == 1);
+        std::string error;
+        // From a withdrawal warning: nothing recorded, the list may approve again.
+        CHECK(revoke_mod_plugin(g.anvil, "p", "", error));
+        CHECK(!fs::exists(list_declined_path(g.anvil)));
+        CHECK(list_run(g, list).approved.size() == 1);
+        // By the player: recorded, and the list leaves it.
+        CHECK(revoke_mod_plugin(g.anvil, "p", "", error, "mod/ugc_222.mod"));
+        CHECK(read_list_declined(g.anvil).holds("p", "mod/ugc_222.mod"));
+        ModDiscovery d = g.discover();
+        CHECK(list_skip(*find(d, "p", "M"), std::nullopt, list, read_list_declined(g.anvil)) == ListSkip::Declined);
+        CHECK(list_run(g, list).approved.empty());
+        // The player's approval removes the record; the list may act again later.
+        CHECK(approve(g, "p", "M"));
+        CHECK(!read_list_declined(g.anvil).holds("p", "mod/ugc_222.mod"));
+        CHECK(read_trust(g.anvil / "trust.toml").find("p")->by.empty());
+        // A file that does not parse: the list approves nothing; a hand approval still works.
+        CHECK(revoke_mod_plugin(g.anvil, "p", "", error));
+        write(list_declined_path(g.anvil), "[[plugin]]\nid = 3\n");
+        const ListApprovalRun broken = list_run(g, list);
+        CHECK(broken.approved.empty() && contains(broken.error, "list-declined.toml does not parse"));
+        CHECK(!revoke_mod_plugin(g.anvil, "p", "", error, "mod/ugc_222.mod") && contains(error, "does not parse"));
+        CHECK(approve(g, "p", "M"));
+        CHECK(read(list_declined_path(g.anvil)) == "[[plugin]]\nid = 3\n");  // left alone
+    });
+
+    run("list-declined.toml: its format", [] {
+        const ListDeclinedFile empty = parse_list_declined("");
+        CHECK(empty.error.empty() && empty.entries.empty());
+        const ListDeclinedFile two = parse_list_declined(list_declined_text({{"b", "mod/x.mod"}, {"a", "mod/ugc_1.mod"}}));
+        CHECK(two.error.empty() && two.entries.size() == 2 && two.entries[0].id == "a" && two.holds("b", "mod/x.mod"));
+        CHECK(!two.holds("b", "mod/ugc_1.mod"));
+        CHECK(contains(parse_list_declined("[[plugin]]\nid = \"a\"\n").error, "missing key 'mod'"));
+        CHECK(contains(parse_list_declined("[[plugin]]\nid = \"A_\"\nmod = \"m\"\n").error, "not a plugin id"));
+        CHECK(contains(parse_list_declined("[[plugin]]\nid = \"a\"\nmod = \"m\"\nwhy = \"x\"\n").error, "unknown key"));
+        CHECK(contains(parse_list_declined("plugin = 1\n").error, "array of [[plugin]]"));
+        CHECK(!parse_list_declined("[[plugin").error.empty());
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

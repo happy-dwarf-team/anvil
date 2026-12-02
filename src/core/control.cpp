@@ -3,6 +3,7 @@
 
 #include "anvil_toml_edit.hpp"
 #include "crash.hpp"
+#include "discovery.hpp"
 #include "game_build.hpp"
 #include "log.hpp"
 #include "plugin_set.hpp"
@@ -289,6 +290,38 @@ AnvilResult svc_revoke_mod_plugin(uint32_t index, AnvilControlResult* out) {
     return r;
 }
 
+int svc_trusted_list() { return g_control != nullptr && g_control->trusted_list() ? 1 : 0; }
+
+AnvilResult svc_set_trusted_list(int on, AnvilControlResult* out) {
+    reset_result(out);
+    if (g_control == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    std::string error;
+    const AnvilResult r = g_control->set_trusted_list(on != 0, error);
+    if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
+    copy_error(out, error);
+    return r;
+}
+
+AnvilResult svc_approve_mod_plugin_by_list(uint32_t index, const char* hash, AnvilControlResult* out) {
+    reset_result(out);
+    if (g_control == nullptr || hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    std::string error;
+    const AnvilResult r = g_control->approve_mod_plugin(index, hash, error, ApprovedBy::List);
+    if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
+    copy_error(out, error);
+    return r;
+}
+
+AnvilResult svc_revoke_mod_plugin_declined(uint32_t index, AnvilControlResult* out) {
+    reset_result(out);
+    if (g_control == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    std::string error;
+    const AnvilResult r = g_control->revoke_mod_plugin(index, error, true);
+    if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
+    copy_error(out, error);
+    return r;
+}
+
 const char* svc_language() { return g_control != nullptr ? g_control->language() : "en"; }
 
 int svc_plugin_of(const AnvilPlugin* plugin, AnvilControlPlugin* out) {
@@ -431,6 +464,10 @@ const AnvilControlService kService{
     c_api<svc_profile_to_custom>,
     c_api<svc_plugin_hash>,
     c_api<svc_keep_withdrawn>,
+    c_api<svc_trusted_list>,
+    c_api<svc_set_trusted_list>,
+    c_api<svc_approve_mod_plugin_by_list>,
+    c_api<svc_revoke_mod_plugin_declined>,
 };
 
 // The reason as a message for the overlay (i18n::serialize).
@@ -491,7 +528,7 @@ Control::Control(ControlSources sources) : sources_(std::move(sources)) {
         }
     }
     if (sources_.mods != nullptr) {
-        for (const TrustEntry& e : sources_.mods->trust.entries) bindings_[e.id] = {e.mod, e.hash};
+        for (const TrustEntry& e : sources_.mods->trust.entries) bindings_[e.id] = {e.mod, e.hash, e.by == "list"};
         for (const ModPlugin& p : sources_.mods->plugins) {
             ModView v;
             if (p.manifest) {
@@ -516,6 +553,7 @@ Control::Control(ControlSources sources) : sources_(std::move(sources)) {
                 v.approved_version = p.approval->version;
                 v.approved_hash = p.approval->hash;
                 v.approved_date = p.approval->approved;
+                v.approved_by = p.approval->by == "list" ? "list" : "player";
             }
             mod_views_.push_back(std::move(v));
         }
@@ -873,6 +911,7 @@ bool Control::mod_plugin(uint32_t index, AnvilControlModPlugin& out) const {
     out.approved_version = v.approved_version.c_str();
     out.approved_hash = v.approved_hash.c_str();
     out.approved_date = v.approved_date.c_str();
+    out.approved_by = v.approved_by.c_str();
     out.affects_gameplay = p.manifest && p.manifest->affects_gameplay ? 1 : 0;
     out.symbols = v.symbols;
     if (p.loads() && loading_done_.load(std::memory_order_acquire) && sources_.plugins != nullptr) {
@@ -891,7 +930,46 @@ bool Control::mod_plugin(uint32_t index, AnvilControlModPlugin& out) const {
     const bool approvable = p.problem.empty() && !p.hash.empty() && p.manifest && p.state != ModPluginState::Shadowed;
     out.can_approve = approvable && !(bound_now && it->second.hash == p.hash) ? 1 : 0;
     out.can_revoke = bound_now ? 1 : 0;
+    out.list_approved_next_start = out.approved_next_start && it->second.by_list ? 1 : 0;
+    std::optional<anvil::Binding> binding;
+    if (it != bindings_.end()) binding = anvil::Binding{it->second.mod, it->second.hash};
+    const ListDeclinedFile& declined = declined_locked();
+    out.list_declined = declined.holds(p.id, p.mod.descriptor) ? 1 : 0;
+    out.list_may_approve = declined.error.empty() && list_eligible(p, binding, declined) == ListSkip::None ? 1 : 0;
     return true;
+}
+
+const ListDeclinedFile& Control::declined_locked() const {
+    if (!declined_) {
+        declined_ = read_list_declined(sources_.anvil_dir);
+        if (!declined_->error.empty()) {
+            Log::instance().write(ANVIL_LOG_WARNING, "anvil",
+                                  "anvil/data/anvil/list-declined.toml does not parse (" + declined_->error +
+                                      "), so the team's list approves nothing; fix or remove it");
+        }
+    }
+    return *declined_;
+}
+
+bool Control::trusted_list() const {
+    std::lock_guard lock(mutex_);
+    if (!trusted_list_) trusted_list_ = read_anvil_settings(sources_.anvil_dir / "anvil.toml").trusted_list;
+    return *trusted_list_;
+}
+
+AnvilResult Control::set_trusted_list(bool on, std::string& error) {
+    std::lock_guard lock(mutex_);
+    if (!anvil::set_trusted_list(sources_.anvil_dir / "anvil.toml", on, error)) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil", std::string("cannot turn ") + (on ? "on" : "off") +
+                                                              " Approve from the team's list (trusted_list in anvil.toml): " + error);
+        return ANVIL_ERROR_INTERNAL;
+    }
+    trusted_list_ = on;
+    Log::instance().write(ANVIL_LOG_INFO, "anvil",
+                          on ? "the player turned on Approve from the team's list (trusted_list in anvil.toml)"
+                             : "the player turned off Approve from the team's list (trusted_list in anvil.toml); "
+                               "its approvals stay");
+    return ANVIL_OK;
 }
 
 // ---- modules (ADR 0011) ------------------------------------------------------------
@@ -1201,7 +1279,7 @@ bool Control::mod_plugin_module(uint32_t index, uint32_t module, AnvilControlMod
     return true;
 }
 
-AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, std::string& error) {
+AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, std::string& error, ApprovedBy by) {
     if (index >= mod_plugin_count()) {
         error = "no such plugin from a mod";
         return ANVIL_ERROR_NOT_FOUND;
@@ -1211,21 +1289,42 @@ AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, s
         error = "the plugin's hash is not the one shown";
         return ANVIL_ERROR_INVALID_ARGUMENT;
     }
+    const bool by_list = by == ApprovedBy::List;
+    if (by_list && !trusted_list()) {
+        error = "Approve from the team's list is off";
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
     const std::string label = p.id + " from mod '" + p.mod.name + "'";
     std::lock_guard lock(mutex_);
-    if (!anvil::approve_mod_plugin(sources_.anvil_dir, p, p.hash, running_hash(p.id), error)) {
-        Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot approve " + label + ": " + error);
+    if (by_list) {
+        const auto it = bindings_.find(p.id);
+        std::optional<anvil::Binding> binding;
+        if (it != bindings_.end()) binding = anvil::Binding{it->second.mod, it->second.hash};
+        const ListDeclinedFile& declined = declined_locked();
+        const ListSkip skip = declined.error.empty() ? list_eligible(p, binding, declined) : ListSkip::Declined;
+        if (skip != ListSkip::None) {
+            error = std::string("the team's list may not approve it (") + skip_name(skip) + ")";
+            return ANVIL_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (!anvil::approve_mod_plugin(sources_.anvil_dir, p, p.hash, running_hash(p.id), error, by)) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil",
+                              std::string(by_list ? "the team's list cannot approve " : "cannot approve ") + label + ": " + error);
         return ANVIL_ERROR_INTERNAL;
     }
-    bindings_[p.id] = {p.mod.descriptor, p.hash};
+    bindings_[p.id] = {p.mod.descriptor, p.hash, by_list};
+    if (!by_list && declined_) std::erase_if(declined_->entries, [&](const ListDeclined& d) {
+        return d.id == p.id && d.mod == p.mod.descriptor;
+    });
     next_plan_.reset();
     Log::instance().write(ANVIL_LOG_INFO, "anvil",
-                          label + " " + (p.manifest ? p.manifest->version.to_string() : std::string()) + " is approved (hash " +
-                              short_hash(p.hash) + "); it loads from the next start");
+                          std::string(by_list ? "the team's list approved " : "") + label + " " +
+                              (p.manifest ? p.manifest->version.to_string() : std::string()) + (by_list ? "" : " is approved") +
+                              " (hash " + short_hash(p.hash) + "); it loads from the next start");
     return ANVIL_OK;
 }
 
-AnvilResult Control::revoke_mod_plugin(uint32_t index, std::string& error) {
+AnvilResult Control::revoke_mod_plugin(uint32_t index, std::string& error, bool declined) {
     if (index >= mod_plugin_count()) {
         error = "no such plugin from a mod";
         return ANVIL_ERROR_NOT_FOUND;
@@ -1237,14 +1336,17 @@ AnvilResult Control::revoke_mod_plugin(uint32_t index, std::string& error) {
         error = "no approval binds " + p.id + " to mod '" + p.mod.name + "'";
         return ANVIL_ERROR_NOT_FOUND;
     }
-    if (!anvil::revoke_mod_plugin(sources_.anvil_dir, p.id, running_hash(p.id), error)) {
+    if (!anvil::revoke_mod_plugin(sources_.anvil_dir, p.id, running_hash(p.id), error,
+                                  declined ? std::string_view(p.mod.descriptor) : std::string_view())) {
         Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot revoke " + p.id + ": " + error);
         return ANVIL_ERROR_INTERNAL;
     }
     bindings_.erase(it);
+    if (declined) declined_.reset();  // read again: the file now holds it
     next_plan_.reset();
     Log::instance().write(ANVIL_LOG_INFO, "anvil",
-                          "the approval of " + p.id + " from mod '" + p.mod.name + "' is revoked; it does not load from the next start");
+                          "the approval of " + p.id + " from mod '" + p.mod.name + "' is revoked; it does not load from the next start" +
+                              (declined ? "; the team's list does not approve it from that mod again (list-declined.toml)" : ""));
     return ANVIL_OK;
 }
 

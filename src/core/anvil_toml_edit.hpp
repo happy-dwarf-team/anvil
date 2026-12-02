@@ -44,6 +44,18 @@ struct ListEdit {
 // the file untouched, when any of them cannot be made.
 bool set_listed(const std::filesystem::path& file, const std::vector<ListEdit>& edits, std::string& error);
 
+// The player's anvil.toml with the opt-in `trusted_list` (Approve from the
+// team's list, ADR 0016 point 23) on or off: an existing top-level key gets the
+// value `true` or `false` on its own line, the rest of the line (a comment)
+// kept; a missing key is added as `trusted_list = true` before the first table
+// (or at the end). Missing is off, so turning it off without the key changes
+// nothing. Every other line stays as it was. nullopt with `error` when the
+// text does not parse or the edit would not read back as the same file with
+// that value.
+std::optional<std::string> with_trusted_list(std::string_view text, bool on, std::string& error);
+// The same on the file, written as set_listed writes it.
+bool set_trusted_list(const std::filesystem::path& file, bool on, std::string& error);
+
 // A module's switch for the next start (ADR 0011, 0013), the same text in
 // the Manager and in the overlay: on is out of disabled_modules, and into
 // enabled_modules when the module is off by default; off is into

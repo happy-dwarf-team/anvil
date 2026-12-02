@@ -358,7 +358,14 @@ bool set_module_switch(const std::filesystem::path& file, std::string_view key, 
     return set_listed(file, module_switch_edits(key, on, on_by_default), error);
 }
 
-bool set_listed(const std::filesystem::path& file, const std::vector<ListEdit>& edits, std::string& error) {
+namespace {
+
+// Reads `file` (a missing file is an empty one), hands its text to `edit` and
+// writes the result through a temporary file in the same folder, replacing
+// the old one in one step. Unchanged text is not written, so a missing file
+// stays missing.
+template <typename Edit>
+bool edit_file(const std::filesystem::path& file, const Edit& edit, std::string& error) {
     std::string text;
     const HANDLE in = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -380,11 +387,8 @@ bool set_listed(const std::filesystem::path& file, const std::vector<ListEdit>& 
         error = "cannot open " + narrow(file.wstring()) + " (error " + std::to_string(code) + ")";
         return false;
     }
-    std::optional<std::string> edited = text;
-    for (const ListEdit& e : edits) {
-        edited = with_plugin_listed(*edited, e.key, e.id, e.listed, error);
-        if (!edited) return false;
-    }
+    const std::optional<std::string> edited = edit(std::string_view(text), error);
+    if (!edited) return false;
     if (*edited == text) return true;  // nothing to change (a missing file stays missing)
 
     std::error_code ignored;
@@ -408,6 +412,98 @@ bool set_listed(const std::filesystem::path& file, const std::vector<ListEdit>& 
         return false;
     }
     return true;
+}
+
+}  // namespace
+
+bool set_listed(const std::filesystem::path& file, const std::vector<ListEdit>& edits, std::string& error) {
+    return edit_file(
+        file,
+        [&](std::string_view text, std::string& why) -> std::optional<std::string> {
+            std::optional<std::string> edited = std::string(text);
+            for (const ListEdit& e : edits) {
+                edited = with_plugin_listed(*edited, e.key, e.id, e.listed, why);
+                if (!edited) return std::nullopt;
+            }
+            return edited;
+        },
+        error);
+}
+
+std::optional<std::string> with_trusted_list(std::string_view input, bool on, std::string& error) {
+    constexpr std::string_view kKey = "trusted_list";
+    const bool bom = input.substr(0, kBom.size()) == kBom;
+    const std::string_view text = bom ? input.substr(kBom.size()) : input;
+    toml::table before;
+    try {
+        before = toml::parse(text);
+    } catch (const toml::parse_error& e) {
+        error = "anvil.toml does not parse (line " + std::to_string(e.source().begin.line) +
+                "): " + std::string(e.description());
+        return std::nullopt;
+    }
+    const toml::node* node = before.get(kKey);
+    if (node == nullptr && !on) return std::string(input);  // missing is off
+    if (node != nullptr && node->is_boolean() && node->value<bool>() == on) return std::string(input);
+    const std::string value = on ? "true" : "false";
+    std::string edited;
+    if (node != nullptr) {
+        // The value starts after the '=' on the key's line; the key is a
+        // top-level one, so it stands before the first table.
+        const size_t line = line_start(text, node->source().begin.line);
+        const size_t equals = line == std::string_view::npos ? line : text.find('=', line);
+        size_t from = equals == std::string_view::npos ? equals : equals + 1;
+        while (from != std::string_view::npos && from < text.size() && (text[from] == ' ' || text[from] == '\t')) ++from;
+        if (from == std::string_view::npos || from >= text.size()) {
+            error = "cannot find the value of trusted_list in anvil.toml";
+            return std::nullopt;
+        }
+        size_t to = std::string_view::npos;
+        if (text[from] == '"' || text[from] == '\'') {
+            to = skip_string(text, from);
+        } else if (text[from] == '[' || text[from] == '{') {
+            to = std::string_view::npos;  // a list or table: refused below
+        } else {
+            to = from;
+            while (to < text.size() && std::string_view(" \t\r\n#").find(text[to]) == std::string_view::npos) ++to;
+        }
+        if (to == std::string_view::npos || to == from) {
+            error = "trusted_list in anvil.toml is not a single value; change it by hand";
+            return std::nullopt;
+        }
+        edited = std::string(text.substr(0, from)) + value + std::string(text.substr(to));
+    } else {
+        const std::string newline = text.find("\r\n") != std::string_view::npos ? "\r\n" : "\n";
+        const std::string entry = std::string(kKey) + " = " + value + newline;
+        const uint32_t table = first_table_line(before);
+        const size_t at = table == 0 ? std::string_view::npos : line_start(text, table);
+        if (at == std::string_view::npos) {
+            edited = std::string(text);
+            if (!edited.empty() && edited.back() != '\n') edited += newline;
+            edited += entry;
+        } else {
+            edited = std::string(text.substr(0, at)) + entry + newline + std::string(text.substr(at));
+        }
+    }
+    // The edit must read back as the same file with that value.
+    try {
+        const toml::table after = toml::parse(edited);
+        toml::table want = before;
+        want.insert_or_assign(kKey, on);
+        if (!(after == want)) {
+            error = "the edited anvil.toml would not read back as expected; not written";
+            return std::nullopt;
+        }
+    } catch (const toml::parse_error& e) {
+        error = "the edited anvil.toml would not parse: " + std::string(e.description()) + "; not written";
+        return std::nullopt;
+    }
+    return bom ? std::string(kBom) + edited : edited;
+}
+
+bool set_trusted_list(const std::filesystem::path& file, bool on, std::string& error) {
+    return edit_file(
+        file, [&](std::string_view text, std::string& why) { return with_trusted_list(text, on, why); }, error);
 }
 
 bool add_disabled_plugin(const std::filesystem::path& file, std::string_view id, std::string& error) {

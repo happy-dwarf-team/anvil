@@ -1,5 +1,7 @@
 #include "mod_plugins.hpp"
 
+#include "list_declined.hpp"
+
 #include "discovery.hpp"
 #include "files.hpp"
 #include "log.hpp"
@@ -291,7 +293,7 @@ bool copy_approved(const fs::path& anvil_dir, const std::string& id, const fs::p
 }
 
 bool approve_mod_plugin(const fs::path& anvil_dir, const ModPlugin& plugin, const std::string& hash,
-                        const std::string& keep_hash, std::string& error) {
+                        const std::string& keep_hash, std::string& error, ApprovedBy by) {
     if (!plugin.problem.empty()) {
         error = "cannot be approved: " + plugin.problem;
         return false;
@@ -311,6 +313,8 @@ bool approve_mod_plugin(const fs::path& anvil_dir, const ModPlugin& plugin, cons
         return false;
     }
     if (!copy_verified(anvil_dir, plugin.id, plugin.folder, hash, error)) return false;
+    // The player's approval lifts their refusal of the list's (design §14.1).
+    if (by == ApprovedBy::Player && !remove_list_declined(anvil_dir, plugin.id, plugin.mod.descriptor, error)) return false;
     std::vector<TrustEntry> entries;
     for (const TrustEntry& e : trust.entries) {
         if (e.id != plugin.id) entries.push_back(e);
@@ -323,6 +327,7 @@ bool approve_mod_plugin(const fs::path& anvil_dir, const ModPlugin& plugin, cons
     e.workshop_id = plugin.mod.workshop_id;
     e.hash = hash;
     e.approved = utc_now();
+    if (by == ApprovedBy::List) e.by = "list";
     entries.push_back(std::move(e));
     if (!write_trust(trust_file, entries, error)) return false;
     remove_copies_except(anvil_dir, plugin.id, {hash, keep_hash});
@@ -330,13 +335,14 @@ bool approve_mod_plugin(const fs::path& anvil_dir, const ModPlugin& plugin, cons
 }
 
 bool revoke_mod_plugin(const fs::path& anvil_dir, const std::string& id, const std::string& keep_hash,
-                       std::string& error) {
+                       std::string& error, std::string_view declined_mod) {
     const fs::path trust_file = anvil_dir / "trust.toml";
     const TrustFile trust = read_trust(trust_file);
     if (!trust.error.empty()) {
         error = "anvil/trust.toml does not parse (" + trust.error + "); fix or remove it first";
         return false;
     }
+    if (!declined_mod.empty() && !add_list_declined(anvil_dir, id, declined_mod, error)) return false;
     if (trust.find(id) != nullptr) {
         std::vector<TrustEntry> entries;
         for (const TrustEntry& e : trust.entries) {
