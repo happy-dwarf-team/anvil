@@ -9,6 +9,7 @@
 #include <intrin.h>
 #include <windows.h>
 
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -165,6 +166,58 @@ std::string write_fault_outcome(void* target) {
     CloseHandle(thread);
     return outcome;
 }
+
+// For hooks that other threads call while they are switched: the detour
+// touches only atomics.
+std::atomic<uint64_t> g_calls_f{0};
+Fn g_next_f = nullptr;
+int detour_f(int x) {
+    g_calls_f.fetch_add(1, std::memory_order_relaxed);
+    return g_next_f(x) + 100;
+}
+
+// int f(int x) { return x + 1; } whose first instruction covers the hook's
+// jump: lea eax, [rcx+0x00000001]; ret. No thread can stand inside the bytes a
+// hook rewrites, only at their start.
+const std::vector<uint8_t> kAddOneLong = {0x8D, 0x81, 0x01, 0x00, 0x00, 0x00, 0xC3};
+
+// Where a jump stub leads (jmp qword [rip+2]; int3 x2; dq target): for the
+// `next` of a function's only hook, SafetyHook's trampoline.
+uintptr_t stub_target(Fn next) {
+    uintptr_t target = 0;
+    std::memcpy(&target, reinterpret_cast<const uint8_t*>(next) + 8, sizeof(target));
+    return target;
+}
+
+// Calls f(1) on `threads` threads until stopped and sorts the results.
+struct Callers {
+    std::atomic<bool> stop{false};
+    std::atomic<uint64_t> started{0}, plain{0}, hooked{0}, other{0};
+    std::vector<std::thread> threads;
+
+    Callers(Fn f, int count) {
+        for (int i = 0; i < count; ++i) {
+            threads.emplace_back([this, f] {
+                uint64_t n_plain = 0, n_hooked = 0, n_other = 0;
+                started.fetch_add(1);
+                while (!stop.load(std::memory_order_relaxed)) {
+                    const int result = f(1);
+                    ++(result == 2 ? n_plain : result == 102 ? n_hooked : n_other);
+                }
+                plain += n_plain;
+                hooked += n_hooked;
+                other += n_other;
+            });
+        }
+        while (started.load() != static_cast<uint64_t>(count)) std::this_thread::yield();
+    }
+    void join() {
+        stop.store(true);
+        for (std::thread& t : threads) t.join();
+        threads.clear();
+    }
+    ~Callers() { join(); }
+};
 
 }  // namespace
 
@@ -417,6 +470,42 @@ void change_tests() {
         CHECK(reg.hook_function(7, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(next)) ==
               ChangeStatus::InvalidArgument);  // unknown owner
         CHECK(reg.count(a) == 0 && std::memcmp(s.base + 0x40, kAddOne.data(), kAddOne.size()) == 0);
+    });
+
+    run("changes: the jump a code site holds, for both forms of SafetyHook's trampoline", [] {
+        Scratch s(0x1000);
+        const uintptr_t target = s.at(0x40), entry = 0x1122334455667788;
+        uint8_t out[kMaxStolenBytes];
+        // Within reach: 7 stolen bytes, then jmp rel32 back, jmp qword [rip+0], dq entry.
+        uint8_t* const near_one = s.base + 0x800;
+        const size_t near_size = 7 + 5 + 6 + 8;
+        std::memcpy(near_one + near_size - 8, &entry, sizeof(entry));
+        CHECK(code_site_jump(target, 7, near_one, near_size, entry, out));
+        const int32_t rel = static_cast<int32_t>((0x800 + 7 + 5) - (0x40 + 5));  // to the jmp qword [rip+0]
+        uint8_t expected_near[7] = {0xE9, 0, 0, 0, 0, 0x90, 0x90};
+        std::memcpy(expected_near + 1, &rel, sizeof(rel));
+        CHECK(std::memcmp(out, expected_near, sizeof(expected_near)) == 0);
+        // Out of reach: 15 stolen bytes, then jmp qword [rip+0], dq the address after them.
+        uint8_t far_one[15 + 6 + 8] = {};
+        const uintptr_t back = target + 15;
+        std::memcpy(far_one + sizeof(far_one) - 8, &back, sizeof(back));
+        CHECK(code_site_jump(target, 15, far_one, sizeof(far_one), entry, out));
+        uint8_t expected_far[15] = {0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x90};
+        std::memcpy(expected_far + 6, &entry, sizeof(entry));
+        CHECK(std::memcmp(out, expected_far, sizeof(expected_far)) == 0);
+        // Neither form, or bytes too few for the jump: nothing to write.
+        CHECK(!code_site_jump(target, 13, far_one, sizeof(far_one), entry, out));
+        CHECK(!code_site_jump(target, 4, near_one, near_size, entry, out));
+        CHECK(!code_site_jump(target, 7, near_one, 8, entry, out));
+        CHECK(!code_site_jump(target, 7, nullptr, near_size, entry, out));
+        // The in-reach form as SafetyHook itself builds it: the jump leads to the entry stub.
+        s.put(0x100, kAddOne);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a");
+        CHECK(reg.hook_function(a, in_image(s.at(0x100), kAddOne), reinterpret_cast<void*>(&detour_a), slot(g_next_a)) ==
+              ChangeStatus::Ok);
+        CHECK(s.base[0x100] == 0xE9 && traced(reinterpret_cast<Fn>(s.base + 0x100), 1) == 102 && g_trace == "a");
+        CHECK(reg.rollback(a) == 1 && std::memcmp(s.base + 0x100, kAddOne.data(), kAddOne.size()) == 0);
     });
 
     run("changes: call redirect chain, next = the previous target", [] {
@@ -1373,6 +1462,64 @@ void change_tests() {
         // Rolling back counts the enabled changes, suspended or not.
         CHECK(reg.suspend(b) == ChangeStatus::Ok && reg.rollback(b) == 6 && reg.rollback(a) == 1);
         CHECK(std::memcmp(s.base, shipped.data(), shipped.size()) == 0);
+    });
+
+    run("suspend: threads call a hook that was off and on while its neighbours and the hook itself toggle", [] {
+        // f on one code page, four neighbours on another: toggling a
+        // neighbour never touches f's bytes. SafetyHook hands out trampolines
+        // back to back, so with neighbours created before and after f's, one of
+        // them starts on the page where f's trampoline starts.
+        Scratch s(0x3000);
+        s.put(0x40, kAddOneLong);
+        for (size_t i = 0; i < 4; ++i) s.put(0x1040 + i * 0x40, kAddOneLong);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        ChangeRegistry reg(s.at(0), 0x3000);
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b");
+        Fn next_neighbour[4] = {};
+        const auto hook_neighbour = [&](size_t i) {
+            return reg.hook_function(b, in_image(s.at(0x1040 + i * 0x40), kAddOneLong), reinterpret_cast<void*>(&detour_b),
+                                     slot(next_neighbour[i]));
+        };
+        CHECK(hook_neighbour(0) == ChangeStatus::Ok && hook_neighbour(1) == ChangeStatus::Ok);
+        CHECK(reg.hook_function(a, in_image(s.at(0x40), kAddOneLong), reinterpret_cast<void*>(&detour_f),
+                                slot(g_next_f)) == ChangeStatus::Ok);
+        CHECK(hook_neighbour(2) == ChangeStatus::Ok && hook_neighbour(3) == ChangeStatus::Ok);
+        const auto page = [](uintptr_t address) { return address & ~static_cast<uintptr_t>(0xFFF); };
+        bool shared = false;
+        for (const Fn next : next_neighbour) shared = shared || page(stub_target(next)) == page(stub_target(g_next_f));
+        CHECK(shared);
+
+        // Off and on once, as a gameplay suspension and its resume do.
+        CHECK(reg.suspend(a) == ChangeStatus::Ok && reg.resume(a) == ChangeStatus::Ok);
+        g_calls_f.store(0);
+        {
+            // f stays hooked while the neighbours toggle: every call runs the
+            // chain exactly once. A thread on its way through f's trampoline
+            // must not be sent back to f's start (the chain twice).
+            Callers callers(f, 2);
+            for (int i = 0; i < 500; ++i) {
+                CHECK(reg.suspend(b) == ChangeStatus::Ok && reg.resume(b) == ChangeStatus::Ok);
+            }
+            callers.join();
+            CHECK(callers.hooked.load() > 0 && callers.plain.load() == 0 && callers.other.load() == 0);
+            CHECK(g_calls_f.load() == callers.hooked.load());
+        }
+        g_calls_f.store(0);
+        {
+            // f's own hook toggles under its callers: each call runs the
+            // chain once or not at all.
+            Callers callers(f, 2);
+            for (int i = 0; i < 500; ++i) {
+                CHECK(reg.suspend(a) == ChangeStatus::Ok && reg.resume(a) == ChangeStatus::Ok);
+                CHECK(reg.suspend(b) == ChangeStatus::Ok && reg.resume(b) == ChangeStatus::Ok);
+            }
+            callers.join();
+            CHECK(callers.hooked.load() > 0 && callers.other.load() == 0);
+            CHECK(g_calls_f.load() == callers.hooked.load());
+        }
+        CHECK(reg.rollback(a) == 1 && reg.rollback(b) == 4);
+        CHECK(std::memcmp(s.base + 0x40, kAddOneLong.data(), kAddOneLong.size()) == 0 && f(1) == 2);
+        g_next_f = nullptr;
     });
 
     run("suspend_plugin and resume_plugin tell only the plugin, once per change of state", [] {

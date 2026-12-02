@@ -281,21 +281,45 @@ bool executable(uintptr_t address) {
     return (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
-// Code is written under SafetyHook's page trapping: a thread that reaches the
-// bytes meanwhile waits until they are complete. Data is written directly; an
-// aligned pointer in one atomic store.
-bool write_code_or_data(uintptr_t address, const void* data, size_t size) {
-    if (executable(address)) {
-        auto* at = reinterpret_cast<uint8_t*>(address);
-        bool written = false;
-        safetyhook::trap_threads(at, at, size, [&] {
-            if (!readable(address, size)) return;
-            std::memcpy(at, data, size);
-            written = true;
-        });
-        FlushInstructionCache(GetCurrentProcess(), at, size);
-        return written;
+bool writable(uintptr_t address, size_t size) {
+    constexpr DWORD kWritable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    uintptr_t current = address;
+    while (current < address + size) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<const void*>(current), &mbi, sizeof(mbi)) == 0) return false;
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD) != 0 || (mbi.Protect & kWritable) == 0) return false;
+        current = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
     }
+    return true;
+}
+
+// Code is written under SafetyHook's page trapping: a thread that reaches the
+// bytes meanwhile waits until they are complete, or, standing at an offset
+// inside them, goes on at the same offset of `moved_to`. That is a code site's
+// trampoline when its jump goes in, and the bytes themselves (nobody moves)
+// for every other write. False when the trap could not make the bytes
+// writable (a read-only view); nothing is written then.
+//
+// SafetyHook keeps every trap it ever set and looks them up by the address
+// moved from, one per address. So a trap must stay right for as long as the
+// process runs: nothing may ever be moved out of a trampoline (below,
+// set_code_site), and the write that takes a jump out replaces the trap of the
+// write that put it in.
+bool write_code(uintptr_t address, const void* data, size_t size, uint8_t* moved_to) {
+    auto* at = reinterpret_cast<uint8_t*>(address);
+    bool written = false;
+    safetyhook::trap_threads(at, moved_to, size, [&] {
+        if (!writable(address, size)) return;
+        std::memcpy(at, data, size);
+        written = true;
+    });
+    FlushInstructionCache(GetCurrentProcess(), at, size);
+    return written;
+}
+
+// Data is written directly; an aligned pointer in one atomic store.
+bool write_code_or_data(uintptr_t address, const void* data, size_t size) {
+    if (executable(address)) return write_code(address, data, size, reinterpret_cast<uint8_t*>(address));
     if (size == sizeof(uintptr_t) && address % sizeof(uintptr_t) == 0) {
         DWORD old = 0;
         if (!VirtualProtect(reinterpret_cast<void*>(address), size, PAGE_READWRITE, &old)) return false;
@@ -629,6 +653,37 @@ bool write_memory(void* address, const void* data, size_t size) {
     restore();
     FlushInstructionCache(GetCurrentProcess(), address, size);
     return true;
+}
+
+bool code_site_jump(uintptr_t target, size_t stolen, const uint8_t* trampoline, size_t trampoline_size,
+                    uintptr_t entry, uint8_t* out) {
+    constexpr size_t kTail = sizeof(uintptr_t);  // both forms end with the address their last jump takes
+    constexpr size_t kIndirect = 6;              // jmp qword [rip+0]
+    if (trampoline == nullptr || trampoline_size < kIndirect + kTail) return false;
+    uintptr_t tail = 0;
+    std::memcpy(&tail, trampoline + trampoline_size - kTail, sizeof(tail));
+    std::memset(out, 0x90, stolen);
+    if (tail == entry) {
+        // A trampoline within rel32 reach, ending in jmp qword [rip+0]; dq
+        // entry: jmp rel32 to that jump.
+        const intptr_t rel = reinterpret_cast<intptr_t>(trampoline + trampoline_size - kTail - kIndirect) -
+                             static_cast<intptr_t>(target + 5);
+        if (stolen < 5 || rel < INT32_MIN || rel > INT32_MAX) return false;
+        const int32_t rel32 = static_cast<int32_t>(rel);
+        out[0] = 0xE9;
+        std::memcpy(out + 1, &rel32, sizeof(rel32));
+        return true;
+    }
+    if (tail == target + stolen) {
+        // No trampoline in reach: its last jump leads back past the stolen
+        // bytes, and the site holds jmp qword [rip+0]; dq entry itself.
+        if (stolen < kIndirect + kTail) return false;
+        const uint8_t jump[kIndirect] = {0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+        std::memcpy(out, jump, sizeof(jump));
+        std::memcpy(out + kIndirect, &entry, sizeof(entry));
+        return true;
+    }
+    return false;
 }
 
 ChangeRegistry::ChangeRegistry(uintptr_t image_base, uint32_t image_size)
@@ -967,10 +1022,10 @@ bool ChangeRegistry::relink(Site& site) {
         // its way in skips the removed ones.
         set_stub(site.entry, callbacks.empty() ? chain : reinterpret_cast<uintptr_t>(site.cpu->code));
         if (want != site.installed) {
-            if (!(want ? site.hook->enable() : site.hook->disable())) return false;
+            if (!set_code_site(site, want)) return false;
             if (!want) {
-                // SafetyHook wrote back the bytes it found: a redirect at this
-                // call writes its own again.
+                // The bytes are a redirect's again, if one acts at this call:
+                // it checks them.
                 site.installed = false;
                 if (Site* call = find_site(site.address, ChangeKind::CallRedirect)) return relink(*call);
             }
@@ -983,10 +1038,8 @@ bool ChangeRegistry::relink(Site& site) {
         // site's; its call stub leads to this entry.
         const Site* code = find_site(site.address, ChangeKind::FunctionHook);
         if (code != nullptr && code->installed) break;
-        uint8_t call[5] = {0xE8, 0, 0, 0, 0};
-        const int32_t rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(site.entry) -
-                                                 static_cast<intptr_t>(site.address + 5));
-        std::memcpy(call + 1, &rel, sizeof(rel));
+        uint8_t call[5];
+        redirected_call(site, call);
         const uint8_t* bytes = want ? call : site.original.data();
         if (!readable(site.address, 5)) return false;
         if (std::memcmp(reinterpret_cast<const void*>(site.address), bytes, 5) != 0 &&
@@ -1015,6 +1068,52 @@ bool ChangeRegistry::relink(Site& site) {
     }
     site.installed = want;
     return true;
+}
+
+// The `call rel32` a redirect site keeps at its address: to its entry stub.
+void ChangeRegistry::redirected_call(const Site& call, uint8_t* out) {
+    const int32_t rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(call.entry) -
+                                             static_cast<intptr_t>(call.address + 5));
+    out[0] = 0xE8;
+    std::memcpy(out + 1, &rel, sizeof(rel));
+}
+
+// Puts a code site's jump over its stolen bytes, or takes it out again.
+//
+// Anvil writes both itself and never calls InlineHook::enable() or disable().
+// disable() traps threads from the trampoline back to the function, and
+// SafetyHook keeps that trap for good. It then acted again in every later trap
+// that covered the trampoline's page: this hook switched on again, or any
+// hook whose trampoline shares the page. A thread on its way through the
+// trampoline to the game's code was sent back to the function's start, where
+// the jump stood again, and ran the whole chain a second time; one instruction
+// further it landed inside the jump.
+//
+// A trampoline is never freed and its copy of the stolen instructions stays
+// right, so a thread in it needs no moving. Taking the jump out only holds
+// threads off the bytes while they change, which also replaces the trap the
+// jump went in with. What comes back is what the game has there without this
+// site: the shipped bytes, or the call of a redirect that acts at this address.
+bool ChangeRegistry::set_code_site(Site& site, bool installed) {
+    uint8_t bytes[kMaxStolenBytes];
+    const size_t size = site.footprint;
+    if (size > sizeof(bytes)) return false;
+    auto* const target = reinterpret_cast<uint8_t*>(site.address);
+    const auto& trampoline = site.hook->trampoline();
+    if (installed) {
+        if (!code_site_jump(site.address, size, trampoline.data(), trampoline.size(),
+                            reinterpret_cast<uintptr_t>(site.entry), bytes)) {
+            return false;
+        }
+        return write_code(site.address, bytes, size, trampoline.data());
+    }
+    std::memcpy(bytes, site.original.data(), size);
+    const Site* call = find_site(site.address, ChangeKind::CallRedirect);
+    if (call != nullptr && size == 5 &&
+        std::any_of(call->links.begin(), call->links.end(), [](const Change* c) { return c->state == LinkState::Active; })) {
+        redirected_call(*call, bytes);
+    }
+    return write_code(site.address, bytes, size, target);
 }
 
 ChangeStatus ChangeRegistry::add_link(OwnerId owner, Site& site, ChangeKind kind, uintptr_t detour,
@@ -1180,7 +1279,7 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
     } else {
         // No change covers these bytes (that would be a conflict, a redirected
         // call aside), so SafetyHook copies the original bytes or that call.
-        uint8_t code[32];
+        uint8_t code[kMaxStolenBytes];
         size_t available = sizeof(code);
         if (target.inside_image) available = std::min<size_t>(available, image_base_ + image_size_ - target.address);
         while (available > 0 && !readable(target.address, available)) --available;
