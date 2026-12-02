@@ -1,5 +1,6 @@
 #include "manifest.hpp"
 
+#include "nearest_name.hpp"
 #include "plugin_hash.hpp"
 
 #include <anvil/anvil_plugin.h>
@@ -50,21 +51,6 @@ struct Error {
     }
 };
 
-size_t edit_distance(std::string_view a, std::string_view b) {
-    std::vector<size_t> row(b.size() + 1);
-    for (size_t j = 0; j <= b.size(); ++j) row[j] = j;
-    for (size_t i = 1; i <= a.size(); ++i) {
-        size_t diagonal = row[0];
-        row[0] = i;
-        for (size_t j = 1; j <= b.size(); ++j) {
-            const size_t up = row[j];
-            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)});
-            diagonal = up;
-        }
-    }
-    return row[b.size()];
-}
-
 // "unknown key 'x'" for the first key of `table` not in `known`, with the
 // closest known key as a hint; empty when every key is known.
 Error unknown_key(const toml::table& table, const std::set<std::string>& known) {
@@ -72,15 +58,7 @@ Error unknown_key(const toml::table& table, const std::set<std::string>& known) 
         const std::string name(key.str());
         if (known.contains(name)) continue;
         std::string message = "unknown key '" + name + "'";
-        std::string best;
-        size_t bestDistance = 3;  // suggest only close matches
-        for (const auto& candidate : known) {
-            const size_t d = edit_distance(name, candidate);
-            if (d < bestDistance) {
-                bestDistance = d;
-                best = candidate;
-            }
-        }
+        const std::string best = nearest_name(name, known);
         if (!best.empty()) message += " (did you mean '" + best + "'?)";
         return {message, static_cast<uint32_t>(key.source().begin.line)};
     }

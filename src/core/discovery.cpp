@@ -1,5 +1,7 @@
 #include "discovery.hpp"
 
+#include "nearest_name.hpp"
+
 #include <toml++/toml.hpp>
 
 #include <algorithm>
@@ -29,6 +31,21 @@ void read_ids(const toml::table& t, const char* key, std::vector<std::string>& o
     }
 }
 
+// Every key anvil.toml has (design §11; the Manager's and the overlay's
+// trusted_list included).
+constexpr std::string_view kKnownKeys[] = {"enabled",         "disabled_plugins", "log_level",
+                                           "profile",         "allow_ironman",    "allow_multiplayer",
+                                           "enabled_modules", "disabled_modules", "trusted_list"};
+
+// An optional true/false key: anything else is false, with a warning.
+bool read_flag(const toml::table& t, const char* key, std::vector<AnvilSettings::Warning>& warnings) {
+    const toml::node* node = t.get(key);
+    if (node == nullptr) return false;
+    if (const auto value = node->value_exact<bool>()) return *value;
+    warnings.push_back({line_of(*node), std::string(key) + " is not true or false; false is used"});
+    return false;
+}
+
 }  // namespace
 
 bool module_enabled(const AnvilSettings& settings, const std::string& key, bool enabled_by_default) {
@@ -55,13 +72,36 @@ AnvilSettings read_anvil_settings(const std::filesystem::path& file) {
         read_ids(t, "allow_multiplayer", s.allow_multiplayer);
         read_ids(t, "enabled_modules", s.enabled_modules);
         read_ids(t, "disabled_modules", s.disabled_modules);
-        const std::string level = t["log_level"].value_or<std::string>("info");
-        if (level == "debug") s.log_level = ANVIL_LOG_DEBUG;
-        else if (level == "warning") s.log_level = ANVIL_LOG_WARNING;
-        else if (level == "error") s.log_level = ANVIL_LOG_ERROR;
-        s.profile = t["profile"].value_or(false);
+        // The rest only warn: none of them turns a plugin on.
+        if (const toml::node* level = t.get("log_level")) {
+            static constexpr std::string_view kLevels[] = {"debug", "info", "warning", "error"};
+            const std::string text = level->value_or<std::string>("");
+            if (text == "debug") s.log_level = ANVIL_LOG_DEBUG;
+            else if (text == "warning") s.log_level = ANVIL_LOG_WARNING;
+            else if (text == "error") s.log_level = ANVIL_LOG_ERROR;
+            else if (text != "info") {
+                std::string near = nearest_name(text, kLevels);
+                for (const std::string_view known : kLevels) {  // "warn", "err": a shortened name
+                    if (near.empty() && text.size() >= 3 && known.starts_with(text)) near = known;
+                }
+                s.warnings.push_back({line_of(*level), "log_level is not \"debug\", \"info\", \"warning\" or \"error\"" +
+                                                           (near.empty() ? std::string() : " (did you mean \"" + near + "\"?)") +
+                                                           "; \"info\" is used"});
+            }
+        }
+        s.profile = read_flag(t, "profile", s.warnings);
         // Only the Manager and the overlay act on it; anything but true is off.
-        s.trusted_list = t["trusted_list"].value_or(false);
+        s.trusted_list = read_flag(t, "trusted_list", s.warnings);
+        for (const auto& [key, value] : t) {
+            const std::string name(key.str());
+            if (std::find(std::begin(kKnownKeys), std::end(kKnownKeys), name) != std::end(kKnownKeys)) continue;
+            const std::string near = nearest_name(name, kKnownKeys);
+            s.warnings.push_back({static_cast<uint32_t>(key.source().begin.line),
+                                  "unknown key '" + name + "'" + (near.empty() ? std::string() : " (did you mean '" + near + "'?)") +
+                                      "; ignored"});
+        }
+        std::stable_sort(s.warnings.begin(), s.warnings.end(),
+                         [](const AnvilSettings::Warning& a, const AnvilSettings::Warning& b) { return a.line < b.line; });
     } catch (const toml::parse_error& e) {
         s = AnvilSettings{};
         s.error = std::string(e.description());
