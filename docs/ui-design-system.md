@@ -112,15 +112,18 @@ All of them pass through `ScaleAllSizes`, as today.
 The code is the source: `src/ui/forge_widgets.hpp` draws the banner, state row, card, facts,
 tag, text button, title and the dialog's frame, and `src/ui/plugin_widgets.hpp` the glyphs, the
 toggle and the segmented control. A view draws a state, an action or a dialog with these, not
-with its own colours and spacings.
+with its own colours and spacings. The danger button, the fact chips, the origin card, the
+footer line, the Details fold, the pill strip and the team's list's glyphs were decided with
+the team's list (§ Decided) and join these files when it is built.
 
 | Component | Forge |
 |---|---|
-| **Sidebar entry** (Manager) | A line icon and the page's name, the full width of the sidebar; hover and selection as a list row (ember at 16 % with a 3 px ember bar). What waits on the page is a pill at the right: "▲ 2" in `warn` for plugins to approve, "● 1" in `info` for catalog updates, its meaning in the tooltip. |
-| **Tabs** (overlay) | Flat text in `text_weak`; the current tab is `raised` with an ember overline (`TabSelectedOverline`) and `text`. A tab that needs attention keeps its count ("Plugins · 2 to approve"). |
+| **Sidebar entry** (Manager) | A line icon and the page's name, the full width of the sidebar; hover and selection as a list row (ember at 16 % with a 3 px ember bar). What waits on the page is a pill at the right: on Plugins one number, the plugins in the "Needs a look" strip, in `bad` when one is withdrawn for a security problem or known to be harmful and in `warn` otherwise; "● 1" in `info` for catalog updates; its meaning in the tooltip. |
+| **Tabs** (overlay) | Flat text in `text_weak`; the current tab is `raised` with an ember overline (`TabSelectedOverline`) and `text`. A tab that needs attention keeps its count ("Plugins · 2 need a look"). |
 | **Page title** (Manager) | Segoe UI Semibold at 1.18 times the text, `text`, at the top of the page under its notices. |
-| **Primary button** | Ember with `on_ember` semibold text. One per view: "Start EU4", the confirm button of a dialog, "Approve...". |
+| **Primary button** | Ember with `on_ember` semibold text. One per view: "Start EU4", the confirm button of a dialog, "Approve...". Always the safe main action: where the team advises against the action (a withdrawn version, a plugin known to be harmful), Cancel is the primary. |
 | **Secondary button** | `frame` with a `border` outline. Everything else, Cancel included. |
+| **Danger button** | Transparent, a 1 px `bad` outline and `bad` semibold text (5.5:1 on `raised`); under the mouse and while pressed `bad` at 12 % over the surface, so the text keeps 4.7:1. For an action that takes something away or goes against the team's advice: "Revoke...", "Approve anyway", "Install anyway", "Keep it". Never the primary, at most one per view; disabled, it fades by `DisabledAlpha` like any control (the blocked case waits for its checkbox). |
 | **Text button** | No frame, `info` text: "More", "Clear", "Reset settings (2)...", "Revoke approval...". |
 | **Toggle** | For what acts at once (ui-guidelines §5). A track 1.9 times as wide as high with a round knob, in a cell of the frame's height so it lines up with buttons and text, and its state as a word after it where nothing else names it. Two sizes: the frame's height for the plugin's own switch in the detail's header, the text's height for a module's row and a yes/no setting (there with its label after it instead of the word). On: an ember track (darker while pressed) and an `on_ember` knob. Off: a `frame` track with a `control_outline` outline (3:1) and a `text_weak` knob, both brighter on hover. The knob's margin grows with the scale. In the Manager, Tab reaches it and Enter or Space flips it, with the ember keyboard cursor around it (the overlay has no keyboard navigation). Disabled, it fades once, by `DisabledAlpha`. |
 | **Module row** | One line: the name in semibold (`text_weak` while off), its facts in `text_weak` ("2 settings", "changes the game" and kept opt-ins such as "allowed in multiplayer" while off; "1 changed" and "at the next start" in `info`), a chevron (› closed, ⌄ open), then the compact toggle with its word, its track under the plugin toggle's. The whole row opens and closes; hover is `frame_hovered`, neutral, since opening a row selects nothing. A `line` hairline parts the rows. The facts end in "…" before the chevron and are left out when fewer than a few letters fit; the tooltip has the name, the facts, what it does and the id. Open, it shows what it does, where it runs (a segmented control without Off, while it is on) and its settings under the name. |
@@ -132,12 +135,17 @@ with its own colours and spacings.
 | **Group header** in the detail | Semibold `text`, a fold arrow, "n of m on", a `line` rule to the right. |
 | **Detail header** | The name in semibold at 17 px with version and id under it in `text_weak`; at the right Reset and Remove as secondary buttons, a `line` separator, then the plugin toggle at the right edge in a place as wide as its longer word, so it does not move from plugin to plugin or when clicked. A name that does not fit ends in "…"; on a pane too narrow for both, the buttons and the toggle take the next line, still at the right. Under it, in the overlay, the plugin's state when it is an exception, with its glyph ("▲ kept out of this game: its author keeps it out of ironman"). It stays at the top of the detail (a fixed part above `BeginChild`), so the plugin being changed is always named; everything under it (facts, banners, description, modules, settings) scrolls as one, so a long approval banner never squeezes the settings into a scroll area of their own. |
 | **Tag and chip** | Pills with a hairline. The "changes the game" tag carries the warning colour only in its word and outline. An active filter chip is ember at 16 % with an ember outline. |
+| **Fact chips** | Tags in a row, in place of a bulleted list of facts, under the origin card of the approval prompt and the install dialog: "Doesn't change the game" (weak) or "Changes the game" (`warn` word and outline), "{n} modules", "{n} game hooks" (`trn`). They wrap onto a second line rather than being clipped. A chip may carry a tooltip that explains it when the page states its rule visibly (ui-guidelines §4); a chip is never a button. |
+| **Origin card** | Where a plugin comes from and what the team's list says about it (§ Origin card): in the approval prompt, the zip install dialog and the Plugins detail, always the same component. No fill of its own: an icon of the case at the text's height in a column of its own, a semibold title in `text`, one line in `text_weak` that wraps under the title and not under the icon, and under it the list's reason as a short quote (`text`, a `line` bar at its left) when there is one. Its links (repository, commit, the author's URL) are text buttons inline. A case that needs a choice adds it inside the card, under the reason: the checkbox of a blocked hash. |
+| **Footer line** | One quiet line at the foot of the approval prompt and the install dialog, above the buttons: a PC icon and "Plugins run inside the game with full access to your PC." in `text_weak`. It replaces the native-code banner there. |
+| **Details fold** | A fold arrow and "Details" in `text_weak`, closed by default, opening facts (§ Facts): the plugin's ID, its mod with the Workshop id or "local mod", the full folder hash. What an author or a bug report needs, kept out of the decision. |
+| **Pill strip** | The "Needs a look" strip above a list (ui-guidelines §2): a banner in the `warn` tone (its bar and glyph) whose content is a wrapping row of pills, each an icon of its case and a name (with the version that waits), a button that selects its item; hover `frame_hovered`, the selected item's pill ember at 16 %. The pills run from the most serious case; a line in `text_weak` may close the strip (a failed download of the list). Not drawn while it holds neither. |
 | **Banner** | `raised`, as high as its contents, with a 3 px left bar in the state colour and the state's glyph (§ Status; a dot for information) before its first line; the text stays `text` and wraps under itself, not under the glyph. Its actions sit inside it, after the text. Every notice of a page is one: a warning, a refusal, an update, a crash. |
 | **State row** | A glyph and one line beside it, outside a banner: a state that is no exception ("You have the latest release", "No crash reports"). |
 | **Card** | `panel` with a `line` hairline, as high as its contents: one thing to choose among several (a game copy on the first start; the Catalog's entries). A Catalog card is drawn like a list entry: the state's glyph in its own column, the name in semibold with the version and its tags, what it does, its state, then Install or Update as a secondary button (a page of several cards has no primary) and its links as text buttons. |
 | **Code view** | A log or a report in Consolas on `bg0` with a `line` hairline; its text can be selected and copied, but it does not look like a field to type in. |
 | **Facts** | Names in `text_weak` in a column of their own and values in `text` beside them ("Anvil 1.22.0", "eu4.exe", "Folder"). |
-| **Dialog** | `raised`, rounded 8, the screen dimmed by `ModalWindowDimBg` at 66 %, no title bar: the title in semibold inside. The buttons sit in a row at the right in Windows' order, the primary first and Cancel last; notices inside it are banners. |
+| **Dialog** | `raised`, rounded 8, the screen dimmed by `ModalWindowDimBg` at 66 %, no title bar: the title in semibold inside. The buttons sit in a row at the right, Cancel first and the action last ([Cancel] [Approve]); where the team advises against the action, Cancel is the primary and the action a danger button ([Cancel] [Approve anyway]). Notices inside it are banners. (Until the team's list is built, `dialog_buttons` in `forge_widgets.hpp` still puts the primary first.) |
 | **Overlay window** | `window` at 97 % opacity, rounded 8, a 2 px ember line at the top of its title bar instead of the blue title bar. |
 | **Scrollbar** | No track; the grab `#3d3935`, `border_hovered` on hover, ember while dragged. |
 | **Keyboard cursor** | A 2 px ember outline (`NavCursor`), always visible while navigating with the keyboard. |
@@ -152,9 +160,56 @@ at the text height, so no font has to carry them:
 |---|---|---|
 | on, on in this game | tick | `good` |
 | off, off: needs X, off in this game | ring | `text_weak` |
-| waits for approval, update waits, kept out of this game | triangle | `warn` |
+| waits for you, update waits for you | clock | `warn` |
+| kept out of this game, no source code | triangle | `warn` |
+| withdrawn | shield with "!" | `bad` for a security problem, else `warn` |
+| withdrawn · kept by you | tick (it loads) | `text_weak` |
+| known to be harmful | circle with a slash | `bad` |
 | cannot load | cross | `bad` |
 | waits for the next start | filled dot | `info` |
+
+The team's list adds five shapes to the tick, ring, triangle, cross and dot, drawn the same
+way in `plugin_widgets.hpp`, one per meaning (ui-guidelines §3):
+
+| Glyph | Means | Where |
+|---|---|---|
+| shield with a tick | on the Anvil team's list | the origin card in `good`; small and in `info` at the right edge of a list row, "approved by the team's list" in its tooltip; the From mods header while the switch is on |
+| shield with "!" | withdrawn | the origin card, list entries, the strip, the overlay's notice; `text_weak` once kept |
+| circle with a slash | known to be harmful | the same places, always `bad` |
+| circle with a link | the author links to the source, nobody checked it | the origin card, `text_weak` |
+| clock | waits for you; an update not on the list yet | list entries and the strip in `warn`; the origin card in `info` |
+
+Two line icons join them where the card and the footer need them: the anvil of the sidebar's
+Anvil entry (a plugin that comes with Anvil) and a PC (the footer line).
+
+### Origin card
+
+One component for the approval prompt, the zip install dialog and the Plugins detail
+(ui-guidelines §2). A local plugin in `anvil/plugins` shows the same card for its folder
+hash. Every string is a whole sentence through `tr` / `trf`; `{kind}` is worded in each
+language ("security problem", "crashes the game", "breaks the game"; `other` has no suffix),
+and the list's `reason` stays as the team wrote it, in English.
+
+| Case | Icon | Tone | Title | Line |
+|---|---|---|---|---|
+| listed, `reviewed` | shield with a tick | `good` | On the Anvil team's list | The team read the code of this exact version. Code: `{owner/repo}` `@{short commit}` |
+| listed, `baseline` | shield with a tick | `good` | On the Anvil team's list | One of the team's own plugins. Code: `{owner/repo}` `@{short commit}` |
+| declared | circle with a link | none | Not on the team's list | The author links to `{url}`, but nobody has checked it. |
+| no source | triangle | `warn` | No source code | Nobody can check what this plugin does. Only approve it if you trust where you got it. ("install" in the install dialog) |
+| withdrawn | shield with "!" | `bad` for `security`, else `warn` | Withdrawn from the team's list · {kind} | The Anvil team pulled this version on {date}. We don't recommend approving it. ("installing"; the second sentence is left out in the Plugins detail) + reason |
+| withdrawn, kept | shield with "!", weak | none | Withdrawn · {kind} · you kept it | No more reminders at start. + reason |
+| blocked | circle with a slash | `bad` | Known to be harmful | Never on the Anvil team's list. Flagged on {date}. + reason + the checkbox "I know it's harmful and want to approve it anyway" ("install"; not in the Plugins detail) |
+| update not listed yet | clock | `info` | Not on the team's list yet | {old} keeps running until the team lists {new}, or until you approve it yourself. |
+| standard plugin | anvil | none | Part of Anvil | Comes with Anvil itself. |
+
+- The tone colours the icon and nothing else: the title stays `text` and the line
+  `text_weak` (UX change 4). "None" draws the icon in `text_weak`.
+- The repository and the commit are links (`<repository>` and `<repository>/tree/<commit>`),
+  and so is a declared URL; they replace the button "Open its repository".
+- Where the card says the team advises against the action (withdrawn, blocked), the dialog's
+  buttons follow (§ Components, "Dialog"): Cancel primary, a danger "Approve anyway" or
+  "Install anyway", for a blocked hash enabled only once the card's checkbox is ticked.
+- The impersonation banner and "Anvil would still skip it" stay as they are, under the card.
 
 ## Shell
 
@@ -301,3 +356,10 @@ Each step's pull request has screenshots before and after (ui-guidelines §7).
   anvil icon, and a sidebar with Play EU4 on top that folds to a rail when narrow (§ Shell).
   Not chosen: B2, a 72 px rail with names under the icons and the game in a header above the
   page, and B3, a 230 px sidebar with a state line under each entry.
+- The team's list's components (2026-12-02, prototyped in
+  [#645](https://github.com/happy-dwarf-team/anvil/issues/645) on a throwaway page, ADR
+  0016): the origin card, the five new glyphs, the danger button, fact chips, the footer
+  line, the Details fold, the "Needs a look" strip, and dialog buttons at the right with
+  Cancel first. They ship with the team's list's implementation
+  ([#662](https://github.com/happy-dwarf-team/anvil/issues/662)); design §14 and §15 say
+  which screens use them and with what words.
