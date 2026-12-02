@@ -188,6 +188,9 @@ struct PluginSnap {
     std::string update_waits;  // the version that waits, "" for none
     bool approved = false;
     bool approved_in_effect = false;
+    // The approval was the team's list's (trust.toml's `by = "list"`, ADR 0016
+    // point 17): the row's shield with a tick and "Approved by the team's list".
+    bool approved_by_list = false;
     // The overlay refuses to turn it off (it is the overlay or what it needs).
     bool needed_here = false;
     // Where its bytes come from (the origin card of its detail): the files
@@ -371,6 +374,12 @@ struct LookCounts {
     std::size_t total() const { return waits + warned; }
 };
 LookCounts look_counts(const Snapshot& snapshot);
+// The waiting versions the list would approve (design §15, "The offer"): the
+// strip's plugins that wait, whose files are listed, not withdrawn and not
+// known to be harmful. The offer to turn the opt-in on names them.
+std::vector<LookItem> listed_waiting(const Snapshot& snapshot);
+// A version the list would approve: listed, not withdrawn, not known to be harmful.
+bool list_would_approve(const OriginFacts& origin);
 
 Where where(const Switches& switches);
 Switches with_where(Switches switches, Where where);

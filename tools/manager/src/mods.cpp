@@ -32,7 +32,7 @@ bool approve_shown_plugin(const fs::path& game_dir, const fs::path& user_dir, co
     return false;
 }
 
-bool revoke_shown_plugin(const fs::path& game_dir, const cli::GameModPlugin& shown, std::string& error) {
+bool revoke_shown_plugin(const fs::path& game_dir, const cli::GameModPlugin& shown, std::string& error, bool declined) {
     const fs::path anvil_dir = game_dir / "anvil";
     const TrustFile trust = read_trust(anvil_dir / "trust.toml");
     const TrustEntry* entry = trust.find(shown.id);
@@ -40,7 +40,23 @@ bool revoke_shown_plugin(const fs::path& game_dir, const cli::GameModPlugin& sho
         error = i18n::trf("no approval binds {0} to mod '{1}'", {shown.id, shown.mod});
         return false;
     }
-    return revoke_mod_plugin(anvil_dir, shown.id, "", error);
+    return revoke_mod_plugin(anvil_dir, shown.id, "", error,
+                             declined ? std::string_view(shown.descriptor) : std::string_view());
+}
+
+ListApprovalRun approve_listed(const fs::path& game_dir, const fs::path& user_dir, const std::set<std::string>& local_ids,
+                               const trusted::List& list) {
+    const fs::path anvil_dir = game_dir / "anvil";
+    const ModDiscovery now = discover_mod_plugins(anvil_dir, user_dir, local_ids);
+    if (!now.trust.error.empty()) {
+        ListApprovalRun run;
+        run.error = trust_warning(now.trust);
+        return run;
+    }
+    // The game does not run, so no approved copy is in use.
+    return approve_from_list(
+        anvil_dir, now.plugins, list, [&](const std::string& id) { return binding_in(now.trust, id); },
+        [](const std::string&) { return std::string(); });
 }
 
 }  // namespace anvil::manager

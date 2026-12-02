@@ -18,7 +18,9 @@ namespace anvil::manager {
 // together with the catalog, under the release check's consent at its start
 // and on the player's click on "Get the current list". A list read this way
 // becomes the freshest copy (trusted::run_copies()), which shows source levels
-// and warns; it approves nothing. The opt-in's own fetches are not here.
+// and warns; it approves nothing. With the opt-in Approve from the team's list
+// (`trusted_list` in anvil.toml) the Manager also reads it alone, at its start
+// and when the player turns the opt-in on, and only that list approves.
 inline constexpr const wchar_t* kTeamListPath = L"/happy-dwarf-team/anvil/main/catalog/trusted.json";
 inline constexpr std::string_view kTeamListUrl =
     "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json";
@@ -37,7 +39,12 @@ struct TeamListFetch {
 enum class TeamListConsent {
     ReleaseCheck,    // at the Manager's start, with the release check on
     GetCurrentList,  // the player's click on "Get the current list"
+    OptIn,           // at the Manager's start, with Approve from the team's list on
+    TurnOn,          // the player turned Approve from the team's list on
 };
+// Whether a list read under `consent` approves (the opt-in's) or only shows
+// and warns.
+bool approves(TeamListConsent consent);
 
 // What the Manager makes of a request: whether the copy in use changed, the
 // reason for the From mods line when it did not, and the anvil.log line.
@@ -48,10 +55,10 @@ struct TeamListTaken {
     std::string log;        // the message of the anvil.log line
 };
 
-// Offers the reply to `copies` under the release check's consent (it shows
-// and warns, never approves) and words the result for anvil.log: the URL, the
-// consent and the result, e.g. "team's list: GET <url> (release check) ->
-// 200, 12 versions of 4 plugins, 1 blocked".
+// Offers the reply to `copies` under its consent (the release check's shows
+// and warns, the opt-in's also approves) and words the result for anvil.log:
+// the URL, the consent and the result, e.g. "team's list: GET <url> (release
+// check) -> 200, 12 versions of 4 plugins, 1 blocked".
 TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent, trusted::Copies& copies);
 
 // The anvil.log line of a Manager start that asks for nothing: the release

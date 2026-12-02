@@ -2,6 +2,7 @@
 
 #include "benchmark_tab.hpp"
 #include "cli/game.hpp"
+#include "core/list_approval.hpp"
 #include "core/crash_history.hpp"
 #include "crash_summaries.hpp"
 #include "core/discovery.hpp"
@@ -78,7 +79,10 @@ public:
     // report and shows the receiver's answer under Send (with "retry": "tomorrow");
     // "send-unreadable" shows post_report's error for an answer without a readable status.
     // "approve" opens the approval prompt of the selected plugin from a mod, when it waits;
-    // "zip:<path>" the zip install dialog of that file.
+    // "zip:<path>" the zip install dialog of that file. The team's list (design §15):
+    // "list-on" and "list-off" its switch's confirmations, "list-offer" the offer after an
+    // approval of the selected plugin, "list-approved" the line of a list approval of it
+    // at this start, "list-failed" the strip's end after a failed request.
     void open_dialog(std::string name) { shot_dialog_ = std::move(name); }
 
 private:
@@ -161,6 +165,8 @@ private:
     void ask_revoke(size_t i);
     void keep_withdrawn(const std::string& hash);
     std::string revoked_entry_, revoked_name_;
+    // The offer after an approval of a listed version with the opt-in off (design §14).
+    std::string offer_id_, offer_version_;
     void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal on_refusal);
     void save_plugin_settings(size_t i);
     void ask_remove(const std::string& folder);
@@ -247,6 +253,25 @@ private:
     // Offers a reply to the run's copies, logs the request and, when the copy
     // in use changed, reads the folder again for its source levels and warnings.
     void take_list(const TeamListFetch& fetch, TeamListConsent consent);
+    // Approve from the team's list (ADR 0016 points 17, 24): the opt-in's
+    // requests in this run and the approvals the list made. The Manager
+    // approves once per folder it shows, at its start (or once the game of
+    // that folder no longer runs), and again when the player turns the opt-in
+    // on; it requests the list at most once for its start, and again on each
+    // turn-on. Nothing is retried.
+    std::future<TeamListFetch> optin_fetch_;
+    TeamListConsent optin_consent_ = TeamListConsent::OptIn;
+    bool optin_requested_ = false;  // the request for the Manager's start was made
+    std::string optin_error_;       // the last opt-in request brought no list that approves
+    bool list_due_ = false;         // approvals still to run in game_
+    std::future<ListApprovalRun> list_approving_;
+    std::vector<ListApproved> list_approved_;  // approved by the list in game_ since it was chosen
+    // Runs the steps above that can run now; called from poll().
+    void list_step();
+    // The player's switch on the From mods page (ADR 0016 point 24), after its
+    // confirmation; while the game of the folder does not run.
+    void set_list_opt_in(bool on);
+
     // The Manager's anvil.log lines (ADR 0016 point 30), written into game_'s
     // anvil/anvil.log only while no game of it runs.
     FolderLog folder_log_;

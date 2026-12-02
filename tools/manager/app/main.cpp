@@ -6,7 +6,8 @@
 //   AnvilManager.exe --check-package          exit code 0 when the package and the catalog it carries are sound
 //   AnvilManager.exe --remove-after-exit <exe> <pid>   (internal: the uninstall's last step)
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
-//                    [--tab <name>] [--select <plugin>] [--build <id>] [--dialog install|uninstall|approve|zip:<file>|download:<id>]
+//                    [--tab <name>] [--select <plugin>|#mods] [--build <id>]
+//                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed]
 //                    [--origin <case>] [--list fetched|failed] [--team-list <file>]... [--ask-releases]
 //                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,

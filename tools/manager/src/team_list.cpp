@@ -20,6 +20,8 @@ const char* consent_words(TeamListConsent consent) {
     switch (consent) {
     case TeamListConsent::ReleaseCheck: return "release check";
     case TeamListConsent::GetCurrentList: return "Get the current list";
+    case TeamListConsent::OptIn: return "Approve from the team's list";
+    case TeamListConsent::TurnOn: return "Approve from the team's list, turned on";
     }
     return "?";
 }
@@ -33,6 +35,8 @@ std::string two(int n) {
 std::string clock_text(const LocalTime& t) { return two(t.hour) + ":" + two(t.minute); }
 
 }  // namespace
+
+bool approves(TeamListConsent consent) { return consent == TeamListConsent::OptIn || consent == TeamListConsent::TurnOn; }
 
 TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent, trusted::Copies& copies) {
     TeamListTaken out;
@@ -49,8 +53,9 @@ TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent
         out.log = std::move(line);
         return out;
     }
-    // Neither consent here is the opt-in's: this list shows and warns, never approves.
-    const trusted::ParseResult parsed = copies.offer_fetched(*fetch.body, trusted::Copies::Consent::ReleaseCheck);
+    // Only the opt-in's list approves; the release check's shows and warns.
+    const trusted::ParseResult parsed = copies.offer_fetched(
+        *fetch.body, approves(consent) ? trusted::Copies::Consent::OptIn : trusted::Copies::Consent::ReleaseCheck);
     if (!parsed.list) {
         out.error = parsed.error;
         out.level = ANVIL_LOG_WARNING;
@@ -62,7 +67,8 @@ TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent
     for (const trusted::ListedPlugin& plugin : parsed.list->plugins) versions += plugin.versions.size();
     out.replaced = true;
     line += "200, " + std::to_string(versions) + " versions of " + std::to_string(parsed.list->plugins.size()) +
-            " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; it shows and warns, approves nothing";
+            " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; " +
+            (approves(consent) ? "it approves listed versions" : "it shows and warns, approves nothing");
     out.log = std::move(line);
     return out;
 }

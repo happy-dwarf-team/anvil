@@ -297,6 +297,13 @@ CatalogFetch fetch_catalog() {
     return out;
 }
 
+TeamListFetch fetch_team_list() {
+    TeamListFetch out;
+    out.body = net::https_get(kCatalogHost, kTeamListPath, nullptr, kMaxTeamListBytes, net::small_request_timeouts(),
+                              "GitHub", agent(), out.error, &out.english_error);
+    return out;
+}
+
 ZipDownload download_pinned_zip(const CatalogPlugin& plugin) {
     ZipDownload out;
     const auto [host, path] = split_https_url(plugin.zip.url);

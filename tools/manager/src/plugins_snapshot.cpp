@@ -239,6 +239,7 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         p.version = update_waits ? mod.approved_version : mod.version;
         p.approved = !mod.approved_hash.empty() && mod.state != ModPluginState::Pending;
         p.approved_in_effect = p.approved;
+        p.approved_by_list = p.approved && mod.approved_by == "list";
         if (update_waits) p.update_waits = mod.version;
         // The card of an update speaks of the files that wait, not of the copy that runs;
         // the warning, of the approved copy, which loads until the update is approved.

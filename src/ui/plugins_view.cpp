@@ -264,6 +264,48 @@ void PluginsTab::draw_pending(const Snapshot& model, PluginsHost& host) {
     end_banner(Tone::Info);
 }
 
+void PluginsTab::draw_list_lines(const Snapshot& model, PluginsHost& host, const ListNews& news) {
+    if (news.failed) colored_wrapped(kWarn, tr("Couldn't download the team's list, so it approved nothing."));
+    // "The team's list approved Bellows 2.4.0 and Mei 1.3.0 just now.": each name selects its plugin.
+    std::vector<Run> runs;
+    for (const std::string& id : news.approved) {
+        for (size_t i = 0; i < model.plugins.size(); ++i) {
+            const PluginSnap& p = model.plugins[i];
+            if (p.id != id || p.origin != Origin::FromMod) continue;
+            if (!runs.empty()) runs.push_back({", ", ""});
+            runs.push_back({p.name + " " + p.version, "#" + entry_key(model, i)});
+            break;
+        }
+    }
+    if (!runs.empty()) {
+        const std::string sentence = tr(news.in_game ? i18n::N_("The team's list approved {0} just now. They load after a restart.")
+                                                     : i18n::N_("The team's list approved {0} just now."));
+        const size_t at = sentence.find("{0}");
+        std::vector<Run> line;
+        line.push_back({sentence.substr(0, at), ""});
+        line.insert(line.end(), runs.begin(), runs.end());
+        if (at != std::string::npos) line.push_back({sentence.substr(at + 3), ""});
+        begin_banner("list-approved", Tone::Info);
+        if (const std::string link = draw_runs(line, kText); !link.empty()) selected = link.substr(1);
+        end_banner(Tone::Info);
+    }
+    // The offer (design §15): the opt-in off, and listed versions wait.
+    const std::optional<ListOptIn> opt_in = host.list_opt_in();
+    if (!opt_in || opt_in->on) return;
+    const std::vector<LookItem> listed = listed_waiting(model);
+    if (listed.empty()) return;
+    std::string names;
+    for (const LookItem& item : listed) names += (names.empty() ? "" : ", ") + model.plugins[item.index].name + " " + item.version;
+    begin_banner("list-offer", Tone::Info);
+    wrapped(trn("{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|"
+                "{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?",
+                static_cast<long long>(listed.size()), {names}));
+    ImGui::BeginDisabled(host.read_only() || !opt_in->refusal.empty());
+    if (ImGui::Button(tr("Turn it on..."))) ask(list_on_confirm());
+    ImGui::EndDisabled();
+    end_banner(Tone::Info);
+}
+
 // "It won't load from the next start, and neither will Anvil Map, which needs it."
 std::string revoke_question(const Snapshot& model, const std::vector<std::string>& needed_by) {
     if (needed_by.empty()) return tr("It won't load from the next start.");
@@ -282,12 +324,22 @@ std::string waits_text(const std::string& update, const std::string& running) {
                           : trf("Update {0} waits for you. {1} runs until then.", {update, running});
 }
 
-void approval_line(const std::string& date, bool next_start) {
+void approval_line(const std::string& date, bool next_start, bool by_list) {
     const float line = ImGui::GetTextLineHeight();
-    glyph_item(Glyph::On);
+    if (by_list) {
+        // The list's shield with a tick, in the info colour (design §15, "The detail").
+        draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), line, Icon::Listed, ImGui::GetColorU32(kInfo));
+        ImGui::Dummy(ImVec2(line, line));
+    } else {
+        glyph_item(Glyph::On);
+    }
     ImGui::SameLine();
     // An approval made in this game has no date in the record yet.
-    weak(date.empty() ? std::string(tr("Approved by you")) : trf("Approved by you · {0}", {date}));
+    if (by_list) {
+        weak(date.empty() ? std::string(tr("Approved by the team's list")) : trf("Approved by the team's list · {0}", {date}));
+    } else {
+        weak(date.empty() ? std::string(tr("Approved by you")) : trf("Approved by you · {0}", {date}));
+    }
     if (next_start) {
         ImGui::SameLine();
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -299,6 +351,48 @@ void approval_line(const std::string& date, bool next_start) {
 }
 
 std::string PluginsHost::disable_label() const { return tr("Disable"); }
+std::optional<ListOptIn> PluginsHost::list_opt_in() const { return std::nullopt; }
+
+Confirm list_on_confirm() {
+    Confirm c;
+    c.title = tr("Approve from the team's list?");
+    c.rows = {{Icon::Listed, tr("Plugin versions on the Anvil team's list load without asking you. The team reads each one's code first.")},
+              {Icon::Folder, tr("It covers the plugin's own folder, not the rest of its mod.")},
+              {Icon::Clock, tr("New versions still wait for you until they're listed.")},
+              {Icon::Pc, tr("It's not a safety guarantee: plugins run with full access to your PC.")}};
+    c.notes = {tr("Anvil downloads the list from GitHub each time the game or Manager starts. GitHub sees your address and "
+                  "when you start, not which plugins or mods you have. If you revoke a plugin yourself, the list won't bring it back.")};
+    c.notes_help = tr("The team's own plugins joined the list at the versions current when it began, without a separate read.");
+    c.button = tr("Turn on");
+    c.host_action = [](PluginsHost& host) { host.set_list_opt_in(true); };
+    return c;
+}
+
+Confirm list_off_confirm(size_t approved) {
+    Confirm c;
+    c.title = tr("Stop approving from the list?");
+    c.lines = {trn("The {0} plugin it approved stays approved. You can revoke it in Plugins.|"
+                   "The {0} plugins it approved stay approved. You can revoke them one by one in Plugins.",
+                   static_cast<long long>(approved))};
+    c.button = tr("Turn off");
+    c.host_action = [](PluginsHost& host) { host.set_list_opt_in(false); };
+    return c;
+}
+
+OfferAnswer draw_approved_offer(const std::string& name, const std::string& version, const std::string& plugin_name, bool in_game) {
+    OfferAnswer answer = OfferAnswer::None;
+    banner("approved", Tone::Good,
+           trf(in_game ? i18n::N_("{0} {1} approved. It loads at the next start.") : i18n::N_("{0} {1} approved. It loads when you play."),
+               {name, version}));
+    begin_banner("list-offer", Tone::Info);
+    wrapped(trf("Next time, skip this? {0} is on the Anvil team's list. Anvil can approve listed versions like this one for you.",
+                {plugin_name}));
+    if (ImGui::Button(tr("Turn it on..."))) answer = OfferAnswer::TurnOn;
+    ImGui::SameLine();
+    if (text_button(tr("Not now"))) answer = OfferAnswer::NotNow;
+    end_banner(Tone::Info);
+    return answer;
+}
 
 void draw_schema_line(const std::string& newest) {
     ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
@@ -332,7 +426,9 @@ ModAction draw_mod_approval(const ModApproval& a) {
 }
 
 void PluginsTab::draw_panes(const Snapshot& model, PluginsHost& host) {
-    if (selected.empty() || index_of_entry(model, selected) == SIZE_MAX) {
+    const std::optional<ListOptIn> opt_in = host.list_opt_in();
+    const bool page = opt_in && selected == kModsPage;
+    if (!page && (selected.empty() || index_of_entry(model, selected) == SIZE_MAX)) {
         // The list's first entry: sections go Own, FromMod, WithAnvil, each in the model's order.
         const auto first = std::min_element(model.plugins.begin(), model.plugins.end(),
                                             [](const PluginSnap& a, const PluginSnap& b) { return a.origin < b.origin; });
@@ -345,8 +441,95 @@ void PluginsTab::draw_panes(const Snapshot& model, PluginsHost& host) {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("detail", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    if (const size_t i = index_of_entry(model, selected); i != SIZE_MAX) draw_detail(model, i, host);
+    if (page) {
+        draw_mods_page(model, host, *opt_in);
+    } else if (const size_t i = index_of_entry(model, selected); i != SIZE_MAX) {
+        draw_detail(model, i, host);
+    }
     ImGui::EndChild();
+}
+
+void PluginsTab::draw_mods_page_link(const ListOptIn& opt_in, float right) {
+    const float line = ImGui::GetTextLineHeight();
+    const float gap = std::round(ImGui::GetFontSize() * 0.3f);
+    const char* word = opt_in.on ? tr("on") : tr("off");
+    const float text = ImGui::CalcTextSize(word).x;
+    const float chevron = line * 0.5f;
+    const float pad = std::round(ImGui::GetFontSize() * 0.25f);
+    const float width = pad * 2 + (opt_in.on ? line + gap : 0.0f) + text + gap + chevron;
+    // At the row's right edge; under the header, at the right, when its counts leave no room.
+    const float after = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX() + ImGui::GetStyle().ItemSpacing.x;
+    if (after + width <= right) {
+        ImGui::SameLine(right - width);
+    } else {
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - width));
+    }
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float height = ImGui::GetFrameHeight();
+    if (ImGui::InvisibleButton("##mods-page", ImVec2(width, height), ImGuiButtonFlags_EnableNav)) selected = kModsPage;
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered) ImGui::SetTooltip("%s", tr("Approve from the team's list"));
+    const bool chosen = selected == kModsPage;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (chosen || hovered) {
+        draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height),
+                            ImGui::GetColorU32(chosen ? with_alpha(kEmber, 0.16f) : kFrameHovered), ImGui::GetStyle().FrameRounding);
+    }
+    float x = at.x + pad;
+    const float y = at.y + (height - line) * 0.5f;
+    if (opt_in.on) {
+        draw_icon(draw, ImVec2(x, y), line, Icon::Listed, ImGui::GetColorU32(kInfo));
+        x += line + gap;
+    }
+    draw->AddText(ImVec2(x, y), ImGui::GetColorU32(opt_in.on ? kText : kTextWeak), word);
+    x += text + gap;
+    // ">" drawn, not typed: the fonts may not have the arrow.
+    const ImVec2 chev[] = {ImVec2(x + chevron * 0.25f, y + line * 0.3f), ImVec2(x + chevron * 0.75f, y + line * 0.5f),
+                           ImVec2(x + chevron * 0.25f, y + line * 0.7f)};
+    draw->AddPolyline(chev, 3, ImGui::GetColorU32(kTextWeak), std::max(1.25f, line * 0.09f), ImDrawFlags_None);
+}
+
+void PluginsTab::draw_mods_page(const Snapshot& model, PluginsHost& host, const ListOptIn& o) {
+    title(tr("From mods"));
+    const auto plugins = static_cast<long long>(section_counts(model, Origin::FromMod).plugins);
+    weak(o.mods == 1 ? trn("{0} plugin in 1 mod|{0} plugins in 1 mod", plugins)
+                     : trn("{0} plugin in {1} mods|{0} plugins in {1} mods", plugins, {std::to_string(o.mods)}));
+    // What an approval covers, then the switch it speaks of ("the switch below").
+    weak_wrapped(tr("You approve a plugin from a mod for its exact files. An update waits for you again, unless it's on the "
+                    "team's list and the switch below is on."));
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    const bool locked = host.read_only() || !o.refusal.empty();
+    if (toggle("##list-opt-in", o.on, nullptr, locked, false, o.refusal.empty() ? nullptr : o.refusal.c_str())) {
+        if (!o.on) {
+            ask(list_on_confirm());
+        } else if (o.approved > 0) {
+            ask(list_off_confirm(o.approved));
+        } else {
+            host.set_list_opt_in(false);  // nothing to keep: off at once (design §15)
+        }
+    }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    strong(tr("Approve from the team's list"));
+    ImGui::SameLine();
+    weak("(?)");
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+        text_wrapped(tr("It covers each plugin's own folder, not the rest of the mod it comes in. In the game the Anvil panel "
+                        "approves; without it (OpenGL, safe mode, the panel turned off) only Anvil Manager approves, when it starts."));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+    wrapped(tr("Versions the Anvil team has listed load without asking you. The list covers the plugin's own folder, not the rest of its mod."));
+    if (o.copy_warning) {
+        colored_wrapped(kWarn, o.copy_line);
+    } else {
+        weak_wrapped(o.copy_line);
+    }
+    if (!o.refusal.empty()) weak_wrapped(o.refusal);
 }
 
 // ---- the list -----------------------------------------------------------------------
@@ -434,6 +617,7 @@ void PluginsTab::draw_list(const Snapshot& model, PluginsHost& host) {
         if (filtering && members.empty()) continue;
         const std::string count = filtering ? trf("{0} found", {std::to_string(members.size())}) : std::to_string(counts.plugins);
         const bool holds_selection = std::any_of(members.begin(), members.end(), [&](size_t i) { return entry_key(model, i) == selected; });
+        const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
         ImGui::SetNextItemOpen(section.origin != Origin::WithAnvil || holds_selection || filtering,
                                filtering || holds_selection ? ImGuiCond_Always : ImGuiCond_Once);
         // Hovered `raised`, as a row: ember is the selection's colour.
@@ -450,6 +634,9 @@ void PluginsTab::draw_list(const Snapshot& model, PluginsHost& host) {
             glyph_item(glyph);
             ImGui::SameLine(0, 2);
             ImGui::TextColored(glyph_color(glyph), "%zu", n);
+        }
+        if (section.origin == Origin::FromMod) {
+            if (const std::optional<ListOptIn> opt_in = host.list_opt_in()) draw_mods_page_link(*opt_in, row_right);
         }
         if (!open) continue;
         host.draw_section_note(section.origin, counts);
@@ -468,7 +655,16 @@ void PluginsTab::draw_list(const Snapshot& model, PluginsHost& host) {
             const float x = row_text_x(at);
             // A line that does not fit ends in "…"; the tooltip has it whole.
             const float dot = v.pending > 0 ? line : 0.0f;
-            const float right = ImGui::GetItemRectMax().x - ImGui::GetStyle().ItemInnerSpacing.x;
+            float right = ImGui::GetItemRectMax().x - ImGui::GetStyle().ItemInnerSpacing.x;
+            bool on_mark = false;
+            if (p.approved_by_list && p.origin == Origin::FromMod) {
+                // A list approval: the small shield with a tick at the row's right edge (design §15, "List entries").
+                const float size = std::round(line * 0.85f);
+                const ImVec2 mark(right - size, at.y + pad + (line - size) * 0.5f);
+                draw_icon(ImGui::GetWindowDrawList(), mark, size, Icon::Listed, ImGui::GetColorU32(kInfo));
+                on_mark = hovered && ImGui::IsMouseHoveringRect(mark, ImVec2(mark.x + size, mark.y + size));
+                right -= size + ImGui::GetStyle().ItemInnerSpacing.x;
+            }
             bool cut_name = false, cut_line = false, cut_where = false;
             draw_glyph(draw, ImVec2(row_glyph_x(at), at.y + pad), line, v.glyph);
             const float w = draw_strong(draw, ImVec2(x, at.y + pad), ImGui::GetColorU32(v.load.loads ? kText : kTextWeak), p.name.c_str(),
@@ -483,7 +679,9 @@ void PluginsTab::draw_list(const Snapshot& model, PluginsHost& host) {
                                                             : trf("found in setting: {0}", {match.what});
                 draw_text_fit(draw, ImGui::GetFont(), ImVec2(x, at.y + pad + line * 2), right, ImGui::GetColorU32(kInfo), where, &cut_where);
             }
-            if (hovered) {
+            if (on_mark) {
+                ImGui::SetTooltip("%s", tr("Approved by the team's list"));
+            } else if (hovered) {
                 std::string tip = p.name + " " + p.version + "\n" + p.id;
                 if (cut_name || cut_line || cut_where) tip += "\n\n" + second + (third ? "\n" + where : "");
                 ImGui::SetTooltip("%s", tip.c_str());
@@ -1081,12 +1279,31 @@ void PluginsTab::draw_confirm(PluginsHost& host) {
         draw_prompt_bottom(prompt);
         answer = prompt_buttons(prompt, confirm_ack_, can_act);
     } else {
+        const float line = ImGui::GetTextLineHeight();
+        for (const auto& [icon, text] : confirm_->rows) {
+            draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), line, icon,
+                      ImGui::GetColorU32(icon == Icon::Listed ? kInfo : kTextWeak));
+            ImGui::Dummy(ImVec2(line, line));
+            ImGui::SameLine();
+            wrapped(text);
+        }
+        if (!confirm_->rows.empty()) ImGui::Spacing();
         if (confirm_->lines.size() == 1) {
             wrapped(confirm_->lines.front());
         } else {
-            for (const std::string& line : confirm_->lines) bullet(line);
+            for (const std::string& l : confirm_->lines) bullet(l);
         }
         for (const std::string& note : confirm_->notes) weak_wrapped(note);
+        if (!confirm_->notes_help.empty()) {
+            weak("(?)");
+            if (ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+                text_wrapped(confirm_->notes_help);
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+        }
         answer = dialog_row(tr("Cancel"), confirm_->button.c_str(), confirm_->style, can_act);
     }
     if (answer == DialogAnswer::Act) {
