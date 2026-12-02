@@ -877,6 +877,17 @@ bool read_text(const std::filesystem::path& file, std::string& text) {
     return true;
 }
 
+// The player's file: missing is no values; one that exists but cannot be
+// read is neither the defaults to save over nor values to use.
+enum class PlayerRead { ok, missing, unreadable };
+
+PlayerRead read_player_text(const std::filesystem::path& file, std::string& text) {
+    std::error_code ec;
+    const std::filesystem::file_status status = std::filesystem::status(file, ec);
+    if (status.type() == std::filesystem::file_type::not_found) return PlayerRead::missing;
+    return read_text(file, text) ? PlayerRead::ok : PlayerRead::unreadable;
+}
+
 }  // namespace
 
 SettingsFileResult load_settings(const std::filesystem::path& file) {
@@ -909,7 +920,8 @@ PlayerSettings parse_player_settings(const SettingsFile& schema, std::string_vie
             // A retired setting the next start moves into anvil.toml (ADR 0013, point 4):
             // it is in the start plan's writes (ADR 0014), not a problem of the file.
             if (schema.find_retired(name) != nullptr) continue;
-            out.warnings.push_back(at + "'" + name + "' is not a setting of this plugin; ignored");
+            // Kept in the file: a newer copy of the plugin may have saved it.
+            out.warnings.push_back(at + "'" + name + "' is not a setting of this plugin; ignored and kept in the file");
             continue;
         }
         const std::string fallback = "; the default " + setting_toml(*s, s->default_value) + " applies";
@@ -929,12 +941,12 @@ PlayerSettings parse_player_settings(const SettingsFile& schema, std::string_vie
 
 PlayerSettings load_player_settings(const SettingsFile& schema, const std::filesystem::path& file) {
     std::string text;
-    if (!read_text(file, text)) {
-        PlayerSettings out;
-        out.values.resize(schema.settings.size());
-        return out;
-    }
-    return parse_player_settings(schema, text);
+    const PlayerRead read = read_player_text(file, text);
+    if (read == PlayerRead::ok) return parse_player_settings(schema, text);
+    PlayerSettings out;
+    out.values.resize(schema.settings.size());
+    if (read == PlayerRead::unreadable) out.warnings.push_back(kUnreadablePlayerFile);
+    return out;
 }
 
 std::string player_settings_text(const SettingsFile& schema, const std::vector<SettingValue>& values) {
@@ -953,14 +965,21 @@ bool write_player_settings(const SettingsFile& schema, const std::vector<Setting
                            const std::filesystem::path& file, std::string& error) {
     std::string text = player_settings_text(schema, values);
     std::string old;
-    const bool had = read_text(file, old);
-    if (had && old.starts_with("\xEF\xBB\xBF")) old.erase(0, 3);
+    const PlayerRead read = read_player_text(file, old);
+    // A file that exists but cannot be read (locked, no access, too large)
+    // still holds the player's values: neither replaced nor removed.
+    if (read == PlayerRead::unreadable) {
+        error = shown(file.filename()) + " cannot be read; not rewritten, so the values in it are kept";
+        return false;
+    }
+    const bool had = read == PlayerRead::ok;
+    toml::table old_table;
     // A file that does not parse was ignored at the start (every setting has its
     // default): the player's other values are still in it, which a rewrite from
     // the values in effect would lose. It stays as it is until the player fixes it.
     if (had) {
         try {
-            (void)toml::parse(old);
+            old_table = toml::parse(old);
         } catch (const toml::parse_error& e) {
             error = shown(file.filename()) + " line " + std::to_string(e.source().begin.line) + ": " +
                     std::string(e.description()) +
@@ -985,6 +1004,22 @@ bool write_player_settings(const SettingsFile& schema, const std::vector<Setting
                         "# Retired settings: the next start moves them into anvil.toml.\n" + kept;
             }
         }
+    }
+    // Names this schema does not know are kept as they are: a newer copy of
+    // the plugin may have saved them, and an older copy must not erase them.
+    // Last, since a table among them would take the lines after it.
+    toml::table unknown = old_table;
+    std::vector<std::string> known;
+    for (const auto& [key, node] : unknown) {
+        const std::string name(key.str());
+        if (schema.find(name) != nullptr || schema.find_retired(name) != nullptr) known.push_back(name);
+    }
+    for (const std::string& name : known) unknown.erase(name);
+    if (!unknown.empty()) {
+        std::ostringstream kept;
+        kept << toml::toml_formatter{unknown};
+        text += (text.empty() ? std::string() : std::string("\n")) +
+                "# Not settings of this copy of the plugin; kept for the copy that wrote them.\n" + kept.str() + "\n";
     }
     return replace_text_file(file, text, error);
 }
