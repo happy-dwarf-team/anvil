@@ -1,0 +1,509 @@
+"""Tests of catalog/update.py's checks of the trusted list, run by CTest (anvil_catalog_update_tests).
+
+Usage: python -X utf8 -I tests/tools/catalog_update_tests.py <catalog/update.py>
+
+No network: the downloads and the gh calls are replaced. The valid list and catalog are the files in
+tests/fixtures/catalog; every refusal is that list with one change. The plugin "demo" and its zips are
+invented here.
+"""
+import contextlib
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True  # importing catalog/update.py leaves no __pycache__ in the checkout
+TOOL = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else Path(__file__).parents[2] / "catalog/update.py"
+FIXTURES = Path(__file__).parents[1] / "fixtures/catalog"
+
+spec = importlib.util.spec_from_file_location("catalog_update", TOOL)
+update = importlib.util.module_from_spec(spec)
+sys.modules["catalog_update"] = update
+spec.loader.exec_module(update)
+
+REPO = "https://github.com/happy-dwarf-team/demo"
+REPO_ID = 4242
+COMMITS = {"1.0.0": "a" * 40, "1.1.0": "b" * 40, "1.2.0": "d" * 40}
+
+
+def url(version, repository=REPO):
+    return f"{repository}/releases/download/v{version}/demo-windows-x64.zip"
+
+
+def demo_files(version, plugin_id="demo", repository=REPO, build="eu4-1.37.5-steam-win64"):
+    return {
+        f"{plugin_id}/plugin.toml": f'id = "{plugin_id}"\nname = "Demo"\nversion = "{version}"\n'
+                                    f'repository = "{repository}"\nsymbols = "symbols.toml"\n',
+        f"{plugin_id}/symbols.toml": f'build = "{build}"\n',
+        f"{plugin_id}/Data/Defaults.toml": "speed = 1\n",
+    }
+
+
+def make_zip(files, links=(), renames=None):
+    """A stored (so byte-stable) zip; `renames` replaces placeholder names with bytes zipfile cannot write."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for path, content in files.items():
+            info = zipfile.ZipInfo(path, date_time=(2026, 12, 2, 0, 0, 0))
+            if path in links:
+                info.create_system = 3
+                info.external_attr = 0o120777 << 16
+            archive.writestr(info, content)
+    data = out.getvalue()
+    for placeholder, raw in (renames or {}).items():
+        assert len(placeholder.encode()) == len(raw)
+        data = data.replace(placeholder.encode(), raw)
+    return data
+
+
+def demo_zip(version, **kwargs):
+    return make_zip(demo_files(version, **kwargs))
+
+
+def folder_hash(files, root):
+    """The §14.1 formula, written again here to cross-check the tool."""
+    lines = sorted((p[len(root):].lower(), c.encode() if isinstance(c, str) else c)
+                   for p, c in files.items() if p.startswith(root) and not p.endswith("/"))
+    text = b"".join(f"{p}\0{len(c)}\0{hashlib.sha256(c).hexdigest()}\n".encode() for p, c in lines)
+    return hashlib.sha256(text).hexdigest()
+
+
+def fixture(name):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+class Network:
+    """The replaced downloads and gh calls; `calls` records the downloads."""
+
+    def __init__(self):
+        self.zips = {url(v): demo_zip(v) for v in COMMITS}
+        self.tags = {f"v{v}": c for v, c in COMMITS.items()}
+        self.attested_id = str(REPO_ID)
+        self.attested_commit = None  # the --source-digest asked for
+        self.runner = "github-hosted"
+        self.attestation_error = None
+        self.immutable = set(self.tags)
+        self.calls = []
+
+    def download(self, address, limit):
+        self.calls.append(address)
+        if address not in self.zips:
+            raise update.Problem(f"cannot download {address}: HTTP Error 404")
+        return self.zips[address]
+
+    def attestations(self, file, repo, workflow, commit):
+        if self.attestation_error:
+            raise update.Problem(self.attestation_error)
+        certificate = {"sourceRepositoryIdentifier": self.attested_id,
+                       "sourceRepositoryDigest": self.attested_commit or commit, "runnerEnvironment": self.runner}
+        return [{"verificationResult": {"signature": {"certificate": certificate}}}]
+
+    def tag_commit(self, repo, tag):
+        if tag not in self.tags:
+            raise update.Problem(f"tag {tag} of {repo}: not found")
+        return self.tags[tag]
+
+    def release_verify(self, repo, tag):
+        if tag not in self.immutable:
+            raise update.Problem(f"the release {tag} is not immutable")
+
+    def provenance(self, file, repo):
+        pass
+
+    @contextlib.contextmanager
+    def installed(self):
+        with contextlib.ExitStack() as stack:
+            for attribute in ("download", "attestations", "tag_commit", "release_verify", "provenance"):
+                stack.enter_context(mock.patch.object(update, attribute, getattr(self, attribute)))
+            yield self
+
+
+class Fixtures(unittest.TestCase):
+    def test_the_fixture_hashes_are_the_demo_zips(self):
+        trusted = fixture("trusted.json")
+        for version in trusted["plugins"][0]["versions"]:
+            data = demo_zip(version["version"])
+            self.assertEqual(update.read_plugin_zip(data, "demo").hash, version["hash"])
+            self.assertEqual(hashlib.sha256(data).hexdigest(), version["zip"]["sha256"])
+        self.assertEqual(fixture("plugins.json")["plugins"][0]["zip"]["sha256"],
+                         hashlib.sha256(demo_zip("1.1.0")).hexdigest())
+
+
+class FolderHash(unittest.TestCase):
+    def test_hash_follows_the_formula_with_lower_case_paths(self):
+        files = demo_files("1.0.0")
+        plugin = update.read_plugin_zip(make_zip(files), "demo")
+        self.assertEqual(plugin.hash, folder_hash(files, "demo/"))
+        self.assertIn("data/defaults.toml", plugin.files)
+        self.assertEqual(plugin.manifest["version"], "1.0.0")
+        self.assertEqual(update.builds_of(plugin.symbols), ["eu4-1.37.5-steam-win64"])
+
+    def test_the_sums_file_and_folder_entries_do_not_count(self):
+        files = demo_files("1.0.0")
+        plain = update.read_plugin_zip(make_zip(files), "demo").hash
+        with_more = dict(files)
+        with_more.update({"SHA256SUMS.txt": "x  demo/plugin.toml\n", "demo/": "", "demo/empty/": ""})
+        self.assertEqual(update.read_plugin_zip(make_zip(with_more), "demo").hash, plain)
+
+    def test_a_catalog_pin_finds_the_shallowest_plugin_folder(self):
+        files = {"wrap/" + p: c for p, c in demo_files("1.0.0").items()}
+        files["README.md"] = "outside"
+        plugin = update.read_plugin_zip(make_zip(files))
+        self.assertEqual(plugin.root, "wrap/demo/")
+        self.assertEqual(plugin.hash, update.read_plugin_zip(demo_zip("1.0.0"), "demo").hash)
+
+    def refused(self, files, expected, plugin_id="demo", **kwargs):
+        with self.assertRaises(update.Problem) as caught:
+            update.read_plugin_zip(make_zip(files, **kwargs), plugin_id)
+        self.assertIn(expected, str(caught.exception))
+
+    def test_refusals(self):
+        base = demo_files("1.0.0")
+        cases = {
+            "another top-level file": ({"README.md": "x"}, {}, "top level holds 'README.md'"),
+            "another top-level folder": ({"other/a.txt": "x"}, {}, "top level holds 'other'"),
+            "a backslash": ({"demo/aXb.txt": "x"}, {"renames": {"demo/aXb.txt": b"demo/a\\b.txt"}}, "backslash"),
+            "a NUL": ({"demo/aXb.txt": "x"}, {"renames": {"demo/aXb.txt": b"demo/a\0b.txt"}}, "NUL"),
+            "'..'": ({"demo/../x.txt": "x"}, {}, "'..'"),
+            "an empty part": ({"demo//x.txt": "x"}, {}, "empty"),
+            "a colon": ({"demo/a:b.txt": "x"}, {}, "Windows"),
+            "a trailing dot": ({"demo/a.": "x"}, {}, "Windows"),
+            "a link": ({"demo/link": "target"}, {"links": ["demo/link"]}, "is a link"),
+            "a case collision": ({"demo/Data/defaults.toml": "y"}, {}, "differ only in case"),
+            "a file and a folder": ({"demo/data": "x"}, {}, "both a file and a folder"),
+            ".git": ({"demo/.gitignore": "x"}, {}, "Workshop upload drops"),
+            ".github": ({"demo/.github/x.yml": "x"}, {}, "Workshop upload drops"),
+            "*.vdf": ({"demo/upload.VDF": "x"}, {}, "Workshop upload drops"),
+            "workshop.toml": ({"demo/sub/workshop.toml": "x"}, {}, "Workshop upload drops"),
+            "a name not marked UTF-8": ({"demo/caf_.txt": "x"}, {"renames": {"demo/caf_.txt": b"demo/caf\xe9.txt"}},
+                                        "not marked as UTF-8"),
+        }
+        for label, (extra, kwargs, expected) in cases.items():
+            with self.subTest(label):
+                files = dict(base)
+                files.update(extra)
+                self.refused(files, expected, **kwargs)
+
+    def test_missing_manifest_and_symbols(self):
+        files = demo_files("1.0.0")
+        self.refused({p: c for p, c in files.items() if not p.endswith("plugin.toml")}, "plugin.toml is missing")
+        self.refused({p: c for p, c in files.items() if not p.endswith("symbols.toml")}, "symbols.toml is missing")
+        self.refused(demo_files("1.0.0", plugin_id="other"), "top level holds 'other'")
+
+    def test_limits(self):
+        with mock.patch.object(update, "MAX_PLUGIN_FILES", 3):
+            self.refused(demo_files("1.0.0") | {"demo/four.txt": "x"}, "more than 3 files")
+        with mock.patch.object(update, "MAX_PLUGIN_BYTES", 100):
+            self.refused(demo_files("1.0.0") | {"demo/big.bin": "x" * 101}, "more than 0 MB")
+
+
+class WholeFile(unittest.TestCase):
+    def setUp(self):
+        self.trusted = fixture("trusted.json")
+        self.catalog = fixture("plugins.json")
+
+    def problems(self, change):
+        trusted = copy.deepcopy(self.trusted)
+        catalog = copy.deepcopy(self.catalog)
+        change(trusted, catalog)
+        return update.whole_file_problems(trusted, catalog)
+
+    def test_the_fixture_is_valid(self):
+        self.assertEqual(update.whole_file_problems(self.trusted, self.catalog), [])
+
+    def test_refusals(self):
+        def plugin(t):
+            return t["plugins"][0]
+
+        def version(t, i=0):
+            return t["plugins"][0]["versions"][i]
+
+        def other_plugin(t, id_="able"):
+            p = copy.deepcopy(plugin(t))
+            p["id"] = id_
+            for v, h in zip(p["versions"], ("1" * 64, "2" * 64)):
+                v["hash"] = h
+            return p
+
+        def eleven(t, withdrawn_first):
+            p = plugin(t)
+            p["versions"] = []
+            for n in range(11, 0, -1):
+                v = copy.deepcopy(version(self.trusted))
+                v.pop("withdrawn", None)
+                v.update(version=f"1.{n}.0", hash=f"{n:064x}")
+                p["versions"].append(v)
+            if withdrawn_first:
+                p["versions"][0]["withdrawn"] = {"date": "2026-12-03", "kind": "other", "reason": "Old."}
+
+        cases = {
+            "an unknown top-level key": (lambda t, c: t.update(extra=1), "unknown key 'extra'"),
+            "no blocked": (lambda t, c: t.pop("blocked"), "blocked is missing"),
+            "schema 2": (lambda t, c: t.update(schema=2), "schema is not 1"),
+            "schema true": (lambda t, c: t.update(schema=True), "schema is not 1"),
+            "an unknown plugin key": (lambda t, c: plugin(t).update(tag="v1"), "unknown key 'tag'"),
+            "an unknown version key": (lambda t, c: version(t).update(size=1), "unknown key 'size'"),
+            "an unknown zip key": (lambda t, c: version(t)["zip"].update(size=1), "unknown key 'size'"),
+            "an unknown withdrawn key": (lambda t, c: version(t, 1)["withdrawn"].update(by="x"), "unknown key 'by'"),
+            "an unknown blocked key": (lambda t, c: t["blocked"][0].update(kind="security"), "unknown key 'kind'"),
+            "a game outside the set": (lambda t, c: plugin(t).update(game="ck3"), "game is not one of eu4"),
+            "a plugin id": (lambda t, c: plugin(t).update(id="Demo"), "is not a plugin id"),
+            "a device name as id": (lambda t, c: plugin(t).update(id="com1"), "is not a plugin id"),
+            "a repository": (lambda t, c: plugin(t).update(repository=REPO + "/"), "repository is not"),
+            "repository_id text": (lambda t, c: plugin(t).update(repository_id="4242"), "repository_id"),
+            "repository_id true": (lambda t, c: plugin(t).update(repository_id=True), "repository_id"),
+            "a workflow": (lambda t, c: plugin(t).update(workflow="release.yml"), "workflow is not"),
+            "a workshop link": (lambda t, c: plugin(t).update(workshop="https://x/?id=1"), "workshop is not"),
+            "no versions": (lambda t, c: plugin(t).update(versions=[]), "at least one version"),
+            "a version not SemVer": (lambda t, c: version(t).update(version="1.1"), "not a SemVer version"),
+            "an upper-case hash": (lambda t, c: version(t).update(hash=version(t)["hash"].upper()), "hash is not 64"),
+            "a short commit": (lambda t, c: version(t).update(commit="b" * 7), "commit is not 40"),
+            "a zip outside releases": (lambda t, c: version(t)["zip"].update(url=REPO + "/archive/v1.zip"),
+                                       "not a GitHub release asset"),
+            "a zip sha256": (lambda t, c: version(t)["zip"].update(sha256="x"), "sha256 is not 64"),
+            "a listed date": (lambda t, c: version(t).update(listed="2026-02-30"), "listed is not a date"),
+            "a basis": (lambda t, c: version(t).update(basis="trusted"), "basis is not one of"),
+            "a withdrawal kind": (lambda t, c: version(t, 1)["withdrawn"].update(kind="bug"), "kind is not one of"),
+            "a withdrawal before listing": (lambda t, c: version(t, 1)["withdrawn"].update(date="2026-01-01"),
+                                            "date is before listed"),
+            "a reason of two lines": (lambda t, c: version(t, 1)["withdrawn"].update(reason="a\nb"),
+                                      "reason is not one line"),
+            "an empty reason": (lambda t, c: t["blocked"][0].update(reason=""), "reason is not one line"),
+            "a blocked hash": (lambda t, c: t["blocked"][0].update(hash="c" * 63), "hash is not 64"),
+            "a blocked game": (lambda t, c: t["blocked"][0].update(game="vic3"), "game is not one of"),
+            "plugins out of order": (lambda t, c: t["plugins"].append(other_plugin(t, "able")),
+                                     "plugins are not sorted"),
+            "a plugin twice": (lambda t, c: t["plugins"].append(other_plugin(t, "demo")), "there twice"),
+            "versions out of order": (lambda t, c: plugin(t)["versions"].reverse(), "not sorted newest first"),
+            "a version twice": (lambda t, c: version(t, 1).update(version="1.1.0"), "a version is there twice"),
+            "the same precedence": (lambda t, c: version(t, 1).update(version="1.1.0+build"),
+                                    "the same precedence"),
+            "eleven listed versions": (lambda t, c: eleven(t, False), "11 versions are not withdrawn"),
+            "a hash twice": (lambda t, c: version(t, 1).update(hash=version(t)["hash"]), "its hash is also"),
+            "a blocked hash that is listed": (lambda t, c: t["blocked"][0].update(hash=version(t)["hash"]),
+                                              "its hash"),
+            "blocked out of order": (lambda t, c: t["blocked"].insert(0, dict(t["blocked"][0], id="zz")),
+                                     "blocked is not sorted"),
+            "a pin with another zip": (lambda t, c: c["plugins"][0]["zip"].update(sha256="e" * 64),
+                                       "differs from the pin in plugins.json"),
+            "a pin of a withdrawn version": (lambda t, c: c["plugins"][0].update(
+                version="1.0.0", zip={"sha256": version(t, 1)["zip"]["sha256"]}), "which trusted.json withdraws"),
+        }
+        for label, (change, expected) in cases.items():
+            with self.subTest(label):
+                found = self.problems(change)
+                self.assertTrue(any(expected in p for p in found), f"{expected!r} not in {found}")
+        self.assertEqual(self.problems(lambda t, c: eleven(t, True)), [], "a withdrawn version does not count")
+
+
+class AgainstTheBase(unittest.TestCase):
+    def setUp(self):
+        self.base = fixture("trusted.json")
+        self.head = copy.deepcopy(self.base)
+        self.catalog = fixture("plugins.json")
+
+    def compare(self, created=False, base="fixture"):
+        return update.base_problems(self.head, self.base if base == "fixture" else base, self.catalog, created)
+
+    def versions(self):
+        return self.head["plugins"][0]["versions"]
+
+    def test_unchanged_is_not_downloaded(self):
+        self.assertEqual(self.compare(), ([], []))
+
+    def test_fast_path_needs_no_download(self):
+        self.versions()[0]["withdrawn"] = {"date": "2026-12-03", "kind": "security", "reason": "A hole."}
+        self.head["blocked"].append({"game": "eu4", "id": "zz", "hash": "f" * 64, "date": "2026-12-03",
+                                     "reason": "Malicious."})
+        self.assertEqual(self.compare(), ([], []))
+        self.head = copy.deepcopy(self.base)
+        del self.versions()[0]  # removing a version that is not withdrawn
+        self.assertEqual(self.compare(), ([], []))
+
+    def test_an_added_or_changed_version_is_downloaded(self):
+        added = copy.deepcopy(self.versions()[0])
+        added.update(version="1.2.0", hash="9" * 64)
+        self.versions().insert(0, added)
+        self.versions()[1]["commit"] = "c" * 40
+        problems, to_verify = self.compare()
+        self.assertEqual(problems, [])
+        self.assertEqual([(v.version["version"], v.added) for v in to_verify], [("1.2.0", True), ("1.1.0", False)])
+
+    def test_without_a_base_everything_is_verified(self):
+        problems, to_verify = self.compare(base=None)
+        self.assertEqual(problems, [])
+        self.assertEqual(len(to_verify), 2)
+
+    def test_refusals(self):
+        def withdrawn():
+            return self.versions()[1]
+
+        cases = {
+            "a withdrawal removed": (lambda: withdrawn().pop("withdrawn"), "a withdrawal is final"),
+            "a withdrawn version removed": (lambda: self.versions().pop(1), "stays for good"),
+            "a withdrawn hash changed": (lambda: withdrawn().update(hash="8" * 64), "hash of a withdrawn version"),
+            "a withdrawn plugin removed": (lambda: self.head.update(plugins=[]), "stays for good"),
+            "a block removed": (lambda: self.head.update(blocked=[]), "a block is final"),
+            "a basis changed": (lambda: self.versions()[0].update(basis="baseline"), "a basis never changes"),
+            "a new repository keeps old versions": (lambda: self.head["plugins"][0].update(repository_id=99),
+                                                    "repository_id changed"),
+            "a later baseline": (lambda: self.versions().insert(0, dict(self.versions()[0], version="1.2.0",
+                                                                         hash="9" * 64, basis="baseline")),
+                                 "only in the pull request that creates trusted.json"),
+        }
+        for label, (change, expected) in cases.items():
+            with self.subTest(label):
+                self.head = copy.deepcopy(self.base)
+                change()
+                problems, _ = self.compare()
+                self.assertTrue(any(expected in p for p in problems), f"{expected!r} not in {problems}")
+
+    def created_list(self, repository=REPO, pinned="1.0.0"):
+        head = copy.deepcopy(self.base)
+        plugin = head["plugins"][0]
+        plugin["repository"] = repository
+        plugin["versions"] = [dict(plugin["versions"][1], basis="baseline")]
+        plugin["versions"][0].pop("withdrawn")
+        self.catalog["plugins"][0]["version"] = pinned
+        self.catalog["plugins"][0]["zip"]["sha256"] = plugin["versions"][0]["zip"]["sha256"]
+        return head
+
+    def test_baseline_when_the_list_is_created(self):
+        self.head = self.created_list()
+        problems, to_verify = self.compare(created=True, base=None)
+        self.assertEqual(problems, [])
+        self.assertEqual([v.added for v in to_verify], [True])
+        self.head = self.created_list(repository="https://github.com/someone/demo")
+        self.assertIn("only for a repository of happy-dwarf-team", self.compare(created=True, base=None)[0][0])
+        self.head = self.created_list(pinned="1.1.0")
+        self.assertIn("only for the version plugins.json pins", self.compare(created=True, base=None)[0][0])
+
+
+class OneVersion(unittest.TestCase):
+    def setUp(self):
+        self.plugin = fixture("trusted.json")["plugins"][0]
+        self.net = Network()
+
+    def verify(self, version="1.1.0", added=True, change=None):
+        plugin = copy.deepcopy(self.plugin)
+        entry = next(v for v in plugin["versions"] if v["version"] == version)
+        if change:
+            change(plugin, entry)
+        with self.net.installed():
+            return update.verify_version(plugin, entry, added)
+
+    def test_a_valid_version(self):
+        self.assertEqual(self.verify(), [])
+        self.assertEqual(self.net.calls, [url("1.1.0")])
+
+    def test_baseline_needs_no_immutable_release(self):
+        self.net.immutable.clear()
+        self.assertEqual(self.verify("1.0.0"), [])
+        self.assertTrue(any("not immutable" in p for p in self.verify("1.1.0")))
+        self.assertEqual(self.verify("1.1.0", added=False), [], "only an added version")
+
+    def test_refusals(self):
+        def zip_of(files):
+            def change(plugin, version):
+                data = make_zip(files)
+                self.net.zips[url("1.1.0")] = data
+                version["zip"]["sha256"] = hashlib.sha256(data).hexdigest()
+            return change
+
+        cases = {
+            "1, a zip of another repository": (
+                lambda p, v: v["zip"].update(url=url("1.1.0", "https://github.com/someone/demo")),
+                "not a release asset of"),
+            "1, a missing asset": (lambda p, v: v["zip"].update(url=url("1.1.0").replace("v1.1.0", "v9")),
+                                   "HTTP Error 404"),
+            "1, another SHA-256": (lambda p, v: v["zip"].update(sha256="e" * 64), "the zip's SHA-256 is"),
+            "2, no attestation": (lambda p, v: setattr(self.net, "attestation_error", "no attestation found"),
+                                  "no attestation found"),
+            "2, another repository id": (lambda p, v: setattr(self.net, "attested_id", "7"),
+                                         "repository id is 7"),
+            "2, another commit": (lambda p, v: setattr(self.net, "attested_commit", "e" * 40),
+                                  "the attestation's commit"),
+            "2, a self-hosted runner": (lambda p, v: setattr(self.net, "runner", "self-hosted"), "not github-hosted"),
+            "3, the tag elsewhere": (lambda p, v: self.net.tags.update({"v1.1.0": "e" * 40}), "the tag v1.1.0 points"),
+            "4, another folder hash": (lambda p, v: v.update(hash="7" * 64), "the folder hash of demo/"),
+            "4, the zip's layout": (zip_of(demo_files("1.1.0") | {"x.txt": "x"}), "top level holds"),
+            "4, plugin.toml's version": (zip_of(demo_files("1.2.0")), "plugin.toml's version"),
+            "4, plugin.toml's repository": (
+                zip_of(demo_files("1.1.0", repository="https://github.com/someone/demo")),
+                "plugin.toml's repository"),
+            "5, another game's build": (zip_of(demo_files("1.1.0", build="ck3-1.0")),
+                                        "not eu4's"),
+            "8, a mutable release": (lambda p, v: self.net.immutable.clear(), "not immutable"),
+        }
+        for label, (change, expected) in cases.items():
+            with self.subTest(label):
+                self.net = Network()
+                problems = self.verify(change=change)
+                self.assertTrue(any(expected in p for p in problems), f"{expected!r} not in {problems}")
+
+    def test_a_renamed_repository_is_checked_only_for_added_versions(self):
+        def renamed(plugin, version):
+            plugin["repository"] = "https://github.com/happy-dwarf-team/demo-renamed"
+            version["zip"]["url"] = url("1.1.0", plugin["repository"])
+        self.net.zips[url("1.1.0", "https://github.com/happy-dwarf-team/demo-renamed")] = demo_zip("1.1.0")
+        self.assertEqual(self.verify(added=False, change=renamed), [])
+        self.assertTrue(any("plugin.toml's repository" in p for p in self.verify(change=renamed)))
+
+
+class TheCheck(unittest.TestCase):
+    """check_trusted as the Catalog step runs it, with --base."""
+
+    def run_check(self, head, base):
+        folder = Path(tempfile.mkdtemp())
+        trusted = folder / "trusted.json"
+        if head is not None:
+            trusted.write_text(json.dumps(head), encoding="utf-8")
+        base_file = folder / "base.json"
+        base_file.write_text("" if base is None else json.dumps(base), encoding="utf-8")
+        out = io.StringIO()
+        net = Network()
+        with net.installed(), contextlib.redirect_stdout(out):
+            ok, _ = update.check_trusted(trusted, fixture("plugins.json"), base_file)
+        return ok, out.getvalue(), net
+
+    def test_no_list_yet(self):
+        ok, out, _ = self.run_check(None, None)
+        self.assertTrue(ok)
+        self.assertIn("not created yet", out)
+
+    def test_the_list_cannot_be_removed(self):
+        ok, out, _ = self.run_check(None, fixture("trusted.json"))
+        self.assertFalse(ok)
+        self.assertIn("it is removed", out)
+
+    def test_a_withdrawal_takes_the_fast_path(self):
+        head = fixture("trusted.json")
+        head["plugins"][0]["versions"][0]["withdrawn"] = {"date": "2026-12-03", "kind": "crash", "reason": "Crash."}
+        ok, out, net = self.run_check(head, fixture("trusted.json"))
+        # The catalog still pins 1.1.0, which is withdrawn now: the pull request moves the pin too.
+        self.assertFalse(ok)
+        self.assertIn("which trusted.json withdraws", out)
+        self.assertEqual(net.calls, [])
+
+    def test_an_added_version_is_downloaded_and_verified(self):
+        head = fixture("trusted.json")
+        added = dict(head["plugins"][0]["versions"][0], version="1.2.0", commit=COMMITS["1.2.0"],
+                     hash=update.read_plugin_zip(demo_zip("1.2.0"), "demo").hash,
+                     zip={"url": url("1.2.0"), "sha256": hashlib.sha256(demo_zip("1.2.0")).hexdigest()})
+        head["plugins"][0]["versions"].insert(0, added)
+        ok, out, net = self.run_check(head, fixture("trusted.json"))
+        self.assertTrue(ok, out)
+        self.assertIn("eu4/demo 1.2.0 (added): ok", out)
+        self.assertIn("2 unchanged versions, not downloaded", out)
+        self.assertEqual(net.calls, [url("1.2.0")])
+
+
+if __name__ == "__main__":
+    unittest.main()

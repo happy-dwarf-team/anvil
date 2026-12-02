@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "game": "eu4",
+      "id": "demo",
+      "repository": "https://github.com/happy-dwarf-team/demo",
+      "repository_id": 4242,
+      "workflow": ".github/workflows/release.yml",
+      "workshop": "1234567890",
+      "versions": [
+        {
+          "version": "1.1.0",
+          "hash": "59b7bcdde4cfa21bcf05e50ddb19188bd407506cc90cd55bfff0919c73c56497",
+          "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/demo/releases/download/v1.1.0/demo-windows-x64.zip",
+            "sha256": "3efc149a6d3c107f7fc7006c21408acbcf7389a3fb97741f6eba45ced84ae2ba"
+          },
+          "listed": "2026-12-02",
+          "basis": "reviewed"
+        },
+        {
+          "version": "1.0.0",
+          "hash": "cb756ccd3cf1ae00634580bcd7aaed98e6c4f123c3d2bbfd7c3b5cac69d0739a",
+          "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/demo/releases/download/v1.0.0/demo-windows-x64.zip",
+            "sha256": "8ca025eca4b51aa64e1f29e1c75ab876166930416f8e6f91b1ca8c8d800fd33e"
+          },
+          "listed": "2026-11-20",
+          "basis": "baseline",
+          "withdrawn": {
+            "date": "2026-12-01",
+            "kind": "crash",
+            "reason": "Crashes on load with another plugin."
+          }
+        }
+      ]
+    }
+  ],
+  "blocked": [
+    {
+      "game": "eu4",
+      "id": "free-ducats",
+      "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "workshop": "987654321",
+      "date": "2026-12-01",
+      "reason": "Sends Steam session files to a remote server."
+    }
+  ]
+}
