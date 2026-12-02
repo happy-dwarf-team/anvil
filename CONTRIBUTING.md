@@ -149,7 +149,7 @@ plugin release, pin it in a pull request titled
 
 ```powershell
 python catalog/update.py <id>          # the latest release; --tag vX.Y.Z for another
-python catalog/update.py --check       # what the build check runs
+python catalog/update.py --check --all # every pin (and every listed version)
 ```
 
 The script downloads the zip, writes its size and SHA-256 and copies the
@@ -157,7 +157,9 @@ version, the Anvil range, `affects_gameplay` and the builds from its
 `plugin.toml` and `symbols.toml`; the check also runs
 `gh attestation verify --repo happy-dwarf-team/<repo>`. A name, summary, note
 or link changes by hand. Players get the new list with "Get the current list";
-the copy inside the Manager follows with the next Anvil release.
+the copy inside the Manager follows with the next Anvil release. Once the
+plugin is on the trusted list, the same command also lists the release there
+(below), and the pull request changes both files.
 
 ### The trusted list
 
@@ -174,6 +176,48 @@ it by hand after reading the source diff. CI compares with the base as it was
 when it ran: when another change to `trusted.json` reached `main` since, update
 the branch and let CI run again before merging.
 
+The commands that write the list each print the pull request's title and write
+its body to `--pr-body <file>` (or a file in the temporary folder):
+
+```powershell
+python catalog/update.py <id> [--tag vX.Y.Z]
+python catalog/update.py --withdraw <id> <version> --kind crash --reason "Crashes when a save loads."
+python catalog/update.py --block <folder> [--workshop <item>] --reason "Uploads the player's saves."
+python catalog/update.py --check --all --report $env:TEMP\trusted-report.md
+```
+
+- `update.py <id>` takes a published release only (the latest, or `--tag`),
+  pins it in `plugins.json` and, for a plugin on the list, adds it as a
+  `reviewed` version: the tag's commit, the zip's URL and SHA-256, its folder
+  hash and today's date. It keeps the newest 10 versions that are not
+  withdrawn (withdrawn versions stay) and verifies the new version as CI does
+  (checks 1–5 and 8) before it writes anything. A release older than the pin
+  leaves the pin alone. The body has the version, the diff from the nearest
+  older listed version (or, without one, the source for a full read), the
+  author's "Files outside the plugin folder" and the checklist of
+  [catalog/REVIEW.md](catalog/REVIEW.md) ("The bar" and "The review"). A
+  plugin's first entry, its `repository`, `repository_id` and `workflow`, is
+  written by hand. When a withdrawal removed the plugin's pin (every listed
+  version is withdrawn), the pin comes back with its name, summary, note and
+  translations from the newest entry in the Git history of `plugins.json`,
+  which needs a clone with its history; a pin the team removed by hand stays
+  out.
+- `--withdraw` adds `withdrawn` (today, `--kind` `security`, `crash`,
+  `gameplay` or `other`, `--reason` one line of English for players). When the
+  catalog pins that version, the pin moves to the newest listed version that
+  is not withdrawn, or is removed when none is left.
+- `--block` hashes a plugin folder on disk as `anvil check --game` does (links
+  refused, never followed) and adds it to `blocked` with its `plugin.toml`'s
+  id (only that file is read). A hash on the list is withdrawn instead, and
+  the hash of a pinned zip needs the pin moved first. The body leaves a place
+  for the evidence of malice, which a block needs.
+- `--check --all` downloads and verifies every listed version that is not
+  withdrawn and every pin, each `reviewed` version as an immutable release,
+  and looks each plugin's
+  repository up by its id; `--report` also writes the output as Markdown. It
+  does not compare with a base, so finality and the `basis` rules need
+  `--base`.
+
 The `Catalog` step of the `windows` job runs `update.py --check --base <file>`,
 where the file is `trusted.json` of the checked-out commit's first parent (the
 base branch in a pull request), or empty when that commit has none. Until the
@@ -184,8 +228,7 @@ git show origin/main:catalog/trusted.json > $env:TEMP\trusted-base.json   # or a
 python catalog/update.py --check --base $env:TEMP\trusted-base.json
 ```
 
-Without `--base` it verifies every version and skips the checks against the
-base. Every run checks the whole file, without downloads:
+Every run checks the whole file, without downloads:
 
 - the schema strictly: an unknown key, a key twice in one object, a missing
   one or a value of the wrong form fails (`schema` 1, `game` from `eu4`, a plugin id, `https://github.com/<owner>/<name>`,

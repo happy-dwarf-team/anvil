@@ -6,10 +6,10 @@ request; the maintainer decides by merging it. The reasons for each rule are in
 [ADR 0016](../docs/adr/0016-team-reviewed-plugin-list.md), cited below by point; the terms are in
 [GLOSSARY.md](../GLOSSARY.md), "The team's list".
 
-The tooling arrives later: the `catalog/update.py` commands that write, withdraw and block entries, and the listing
-pull request's body, come with [#654](https://github.com/happy-dwarf-team/anvil/issues/654); the first
-`trusted.json` and the application issue form with [#656](https://github.com/happy-dwarf-team/anvil/issues/656).
-Until then this file names what those steps must cover, not how to run them.
+`catalog/update.py` writes the pull requests: `update.py <id>` a listed version, whose body carries "The bar" and
+"The review" below as its checklist; `--withdraw` and `--block` the others ([CONTRIBUTING.md](../CONTRIBUTING.md),
+"The trusted list"). The first `trusted.json` and the application issue form come with
+[#656](https://github.com/happy-dwarf-team/anvil/issues/656).
 
 ## What an entry promises
 

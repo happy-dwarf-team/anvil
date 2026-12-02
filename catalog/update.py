@@ -1,8 +1,21 @@
-"""Write and check catalog/plugins.json, the Manager's plugin catalog (ADR 0002), and check
-catalog/trusted.json, the trusted list (ADR 0016, design §14.2).
+"""Write and check catalog/plugins.json, the Manager's plugin catalog (ADR 0002), and
+catalog/trusted.json, the team's trusted list (ADR 0016, design §14.2).
 
-    python catalog/update.py <id> [--tag vX.Y.Z]   pin the latest (or that) release of a plugin
-    python catalog/update.py --check [--base F]    verify every pin and the trusted list, as CI does
+    python catalog/update.py <id> [--tag vX.Y.Z]
+        pin the latest (or that) release of a plugin and, when the plugin is on the
+        trusted list, list it as a `reviewed` version; one pull request for both
+    python catalog/update.py --withdraw <id> <version> --kind K --reason "..."
+        withdraw a listed version; a pin of it moves to the newest version left
+    python catalog/update.py --block <folder> [--workshop N] --reason "..."
+        block the folder hash of a harmful plugin version that was never listed
+    python catalog/update.py --check --base F
+        verify every pin and the trusted list against the base commit's, as CI does
+    python catalog/update.py --check --all [--report F]
+        download and verify every listed version and pin (the periodic check)
+
+The commands that write print the pull request's title and write its body
+(`--pr-body`, or a file in the temporary folder). A pull request that changes
+trusted.json is merged by the maintainer only (ADR 0016 point 8).
 
 The pins: download the pinned zip, compare its size and SHA-256, verify its build
 provenance with `gh attestation verify --repo happy-dwarf-team/<repo>`, and
@@ -20,8 +33,10 @@ the repository id, signer workflow, GitHub-hosted runner and commit pinned, the
 tag's commit, the zip's layout and folder hash, plugin.toml and symbols.toml,
 the `basis` rules and, for a `reviewed` version, an immutable release. A
 withdrawal, a withdrawn version or a blocked entry can never be removed.
-Without `--base` every version is verified and the rules that compare with the
-base are skipped. CONTRIBUTING.md ("The plugin catalog") lists the checks.
+`--all` verifies every version that is not withdrawn (a reviewed one as an
+immutable release) and looks each
+plugin's repository up by its id; the rules that compare with the base need
+`--base`. CONTRIBUTING.md ("The plugin catalog") lists the checks.
 
 They need the GitHub CLI (`gh`), signed in or with GH_TOKEN set, and Python
 3.11 or newer.
@@ -30,13 +45,17 @@ They need the GitHub CLI (`gh`), signed in or with GH_TOKEN set, and Python
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
 import dataclasses
 import datetime
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
+import stat
 import string
 import subprocess
 import sys
@@ -138,6 +157,20 @@ def tag_commit(repo: str, tag: str) -> str:
     return result.stdout.strip()
 
 
+def release_of(repo: str, tag: str | None) -> dict:
+    """A published release (the latest without `tag`): its tag, page and assets."""
+    try:
+        release = json.loads(gh("release", "view", *([tag] if tag else []), "-R", repo,
+                                "--json", "tagName,url,assets,isDraft"))
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"{repo}: no release {tag or '(latest)'}: {error.stderr.strip()}") from None
+    except FileNotFoundError:
+        raise SystemExit("the GitHub CLI (gh) is not installed") from None
+    if release.get("isDraft"):
+        raise SystemExit(f"{repo} {release['tagName']}: a draft; only a published release is listed")
+    return release
+
+
 def repository_url(repository_id: int) -> str:
     """The repository's current URL by its numeric id; a renamed or transferred one answers its new URL."""
     result = subprocess.run(["gh", "api", f"repositories/{repository_id}", "--jq", ".html_url"],
@@ -146,6 +179,33 @@ def repository_url(repository_id: int) -> str:
         raise Problem(f"the repository with id {repository_id} cannot be read (deleted or private?): "
                       f"{(result.stderr or result.stdout).strip()}")
     return result.stdout.strip()
+
+
+def historic_entry(plugin_id: str, catalog: pathlib.Path) -> tuple[dict, int] | None:
+    """The newest catalog entry of a plugin in the file's Git history, and its place, for a pin that a
+    withdrawal removed (#652 point 8): its name, summary, note and translations come back with the pin."""
+    folder = catalog.resolve().parent
+    try:
+        log = subprocess.run(["git", "-C", str(folder), "log", "--format=%H", "--", catalog.name],
+                             capture_output=True, text=True)
+    except FileNotFoundError:
+        raise SystemExit("git is not installed; it is needed to restore a catalog entry from history") from None
+    if log.returncode != 0:
+        raise SystemExit(f"cannot read the Git history of {catalog}: {log.stderr.strip()}")
+    if subprocess.run(["git", "-C", str(folder), "rev-parse", "--is-shallow-repository"],
+                      capture_output=True, text=True).stdout.strip() == "true":
+        raise SystemExit(f"{catalog} is in a shallow clone; fetch its history (git fetch --unshallow) first")
+    for commit in log.stdout.split():
+        shown = subprocess.run(["git", "-C", str(folder), "show", f"{commit}:./{catalog.name}"],
+                               capture_output=True, text=True, encoding="utf-8")
+        try:
+            entries = json.loads(shown.stdout)["plugins"]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            continue
+        for index, entry in enumerate(entries):
+            if isinstance(entry, dict) and entry.get("id") == plugin_id:
+                return entry, index
+    return None
 
 
 def release_verify(repo: str, tag: str) -> None:
@@ -253,26 +313,78 @@ def read_plugin_zip(data: bytes, plugin_id: str | None = None) -> PluginZip:
             for depth in range(1, len(parts)):
                 if "/".join(parts[:depth]) in hashed:
                     raise Problem(f"{root}{'/'.join(parts[:depth])} is both a file and a folder")
-        if "plugin.toml" not in hashed:
-            raise Problem(f"{root}plugin.toml is missing")
+    return plugin_folder(root, hashed)
+
+
+def plugin_folder(root: str, hashed: dict[str, bytes], with_symbols: bool = True) -> PluginZip:
+    """The folder hash of the files (by hashed path), plugin.toml and (`with_symbols`) symbols.toml."""
+    if "plugin.toml" not in hashed:
+        raise Problem(f"{root}plugin.toml is missing")
     lines = hashlib.sha256()
     for relative in sorted(hashed, key=lambda r: r.encode("utf-8")):
         content = hashed[relative]
         lines.update(f"{relative}\0{len(content)}\0{hashlib.sha256(content).hexdigest()}\n".encode("utf-8"))
     manifest = parse_toml(hashed, "plugin.toml", root)
     symbols = None
-    if "symbols" in manifest:
+    if with_symbols and "symbols" in manifest:
         if not isinstance(manifest["symbols"], str):
             raise Problem(f"{root}plugin.toml: symbols is not a path")
         symbols = parse_toml(hashed, manifest["symbols"].replace("\\", "/").translate(ASCII_LOWER), root)
     return PluginZip(root, hashed, lines.hexdigest(), manifest, symbols)
 
 
+def is_link(path: pathlib.Path) -> bool:
+    """A symbolic link or a junction (any reparse point), as plugin_hash.cpp refuses them."""
+    if path.is_symlink():
+        return True
+    attributes = getattr(os.lstat(path), "st_file_attributes", 0)
+    return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def read_plugin_folder(folder: pathlib.Path) -> PluginZip:
+    """The §14.1 folder hash of a plugin folder on disk, as `anvil check --game` computes it; links are refused,
+    never followed. Only plugin.toml is parsed: a harmful folder is hashed whatever its symbols file holds."""
+    if not folder.is_dir() or is_link(folder):
+        raise Problem(f"{folder} is not a folder, or is a link")
+    root = folder.name + "/"
+    hashed: dict[str, bytes] = {}
+    total = 0
+
+    def walk(directory: pathlib.Path) -> None:
+        nonlocal total
+        for item in sorted(directory.iterdir()):
+            relative = item.relative_to(folder).as_posix()
+            if is_link(item):
+                raise Problem(f"{root}{relative} is a link (junction or symbolic link)")
+            if item.is_dir():
+                walk(item)
+                continue
+            try:
+                relative.encode("utf-8")
+            except UnicodeEncodeError:
+                raise Problem(f"{root}{relative!r} has a name that is not valid Unicode") from None
+            key = relative.translate(ASCII_LOWER)
+            if key in hashed:
+                raise Problem(f"two files differ only in case: {root}{key}")
+            if len(hashed) >= MAX_PLUGIN_FILES:
+                raise Problem(f"the plugin folder has more than {MAX_PLUGIN_FILES} files")
+            try:
+                hashed[key] = item.read_bytes()
+            except OSError as error:
+                raise Problem(f"{root}{relative} cannot be read: {error}") from None
+            total += len(hashed[key])
+            if total > MAX_PLUGIN_BYTES:
+                raise Problem(f"the plugin folder has more than {MAX_PLUGIN_BYTES >> 20} MB")
+
+    walk(folder)
+    return plugin_folder(root, hashed, with_symbols=False)
+
+
 def parse_toml(files: dict[str, bytes], relative: str, root: str) -> dict:
     if relative not in files:
         raise Problem(f"{root}{relative} is missing")
     try:
-        return tomllib.loads(files[relative].decode("utf-8"))
+        return tomllib.loads(files[relative].decode("utf-8").removeprefix("\ufeff"))  # Anvil skips a BOM
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise Problem(f"{root}{relative} does not parse: {error}") from None
 
@@ -367,20 +479,16 @@ def verify(entry: dict, refused: dict[str, str] | None = None) -> list[str]:
     return problems
 
 
-def pin(entry: dict, tag: str | None) -> None:
-    repo = entry["repo"].rstrip("/").rsplit("/", 1)[-1]
-    release = json.loads(gh("release", "view", *([tag] if tag else []), "-R", f"{OWNER}/{repo}", "--json", "tagName,assets"))
-    assets = [a for a in release["assets"] if a["name"] == entry["zip"]["url"].rsplit("/", 1)[-1]]
-    if len(assets) != 1:
-        raise SystemExit(f"{repo} {release['tagName']}: no asset named like the current pin")
-    asset = assets[0]
-    data = download(asset["url"], MAX_ZIP_BYTES)
+def fill_pin(entry: dict, url: str, data: bytes) -> None:
+    """Pin the catalog entry to a release zip: its URL, size and SHA-256, and what its manifest says."""
     plugin = read_plugin_zip(data)
+    if not isinstance(plugin.manifest.get("version"), str):
+        raise Problem(f"{url}: plugin.toml has no version")
     entry["version"] = plugin.manifest["version"]
     entry["anvil"] = plugin.manifest.get("anvil", "")
     entry["affects_gameplay"] = plugin.manifest.get("affects_gameplay", False)
     entry["builds"] = builds_of(plugin.symbols)
-    entry["zip"] = {"url": asset["url"], "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    entry["zip"] = {"url": url, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 # --- The trusted list: the whole file -------------------------------------------------------------------------------
@@ -698,8 +806,9 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
 # --- The trusted list: one version (checks 1-5 and 8) ---------------------------------------------------------------
 
 
-def verify_version(plugin: dict, version: dict, added: bool) -> list[str]:
-    """Download one listed version and verify it; empty when it holds."""
+def verify_version(plugin: dict, version: dict, added: bool, immutable: bool | None = None) -> list[str]:
+    """Download one listed version and verify it; empty when it holds. `immutable` (default: `added`) asks for
+    the immutable release of a reviewed version."""
     problems: list[str] = []
     asset = RELEASE_ASSET.fullmatch(version["zip"]["url"])
     tag = urllib.parse.unquote(asset.group(2))
@@ -775,12 +884,341 @@ def verify_version(plugin: dict, version: dict, added: bool) -> list[str]:
         if not isinstance(build, str) or not build.startswith(plugin["game"] + "-"):
             problems.append(f"symbols.toml names the build {build!r}, which is not {plugin['game']}'s")
     # 8. An immutable release for a reviewed version (#648); baseline versions predate the setting.
-    if added and version["basis"] == "reviewed":
+    if (added if immutable is None else immutable) and version["basis"] == "reviewed":
         try:
             release_verify(repo, tag)
         except Problem as problem:
             problems.append(str(problem))
     return problems
+
+
+# --- Writing the list: <id>, --withdraw and --block -----------------------------------------------------------------
+
+
+REVIEW = pathlib.Path(__file__).with_name("REVIEW.md")
+MAIN_BLOB = f"https://github.com/{OWNER}/anvil/blob/main/"
+MERGE_RULE = ("**Only the maintainer merges this pull request** ([ADR 0016](" + MAIN_BLOB +
+              "docs/adr/0016-team-reviewed-plugin-list.md) point 8, `.github/CODEOWNERS`): an agent prepares it "
+              "and never merges it.")
+
+
+def today() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+
+
+def write_json(path: pathlib.Path, data: dict) -> None:
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def find_plugin(trusted: dict | None, plugin_id: str, game: str = "eu4") -> dict | None:
+    for plugin in (trusted or {}).get("plugins", []):
+        if (plugin["game"], plugin["id"]) == (game, plugin_id):
+            return plugin
+    return None
+
+
+def repo_name(repository: str) -> str:
+    match = REPOSITORY.fullmatch(repository.rstrip("/"))
+    if not match:
+        raise SystemExit(f"{repository} is not https://github.com/<owner>/<name>")
+    return f"{match.group(1)}/{match.group(2)}"
+
+
+def add_version(plugin: dict, version: dict) -> list[dict]:
+    """Insert a version, newest first, and prune to the newest MAX_LISTED that are not withdrawn (withdrawn
+    versions stay for good); the pruned versions."""
+    versions = sorted(plugin["versions"] + [version], key=lambda v: version_key(v["version"]), reverse=True)
+    pruned = [v for v in versions if "withdrawn" not in v][MAX_LISTED:]
+    plugin["versions"] = [v for v in versions if all(v is not p for p in pruned)]
+    return pruned
+
+
+def review_checklist() -> str:
+    """"The bar" and "The review" of catalog/REVIEW.md for a listing pull request: headings one level down,
+    links absolute."""
+    text = REVIEW.read_text(encoding="utf-8")
+    parts = []
+    for heading in ("## The bar", "## The review"):
+        start = text.index(f"\n{heading}\n") + 1
+        end = text.find("\n## ", start + len(heading))
+        parts.append(text[start:end if end >= 0 else len(text)].rstrip())
+    body = re.sub(r"^(#{2,5}) ", r"#\1 ", "\n\n".join(parts), flags=re.M)
+    return body.replace("](../", f"]({MAIN_BLOB}").replace("](#", f"]({MAIN_BLOB}catalog/REVIEW.md#")
+
+
+def table(rows: list[tuple[str, str]]) -> str:
+    cells = [(key, value.replace("|", "\\|")) for key, value in rows]  # a | in a reason ends no cell
+    return "| | |\n| --- | --- |\n" + "\n".join(f"| {key} | {value} |" for key, value in cells)
+
+
+def listing_body(plugin: dict, version: dict, release: dict, previous: dict | None, pruned: list[dict],
+                 pin_note: str) -> str:
+    repository, commit = plugin["repository"], version["commit"]
+    if previous:
+        withdrawn = ", withdrawn" if "withdrawn" in previous else ""
+        review = (f"A diff review from the nearest older listed version, {previous['version']} (`basis` "
+                  f"{previous['basis']}{withdrawn}): [{previous['commit'][:12]}...{commit[:12]}]"
+                  f"({repository}/compare/{previous['commit']}...{commit}).")
+    elif len(plugin["versions"]) > 1:
+        review = (f"No listed version is older than this release, so there is no diff to review: a full read of "
+                  f"[its source]({repository}/tree/{commit}).")
+    else:
+        review = f"The plugin's first listed version: a full read of [its source]({repository}/tree/{commit})."
+    rows = [
+        ("Plugin", f"`{plugin['id']}` ({plugin['game']}), [{repo_name(repository)}]({repository}), "
+                   f"repository id {plugin['repository_id']}"),
+        ("Release", f"[{release['tagName']}]({release['url']})"),
+        ("Commit", f"[`{commit}`]({repository}/tree/{commit})"),
+        ("Zip", f"{version['zip']['url']}<br>SHA-256 `{version['zip']['sha256']}`"),
+        ("Folder hash", f"`{version['hash']}`"),
+        ("Basis", "`reviewed`"),
+        ("Catalog pin", pin_note),
+        ("Pruned", ", ".join(v["version"] for v in pruned) or "none (at most 10 listed versions that are not "
+                                                             "withdrawn stay)"),
+    ]
+    return f"""`catalog/update.py {plugin['id']}` lists {plugin['id']} {version['version']} on the team's list (`catalog/trusted.json`).
+
+{MERGE_RULE}
+
+## The version
+
+{table(rows)}
+
+## The review
+
+{review} The reviewer, an agent or a team member but never the plugin's author, ticks the checklist below and writes
+the report; the maintainer reads the report and, in person, the parts under "What the maintainer reads", and decides
+by merging. The author fills in "Files outside the plugin folder" below (or writes "none").
+
+{review_checklist()}
+
+## Evidence
+
+`update.py` verified the version before writing it: the release asset and its SHA-256; `gh attestation verify` with
+the repository, `{plugin['workflow']}`, a GitHub-hosted runner and the commit pinned, and the attested repository id;
+the tag pointing to the commit; the zip's layout, the folder hash and `plugin.toml`; the builds; and an immutable
+release. The `Catalog` step repeats these checks against the base branch.
+"""
+
+
+def list_release(args: argparse.Namespace, catalog: dict, trusted: dict | None) -> int:
+    """`update.py <id>`: the catalog's pin and the listed version of one published release, in one pull request."""
+    plugin_id = args.id
+    entries = [e for e in catalog["plugins"] if e["id"] == plugin_id]
+    plugin = find_plugin(trusted, plugin_id)
+    restored = False
+    lost = ""  # why a pin that a withdrawal removed does not come back
+    if not entries and plugin is not None and plugin["versions"] and \
+            all("withdrawn" in v for v in plugin["versions"]):
+        # A withdrawal removed the pin (no listed version was left that is not withdrawn): it comes back with the
+        # entry's fields. A plugin the team took out of the Catalog tab while versions were listed stays out.
+        found = historic_entry(plugin_id, args.catalog)
+        if found:
+            entries = [copy.deepcopy(found[0])]
+            catalog["plugins"].insert(min(found[1], len(catalog["plugins"])), entries[0])
+            restored = True
+        else:
+            lost = f"; the Git history of {args.catalog.name} has no entry of it, so it is added by hand"
+    if not entries and plugin is None:
+        raise SystemExit(f"{plugin_id} is neither in the catalog nor on the trusted list")
+    repo = repo_name(plugin["repository"] if plugin else entries[0]["repo"])
+    asset_name = (entries[0]["zip"]["url"] if entries else plugin["versions"][0]["zip"]["url"]).rsplit("/", 1)[-1]
+    release = release_of(repo, args.tag)
+    assets = [a for a in release["assets"] if a["name"] == asset_name]
+    if len(assets) != 1:
+        raise SystemExit(f"{repo} {release['tagName']}: no asset named {asset_name}")
+    url = assets[0]["url"]
+    data = download(url, MAX_ZIP_BYTES)
+    problems: list[str] = []
+    old_pin = entries[0].get("version") if entries and not restored else None
+    released = read_plugin_zip(data).manifest.get("version")
+    # A listed release older than the pin leaves the pin alone: the Manager never offers an older version.
+    keep_pin = (plugin is not None and old_pin is not None and version_key(released) is not None
+                and version_key(old_pin) is not None and version_key(released) < version_key(old_pin))
+    if entries and not keep_pin:
+        fill_pin(entries[0], url, data)
+        problems += [f"pin: {p}" for p in translation_problems(entries[0])]
+    version = previous = None
+    pruned: list[dict] = []
+    if plugin is not None:
+        folder = read_plugin_zip(data, plugin_id)
+        text = folder.manifest.get("version")
+        if version_key(text) is None:
+            raise SystemExit(f"{repo} {release['tagName']}: plugin.toml's version {text!r} is not SemVer")
+        if any(v["version"] == text for v in plugin["versions"]):
+            raise SystemExit(f"{plugin_id} {text} is already on the trusted list")
+        # The diff is reviewed from the nearest older listed version; without one the source is read in full.
+        older = [v for v in plugin["versions"] if version_key(v["version"]) < version_key(text)]
+        previous = older[0] if older else None
+        version = {"version": text, "hash": folder.hash, "commit": tag_commit(repo, release["tagName"]),
+                   "zip": {"url": url, "sha256": hashlib.sha256(data).hexdigest()}, "listed": today(),
+                   "basis": "reviewed"}
+        pruned = add_version(plugin, version)
+        if any(v is version for v in pruned):
+            raise SystemExit(f"{plugin_id} {text} is older than the newest {MAX_LISTED} listed versions")
+        problems += [f"{name(plugin)} {text}: {p}" for p in verify_version(plugin, version, True)]
+        problems += whole_file_problems(trusted, catalog)
+    if entries and not keep_pin:
+        problems += [f"pin: {p}" for p in verify(entries[0], refused_hashes(trusted))]
+    new = entries[0]["version"] if entries else version["version"]
+    if problems:
+        print(f"{plugin_id} {version['version'] if version else new}: FAIL, nothing is written")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1
+    if entries and not keep_pin:
+        write_json(args.catalog, catalog)
+        print(f"{plugin_id}: pinned {new}" + (" (the entry restored from Git history)" if restored else ""))
+    elif keep_pin:
+        print(f"{plugin_id}: the pin stays at {old_pin}, which is newer")
+    if plugin is None:
+        print(f"{plugin_id}: not on the trusted list" + ("" if trusted else " (trusted.json does not exist yet)")
+              + "; a plugin's first entry is written by hand")
+        return 0
+    write_json(args.trusted, trusted)
+    print(f"{plugin_id}: listed {version['version']} (reviewed)"
+          + (f", pruned {', '.join(v['version'] for v in pruned)}" if pruned else ""))
+    if not entries:
+        pin_note = "none: the plugin is not in the catalog (the Catalog tab is the team's, ADR 0002)" + lost
+    elif keep_pin:
+        pin_note = f"{old_pin} (unchanged: this release is older, and the Manager never offers an older version)"
+    elif restored:
+        pin_note = (f"{new}, restored with the entry's name, summary, note and translations from Git history "
+                    "(a withdrawal had removed the pin)")
+    else:
+        pin_note = f"{old_pin} → {new}" if old_pin != new else f"{new} (unchanged)"
+    write_pr(args, f"chore(catalog): {plugin_id} {version['version']}",
+             listing_body(plugin, version, release, previous, pruned, pin_note))
+    return 0
+
+
+def withdraw(args: argparse.Namespace, catalog: dict, trusted: dict | None) -> int:
+    """`--withdraw <id> <version>`: withdraw a listed version; a pin of it moves to the newest listed version that is
+    not withdrawn, or goes (ADR 0016 point 7)."""
+    plugin_id, text = args.withdraw
+    plugin = find_plugin(trusted, plugin_id)
+    if plugin is None:
+        raise SystemExit(f"{plugin_id} is not on the trusted list")
+    version = next((v for v in plugin["versions"] if v["version"] == text), None)
+    if version is None:
+        raise SystemExit(f"{plugin_id} {text} is not listed; only a listed version can be withdrawn "
+                         "(a harmful version that was never listed is blocked: --block)")
+    if "withdrawn" in version:
+        raise SystemExit(f"{plugin_id} {text} is already withdrawn")
+    version["withdrawn"] = {"date": today(), "kind": args.kind, "reason": args.reason}
+    entries = [e for e in catalog["plugins"] if e["id"] == plugin_id]
+    problems: list[str] = []
+    if not entries:
+        pin_note = "none: the plugin is not in the catalog"
+    elif entries[0].get("version") != text:
+        pin_note = f"{entries[0].get('version')} (unchanged)"
+    else:
+        remaining = [v for v in plugin["versions"] if "withdrawn" not in v]
+        if remaining:
+            target = remaining[0]
+            fill_pin(entries[0], target["zip"]["url"], download(target["zip"]["url"], MAX_ZIP_BYTES))
+            problems += [f"pin: {p}" for p in verify(entries[0], refused_hashes(trusted))]
+            pin_note = f"{text} → {target['version']}, the newest listed version that is not withdrawn"
+            if version_key(target["version"]) < version_key(text):
+                pin_note += ("; players who have the withdrawn version are warned, and the Manager does not offer "
+                             "the older version as an update")
+        else:
+            catalog["plugins"].remove(entries[0])
+            pin_note = (f"removed: no listed version of {plugin_id} is left that is not withdrawn, so it leaves the "
+                        f"Catalog tab until a fixed release; `update.py {plugin_id}` then restores the entry")
+    problems += whole_file_problems(trusted, catalog)
+    if problems:
+        print(f"withdraw {plugin_id} {text}: FAIL, nothing is written")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1
+    write_json(args.catalog, catalog)
+    write_json(args.trusted, trusted)
+    print(f"{plugin_id} {text}: withdrawn ({args.kind}); catalog pin: {pin_note}")
+    rows = [("Version", f"{plugin_id} {text}, folder hash `{version['hash']}`, listed {version['listed']} "
+                        f"(`basis` {version['basis']})"),
+            ("Kind", f"`{args.kind}`"), ("Reason", args.reason), ("Date", version["withdrawn"]["date"]),
+            ("Catalog pin", pin_note)]
+    write_pr(args, f"chore(catalog): withdraw {plugin_id} {text}", f"""`catalog/update.py --withdraw` withdraws {plugin_id} {text} from the team's list.
+
+{MERGE_RULE}
+
+{table(rows)}
+
+A withdrawal is final: CI refuses a later pull request that removes it, and a mistake is answered by a new release.
+Anvil warns the players who run, installed or would approve this version and never revokes anything by itself.
+
+## Evidence
+
+The `Catalog` step takes the fast path for the withdrawal: the whole-file checks, finality against the base branch,
+and no download of the listed versions{"; the moved pin is downloaded and verified like every pin" if "→" in pin_note else ""}.
+`update.py` ran the whole-file checks before writing.
+""")
+    return 0
+
+
+def block(args: argparse.Namespace, catalog: dict, trusted: dict | None) -> int:
+    """`--block <folder>`: add the folder hash of a harmful plugin version that was never listed to `blocked`."""
+    if trusted is None:
+        raise SystemExit("catalog/trusted.json does not exist yet")
+    folder = read_plugin_folder(pathlib.Path(args.block))
+    plugin_id = folder.manifest.get("id")
+    if not valid_plugin_id(plugin_id):
+        raise SystemExit(f"{args.block}: plugin.toml's id {plugin_id!r} is not a plugin id")
+    for plugin in trusted["plugins"]:
+        for version in plugin["versions"]:
+            if version["hash"] == folder.hash:
+                raise SystemExit(f"{folder.hash} is {name(plugin)} {version['version']}, a listed version: "
+                                 "withdraw it (--withdraw) instead")
+    if any(b["hash"] == folder.hash for b in trusted["blocked"]):
+        raise SystemExit(f"{folder.hash} is already blocked")
+    for pin in catalog["plugins"]:
+        if pin["id"] == plugin_id and read_plugin_zip(download(pin["zip"]["url"], MAX_ZIP_BYTES)).hash == folder.hash:
+            raise SystemExit(f"{folder.hash} is the zip plugins.json pins for {plugin_id} {pin['version']}: move or "
+                             "remove the pin first")
+    entry = {"game": "eu4", "id": plugin_id, "hash": folder.hash}
+    if args.workshop:
+        entry["workshop"] = args.workshop
+    entry.update(date=today(), reason=args.reason)
+    trusted["blocked"].append(entry)
+    trusted["blocked"].sort(key=lambda b: (b["game"], b["id"], b["hash"]))
+    problems = whole_file_problems(trusted, None)
+    if problems:
+        print(f"block {plugin_id}: FAIL, nothing is written")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1
+    write_json(args.trusted, trusted)
+    print(f"{plugin_id}: blocked {folder.hash}")
+    size = sum(len(c) for c in folder.files.values())
+    rows = [("Id", f"`{plugin_id}` (its `plugin.toml`)"), ("Folder hash", f"`{folder.hash}`"),
+            ("Workshop", args.workshop or "none given"), ("Date", entry["date"]), ("Reason", args.reason)]
+    write_pr(args, f"chore(catalog): block {plugin_id} {folder.hash[:8]}", f"""`catalog/update.py --block` adds a plugin version that was never listed and is known to be harmful to `blocked` in the team's list.
+
+{MERGE_RULE}
+
+{table(rows)}
+
+A block is final (CI refuses a pull request that removes it) and is for malice with evidence only, never for an
+ordinary bug.
+
+## Evidence
+
+**Of malice** (required, [catalog/REVIEW.md]({MAIN_BLOB}catalog/REVIEW.md#withdrawals-and-blocks)): _the Workshop
+item or the sample, how it was obtained, what it does._
+
+**Of the hash:** `update.py --block` hashed the folder `{folder.root}` as design §14.1 does ({len(folder.files)}
+files, {size} bytes; links refused, never followed). The `Catalog` step runs the whole-file checks without downloads.
+""")
+    return 0
+
+
+def write_pr(args: argparse.Namespace, title: str, body: str) -> None:
+    """Print the pull request's title and write its body for `gh pr create --body-file`."""
+    path = args.pr_body or pathlib.Path(tempfile.gettempdir()) / (re.sub(r"[^a-z0-9.]+", "-", title.lower()) + ".md")
+    path.write_text(body, encoding="utf-8", newline="\n")
+    print(f"pull request title: {title}")
+    print(f"pull request body: {path}")
 
 
 # --- Running the checks ---------------------------------------------------------------------------------------------
@@ -805,7 +1243,8 @@ def load_json(path: pathlib.Path, what: str) -> object:
 
 def check_trusted(trusted_path: pathlib.Path, catalog: dict,
                   base_path: pathlib.Path | None) -> tuple[bool, dict | None]:
-    """Check the trusted list; (ok, the list when it validates)."""
+    """Check the trusted list; (ok, the list when it validates). Without `base_path` (--all) every version is
+    downloaded and verified, and each plugin's repository is looked up by its id."""
     created = False
     base = None
     if base_path is not None:
@@ -828,82 +1267,145 @@ def check_trusted(trusted_path: pathlib.Path, catalog: dict,
         for problem in problems:
             print(f"  {problem}")
         return False, None
+    everything = base_path is None
     problems = whole_file_problems(trusted, catalog)
     compared, to_verify, renamed = base_problems(trusted, base, catalog, created)
     problems += compared
-    for plugin in renamed:
+    for plugin in trusted["plugins"] if everything else renamed:
         # A rename or transfer keeps repository_id; the new URL must be where that id lives now.
         try:
             current = repository_url(plugin["repository_id"])
             if current != plugin["repository"]:
-                problems.append(f"{name(plugin)}: repository changed to {plugin['repository']}, but the repository "
-                                f"with id {plugin['repository_id']} is {current}")
+                problems.append(f"{name(plugin)}: the repository is {plugin['repository']} in the list, but the "
+                                f"repository with id {plugin['repository_id']} is {current}")
         except Problem as problem:
             problems.append(f"{name(plugin)}: {problem}")
     print(f"trusted.json: {'ok' if not problems else 'FAIL'}")
     for problem in problems:
         print(f"  {problem}")
-    if base_path is None:
-        print("  no --base: every version is verified; finality and the basis rules are not checked")
+    if everything:
+        print("  --all: every listed version that is not withdrawn is verified; finality and the basis rules need "
+              "--base")
     ok = not problems
     total = sum(len(p["versions"]) for p in trusted["plugins"])
+    if everything:
+        withdrawn = [item for item in to_verify if "withdrawn" in item.version]
+        to_verify = [item for item in to_verify if "withdrawn" not in item.version]
+        for item in withdrawn:
+            # Nobody installs a withdrawn version through the list; after a new repository its old attestation
+            # no longer matches, and a removed release is no reason to fail.
+            print(f"{name(item.plugin)} {item.version['version']} (withdrawn): not verified")
     for item in to_verify:
-        found = verify_version(item.plugin, item.version, item.added)
-        print(f"{name(item.plugin)} {item.version['version']} ({'added' if item.added else 're-verified'}): "
-              f"{'ok' if not found else 'FAIL'}")
+        if everything:
+            # plugin.toml's repository is not compared: older versions keep their URL after a rename (#640).
+            found = verify_version(item.plugin, item.version, False, immutable=True)
+            label = "listed"
+        else:
+            found = verify_version(item.plugin, item.version, item.added)
+            label = "added" if item.added else "re-verified"
+        print(f"{name(item.plugin)} {item.version['version']} ({label}): {'ok' if not found else 'FAIL'}")
         for problem in found:
             print(f"  {problem}")
         ok &= not found
-    if len(to_verify) < total:
-        print(f"trusted.json: {total - len(to_verify)} unchanged versions, not downloaded")
+    if len(to_verify) < total and not everything:
+        print(f"trusted.json: {total - len(to_verify)} versions not downloaded (unchanged, or only withdrawn)")
     return ok, trusted
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("id", nargs="?", help="the plugin to pin to a new release")
-    parser.add_argument("--tag", help="the release to pin (default: the latest)")
-    parser.add_argument("--check", action="store_true", help="verify every pin and the trusted list")
-    parser.add_argument("--base", type=pathlib.Path,
-                        help="with --check: trusted.json of the base commit, or an empty file when it has none")
-    parser.add_argument("--catalog", type=pathlib.Path, default=CATALOG, help=argparse.SUPPRESS)
-    parser.add_argument("--trusted", type=pathlib.Path, default=TRUSTED, help=argparse.SUPPRESS)
-    args = parser.parse_args()
-    if args.base is not None and not args.check:
-        parser.error("--base goes with --check")
-    catalog = load_json(args.catalog, "catalog/plugins.json")
-    if catalog.get("schema") != 1:
-        raise SystemExit("catalog/plugins.json: schema is not 1")
-    if args.id:
-        entries = [e for e in catalog["plugins"] if e["id"] == args.id]
-        if not entries:
-            raise SystemExit(f"{args.id} is not in the catalog")
-        pin(entries[0], args.tag)
-    elif not args.check:
-        parser.error("give a plugin id or --check")
-    failed = False
-    trusted = None
-    if args.check:
-        ok, trusted = check_trusted(args.trusted, catalog, args.base)
-        failed |= not ok
+def check(args: argparse.Namespace, catalog: dict) -> int:
+    """`--check`: the trusted list, then every pin of the catalog."""
+    ok, trusted = check_trusted(args.trusted, catalog, args.base)
     refused = refused_hashes(trusted)
-    pinned_ok = False
-    for entry in catalog["plugins"] if args.check or not args.id else entries:
+    for entry in catalog["plugins"]:
         problems = translation_problems(entry) + verify(entry, refused)
         print(f"{entry['id']} {entry['version']}: {'ok' if not problems else 'FAIL'}")
         for problem in problems:
             print(f"  {problem}")
-        failed |= bool(problems)
-        if args.id and entry is entries[0]:
-            pinned_ok = not problems
-    # A new pin is written only once it has been verified.
-    if args.id:
-        if pinned_ok:
-            args.catalog.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            print(f"{args.id}: pinned {entries[0]['version']}")
-        else:
-            print(f"{args.id}: not pinned, {args.catalog.name} is unchanged")
-    return 1 if failed else 0
+        ok &= not problems
+    return 0 if ok else 1
+
+
+class Tee(io.TextIOBase):
+    """Prints and keeps what was printed, for --report."""
+
+    def __init__(self, stream: io.TextIOBase):
+        self.stream = stream
+        self.kept = io.StringIO()
+
+    def write(self, text: str) -> int:
+        self.kept.write(text)
+        return self.stream.write(text)
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("id", nargs="?", help="list and pin a plugin's latest published release (or --tag's)")
+    parser.add_argument("--tag", help="with <id>: the release (default: the latest)")
+    parser.add_argument("--check", action="store_true", help="verify the trusted list and every pin")
+    parser.add_argument("--base", type=pathlib.Path,
+                        help="with --check: trusted.json of the base commit, or an empty file when it has none")
+    parser.add_argument("--all", action="store_true",
+                        help="with --check: download and verify every listed version (the default without --base)")
+    parser.add_argument("--report", type=pathlib.Path, help="with --check: also write the output as Markdown")
+    parser.add_argument("--withdraw", nargs=2, metavar=("ID", "VERSION"), help="withdraw a listed version")
+    parser.add_argument("--kind", choices=KINDS, help="with --withdraw: why")
+    parser.add_argument("--block", metavar="FOLDER", help="block the folder hash of a harmful plugin folder")
+    parser.add_argument("--workshop", help="with --block: the Workshop item it came from")
+    parser.add_argument("--reason", help="with --withdraw or --block: one line of English for players")
+    parser.add_argument("--pr-body", type=pathlib.Path, help="where to write the pull request's body")
+    parser.add_argument("--catalog", type=pathlib.Path, default=CATALOG, help=argparse.SUPPRESS)
+    parser.add_argument("--trusted", type=pathlib.Path, default=TRUSTED, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if sum(map(bool, (args.id, args.check, args.withdraw, args.block))) != 1:
+        parser.error("give one of: a plugin id, --check, --withdraw, --block")
+    if (args.base or args.all or args.report) and not args.check:
+        parser.error("--base, --all and --report go with --check")
+    if args.base and args.all:
+        parser.error("--all verifies every version; leave out --base")
+    if args.tag and not args.id:
+        parser.error("--tag goes with a plugin id")
+    if bool(args.kind) != bool(args.withdraw):
+        parser.error("--withdraw needs --kind, and --kind goes with --withdraw")
+    if bool(args.reason) != bool(args.withdraw or args.block):
+        parser.error("--withdraw and --block need --reason, and --reason goes with them")
+    if args.workshop and not (args.block and WORKSHOP.fullmatch(args.workshop)):
+        parser.error("--workshop goes with --block and is a Workshop item id")
+    if args.reason and not valid_reason(args.reason):
+        parser.error(f"--reason is one line of 1 to {MAX_REASON} characters")
+    if args.pr_body and args.check:
+        parser.error("--pr-body goes with a plugin id, --withdraw or --block")
+    catalog = load_json(args.catalog, "catalog/plugins.json")
+    if catalog.get("schema") != 1:
+        raise SystemExit("catalog/plugins.json: schema is not 1")
+    if args.check:
+        if not args.report:
+            return check(args, catalog)
+        tee = Tee(sys.stdout)
+        with contextlib.redirect_stdout(tee):
+            code = check(args, catalog)
+        verdict = "every check passed" if code == 0 else "some checks failed"
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(f"# The trusted list and the catalog: {verdict}\n\n`catalog/update.py --check"
+                               f"{' --all' if not args.base else ''}` on {today()} (UTC).\n\n```\n"
+                               f"{tee.kept.getvalue()}```\n", encoding="utf-8", newline="\n")
+        return code
+    trusted = load_json(args.trusted, "trusted.json") if args.trusted.exists() else None
+    if trusted is not None and schema_problems(trusted):
+        raise SystemExit("trusted.json does not validate; run --check")
+    try:
+        if args.withdraw:
+            if trusted is None:
+                raise SystemExit("catalog/trusted.json does not exist yet")
+            return withdraw(args, catalog, trusted)
+        if args.block:
+            return block(args, catalog, trusted)
+        return list_release(args, catalog, trusted)
+    except Problem as problem:
+        print(f"FAIL, nothing is written: {problem}")
+        return 1
 
 
 if __name__ == "__main__":
