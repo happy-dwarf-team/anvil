@@ -1045,9 +1045,10 @@ typedef struct AnvilGameWorldService {
     AnvilResult (*country_name)(const char *tag, char *utf8, uint32_t capacity, uint32_t *length);
     /* Its adjective ("Russian"), the same way. */
     AnvilResult (*country_adjective)(const char *tag, char *utf8, uint32_t capacity, uint32_t *length);
-    /* The game's text for a localisation key ("PRESTIGE", a mod's own key),
-     * as its localisation files give it: the game's colour codes are left
-     * out, and its $...$ placeholders and other formatting stay as they are.
+    /* The game's text for a localisation key ("prestige", "RUS_ADJ", a
+     * mod's own key; case counts, as in the game's files), as its
+     * localisation files give it: the game's colour codes are left out, and
+     * its $...$ placeholders and other formatting stay as they are.
      * The game finds a key by its 32-bit hash, so a key it does not have can,
      * rarely, answer another key's text, as it would in the game.
      * ANVIL_ERROR_NOT_FOUND for a key the game does not have;

@@ -1494,7 +1494,7 @@ unsafe extern "C" fn world_localised(
     length: *mut u32,
 ) -> AnvilResult {
     match unsafe { std::ffi::CStr::from_ptr(key) }.to_bytes() {
-        b"PRESTIGE" => unsafe { give_fake_text(b"Prestige", utf8, capacity, length) },
+        b"prestige" => unsafe { give_fake_text(b"Prestige", utf8, capacity, length) },
         b"" => ANVIL_ERROR_INVALID_ARGUMENT,
         _ => ANVIL_ERROR_NOT_FOUND,
     }
@@ -2307,7 +2307,7 @@ fn world_reads_grow_their_buffers_and_old_services_answer_unsupported() {
     assert_eq!(w.war_ids().unwrap_err().code(), ErrorCode::Unsupported);
     assert_eq!(w.countries().unwrap_err().code(), ErrorCode::Unsupported);
     assert_eq!(
-        w.localised("PRESTIGE").unwrap_err().code(),
+        w.localised("prestige").unwrap_err().code(),
         ErrorCode::Unsupported
     );
     assert_eq!(
@@ -2471,7 +2471,7 @@ fn world_reads_diplomacy() {
     assert_eq!(w.country_name(rus).unwrap(), "Русь");
     assert_eq!(w.country_adjective(rus).unwrap(), "Russian");
     assert_eq!(w.country_name(tur).unwrap_err().code(), ErrorCode::NotFound);
-    assert_eq!(w.localised("PRESTIGE").unwrap(), "Prestige");
+    assert_eq!(w.localised("prestige").unwrap(), "Prestige");
     assert_eq!(
         w.localised("NO_SUCH_KEY").unwrap_err().code(),
         ErrorCode::NotFound

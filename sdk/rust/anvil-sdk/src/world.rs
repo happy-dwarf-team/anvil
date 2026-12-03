@@ -762,10 +762,11 @@ impl World {
         )
     }
 
-    /// The game's text for a localisation key ("PRESTIGE", a mod's own key),
-    /// without its colour codes; `$...$` placeholders stay as they are
-    /// (anvil-game 1.29.0). [`ErrorCode::NotFound`] for a key the game does
-    /// not have. Like the names, it follows the language the game runs in.
+    /// The game's text for a localisation key ("prestige", "RUS_ADJ", a
+    /// mod's own key; case counts), without its colour codes; `$...$`
+    /// placeholders stay as they are (anvil-game 1.29.0).
+    /// [`ErrorCode::NotFound`] for a key the game does not have. Like the
+    /// names, it follows the language the game runs in.
     pub fn localised(&self, key: &str) -> Result<String> {
         let f = function!(self.table, AnvilGameWorldService, localised)?;
         let key_c = crate::text::c_string(key);

@@ -469,7 +469,7 @@ const void* fake_country_adjective(const void* tag) { return country_text(tag, 1
 // The stand-in of the localisation lookup (0x16FD880): the text of a key it knows, else null.
 const char* fake_localise(const char* key) {
     if (g_game_text_faults) return reinterpret_cast<const char*>(static_cast<std::intptr_t>(*g_fault_at));
-    if (std::strcmp(key, "PRESTIGE") == 0) return "Prestige";
+    if (std::strcmp(key, "prestige") == 0) return "Prestige";
     if (std::strcmp(key, "SUMMER_WAR") == 0) return "Guerre d'\xE9t\xE9 \xA7Y$NAME$\xA7!";
     return nullptr;
 }
@@ -3516,7 +3516,7 @@ int main(int argc, char** argv) {
                   world->country_name(nullptr, game_text, sizeof(game_text), &text_length) ==
                       ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->country_adjective("RUS", nullptr, 8, &text_length) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->localised("PRESTIGE", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+            CHECK(world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
                   std::string(game_text) == "Prestige");
             CHECK(world->localised("SUMMER_WAR", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
                   std::string(game_text) == "Guerre d'\xC3\xA9t\xC3\xA9 $NAME$");
@@ -3533,9 +3533,9 @@ int main(int argc, char** argv) {
             CHECK(world->country_name("RUS", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL &&
                   world->country_adjective("RUS", game_text, sizeof(game_text), &text_length) ==
                       ANVIL_ERROR_INTERNAL &&
-                  world->localised("PRESTIGE", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL);
+                  world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL);
             g_game_text_faults = false;
-            CHECK(world->localised("PRESTIGE", game_text, sizeof(game_text), &text_length) == ANVIL_OK);
+            CHECK(world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_OK);
 
             uint64_t war_ids[4] = {};
             CHECK(world->war_ids(war_ids, 4, &count) == ANVIL_OK && count == 1 &&
@@ -3637,10 +3637,10 @@ int main(int argc, char** argv) {
         std::string absent_text;
         CHECK(anvil_game::read_country_text(l, "RUS", false, absent_text) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_country_text(l, "RUS", true, absent_text) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_localised(l, "PRESTIGE", absent_text) == ANVIL_ERROR_NOT_DECLARED &&
+              anvil_game::read_localised(l, "prestige", absent_text) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_localised(l, "", absent_text) == ANVIL_ERROR_INVALID_ARGUMENT);
         l.localise = &fake_localise;
-        CHECK(anvil_game::read_localised(l, "PRESTIGE", absent_text) == ANVIL_OK && absent_text == "Prestige");
+        CHECK(anvil_game::read_localised(l, "prestige", absent_text) == ANVIL_OK && absent_text == "Prestige");
         CHECK(anvil_game::read_localised(l, std::string_view("PRE\0STIGE", 9), absent_text) ==
               ANVIL_ERROR_INVALID_ARGUMENT);
     });
