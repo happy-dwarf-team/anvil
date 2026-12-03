@@ -353,7 +353,10 @@ checks with the runner's openssl:
 4. a key that signs the base's envelopes is not removed.
 
 While `keys.json` holds no key, the envelopes are not required and must not
-exist (ADR 0021, "Order"). The catalog's JSON files keep LF line ends on every
+exist (ADR 0021, "Order"); a release, though, requires them: `--release`
+(run by `release.yml`, step 3 of "Versions and releases") passes only when
+`keys.json` lists a `primary` and a `recovery` key and both envelopes pass the
+checks above. The catalog's JSON files keep LF line ends on every
 checkout (`.gitattributes`), since a payload is compared with its file byte for
 byte. `tests/tools/catalog_update_tests.py` makes its own keys with openssl and
 covers each refusal; `anvil_catalog_signature_tests` checks the readers' side
@@ -401,7 +404,13 @@ Releases are automated with
    the last release.
 2. Merging that pull request tags `vX.Y.Z` and creates a **draft** GitHub
    release with the changelog section as release notes.
-3. The release workflow then builds the tagged commit, attaches
+3. The release workflow first runs `catalog/update.py --release` on the
+   released commit: `catalog/keys.json` lists a `primary` and a `recovery` key
+   and both envelopes verify ("The signatures" above, ADR 0021 "Order"), since
+   the release's Manager and overlay require the signed files. Until the
+   maintainer has added the keys and signed the catalog, this step fails and
+   no release is built; the draft stays without files.
+   It then builds the tagged commit, attaches
    `anvil-windows-x64.zip`, `AnvilManager.exe`, `anvil-sdk-windows-x64.zip` and
    `SHA256SUMS.txt` with a build provenance attestation to the draft, and
    publishes it: the release is never public without its files, and nobody has
