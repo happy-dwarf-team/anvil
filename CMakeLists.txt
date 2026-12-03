@@ -728,6 +728,9 @@ if(ANVIL_BUILD_TESTS)
     # And on one whose block reader it does not know.
     add_test(NAME anvil_script_unknown_block_reader_tests
         COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-block-reader)
+    # And on one whose replaced vtable slots are other functions.
+    add_test(NAME anvil_script_unknown_slots_tests
+        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-slots)
     # The hello-script example on stand-ins of anvil-script's services and of
     # anvil-game.world, with its mod's scripted effects read from the mod's
     # file (tests/hello_script_tests.cpp); then as an Anvil before 1.29 has it.

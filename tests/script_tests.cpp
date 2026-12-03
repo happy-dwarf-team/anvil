@@ -912,15 +912,16 @@ struct FakeEu4 {
     // `known_effect_vtable` false: the effect vtable's member reader slot is
     // not the hooked function, as on a build whose vtable this plugin does not know.
     // `known_block_reader` false: its block reader slot is not the function the
-    // plugin knows.
-    explicit FakeEu4(bool known_effect_vtable = true, bool known_block_reader = true) {
+    // plugin knows. `known_slots` false: the effect vtable's execute slot and the
+    // has_dlc vtable's evaluate slot are other functions.
+    explicit FakeEu4(bool known_effect_vtable = true, bool known_block_reader = true, bool known_slots = true) {
         base = static_cast<uint8_t*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
         commit(0x0, PAGE_READWRITE);
         for (uint32_t page :
              {0xC9000u, 0x5DE000u, 0x5E0000u, 0x5E4000u, 0x5ED000u, 0x5EF000u, 0x623000u, 0x758000u, 0x1703000u,
               0xBB4000u, 0xCC5000u, 0x756000u, 0x94000u, 0x286000u, 0xACB000u, 0xACC000u, 0xB9D000u, 0xDD3000u,
               0xDD4000u, 0x1706000u, 0x170A000u, 0x8B000u, 0xB98000u, 0x171E000u, 0x170D000u, 0x1709000u,
-              0x6F7000u, 0x95000u})
+              0x6F7000u, 0x95000u, 0x43E000u, 0xCC6000u})
             commit(page, PAGE_EXECUTE_READWRITE);
         commit(0x1C9E000, PAGE_READWRITE);
         commit(0x1D17000, PAGE_READWRITE);
@@ -935,23 +936,31 @@ struct FakeEu4 {
         jump(0xC9F10 + 25, &fake_append);
         jump(0x1703550 + 24, &fake_cstring);
         jump(0x758430 + 29, &fake_daily_tick);
-        // Code for the slots the plugin keeps: the base description getter and an empty function.
-        jump(0x5ED100, &fake_base_get_desc);
+        // Code for the slots the plugin keeps: an empty function. The slots it
+        // replaces or calls are the functions its symbols name: the deleting
+        // destructor (0), the base description getter (13) and the execute (15),
+        // each a jump after its declared bytes.
         jump(0x5ED200, &fake_slot);
+        jump(0x5DE890 + 25, &fake_slot);
+        jump(0x43EAF0 + 26, &fake_base_get_desc);
+        jump(0x5ED800 + 21, &fake_slot);
         for (int i = 0; i < 19; ++i) put_pointer(kVtable + 8 * i, address(0x5ED200));
+        put_pointer(kVtable, address(0x5DE890));
+        if (known_slots) put_pointer(kVtable + 8 * 15, address(0x5ED800));
         if (known_effect_vtable) put_pointer(kVtable + 8 * 4, address(0x5DEC50));
         // The game's block reader (slot 3) and its reader past a nested block.
         jump(0x17068B0 + 81, &fake_read_block);
         jump(0x170A4E0 + 22, &fake_skip_block);
         if (known_block_reader) put_pointer(kVtable + 8 * 3, address(0x17068B0));
-        put_pointer(kVtable + 8 * 13, address(0x5ED100));
+        put_pointer(kVtable + 8 * 13, address(0x43EAF0));
         g_vtable_address = address(kVtable);
         jump(0xCC5BA0 + 28, &fake_has_dlc_assign);
         jump(0x756A30 + 22, &fake_set_session);
-        // The has_dlc trigger's vtable: slot 6 evaluates (a stand-in), slot 7 is has_dlc_assign.
-        jump(0xCC5C00, &fake_has_dlc_evaluate);
+        // The has_dlc trigger's vtable: slot 6 evaluates (has_dlc_evaluate, a
+        // jump after its declared bytes), slot 7 is has_dlc_assign.
+        jump(0xCC6140 + 22, &fake_has_dlc_evaluate);
         for (int i = 0; i < 16; ++i) put_pointer(kDlcVtable + 8 * i, address(0x5ED200));
-        put_pointer(kDlcVtable + 8 * 6, address(0xCC5C00));
+        if (known_slots) put_pointer(kDlcVtable + 8 * 6, address(0xCC6140));
         put_pointer(kDlcVtable + 8 * 7, address(0xCC5BA0));
         g_dlc_vtable_address = address(kDlcVtable);
         // What a run of a scripted effect calls, in its order: the templates, one
@@ -998,7 +1007,7 @@ struct FakeEu4 {
         // the file's and the lexer's (slot 0 destroys).
         jump(0x5ED600, &fake_root_dtor);
         jump(0x5ED700, &fake_trigger_member);
-        jump(0x5ED800, &fake_file_dtor);
+        jump(0x5EDA00, &fake_file_dtor);
         jump(0x5ED900, &fake_lexer_dtor);
         for (int i = 0; i < 16; ++i) {
             put_pointer(kRootVtable + 8 * i, address(0x5ED200));
@@ -1011,7 +1020,7 @@ struct FakeEu4 {
         put_pointer(kRootVtable + 8 * 13, address(0xB98A50));
         put_pointer(kPersistentVtable + 8 * 3, address(0x17068B0));
         put_pointer(kPersistentVtable + 8 * 4, address(0x5ED700));
-        put_pointer(kFileVtable, address(0x5ED800));
+        put_pointer(kFileVtable, address(0x5EDA00));
         put_pointer(kLexerVtable, address(0x5ED900));
         g_root_vtable_address = address(kRootVtable);
         g_persistent_vtable_address = address(kPersistentVtable);
@@ -1431,17 +1440,73 @@ int unknown_block_reader_tests(const fs::path& plugins_dir) {
     return g_failures == 0 ? 0 : 1;
 }
 
+// A build whose vtables keep the slots the plugin hooks but not the ones it
+// replaces (the effect's execute, has_dlc's evaluate): it copies neither, says
+// so in the log, and the Day end still loads. A process of its own.
+int unknown_slots_tests(const fs::path& plugins_dir) {
+    FakeEu4& image = *new FakeEu4(true, true, false);
+    TestStart& start = *new TestStart(image.address(0), FakeEu4::kSize, kBuild);
+    AnvilControlService& control = *new AnvilControlService{};
+    control.size = sizeof(control);
+    control.plugin_of = control_plugin_of;
+    control.status = control_status;
+    control.plugin = control_plugin;
+    CHECK(start.bus.register_service("anvil", ANVIL_CONTROL_SERVICE, ANVIL_CONTROL_VERSION, &control) == ANVIL_OK);
+
+    run("script plugin: vtables whose replaced slots are other functions cost the effects and has_dlc", [&] {
+        const std::filesystem::path laid_out = synthetic::synthetic_plugin(
+            plugins_dir / "anvil-script", image.base, FakeEu4::kSize, kBuild,
+            {{"effect_vtable_site.vtable", FakeEu4::kVtable},
+             {"has_dlc_make.dlc_vtable", FakeEu4::kDlcVtable},
+             {"country_database_site.countries", FakeEu4::kCountries}});
+        CHECK(!laid_out.empty());
+        if (laid_out.empty()) return;
+        CHECK(start.add(laid_out) != nullptr);
+        start.add(plugin_toml("anvil-game"));
+        start.make();
+        AnvilPlugin* p = start.load("anvil-script");
+        CHECK(p != nullptr);
+        if (p == nullptr) return;
+        // Only the Day end's hook: none on the member reader, has_dlc or set_session.
+        CHECK(start.changes.count(p->owner) == 1);
+        CHECK(contains(start.log, "anvil-script: the effect vtable is not the one this plugin knows: no "
+                                  "anvil-script.effects"));
+        CHECK(contains(start.log, "anvil-script: the has_dlc trigger's vtable is not the one this plugin knows: no "
+                                  "plugin names in has_dlc"));
+        CHECK(start.bus.get_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION) == nullptr);
+        CHECK(start.bus.get_service(ANVIL_SCRIPT_DAY_END_SERVICE, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION) != nullptr);
+
+        // has_dlc is the game's: a plugin's name reaches the game's assign.
+        FakeDlcTrigger gate;
+        gate.vtable = reinterpret_cast<const void*>(g_dlc_vtable_address);
+        Token& token = *new Token;
+        std::snprintf(token.text, sizeof token.text, "%s", "anvil:chisel");
+        g_dlc_names.clear();
+        reinterpret_cast<bool (*)(void*, const void*)>(image.address(0xCC5BA0))(&gate, &token);
+        CHECK(gate.vtable == reinterpret_cast<const void*>(g_dlc_vtable_address));
+        CHECK((g_dlc_names == std::vector<std::string>{"anvil:chisel"}));
+    });
+
+    if (g_failures) {
+        for (const auto& l : start.log) std::printf("    log: %s\n", l.c_str());
+    }
+    std::printf("%d checks, %d failed\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: anvil_script_tests <plugins folder> [--unknown-effect-vtable | --unknown-block-reader]\n");
+        std::printf("usage: anvil_script_tests <plugins folder> [--unknown-effect-vtable | --unknown-block-reader | "
+                    "--unknown-slots]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash in the game's stand-ins keeps what came before
     const fs::path plugins_dir = fs::absolute(argv[1]);
     if (argc > 2 && std::string(argv[2]) == "--unknown-effect-vtable") return unknown_effect_vtable_tests(plugins_dir);
     if (argc > 2 && std::string(argv[2]) == "--unknown-block-reader") return unknown_block_reader_tests(plugins_dir);
+    if (argc > 2 && std::string(argv[2]) == "--unknown-slots") return unknown_slots_tests(plugins_dir);
     registry_tests();
     day_end_tests();
     gate_tests();
@@ -1479,7 +1544,7 @@ int main(int argc, char** argv) {
         CHECK(!laid_out.empty());
         if (laid_out.empty()) return;
         anvil::ResolvedPlugin* resolved = start.add(laid_out);
-        CHECK(resolved != nullptr && resolved->symbols.size() == 39);
+        CHECK(resolved != nullptr && resolved->symbols.size() == 43);
         if (resolved == nullptr) return;
         // After it, a stand-in for anvil-game: never loaded, it publishes the
         // session events through its handle below.
