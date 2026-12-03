@@ -148,6 +148,18 @@ _Avoid_: source (alone, for this), claimed source
 The published rules, `catalog/REVIEW.md`, that a plugin version is read against before it is listed.
 _Avoid_: audit, certification, policy (for the file)
 
+**Signed envelope**:
+`catalog/trusted.signed.json` or `catalog/plugins.signed.json`: one catalog file's exact bytes with a sequence and the signatures over them, which a reader fetches in place of the plain file (ADR 0021).
+_Avoid_: signature file, detached signature, signed list (for the plain file)
+
+**Signing key**:
+One of the maintainer's offline ECDSA P-256 keys, a primary on a hardware token and a recovery key, whose public halves `catalog/keys.json` lists and every release builds in. CI and agents only verify.
+_Avoid_: CI key, release key, certificate
+
+**Sequence floor**:
+The lowest sequence a reader accepts in a fetched envelope: the highest of the built-in envelope's, the one accepted in this run of the program and the one recorded for the game folder in `anvil/data/anvil/catalog-seen.toml`. It keeps an older signed copy from replacing a newer one.
+_Avoid_: version (of the list), rollback counter
+
 ### Changing the game
 
 **Game build**:

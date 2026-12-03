@@ -293,6 +293,53 @@ versions, adds `blocked` entries or removes versions passes without downloads.
 `tests/tools/catalog_update_tests.py` (in `ctest`) covers each refusal without
 the network.
 
+### The signatures
+
+`catalog/trusted.signed.json` and `catalog/plugins.signed.json` carry the two
+files' exact bytes with ECDSA P-256 signatures by the maintainer's offline keys
+([ADR 0021](docs/adr/0021-signed-catalog-and-checked-mirror.md));
+`catalog/keys.json` lists the public keys that a release's readers know. No
+private key is in a repository, a secret, a runner or an agent's environment:
+an agent prepares a catalog pull request, and the maintainer signs it as its
+last commit before merging it.
+
+```powershell
+$env:ANVIL_CATALOG_SIGNER = '<a command that signs standard input>'
+python -X utf8 -I catalog/update.py --sign                  # both envelopes, the next sequence
+python -X utf8 -I catalog/update.py --add-key <pem> --role primary   # a public key, for keys.json
+```
+
+`--sign` fetches `origin/main` and takes the higher sequence of its two
+envelopes plus one, so both envelopes carry one number. It runs the signer once
+per file with the message of ADR 0021 point 1 on standard input, reads a DER
+ECDSA signature from its standard output (`openssl dgst -sha256 -sign <key
+file>` for the recovery key; the token's tool for the primary), and verifies it
+against `keys.json` before it writes anything; it never reads a key, a PIN or a
+passphrase. A signature by another key over the same message stays, so a key
+rotation signs with both keys in two runs. `--key <id>` names the key the
+signature must verify with. A second catalog pull request in flight is rebased
+after the first merges and signed again.
+
+CI (`--check`, with `--base-signed`: the base commit's copies of the files)
+checks with the runner's openssl:
+
+1. `keys.json` validates: each `id` is the first 16 hex digits of the SHA-256
+   of its point, each `p256` an uncompressed point on P-256, each `role`
+   `primary` or `recovery`, each id once;
+2. once it holds a key, both envelopes exist with `schema` 1, their `file`, one
+   positive `sequence` for both and their file's exact bytes, and every
+   signature is by a key in `keys.json` and verifies;
+3. when `trusted.json` or `plugins.json` changed against the base, the sequence
+   is above the base's, and no envelope's goes below it;
+4. a key that signs the base's envelopes is not removed.
+
+While `keys.json` holds no key, the envelopes are not required and must not
+exist (ADR 0021, "Order"). The catalog's JSON files keep LF line ends on every
+checkout (`.gitattributes`), since a payload is compared with its file byte for
+byte. `tests/tools/catalog_update_tests.py` makes its own keys with openssl and
+covers each refusal; `anvil_catalog_signature_tests` checks the readers' side
+with CNG.
+
 ### The weekly check
 
 `.github/workflows/catalog-check.yml` runs `catalog/weekly.py` every Monday
