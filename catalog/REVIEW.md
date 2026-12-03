@@ -241,4 +241,4 @@ The procedure:
 Anvil never revokes anything by itself: it warns the players who run, installed or would approve the version and
 offers them to revoke or disable it (point 21). The one exception is a harmful hash, a block or a withdrawal marked
 `harmful`: ADR 0016's amendment of 2026-12-03 holds it, so the loader does not load it until the player overrules
-the hold in the Manager. The list's fields for it are read since anvil#{PR}; the holds come in their own changes.
+the hold in the Manager. The list's fields for it are read since anvil#762; the holds come in their own changes.
