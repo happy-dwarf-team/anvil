@@ -315,6 +315,7 @@ private:
         Memory,   // a page cannot be made writable
         Inside,   // a thread stays inside bytes that change under it
         Threads,  // the other threads cannot be stopped
+        Changed,  // the bytes a hook's jump would cover are no longer the ones its trampoline copied
     };
     static const char* failure_text(Failure failure, bool restoring);
     bool relink(Site& site, Plan& plan);
