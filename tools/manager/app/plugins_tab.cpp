@@ -567,15 +567,23 @@ void ManagerApp::save_plugin_settings(size_t i) {
         }
     }
     std::string error;
-    if (!write_player_settings(*source.schema, source.values, source.player_file, error)) {
+    // Written only if the file is still the one this tab read: a save by the
+    // game, a second Manager or an editor since then is not undone.
+    if (!write_player_settings(*source.schema, source.values, source.player_file, error, &source.player_text)) {
+        // Saved by someone else since: show what the file holds now, so the
+        // player can make the change again over it.
+        if (error.starts_with(kPlayerFileChanged)) {
+            for (size_t k = 0; k < plugins_->sources.size(); ++k) {
+                if (plugins_->model.plugins[k].id == p.id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
+            }
+        }
         failed(tr("The settings were not saved"), error, error.find("error 5)") != std::string::npos);
         return;
     }
-    source.settings_warnings.clear();
-    for (const Setting& setting : source.schema->settings) p.settings[setting.id].saved = value_text(setting, source.values[setting.id]);
-    // The other entries of its id read the same file with their own schema: they show what it holds now.
+    // Every entry of its id (each reads the same file with its own schema) shows
+    // what the file holds now, and remembers it for the next save.
     for (size_t k = 0; k < plugins_->sources.size(); ++k) {
-        if (k != i && plugins_->model.plugins[k].id == p.id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
+        if (plugins_->model.plugins[k].id == p.id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
     }
 }
 

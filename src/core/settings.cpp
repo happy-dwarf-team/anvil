@@ -942,7 +942,11 @@ PlayerSettings parse_player_settings(const SettingsFile& schema, std::string_vie
 PlayerSettings load_player_settings(const SettingsFile& schema, const std::filesystem::path& file) {
     std::string text;
     const PlayerRead read = read_player_text(file, text);
-    if (read == PlayerRead::ok) return parse_player_settings(schema, text);
+    if (read == PlayerRead::ok) {
+        PlayerSettings out = parse_player_settings(schema, text);
+        out.file_text = std::move(text);
+        return out;
+    }
     PlayerSettings out;
     out.values.resize(schema.settings.size());
     if (read == PlayerRead::unreadable) out.warnings.push_back(kUnreadablePlayerFile);
@@ -962,7 +966,8 @@ std::string player_settings_text(const SettingsFile& schema, const std::vector<S
 }
 
 bool write_player_settings(const SettingsFile& schema, const std::vector<SettingValue>& values,
-                           const std::filesystem::path& file, std::string& error) {
+                           const std::filesystem::path& file, std::string& error,
+                           const std::optional<std::string>* read_as) {
     std::string text = player_settings_text(schema, values);
     std::string old;
     const PlayerRead read = read_player_text(file, old);
@@ -973,6 +978,13 @@ bool write_player_settings(const SettingsFile& schema, const std::vector<Setting
         return false;
     }
     const bool had = read == PlayerRead::ok;
+    // Saved by someone else since it was read: writing the values read then
+    // would undo that save without anyone seeing it.
+    if (read_as != nullptr && (had ? !*read_as || **read_as != old : read_as->has_value())) {
+        error = std::string(kPlayerFileChanged) +
+                " (the game or another program saved it); not written, so its values are kept";
+        return false;
+    }
     toml::table old_table;
     // A file that does not parse was ignored at the start (every setting has its
     // default): the player's other values are still in it, which a rewrite from

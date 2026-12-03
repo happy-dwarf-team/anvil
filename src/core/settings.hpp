@@ -225,11 +225,18 @@ struct PlayerSettings {
     // One line per value that was ignored (the default applies): a line of
     // the file, then why. A file that does not parse gives one warning.
     std::vector<std::string> warnings;
+    // The file as load_player_settings read it: nullopt when it was missing or
+    // could not be read. write_player_settings takes it back to tell whether
+    // another program (the game, a second Manager, an editor) saved the file since.
+    std::optional<std::string> file_text;
 };
 
 // Reads the player's values. Unknown names (a setting the plugin dropped, or
 // one a newer copy added) and invalid values are warnings; the rest is used.
 PlayerSettings parse_player_settings(const SettingsFile& schema, std::string_view text);
+// The start of write_player_settings' error when the file is no longer the
+// one that was read.
+inline constexpr const char* kPlayerFileChanged = "settings.toml changed since it was read";
 // The warning of a player's file that exists but cannot be read.
 inline constexpr const char* kUnreadablePlayerFile =
     "the file cannot be read; every setting has its default, and Anvil does not rewrite the file";
@@ -245,9 +252,13 @@ std::string player_settings_text(const SettingsFile& schema, const std::vector<S
 // values the file is removed. A file that exists but cannot be read, or does
 // not parse, is left as it is (false with `error`). Names of the old file the
 // schema does not know (and are not retired) are kept, after the values.
+// With `read_as` (PlayerSettings::file_text of the load), a file that is no longer
+// the one read then (saved, created or removed since) is left as it is: false
+// with an error that starts with kPlayerFileChanged.
 // False with `error` on failure.
 bool write_player_settings(const SettingsFile& schema, const std::vector<SettingValue>& values,
-                           const std::filesystem::path& file, std::string& error);
+                           const std::filesystem::path& file, std::string& error,
+                           const std::optional<std::string>* read_as = nullptr);
 
 // ANVIL_<ID>_<NAME>: upper case, '-' in the plugin id becomes '_'.
 std::string setting_environment_name(std::string_view plugin_id, std::string_view setting_name);
