@@ -1,0 +1,4 @@
+﻿l_english:
+ hello_script.1.t:0 "Hello, script"
+ hello_script.1.d:0 "An event of the hello-script example. Its option uses the two effects the plugin adds."
+ hello_script.1.a:0 "Develop the capital"

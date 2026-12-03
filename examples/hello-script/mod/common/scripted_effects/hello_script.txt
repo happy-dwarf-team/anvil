@@ -1,0 +1,17 @@
+# What the hello-script plugin runs through anvil-script.scripted_effects.
+# The game reads this file like any mod's script, so it is part of the checksum:
+# two players with different scripts do not get into the same game.
+# $AMOUNT$ is the argument the plugin passes with each run.
+
+# Run on a province: the scope of hello_script_develop.
+hello_script_add_base_tax = {
+	add_base_tax = $AMOUNT$
+}
+
+# Run on a country: the owner of province 1, on the first day of each year.
+# The flag is how a mod's own script learns that the plugin ran: a trigger
+# tests has_country_flag = hello_script_new_year.
+hello_script_new_year = {
+	add_prestige = $AMOUNT$
+	set_country_flag = hello_script_new_year
+}

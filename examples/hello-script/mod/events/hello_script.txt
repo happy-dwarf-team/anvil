@@ -1,0 +1,21 @@
+namespace = hello_script
+
+# Fire it from the game's console: event hello_script.1
+country_event = {
+	id = hello_script.1
+	title = hello_script.1.t
+	desc = hello_script.1.d
+	picture = COURT_eventPicture
+	is_triggered_only = yes
+
+	option = {
+		name = hello_script.1.a
+		# The plugin's effect with a block, in a province scope: it reads the
+		# capital's base tax, raises it by `amount` and logs both values.
+		capital_scope = {
+			hello_script_develop = { amount = 2 note = "the capital" }
+		}
+		# The plugin's effect with a plain value: it only logs.
+		hello_script_log = "from the option"
+	}
+}
