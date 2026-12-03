@@ -39,6 +39,8 @@ public:
     ~ZipArchive();
 
     const std::vector<ZipEntry>& entries() const;
+    // The zip's own bytes, as opened (a retry as administrator hands them on).
+    const std::vector<uint8_t>& bytes() const;
     const ZipEntry* find(std::string_view path) const;  // exact name
     // The entry's bytes, checked against its CRC-32.
     std::optional<std::string> read(const ZipEntry& entry, std::string& error) const;

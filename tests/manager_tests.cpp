@@ -6,6 +6,7 @@
 // Usage: anvil_manager_tests <path of version.dll>
 #include "catalog.hpp"
 #include "crash_summaries.hpp"
+#include "elevated_step.hpp"
 #include "core/game_build.hpp"
 #include "files.hpp"
 #include "game.hpp"
@@ -1623,6 +1624,200 @@ int main(int argc, char** argv) {
         // At most kMaxHeld wait; the oldest go first.
         for (size_t i = 0; i < FolderLog::kMaxHeld + 3; ++i) log.add(std::to_string(i));
         CHECK(log.held().size() == FolderLog::kMaxHeld && log.held().front() == "3");
+    });
+
+    run("elevated step: the request is the one Windows asked about", [&] {
+        const TempDir temp("elevated_request");
+        const fs::path game = make_game(temp.dir / "game");
+        const fs::path folder = temp.dir / "step";
+        fs::create_directories(folder);
+        ElevatedStep step;
+        step.kind = ElevatedStep::Kind::WriteFile;
+        step.game = game;
+        step.target = "anvil/anvil.toml";
+        step.content = "enabled = true\r\ntrusted_list = true\n# \"quoted\" \\ \xC5\x82\n";
+        std::string error;
+        const std::string sha = write_step_request(folder, step, nullptr, error);
+        CHECK(sha.size() == 64 && error.empty());
+        auto back = read_step_request(folder, sha, error);
+        CHECK(back && back->kind == ElevatedStep::Kind::WriteFile && back->game == game && back->target == step.target);
+        CHECK(back && back->content == step.content && back->expected_sha256.empty() && !back->remove);
+        // Another SHA-256 than the command line's: the file changed after Windows asked.
+        std::string other = sha;
+        other[0] = other[0] == 'A' ? 'B' : 'A';
+        CHECK(!read_step_request(folder, other, error) && contains(error, "not the one Windows asked about"));
+        CHECK(!read_step_request(folder, "", error));
+        // Only anvil.toml and a plugin's settings file, and only in a game folder.
+        CHECK(write_target_problem("anvil/anvil.toml").empty() && write_target_problem("anvil/data/hello/settings.toml").empty());
+        for (const char* bad : {"version.dll", "anvil/trust.toml", "anvil/plugins/hello/hello.dll", "anvil/data/../settings.toml",
+                                "anvil/data/a/b/settings.toml", "anvil/data/Hello/settings.toml", "anvil\\anvil.toml"}) {
+            CHECK(!write_target_problem(bad).empty());
+        }
+        step.target = "anvil/trust.toml";
+        std::string refused = write_step_request(folder, step, nullptr, error);
+        CHECK(!read_step_request(folder, refused, error) && contains(error, "not a file the Manager writes"));
+        step.target = "anvil/anvil.toml";
+        step.game = temp.dir / "no-game";
+        refused = write_step_request(folder, step, nullptr, error);
+        CHECK(!read_step_request(folder, refused, error) && contains(error, "no eu4.exe"));
+        // A plan carries the player's options; a zip its own SHA-256.
+        ElevatedStep plan;
+        plan.game = game;
+        plan.uninstall = plan.everything = plan.restore_backup = true;
+        back = read_step_request(folder, write_step_request(folder, plan, nullptr, error), error);
+        CHECK(back && back->kind == ElevatedStep::Kind::Plan && back->uninstall && back->everything && back->restore_backup &&
+              !back->replace_foreign_dll);
+        ElevatedStep zip;
+        zip.kind = ElevatedStep::Kind::PluginZip;
+        zip.game = game;
+        zip.plugin_id = "hello";
+        zip.plugin_hash = std::string(64, 'a');
+        const std::vector<uint8_t> bytes = {'P', 'K', 1, 2};
+        CHECK(write_step_request(folder, zip, nullptr, error).empty());  // no zip, no request
+        back = read_step_request(folder, write_step_request(folder, zip, &bytes, error), error);
+        CHECK(back && back->zip_sha256 == sha256_bytes(bytes.data(), bytes.size()) && back->plugin_id == "hello");
+        CHECK(read(folder / "plugin.zip") == "PK\x01\x02");
+    });
+
+    run("elevated step: the result is written once, never through a file already there", [&] {
+        const TempDir temp("elevated_result");
+        ElevatedResult result;
+        result.ok = true;
+        result.done = 7;
+        result.manager_left = result.manager_scheduled = true;
+        result.folder = "hello";
+        result.error = "x \"y\"";
+        std::string error;
+        CHECK(write_step_result(temp.dir, result, error));
+        const auto back = read_step_result(temp.dir, error);
+        CHECK(back && back->ok && back->done == 7 && back->manager_left && back->manager_scheduled && back->folder == "hello" &&
+              back->error == result.error && !back->access_denied);
+        CHECK(!write_step_result(temp.dir, result, error));  // a second one, or anything already at that name
+        CHECK(!read_step_result(temp.dir / "none", error) && contains(error, "no result"));
+    });
+
+    run("elevated step: one file below anvil/, while it holds what the Manager read", [&] {
+        const auto package = make_package(version_dll);
+        CHECK(package.has_value());
+        if (!package) return;
+        const TempDir temp("elevated_write");
+        const fs::path game = make_game(temp.dir / "game");
+        const fs::path toml = game / "anvil" / "anvil.toml";
+        write(toml, "enabled = true\n");
+        ElevatedStep step;
+        step.kind = ElevatedStep::Kind::WriteFile;
+        step.game = game;
+        step.target = "anvil/anvil.toml";
+        step.expected_sha256 = sha256_bytes("enabled = true\n", 15);
+        step.content = "enabled = true\ntrusted_list = true\n";
+        ElevatedResult r = run_step(step, temp.dir, *package, {});
+        CHECK(r.ok && read(toml) == step.content);
+        // The file changed since the Manager read it: nothing is written.
+        step.content = "enabled = false\n";
+        r = run_step(step, temp.dir, *package, {});
+        CHECK(!r.ok && contains(r.error, "changed since the Manager read it") && read(toml) == "enabled = true\ntrusted_list = true\n");
+        // A settings file that must be missing, then its removal (back at its defaults).
+        const fs::path settings = game / "anvil" / "data" / "hello" / "settings.toml";
+        step.target = "anvil/data/hello/settings.toml";
+        step.expected_sha256.clear();
+        step.content = "x = 1\n";
+        r = run_step(step, temp.dir, *package, {});
+        CHECK(r.ok && read(settings) == "x = 1\n");
+        r = run_step(step, temp.dir, *package, {});
+        CHECK(!r.ok && read(settings) == "x = 1\n");  // it exists now
+        step.expected_sha256 = sha256_bytes("x = 1\n", 6);
+        step.remove = true;
+        r = run_step(step, temp.dir, *package, {});
+        CHECK(r.ok && !fs::exists(settings));
+        // A link on the way is not followed.
+        const fs::path elsewhere = temp.dir / "elsewhere";
+        const fs::path link = game / "anvil" / "data" / "linked";
+        fs::create_directories(elsewhere);
+        CHECK(_wsystem((L"cmd /c mklink /J \"" + link.wstring() + L"\" \"" + elsewhere.wstring() + L"\" >nul").c_str()) == 0);
+        step.target = "anvil/data/linked/settings.toml";
+        step.expected_sha256.clear();
+        step.remove = false;
+        r = run_step(step, temp.dir, *package, {});
+        CHECK(!r.ok && contains(r.error, "is a link") && !fs::exists(elsewhere / "settings.toml"));
+        RemoveDirectoryW(link.c_str());  // the junction alone
+        // Where this process may not write (it is not elevated), the step is refused again.
+        step.target = "anvil/anvil.toml";
+        step.expected_sha256 = sha256_bytes("enabled = true\ntrusted_list = true\n", 35);
+        step.content = "enabled = false\n";
+        const std::wstring folder = L"\"" + (game / "anvil").wstring() + L"\"";
+        CHECK(_wsystem((L"icacls " + folder + L" /deny *S-1-1-0:(W) >nul").c_str()) == 0);
+        r = run_step(step, temp.dir, *package, {});
+        _wsystem((L"icacls " + folder + L" /remove:d *S-1-1-0 >nul").c_str());
+        if (under_wine()) {
+            wine_skip("an ACL that denies writing is enforced (Wine does not enforce ACLs)");
+        } else {
+            CHECK(!r.ok && r.access_denied && read(toml) == "enabled = true\ntrusted_list = true\n");
+        }
+    });
+
+    run("elevated step: the plan is made again from the folder as it is", [&] {
+        const auto package = make_package(version_dll);
+        CHECK(package.has_value());
+        if (!package) return;
+        const TempDir temp("elevated_plan");
+        const fs::path game = make_game(temp.dir / "game");
+        write(temp.dir / "Downloads" / "AnvilManager.exe", "manager");
+        ElevatedStep step;
+        step.game = game;
+        ElevatedResult r = run_step(step, temp.dir, *package, temp.dir / "Downloads" / "AnvilManager.exe");
+        CHECK(r.ok && r.done == package->files.size() + 1);
+        CHECK(inspect_installation(*package, game, temp.dir / "Downloads" / "AnvilManager.exe").intact());
+        // Uninstall run by the folder's own copy of the Manager: it stays, and Windows removes it later.
+        static fs::path scheduled;
+        step.uninstall = true;
+        r = run_step(step, temp.dir, *package, game / kManagerExe, [](const fs::path& exe) {
+            scheduled = exe;
+            return true;
+        });
+        CHECK(r.ok && r.manager_left && r.manager_scheduled && scheduled == game / kManagerExe);
+        CHECK(!fs::exists(game / "version.dll") && fs::exists(game / kManagerExe));
+    });
+
+    run("elevated step: a plugin zip only as the player confirmed it", [&] {
+        const auto package = make_package(version_dll);
+        CHECK(package.has_value());
+        if (!package) return;
+        const TempDir temp("elevated_zip");
+        const fs::path game = make_game(temp.dir / "game");
+        fs::create_directories(game / "anvil" / "plugins");
+        const fs::path folder = temp.dir / "step";
+        fs::create_directories(folder);
+        const std::vector<uint8_t> bytes = make_zip({{"plugin.toml", plugin_toml("hello")}, {"hello.dll", "MZ"}});
+        std::string error;
+        auto zip = ZipArchive::open(bytes, error);
+        CHECK(zip.has_value());
+        if (!zip) return;
+        CHECK(zip->bytes() == bytes);
+        const PluginZipCheck check = check_plugin_zip(*zip, game, temp.dir / "tmp", package->standard_plugins);
+        CHECK(check.error.empty() && !check.hash.empty());
+        ElevatedStep step;
+        step.kind = ElevatedStep::Kind::PluginZip;
+        step.game = game;
+        step.plugin_id = "hello";
+        step.plugin_hash = check.hash;
+        // Another folder hash than the one confirmed: not installed.
+        step.plugin_hash[0] = step.plugin_hash[0] == '0' ? '1' : '0';
+        auto request = read_step_request(folder, write_step_request(folder, step, &bytes, error), error);
+        CHECK(request.has_value());
+        if (!request) return;
+        ElevatedResult r = run_step(*request, folder, *package, {});
+        CHECK(!r.ok && contains(r.error, "changed after you confirmed it") && !fs::exists(game / "anvil" / "plugins" / "hello"));
+        // The zip replaced after the request: not installed.
+        step.plugin_hash = check.hash;
+        request = read_step_request(folder, write_step_request(folder, step, &bytes, error), error);
+        write(folder / "plugin.zip", "PK other");
+        r = run_step(*request, folder, *package, {});
+        CHECK(!r.ok && contains(r.error, "changed after you confirmed it"));
+        // As confirmed: installed, and its check left nothing in the game's data folder.
+        request = read_step_request(folder, write_step_request(folder, step, &bytes, error), error);
+        r = run_step(*request, folder, *package, {});
+        CHECK(r.ok && r.folder == "hello" && read(game / "anvil" / "plugins" / "hello" / "hello.dll") == "MZ");
+        CHECK(fs::is_empty(game / "anvil" / "data" / "anvil" / "manager"));
     });
 
     manager_benchmark_tests();

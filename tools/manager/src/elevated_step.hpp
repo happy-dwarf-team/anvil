@@ -1,0 +1,89 @@
+#pragma once
+
+#include "install.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace anvil::manager {
+
+// "Retry as administrator" (design §15): when Windows refuses the Manager
+// access to the game folder, only the step it refused runs again elevated, in
+// a short-lived AnvilManager.exe without a window (`--elevated-step <folder>
+// <sha256>`). That copy does the step, writes its result and exits; the
+// Manager the player uses never runs as administrator. The step travels in
+// <folder>/request.toml, whose SHA-256 is on the command line Windows asks
+// the player about, so nothing can change it after the player said yes.
+struct ElevatedStep {
+    enum class Kind { Plan, PluginZip, WriteFile };
+    Kind kind = Kind::Plan;
+    std::filesystem::path game;  // the game folder; it must hold eu4.exe
+
+    // Plan: install, repair or uninstall with the options the player chose.
+    // The elevated copy plans again from the folder as it is then, since the
+    // steps that ran before the refusal are done.
+    bool uninstall = false;
+    bool everything = false;           // uninstall: anvil/ too
+    bool restore_backup = false;       // uninstall: the newest backup's files go back
+    bool replace_foreign_dll = false;  // install: another mod's version.dll may move aside
+
+    // PluginZip: <folder>/plugin.zip, the zip the player confirmed. It must
+    // still have this SHA-256 and give this plugin id and folder hash.
+    std::string zip_sha256;   // upper-case hex
+    std::string plugin_id;
+    std::string plugin_hash;  // the folder hash of design §14.1
+
+    // WriteFile: one file the Manager writes below <game>/anvil: anvil.toml
+    // or a plugin's anvil/data/<id>/settings.toml. It is written only while it
+    // still holds what the Manager read (`expected_sha256`, upper-case hex;
+    // "" for a file that must be missing), as the unelevated write would.
+    std::string target;  // relative to the game folder, '/'-separated
+    std::string expected_sha256;
+    std::string content;
+    bool remove = false;  // the write removes the file (a settings file back at its defaults)
+};
+
+struct ElevatedResult {
+    bool ok = false;
+    std::string error;            // English or the player's language, as the step's own error
+    bool access_denied = false;   // refused again: elevation did not help
+    size_t done = 0;              // Plan: the steps that ran
+    bool manager_left = false;       // Plan: the running AnvilManager.exe in the folder stays
+    bool manager_scheduled = false;  // and Windows removes it at its next restart
+    std::string folder;           // PluginZip: anvil/plugins/<folder>
+};
+
+// The target of a WriteFile step: "anvil/anvil.toml" or
+// "anvil/data/<plugin id>/settings.toml". Empty when `target` is one of them.
+std::string write_target_problem(std::string_view target);
+
+// Writes <folder>/request.toml (and <folder>/plugin.zip from `zip` for a
+// PluginZip step, its SHA-256 into the request); returns the request's
+// SHA-256 (upper-case hex), or "" with `error`.
+std::string write_step_request(const std::filesystem::path& folder, ElevatedStep step, const std::vector<uint8_t>* zip,
+                               std::string& error);
+
+// Reads <folder>/request.toml when its SHA-256 is `expected_sha256` and it
+// describes a step this build can run; nullopt with `error` otherwise.
+std::optional<ElevatedStep> read_step_request(const std::filesystem::path& folder, std::string_view expected_sha256,
+                                              std::string& error);
+
+// Runs the step against the folder as it is now. `manager_exe` is the
+// running AnvilManager.exe (the Plan's copy of itself); `schedule_removal`
+// is called after an uninstall left <game>/AnvilManager.exe running, and
+// says whether Windows removes it later (the elevated copy has the rights
+// the removal needs, the Manager that waits for it may not).
+using ScheduleRemoval = bool (*)(const std::filesystem::path& exe);
+ElevatedResult run_step(const ElevatedStep& step, const std::filesystem::path& folder, const Package& package,
+                        const std::filesystem::path& manager_exe, ScheduleRemoval schedule_removal = nullptr);
+
+// <folder>/result.toml, written once: a file or link already there is not
+// replaced, so the elevated copy never writes through one.
+bool write_step_result(const std::filesystem::path& folder, const ElevatedResult& result, std::string& error);
+std::optional<ElevatedResult> read_step_result(const std::filesystem::path& folder, std::string& error);
+
+}  // namespace anvil::manager

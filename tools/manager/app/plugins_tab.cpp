@@ -5,6 +5,7 @@
 // schema, writes anvil.toml and the players' settings files, and adds what only
 // the Manager says (authors, problems, catalog updates, Remove).
 #include "core/anvil_toml_edit.hpp"
+#include "core/crash_history.hpp"
 #include "core/retired_move.hpp"
 #include "core/log.hpp"
 #include "core/trusted_list.hpp"
@@ -539,7 +540,7 @@ void ManagerApp::ask_revoke(size_t i) {
         }
         std::string error;
         if (!revoke_shown_plugin(game_, m, error, declined)) {
-            failed(tr("The approval was not revoked"), error, false);
+            failed(tr("The approval was not revoked"), error);
         } else {
             revoked_entry_ = key;
             revoked_name_ = name;
@@ -558,7 +559,7 @@ void ManagerApp::keep_withdrawn(const std::string& hash) {
     }
     std::string error;
     if (!add_withdrawn_kept(game_ / "anvil", hash, error)) {
-        failed(tr("The version was not kept"), error, false);
+        failed(tr("The version was not kept"), error);
         return;
     }
     rebuild_plugins();
@@ -584,13 +585,29 @@ void ManagerApp::save_plugin_settings(size_t i) {
                 if (plugins_->model.plugins[k].id == p.id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
             }
         }
-        failed(tr("The settings were not saved"), error, error.find("error 5)") != std::string::npos);
+        std::optional<Elevation> retry;
+        if (error.find("error 5)") != std::string::npos) {
+            // The same write over the file as this tab read it, as administrator.
+            const std::string target = source.player_file.lexically_relative(game_).generic_string();
+            retry = write_retry(
+                target, source.player_text,
+                [&source](const fs::path& copy, std::string& e) {
+                    return write_player_settings(*source.schema, source.values, copy, e, &source.player_text);
+                },
+                tr("The settings were not saved"), [this, id = p.id](const ElevatedResult&) { reread_settings_of(id); });
+        }
+        failed(tr("The settings were not saved"), error, std::move(retry));
         return;
     }
+    reread_settings_of(p.id);
+}
+
+void ManagerApp::reread_settings_of(const std::string& id) {
     // Every entry of its id (each reads the same file with its own schema) shows
     // what the file holds now, and remembers it for the next save.
+    if (!plugins_) return;
     for (size_t k = 0; k < plugins_->sources.size(); ++k) {
-        if (plugins_->model.plugins[k].id == p.id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
+        if (plugins_->model.plugins[k].id == id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
     }
 }
 
@@ -630,7 +647,7 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
             }
         }
         if (move_failed != nullptr) {
-            failed(move_failed, error, false);
+            failed(move_failed, error);
             break;
         }
         if (e.kind == mui::Edit::Kind::Setting || e.kind == mui::Edit::Kind::ToCustom) {
@@ -639,35 +656,31 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
             if (ok && std::find(settings.begin(), settings.end(), i) == settings.end()) settings.push_back(i);
             // ADR 0015: the selector decides the modules' switches too, so the folder is read again.
             if (plugins_->model.plugins[i].profile.active()) switches = true;
-        } else if (e.which != mui::Which::On) {
-            switches = true;
-            ok = set_plugin_listed(toml, e.which == mui::Which::Ironman ? "allow_ironman" : "allow_multiplayer", e.key(), e.on, error);
-        } else if (e.module.empty()) {
-            switches = true;
-            ok = set_plugin_listed(toml, "disabled_plugins", e.plugin, !e.on, error);
         } else {
             switches = true;
-            // Two mods with one plugin id (a conflict) are two entries, and only one of
-            // them may declare the module: its default is the one that counts.
-            const mui::ModuleSnap* mod = nullptr;
-            for (size_t k = i; k < plugins_->model.plugins.size() && mod == nullptr; ++k) {
-                if (plugins_->model.plugins[k].id == e.plugin) mod = mui::find_module(plugins_->model.plugins[k], e.module);
-            }
-            const bool by_default = mod == nullptr || mod->default_on;
-            // On: out of disabled_modules, and into enabled_modules when it is off by default. Off: the reverse.
-            if (e.on) {
-                ok = set_plugin_listed(toml, "disabled_modules", e.key(), false, error) &&
-                     (by_default || set_plugin_listed(toml, "enabled_modules", e.key(), true, error));
-            } else {
-                ok = by_default ? set_plugin_listed(toml, "disabled_modules", e.key(), true, error)
-                                : set_plugin_listed(toml, "enabled_modules", e.key(), false, error);
-            }
+            ok = apply_toml_edit(toml, e, i, error);
         }
         if (!ok) {
             // The first refusal is reported; a chain stops there, a reset or an Undo goes on.
             if (!refused) {
-                failed(e.kind == mui::Edit::Kind::Setting ? tr("The settings were not saved") : tr("anvil.toml was not changed"), error,
-                       error.find("error 5)") != std::string::npos);
+                const bool setting = e.kind == mui::Edit::Kind::Setting;
+                std::optional<Elevation> retry;
+                if (!setting && error.find("error 5)") != std::string::npos) {
+                    // Every switch of this change on anvil.toml as it is now, as administrator;
+                    // each sets a state, so one that went through before is set again alike.
+                    retry = write_retry(
+                        kPlayerToml, read_text_file(toml, 4u << 20),
+                        [this, &edits](const fs::path& copy, std::string& why) {
+                            for (const mui::Edit& other : edits) {
+                                const size_t k = plugin_index(other.plugin);
+                                const bool to_toml = other.kind != mui::Edit::Kind::Setting && other.kind != mui::Edit::Kind::ToCustom;
+                                if (k != SIZE_MAX && to_toml && !apply_toml_edit(copy, other, k, why)) return false;
+                            }
+                            return true;
+                        },
+                        tr("anvil.toml was not changed"), nullptr);
+                }
+                failed(setting ? tr("The settings were not saved") : tr("anvil.toml was not changed"), error, std::move(retry));
             }
             refused = true;
             if (on_refusal == mui::OnRefusal::Stop) break;
@@ -675,6 +688,27 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
     }
     for (const size_t i : settings) save_plugin_settings(i);
     if (switches) refresh();
+}
+
+bool ManagerApp::apply_toml_edit(const fs::path& toml, const mui::Edit& e, size_t i, std::string& error) {
+    if (e.which != mui::Which::On) {
+        return set_plugin_listed(toml, e.which == mui::Which::Ironman ? "allow_ironman" : "allow_multiplayer", e.key(), e.on, error);
+    }
+    if (e.module.empty()) return set_plugin_listed(toml, "disabled_plugins", e.plugin, !e.on, error);
+    // Two mods with one plugin id (a conflict) are two entries, and only one of
+    // them may declare the module: its default is the one that counts.
+    const mui::ModuleSnap* mod = nullptr;
+    for (size_t k = i; k < plugins_->model.plugins.size() && mod == nullptr; ++k) {
+        if (plugins_->model.plugins[k].id == e.plugin) mod = mui::find_module(plugins_->model.plugins[k], e.module);
+    }
+    const bool by_default = mod == nullptr || mod->default_on;
+    // On: out of disabled_modules, and into enabled_modules when it is off by default. Off: the reverse.
+    if (e.on) {
+        return set_plugin_listed(toml, "disabled_modules", e.key(), false, error) &&
+               (by_default || set_plugin_listed(toml, "enabled_modules", e.key(), true, error));
+    }
+    return by_default ? set_plugin_listed(toml, "disabled_modules", e.key(), true, error)
+                      : set_plugin_listed(toml, "enabled_modules", e.key(), false, error);
 }
 
 void ManagerApp::ask_remove(const std::string& folder) {
@@ -690,7 +724,7 @@ void ManagerApp::ask_remove(const std::string& folder) {
             return;
         }
         std::string error;
-        if (!remove_plugin_folder(game_, folder, package_->standard_plugins, error)) failed(tr("The plugin was not removed"), error, false);
+        if (!remove_plugin_folder(game_, folder, package_->standard_plugins, error)) failed(tr("The plugin was not removed"), error);
         refresh();
     };
     plugins_tab_.ask(std::move(c));

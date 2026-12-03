@@ -21,6 +21,8 @@ struct ZipArchive::State {
     ~State() { mz_zip_reader_end(&zip); }
 };
 
+const std::vector<uint8_t>& ZipArchive::bytes() const { return state_->bytes; }
+
 namespace {
 
 std::string lower(std::string_view text) {
