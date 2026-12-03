@@ -24,6 +24,8 @@ struct Recorded {
     subscriptions: Vec<(String, usize, usize)>,
     rows: Vec<String>,
     clicks: Vec<(usize, usize)>,
+    panel_events: Vec<(usize, usize)>, // (handler, context)
+    refresh: Vec<u32>,
     map_infos: Vec<String>,
     describes: Vec<(usize, usize)>,
     colors: Vec<u32>,
@@ -515,10 +517,33 @@ unsafe extern "C" fn panel_set_rows(
             } else {
                 format!("={}", text(row.value))
             };
-            if row.kind == ANVIL_PANEL_SWATCH as u32 {
-                format!("{}:#{:06X} {label}{value}:{}", row.kind, row.color, row.id)
+            let indent = if row.indent == 0 {
+                String::new()
             } else {
-                format!("{}:{label}{value}:{}", row.kind, row.id)
+                format!("{}>", row.indent)
+            };
+            if row.kind == ANVIL_PANEL_SWATCH as u32 {
+                format!(
+                    "{indent}{}:#{:06X} {label}{value}:{}",
+                    row.kind, row.color, row.id
+                )
+            } else if row.kind == ANVIL_PANEL_COLUMNS as u32 {
+                let cells: Vec<String> = (0..row.cell_count as usize)
+                    .map(|i| text(unsafe { *row.cells.add(i) }))
+                    .collect();
+                format!(
+                    "{indent}{}:{label}|{}:{}",
+                    row.kind,
+                    cells.join("|"),
+                    row.state
+                )
+            } else if row.kind >= ANVIL_PANEL_HEADING as u32 {
+                format!(
+                    "{indent}{}:{label}{value}:{}:{}",
+                    row.kind, row.id, row.state
+                )
+            } else {
+                format!("{indent}{}:{label}{value}:{}", row.kind, row.id)
             }
         })
         .collect();
@@ -542,6 +567,26 @@ unsafe extern "C" fn panel_show(_: *mut AnvilPanel, _: core::ffi::c_int) -> Anvi
     ANVIL_OK
 }
 
+unsafe extern "C" fn panel_on_event(
+    _: *mut AnvilPanel,
+    handler: AnvilPanelEventHandler,
+    context: *mut c_void,
+) -> AnvilResult {
+    with(|r| {
+        r.panel_events
+            .push((handler.map_or(0, |f| f as usize), context as usize))
+    });
+    ANVIL_OK
+}
+
+unsafe extern "C" fn panel_set_refresh(_: *mut AnvilPanel, interval_ms: u32) -> AnvilResult {
+    with(|r| r.refresh.push(interval_ms));
+    if interval_ms != 0 && !(100..=3_600_000).contains(&interval_ms) {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    ANVIL_OK
+}
+
 struct Shared<T>(T);
 // SAFETY: test tables of function pointers, never written.
 unsafe impl<T> Sync for Shared<T> {}
@@ -560,6 +605,8 @@ static FAKE_PANEL: Shared<AnvilPanelService> = Shared(AnvilPanelService {
     show: Some(panel_show),
     shown: None,
     language: None,
+    on_event: Some(panel_on_event),
+    set_refresh: Some(panel_set_refresh),
 });
 
 // --- a fake map modes service: one mode, 0x88 --------------------------------------
@@ -2025,6 +2072,99 @@ fn panel_rows_reach_the_overlay_and_a_panicking_click_is_logged_once() {
     assert_eq!(log.len(), 1, "{log:?}");
     assert!(
         log[0].starts_with("panel click handler: the callback panicked (button 3 at "),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn panel_events_and_the_1_29_rows_reach_the_overlay() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    let panels = panel::Panels::get(&host).unwrap();
+    assert!(panels.has_events());
+    let p = panels.create("Test").unwrap();
+    p.set_rows(&[
+        panel::Row::heading("Flags", true, 7),
+        panel::Row::Indent(1),
+        panel::Row::checkbox("Only new", false, 8),
+        panel::Row::header(&["Name", "ms", "calls"]),
+        panel::Row::columns(&["on_action", "1.5"]),
+        panel::Row::Indent(0),
+        panel::Row::Heading {
+            label: "Lists",
+            value: Some("3"),
+            open: false,
+            id: 9,
+        },
+        panel::Row::columns(&[]),
+    ])
+    .unwrap();
+    assert_eq!(
+        with(|r| r.rows.clone()),
+        [
+            "5:Flags:7:1",
+            "1>6:Only new:8:0",
+            "1>7:Name|ms|calls:1",
+            "1>7:on_action|1.5:0",
+            "5:Lists=3:9:0",
+            "7:|:0"
+        ]
+    );
+    p.set_refresh(Some(std::time::Duration::from_secs(1)))
+        .unwrap();
+    p.set_refresh(None).unwrap();
+    assert_eq!(
+        p.set_refresh(Some(std::time::Duration::from_millis(5)))
+            .unwrap_err()
+            .code(),
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(with(|r| r.refresh.clone()), [1000, 0, 5]);
+
+    static HEARD: Mutex<Vec<panel::PanelEvent>> = Mutex::new(Vec::new());
+    p.on_event(|event| {
+        assert!(event != panel::PanelEvent::Refresh, "refresh");
+        HEARD.lock().unwrap().push(event);
+    })
+    .unwrap();
+    let (handler, context) = with(|r| r.panel_events[0]);
+    let handler: unsafe extern "C" fn(*mut c_void, *const AnvilPanelEvent) =
+        unsafe { std::mem::transmute(handler) };
+    let event = |kind: AnvilPanelEventKind, id: u64, state: u32| AnvilPanelEvent {
+        size: std::mem::size_of::<AnvilPanelEvent>() as u32,
+        kind: kind as u32,
+        panel: p.as_raw(),
+        id,
+        state,
+        reserved: 0,
+    };
+    for e in [
+        event(ANVIL_PANEL_EVENT_SHOWN, 0, 0),
+        event(ANVIL_PANEL_EVENT_CHANGED, 7, 0),
+        event(ANVIL_PANEL_EVENT_REFRESH, 0, 0),
+        event(ANVIL_PANEL_EVENT_REFRESH, 0, 0),
+        event(99, 0, 0),
+        event(ANVIL_PANEL_EVENT_HIDDEN, 0, 0),
+    ] {
+        unsafe { handler(context as *mut c_void, &e) };
+    }
+    assert_eq!(
+        *HEARD.lock().unwrap(),
+        [
+            panel::PanelEvent::Shown,
+            panel::PanelEvent::Changed {
+                id: 7,
+                state: false
+            },
+            panel::PanelEvent::Other(99),
+            panel::PanelEvent::Hidden
+        ]
+    );
+    let log = logged();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(
+        log[0].starts_with("panel event handler: the callback panicked (refresh at "),
         "{log:?}"
     );
 }
