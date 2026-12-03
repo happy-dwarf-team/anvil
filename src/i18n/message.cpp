@@ -10,8 +10,9 @@ namespace anvil::i18n {
 namespace {
 
 // Every code the core, `anvil check` and the Manager's checks give, with its
-// English words. The words are the catalogs' keys (i18n/catalog_*.cpp): a
-// change here needs the translations changed too, which the tests enforce.
+// English words. The words are the catalogs' keys
+// (src/i18n/translations/<code>.toml): a changed text shows in English until
+// its translations follow, and anvil_i18n_tests lists the old entry as stale.
 const std::vector<Pattern> kPatterns = {
     // The resolver (design §10).
     {"disabled", "disabled in anvil.toml"},

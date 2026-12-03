@@ -46,9 +46,30 @@ FetchContent_MakeAvailable(tomlplusplus safetyhook)
 add_library(anvil_messages STATIC src/i18n/message.cpp)
 target_include_directories(anvil_messages PUBLIC src)
 target_compile_definitions(anvil_messages PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-add_library(anvil_i18n STATIC src/i18n/translate.cpp src/i18n/cjk_font.cpp src/i18n/catalog_fr.cpp
-    src/i18n/catalog_de.cpp src/i18n/catalog_es.cpp src/i18n/catalog_zh_hans.cpp src/i18n/catalog_zh_hant.cpp
-    src/i18n/catalog_ja.cpp src/i18n/catalog_ko.cpp src/i18n/catalog_pl.cpp)
+# The translations are data, src/i18n/translations/<code>.toml (catalog_file.hpp):
+# anvil_i18n_gen, a build tool, turns each into a table compiled into
+# anvil_i18n, so the binaries read no file to speak the player's language.
+add_library(anvil_i18n_files STATIC src/i18n/catalog_file.cpp)
+target_include_directories(anvil_i18n_files PUBLIC src)
+target_link_libraries(anvil_i18n_files PUBLIC tomlplusplus::tomlplusplus)
+add_executable(anvil_i18n_gen src/i18n/catalog_gen.cpp)
+target_link_libraries(anvil_i18n_gen PRIVATE anvil_i18n_files)
+set(ANVIL_I18N_TABLES)
+foreach(entry fr:kFrench de:kGerman es:kSpanish zh-Hans:kSimplifiedChinese zh-Hant:kTraditionalChinese
+        ja:kJapanese ko:kKorean pl:kPolish)
+    string(REPLACE ":" ";" pair ${entry})
+    list(GET pair 0 code)
+    list(GET pair 1 symbol)
+    set(in ${CMAKE_CURRENT_SOURCE_DIR}/src/i18n/translations/${code}.toml)
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/i18n/$<CONFIG>/catalog_${code}.cpp)
+    add_custom_command(OUTPUT ${out}
+        COMMAND anvil_i18n_gen ${in} ${out} ${symbol}
+        DEPENDS anvil_i18n_gen ${in}
+        COMMENT "Translations: ${code}.toml"
+        VERBATIM)
+    list(APPEND ANVIL_I18N_TABLES ${out})
+endforeach()
+add_library(anvil_i18n STATIC src/i18n/translate.cpp src/i18n/cjk_font.cpp ${ANVIL_I18N_TABLES})
 # The CJK fonts are resources of each binary that draws text (cjk_font.hpp):
 # target_sources(<target> PRIVATE ${ANVIL_CJK_FONTS_RC}).
 set(ANVIL_CJK_FONTS_RC ${CMAKE_CURRENT_SOURCE_DIR}/src/i18n/fonts/fonts.rc CACHE INTERNAL "")
@@ -56,6 +77,8 @@ target_link_libraries(anvil_i18n PUBLIC anvil_messages)
 if(MSVC)
     target_compile_options(anvil_messages PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
     target_compile_options(anvil_i18n PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    target_compile_options(anvil_i18n_files PRIVATE /W4 /utf-8 /permissive- /EHsc)
+    target_compile_options(anvil_i18n_gen PRIVATE /W4 /utf-8 /permissive- /EHsc)
 endif()
 
 # anvil_semver: SemVer versions and ranges, part of anvil_core and on its own
@@ -330,7 +353,7 @@ if(ANVIL_BUILD_TESTS)
         tests/change_tests.cpp tests/gameplay_tests.cpp tests/settings_tests.cpp tests/control_tests.cpp
         tests/benchmark_tests.cpp tests/translation_tests.cpp tests/plugin_set_tests.cpp
         tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp tests/profile_tests.cpp)
-    target_link_libraries(anvil_tests PRIVATE anvil_loader)
+    target_link_libraries(anvil_tests PRIVATE anvil_loader anvil_i18n_files)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_tests version_dll)
     add_test(NAME anvil_tests COMMAND anvil_tests $<TARGET_FILE:version_dll>)
@@ -532,7 +555,7 @@ if(ANVIL_BUILD_TESTS)
     # EU4's settings, and catalogs that translate every marked text of the
     # overlay's and the Manager's sources (tests/i18n_tests.cpp).
     add_executable(anvil_i18n_tests tests/i18n_tests.cpp ${ANVIL_CJK_FONTS_RC})
-    target_link_libraries(anvil_i18n_tests PRIVATE anvil_core anvil_i18n)
+    target_link_libraries(anvil_i18n_tests PRIVATE anvil_core anvil_i18n anvil_i18n_files)
     target_compile_definitions(anvil_i18n_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     # ImGui's stb_truetype reads the CJK fonts as the atlas does.
     FetchContent_GetProperties(imgui)

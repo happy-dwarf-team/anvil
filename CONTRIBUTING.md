@@ -443,18 +443,43 @@ A reason the core gives (why a plugin is skipped or failed) is a message by
 code: add the code and its English words to `src/i18n/message.cpp` and build
 it with `i18n::Message("code", {args})`.
 
-Every new or changed English text needs its entry in each catalog,
-`src/i18n/catalog_fr.cpp`, `catalog_de.cpp`, `catalog_es.cpp`,
-`catalog_zh_hans.cpp`, `catalog_zh_hant.cpp`, `catalog_ja.cpp`,
-`catalog_ko.cpp` and `catalog_pl.cpp`. A Chinese, Japanese or Korean character that is new to its
-catalog also needs the fonts written again (`src/i18n/fonts/README.md`).
-`anvil_i18n_tests` (in `ctest`) names what is missing or unused, a translation
-whose placeholders differ, and a character the fonts do not have;
-`build/Release/anvil_i18n_tests.exe --keys` prints every text a catalog needs.
-A translation is checked by a native speaker before it counts as done; the
-pull request says which entries are not checked yet. To see a language without
-changing EU4's settings, start the game or the Manager with `ANVIL_LANGUAGE`
-set to `en`, `fr`, `de`, `es` or `pl`.
+A pull request that adds or changes a text changes only the English, in the
+source. Until a language has the new words, the player reads them in English:
+the overlay and the Manager fall back to the English text at run time, so a
+feature never waits for its translations.
+
+The translations are data, one file per language in `src/i18n/translations/`
+(`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `pl`), in the format of a
+plugin translation with a review status per entry:
+
+```toml
+status = "draft"                                   # the status of every plain entry
+[text]
+"Cancel" = "Annuler"                               # a draft, like the file
+"Close" = { text = "Fermer", status = "checked" }  # a native speaker checked it
+```
+
+The key is the English text exactly as the source marks it; a changed English
+text is a new key, and the old entry becomes stale. At build time
+`anvil_i18n_gen` compiles each file into a table of `anvil_i18n`, so the
+binaries carry their translations and read no file. A file that does not parse
+stops the build at its line. `anvil_i18n_tests` (in `ctest`) lists per
+language the texts that are missing and the entries no source uses any more
+(stale), without failing; it fails on a translation whose placeholders or
+plural forms differ and on a character the fonts do not have.
+`build/Release/anvil_i18n_tests.exe --report` prints the same per language as
+Markdown (CI puts it in the job summary), and `--keys` prints every text a
+catalog needs.
+
+Translating goes with the feature or in a later pull request of its own: add
+the missing entries, remove the stale ones, and write a new
+or changed entry as a draft (in a `checked` file, with `status = "draft"` of
+its own). A native speaker who reviews entries marks them `checked`; the
+pull request lists the Polish entries for the maintainer's review. A Chinese,
+Japanese or Korean character that is new to its file also needs the fonts
+written again (`src/i18n/fonts/README.md`). To see a language without changing
+EU4's settings, start the game or the Manager with `ANVIL_LANGUAGE` set to
+`en`, `fr`, `de`, `es`, `zh-Hans`, `zh-Hant`, `ja`, `ko` or `pl`.
 
 The standard plugins' own texts (the `description` in `plugin.toml` and the
 setting texts in `settings.toml`) are not in those catalogs: each plugin has

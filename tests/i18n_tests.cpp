@@ -1,11 +1,14 @@
 // The player's language (issue #158): messages by code, their English words,
 // the language chosen from EU4's settings (and with Mei from Steam or Windows),
-// and the catalogs, which must translate every text the overlay and the
-// Manager mark (tr, trf, trn, N_) with the same placeholders and only characters
-// their fonts have: the Latin font's, or for Chinese, Japanese and Korean
-// those of the language's font in src/i18n/fonts, read with ImGui's own
-// stb_truetype.
+// and the catalogs, built from src/i18n/translations/<code>.toml. Their
+// translations must keep the placeholders and use only characters their fonts
+// have: the Latin font's, or for Chinese, Japanese and Korean those of the
+// language's font in src/i18n/fonts, read with ImGui's own stb_truetype. A
+// text the overlay and the Manager mark (tr, trf, trn, N_) that a language
+// lacks, and an entry no source uses, are listed, not failed: the player sees
+// English until the translation follows.
 #include "core/settings.hpp"
+#include "i18n/catalog_file.hpp"
 #include "i18n/cjk_font.hpp"
 #include "i18n/message.hpp"
 #include "i18n/translate.hpp"
@@ -148,6 +151,56 @@ std::set<std::string> catalog_keys(const fs::path& root) {
 
 const char* name_of(Language l) { return language_code(l); }
 
+fs::path translations_file(const fs::path& root, Language l) {
+    return root / "src" / "i18n" / "translations" / (std::string(language_code(l)) + ".toml");
+}
+
+// How far a language is: texts it translates of those the sources mark,
+// how many a native speaker checked, and what is missing or stale.
+struct Coverage {
+    size_t translated = 0, checked = 0, missing = 0, stale = 0;
+};
+Coverage coverage(const CatalogFile& file, const std::set<std::string>& keys) {
+    Coverage c;
+    for (const CatalogEntry& e : file.entries) {
+        if (!keys.contains(e.english)) continue;
+        ++c.translated;
+        if (e.status == Review::Checked) ++c.checked;
+    }
+    const CatalogCheck check = check_catalog(file, keys);
+    c.missing = check.missing.size();
+    c.stale = check.stale.size();
+    return c;
+}
+
+// `anvil_i18n_tests --report [root]`: the state of each language as Markdown,
+// for CI's job summary and for translators. Exits 0 whatever is missing.
+int report(const fs::path& root, const std::set<std::string>& keys) {
+    std::printf("### Translations\n\n%zu texts the sources mark. A missing text shows in English.\n\n", keys.size());
+    std::printf("| Language | Translated | Checked by a native speaker | Missing | Stale |\n|---|---|---|---|---|\n");
+    std::vector<std::pair<std::string, CatalogCheck>> details;
+    for (const Language l : kLanguages) {
+        if (l == Language::English) continue;
+        const CatalogFileResult parsed = load_catalog_file(translations_file(root, l));
+        if (!parsed.file) {
+            std::printf("| %s | line %u: %s | | | |\n", name_of(l), parsed.line, parsed.error.c_str());
+            continue;
+        }
+        const Coverage c = coverage(*parsed.file, keys);
+        std::printf("| %s | %zu | %zu | %zu | %zu |\n", name_of(l), c.translated, c.checked, c.missing, c.stale);
+        details.emplace_back(name_of(l), check_catalog(*parsed.file, keys));
+    }
+    for (const auto& [code, check] : details) {
+        if (check.missing.empty() && check.stale.empty()) continue;
+        std::printf("\n<details><summary>%s: %zu missing, %zu stale</summary>\n\n", code.c_str(), check.missing.size(),
+                    check.stale.size());
+        for (const std::string& key : check.missing) std::printf("- missing: `%s`\n", key.c_str());
+        for (const std::string& key : check.stale) std::printf("- stale: `%s`\n", key.c_str());
+        std::printf("\n</details>\n");
+    }
+    return 0;
+}
+
 // A font that stb_truetype, which ImGui uses, can read.
 struct TrueType {
     stbtt_fontinfo info{};
@@ -175,6 +228,10 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "--keys") {
         for (const std::string& key : catalog_keys(ANVIL_SOURCE_DIR)) std::printf("%s\n", key.c_str());
         return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--report") {
+        const fs::path source = argc > 2 ? fs::path(argv[2]) : fs::path(ANVIL_SOURCE_DIR);
+        return report(source, catalog_keys(source));
     }
     const fs::path root = argc > 1 ? fs::path(argv[1]) : fs::path(ANVIL_SOURCE_DIR);
 
@@ -479,23 +536,36 @@ int main(int argc, char** argv) {
         CHECK(catalog_characters(Language::English).empty());
     });
 
+    // A language's missing and stale texts are listed, never failures: a
+    // feature pull request changes the English only, the player sees English
+    // until the translation follows (CONTRIBUTING.md, "Translations").
     for (const Language l : kLanguages) {
         if (l == Language::English) continue;
-        run((std::string("catalog ") + name_of(l) + ": complete, same placeholders, characters the fonts have").c_str(), [&] {
+        run((std::string("catalog ") + name_of(l) + ": the build's table is the data file, missing and stale listed").c_str(), [&] {
+            const CatalogFileResult parsed = load_catalog_file(translations_file(root, l));
+            if (!parsed.file) std::printf("  %s: line %u: %s\n", name_of(l), parsed.line, parsed.error.c_str());
+            CHECK(parsed.file.has_value());
+            if (!parsed.file) return;
+            const Catalog c = catalog(l);
+            CHECK(c.size == parsed.file->entries.size());
+            for (size_t i = 0; i < c.size && i < parsed.file->entries.size(); ++i) {
+                CHECK(parsed.file->entries[i].english == c.entries[i].english);
+                CHECK(parsed.file->entries[i].translated == c.entries[i].translated);
+            }
+            const CatalogCheck check = check_catalog(*parsed.file, keys);
+            for (const std::string& key : check.missing) {
+                std::printf("  %s: missing (shows English): %s\n", name_of(l), key.c_str());
+                // The fallback: the player reads the English words.
+                CHECK(std::string_view(tr(l, key.c_str())).data() == key.c_str());
+            }
+            for (const std::string& key : check.stale) std::printf("  %s: stale (no source uses it): %s\n", name_of(l), key.c_str());
+        });
+        run((std::string("catalog ") + name_of(l) + ": same placeholders, plural forms, characters the fonts have").c_str(), [&] {
             const TrueType cjk(cjk_font(l));
             const Catalog c = catalog(l);
-            std::map<std::string, std::string> entries;
             for (size_t i = 0; i < c.size; ++i) {
                 const std::string english = c.entries[i].english;
                 const std::string translated = c.entries[i].translated;
-                if (!entries.emplace(english, translated).second) {
-                    std::printf("  %s: twice: %s\n", name_of(l), english.c_str());
-                    CHECK(false);
-                }
-                if (!keys.contains(english)) {
-                    std::printf("  %s: not used in the sources: %s\n", name_of(l), english.c_str());
-                    CHECK(false);
-                }
                 if (translated.empty()) {
                     std::printf("  %s: empty: %s\n", name_of(l), english.c_str());
                     CHECK(false);
@@ -537,13 +607,26 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            for (const std::string& key : keys) {
-                if (!entries.contains(key)) {
-                    std::printf("  %s: missing: %s\n", name_of(l), key.c_str());
-                    CHECK(false);
-                }
-            }
         });
+    }
+
+    run("check_catalog: missing and stale texts, sorted", [] {
+        CatalogFile file;
+        file.entries = {{"Close", "Zamknij", Review::Checked, 1}, {"Old words", "Stare", Review::Draft, 2}};
+        const CatalogCheck check = check_catalog(file, {"Close", "New words", "Another"});
+        CHECK((check.missing == std::vector<std::string>{"Another", "New words"}));
+        CHECK((check.stale == std::vector<std::string>{"Old words"}));
+        CHECK(check_catalog(file, {"Close", "Old words"}).missing.empty());
+    });
+
+    std::printf("translations (missing and stale are not failures):\n");
+    for (const Language l : kLanguages) {
+        if (l == Language::English) continue;
+        const CatalogFileResult parsed = load_catalog_file(translations_file(root, l));
+        if (!parsed.file) continue;
+        const Coverage c = coverage(*parsed.file, keys);
+        std::printf("  %-8s %zu of %zu texts, %zu checked by a native speaker, %zu missing, %zu stale\n", name_of(l),
+                    c.translated, keys.size(), c.checked, c.missing, c.stale);
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
