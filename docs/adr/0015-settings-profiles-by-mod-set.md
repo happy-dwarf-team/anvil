@@ -87,3 +87,16 @@ How to read the evidence. **[code]**: read in this repository or a team plugin. 
 
 - Nothing of this is built when the ADR is accepted; the implementation and Bellows' profiles follow in their own pull requests.
 - How mods version themselves was read from three Workshop descriptors [file]; whether big mods change `version` with their updates was not checked over time [hypothesis]. The Workshop id alone is the reliable key.
+
+## Amendment: a profile lies under the player's choices (2026-12-03)
+
+[ADR 0023](0023-player-choices-in-layers.md) takes the option rejected above as "A profile on top of the player's values". Its objection was that the player cannot tell which source wins. What happened instead was worse: one change under Automatic copied the whole profile into the player's files, and from then on neither a better profile nor another mod set reached that player (points 7 and 11). The apps now say which layer a value comes from ("changed by you", "on by Default"), which answers the objection. From the release that implements ADR 0023:
+
+- **Point 2.** The player's file holds the selector only when the player named a profile. It never holds `"custom"`. `"custom"` stays a value the selector reads as, for plugins and the apps: it means that the player has choices of their own (ADR 0023, point 3).
+- **Point 7.** Under Automatic or a named profile the player's own values and switches apply over the profile's. The custom set, kept apart and not used, is gone; the profile still covers no opt-in and no plugin switch.
+- **Points 10 and 11.** A change writes that one choice and copies nothing. The control stands on Custom while the player has choices of their own, and goes back to the profile with the last of them.
+- **Point 12.** Kept: choosing Automatic or a profile sets the player's choices aside, and choosing Custom brings them back (ADR 0023, point 9).
+- **Point 13.** A module or setting that a plugin update adds follows the profile for every player, also one on Custom, until they change it.
+- **Point 15.** Each entry of `[profiles]` gets `base`, and the record gets the module switches in effect (ADR 0023, point 14).
+- **Point 16.** The words are those of `docs/ui-forge-2.md` §6.6 and §7. "set by profile" becomes "on by <profile>", and a value of the player's own is "changed by you" and has its Reset under every profile. "Changing any option switches to Custom." goes.
+- **Consequences.** "An edit under a profile replaces the custom set" no longer holds: an edit adds one choice.
