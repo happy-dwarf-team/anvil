@@ -43,9 +43,7 @@ FetchContent_Declare(Zydis
     EXCLUDE_FROM_ALL)
 FetchContent_Declare(safetyhook
     GIT_REPOSITORY https://github.com/cursey/safetyhook.git
-    GIT_TAG 19223663fb8a573253ffb2e82da87cc354bf5c16 # v0.7.0
-    # The trap handler continues only execute faults (anvil#545 C5).
-    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-safetyhook.cmake)
+    GIT_TAG 19223663fb8a573253ffb2e82da87cc354bf5c16) # v0.7.0
 FetchContent_MakeAvailable(tomlplusplus safetyhook)
 
 # anvil_messages: the player's messages by code (why a plugin is skipped),
