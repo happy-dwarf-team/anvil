@@ -241,11 +241,14 @@ int main(int argc, char** argv) {
     sources.anvil_dir = root / "anvil";
     sources.anvil_version = "test";
     sources.plugins = &start.set();
+    sources.overlay = start.handle("anvil-overlay");  // as shipped_overlay names it in the game
     Control& control = *new Control(sources);
     bus.register_service("anvil", ANVIL_CONTROL_SERVICE, ANVIL_CONTROL_VERSION, control.service());
     bus.register_service(ANVIL_GAME_ID, ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION, &kFakeGame);
 
     AnvilPlugin& overlay = *start.handle("anvil-overlay");
+    // The player's changes, as the overlay's panel makes them.
+    const AnvilControlWrites& control_writes = *control.writes(&overlay);
     run("overlay: loads early and hooks Direct3DCreate9(Ex)", [&] {
         start.set().load(anvil::Phase::Early);
         CHECK(start.loaded("anvil-overlay") && changes.count(overlay.owner) == 4);
@@ -294,7 +297,7 @@ int main(int argc, char** argv) {
     run("overlay: the panel key opens the panel; a setting changes it", [&] {
         // F11 alone, so the test needs no modifier keys held.
         AnvilControlResult result{};
-        CHECK(control.service()->setting_set_text("anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
         CHECK(release_modifiers());
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         size_t drawn = 0;
@@ -307,7 +310,7 @@ int main(int argc, char** argv) {
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         frame(device, middle);
         CHECK(frame(device, middle) == 0);
-        CHECK(control.service()->setting_reset("anvil-overlay", 0, &result) == ANVIL_OK);
+        CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 0, &result) == ANVIL_OK);
     });
 
     run("overlay: a device reset keeps drawing", [&] {
@@ -326,30 +329,30 @@ int main(int argc, char** argv) {
             return drawn;
         };
         for (const char* scale : {"1.5", "2.5", "0.75"}) {
-            CHECK(control.service()->setting_set_text("anvil-overlay", 3, scale, &result) == ANVIL_OK && result.applied == 1);
+            CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 3, scale, &result) == ANVIL_OK && result.applied == 1);
             CHECK(drawn_after() > 300);
         }
-        CHECK(control.service()->setting_reset("anvil-overlay", 3, &result) == ANVIL_OK);
+        CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 3, &result) == ANVIL_OK);
         CHECK(drawn_after() > 300);
-        CHECK(control.service()->setting_set_text("anvil-overlay", 5, "ko", &result) == ANVIL_OK && result.applied == 1);
+        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 5, "ko", &result) == ANVIL_OK && result.applied == 1);
         CHECK(drawn_after() > 300);
         D3DPRESENT_PARAMETERS again = parameters(window);
         CHECK(SUCCEEDED(device->Reset(&again)));
         CHECK(drawn_after() > 300);
-        CHECK(control.service()->setting_reset("anvil-overlay", 5, &result) == ANVIL_OK);
+        CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 5, &result) == ANVIL_OK);
         CHECK(drawn_after() > 300);
     });
 
     run("overlay: notices close after their time; then no ImGui frame", [&] {
         AnvilControlResult result{};
-        CHECK(control.service()->setting_set_text("anvil-overlay", 1, "false", &result) == ANVIL_OK);  // notifications off
+        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 1, "false", &result) == ANVIL_OK);  // notifications off
         frame(device, top_right);
         CHECK(frame(device, top_right) == 0);
     });
 
     run("overlay: a press on the panel released after the panel closed gives the mouse capture back", [&] {
         AnvilControlResult result{};
-        CHECK(control.service()->setting_set_text("anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
         CHECK(release_modifiers());
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         for (int i = 0; i < 3; ++i) frame(device, middle);
@@ -381,7 +384,7 @@ int main(int argc, char** argv) {
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         frame(device, middle);
         CHECK(frame(device, middle) == 0);
-        CHECK(control.service()->setting_reset("anvil-overlay", 0, &result) == ANVIL_OK);
+        CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 0, &result) == ANVIL_OK);
     });
 
     run("overlay: the badge in the main menu; a click on it opens the panel, one beside it reaches the game", [&] {
@@ -440,10 +443,10 @@ int main(int argc, char** argv) {
 
         // The setting turns it off; on again; then the menu is left.
         AnvilControlResult result{};
-        CHECK(control.service()->setting_set_text("anvil-overlay", 4, "false", &result) == ANVIL_OK && result.applied == 1);
+        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 4, "false", &result) == ANVIL_OK && result.applied == 1);
         frame(device, badge);
         CHECK(frame(device, badge) == 0);
-        CHECK(control.service()->setting_reset("anvil-overlay", 4, &result) == ANVIL_OK);
+        CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 4, &result) == ANVIL_OK);
         frame(device, badge);
         CHECK(frame(device, badge) > 200);
         g_main_menu = false;
@@ -574,7 +577,7 @@ int main(int argc, char** argv) {
         g_game_keyboard = 0;
         // The panel is open (F11, so no modifier is needed for it).
         AnvilControlResult result{};
-        CHECK(control.service()->setting_set_text("anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         for (int i = 0; i < 3; ++i) frame(device, middle);
         CHECK((input->state() & ANVIL_INPUT_OVERLAY_PANEL) != 0);
@@ -583,7 +586,7 @@ int main(int argc, char** argv) {
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         for (int i = 0; i < 2; ++i) frame(device, middle);
         CHECK((input->state() & ANVIL_INPUT_OVERLAY_PANEL) == 0);
-        CHECK(control.service()->setting_reset("anvil-overlay", 0, &result) == ANVIL_OK);
+        CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 0, &result) == ANVIL_OK);
         press('K');
         CHECK(got.size() == 3);
         // Another code; held keys; a Ctrl+right click with its cursor.
@@ -616,7 +619,7 @@ int main(int argc, char** argv) {
         };
         // The panel is open: ImGui's DX9 backend is on `device` and holds a reference to it.
         AnvilControlResult result{};
-        CHECK(control.service()->setting_set_text("anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
         CHECK(release_modifiers());
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         size_t drawn = 0;
@@ -639,7 +642,7 @@ int main(int argc, char** argv) {
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         frame(next, middle);
         CHECK(frame(next, middle) == 0);
-        CHECK(control.service()->setting_reset("anvil-overlay", 0, &result) == ANVIL_OK);
+        CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 0, &result) == ANVIL_OK);
         // The next device made (in the test below) lets go of this one too: no reference is left on it.
         next->Release();
     });

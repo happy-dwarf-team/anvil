@@ -12,8 +12,13 @@
  * since 1.24 the next start's plan of each plugin (ADR 0014); since 1.25 the
  * plugins' notes in crash reports (anvil#426); since 1.29 the opt-in Approve
  * from the team's list and who approved a plugin from a mod (ADR 0016).
- * Fields and functions are only appended: a caller checks `size` before it
- * reads a later one.
+ *
+ * anvil.control v2 (Anvil 1.29) keeps reads and writes apart: the table
+ * below reads, and every call that changes the player's choices or files is
+ * in AnvilControlWrites, which writes() gives only to the overlay Anvil
+ * ships, each write taking the caller's handle (design §15, "Who writes").
+ * v1 is no longer registered. Within v2, fields and functions are only
+ * appended: a caller checks `size` before it reads a later one.
  *
  * A struct the caller passes for the core to fill starts with `size`: the
  * caller sets it to sizeof that struct as the header it was built with
@@ -45,7 +50,7 @@ extern "C" {
 #endif
 
 #define ANVIL_CONTROL_SERVICE "anvil.control"
-#define ANVIL_CONTROL_VERSION 1
+#define ANVIL_CONTROL_VERSION 2
 
 /* Receives a text that is valid only during the call. */
 typedef void (*AnvilControlSink)(void *context, const char *text, size_t size);
@@ -352,6 +357,118 @@ typedef struct AnvilControlProfile {
      * a module switch in anvil.toml): choosing Custom returns to it. */
     int has_custom_set;
 } AnvilControlProfile;
+
+/* What the player changes in the overlay (anvil.control v2, design §15,
+ * "Who writes"): settings, switches and opt-ins, approvals, and the files
+ * that hold them. writes() gives this table only to the overlay Anvil ships,
+ * which the core knows by how this start loaded it, not by the id it claims:
+ * the resolved plugin anvil-overlay from anvil/plugins/anvil-overlay/, not
+ * from a mod. Every write takes the caller's handle (`self`) again and
+ * refuses any other with UNSUPPORTED, and anvil.log names the caller of each
+ * write it takes ("(by anvil-overlay)"). A plugin is native code in the
+ * game's process and could change these files or the core itself: this is
+ * no sandbox, but no plugin changes the player's choices through a
+ * documented call, by mistake or by design, and the log does not credit the
+ * player with a write a plugin made. */
+typedef struct AnvilControlWrites {
+    uint32_t size; /* sizeof(AnvilControlWrites) as known by the core */
+
+    /* --- settings of resolved plugins (design §11) --- */
+    /* Check, save in anvil/data/<id>/settings.toml, and for restart = false
+     * apply and run the plugin's callbacks on this thread. NOT_FOUND for an
+     * unknown plugin, NOT_DECLARED for an unknown setting, INVALID_ARGUMENT
+     * for a value that does not fit; since 1.23 WRONG_PHASE, with "locked in
+     * a multiplayer game" in `error`, for a setting that is locked. Since 1.23
+     * a setting of a skipped or disabled local plugin only saves the player's
+     * file (`applied` 0, no callbacks). */
+    AnvilResult (*setting_set)(AnvilPlugin *self, const char *plugin_id, AnvilSetting setting,
+                               const AnvilControlValue *value, AnvilControlResult *out);
+    AnvilResult (*setting_set_text)(AnvilPlugin *self, const char *plugin_id, AnvilSetting setting, const char *text,
+                                    AnvilControlResult *out);
+    AnvilResult (*setting_reset)(AnvilPlugin *self, const char *plugin_id, AnvilSetting setting,
+                                 AnvilControlResult *out);
+
+    /* --- "disable at the next start" --- */
+    /* Adds the id to disabled_plugins in anvil/anvil.toml, keeping the rest
+     * of the file and its comments, written atomically. Only on the player's
+     * request. ANVIL_OK when it is listed (also when it already was);
+     * NOT_FOUND: no such plugin at this start; INTERNAL: anvil.toml could not
+     * be written. Since 1.24 UNSUPPORTED, with "turn it off in Anvil Manager"
+     * in `error`, for anvil-overlay and a plugin it needs, as switch_set
+     * refuses them (switch_state's refusal "needed"). */
+    AnvilResult (*disable_next_start)(AnvilPlugin *self, const char *plugin_id, AnvilControlResult *out);
+
+    /* --- plugins in mods (design §14) --- */
+    /* Approves the plugin at `index` with the hash the player was shown:
+     * copies it to anvil/data/anvil/approved/<id>/<hash>/, checks the copy
+     * and binds the id to its mod in anvil/trust.toml. It loads from the
+     * next start; the copy this start loaded stays. Since 1.29 it also
+     * removes the id and mod from list-declined.toml. Only on the player's
+     * request. INVALID_ARGUMENT when the hash is not the plugin's, NOT_FOUND
+     * for an unknown index, INTERNAL with `error` when it cannot be done. It
+     * copies and hashes files, so it may take a moment. */
+    AnvilResult (*approve_mod_plugin)(AnvilPlugin *self, uint32_t index, const char *hash, AnvilControlResult *out);
+    /* Removes the approval of the plugin's id from anvil/trust.toml: it no
+     * longer loads from the next start. Only on the player's request. */
+    AnvilResult (*revoke_mod_plugin)(AnvilPlugin *self, uint32_t index, AnvilControlResult *out);
+
+    /* --- switches and opt-ins (ADR 0013 point 7) --- */
+    /* Sets the switch for the next start: writes anvil/anvil.toml atomically,
+     * keeping the rest of the file and its comments, the same text the
+     * Manager writes (a module on: out of disabled_modules, and into
+     * enabled_modules when it is off by default; off: into disabled_modules
+     * when on by default, else out of enabled_modules). The running game does
+     * not change. Fills `state` (may be NULL) with the state after the call,
+     * also when it fails. NOT_FOUND: an unknown key; INVALID_ARGUMENT: an
+     * unknown `which`; NOT_DECLARED: an opt-in plugin.toml does not offer;
+     * UNSUPPORTED: turning off anvil-overlay or a plugin it needs, with "turn
+     * it off in Anvil Manager" in `error`; INTERNAL: anvil.toml could not be
+     * written. ANVIL_OK also when it already was so. Only on the player's
+     * request. */
+    AnvilResult (*switch_set)(AnvilPlugin *self, const char *key, uint32_t which, int on, AnvilControlSwitch *state,
+                              AnvilControlResult *out);
+
+    /* --- settings profiles (ADR 0015) --- */
+    /* Switches to Custom from the profile the player's file chose (ADR 0015,
+     * point 11): its module switches go into anvil.toml, its values into the
+     * player's file, and the selector to "custom". ANVIL_OK also when it was
+     * Custom. setting_set, setting_reset and switch_set of a module switch to
+     * Custom this way first when they change something a profile sets (since
+     * 1.29 a setting call they refuse, NOT_DECLARED or INVALID_ARGUMENT,
+     * changes nothing, the profile included), and
+     * setting_set of the selector to "custom" is this call while the player's
+     * files hold no custom set (point 12). Only on the player's request. */
+    AnvilResult (*profile_to_custom)(AnvilPlugin *self, const char *plugin_id, AnvilControlResult *out);
+
+    /* --- the team's list (ADR 0016, design §14.2) --- */
+    /* Adds a folder hash to anvil/data/anvil/withdrawn-kept.txt (Keep using
+     * it): the overlay is its writer while the game runs. Only on the
+     * player's request; never for a blocked hash, which the caller checks. */
+    AnvilResult (*keep_withdrawn)(AnvilPlugin *self, const char *hash, AnvilControlResult *out);
+    /* Turns the opt-in Approve from the team's list (ADR 0016 points 17-23,
+     * design §14.1) on or off in anvil/anvil.toml, every other line kept.
+     * The overlay is its writer while the game runs. It changes nothing that
+     * loads: the overlay then fetches the list and approves through
+     * approve_mod_plugin_by_list. Turning it off keeps the list's approvals
+     * and list-declined.toml. Only on the player's request. */
+    AnvilResult (*set_trusted_list)(AnvilPlugin *self, int on, AnvilControlResult *out);
+    /* approve_mod_plugin for the team's list: the same checks and copy, and
+     * trust.toml records `by = "list"`. Only for a plugin whose
+     * list_may_approve is 1 now (INVALID_ARGUMENT otherwise) and a hash the
+     * caller found listed, not withdrawn and not blocked in a list it fetched
+     * in this run under the opt-in, which must be on (INVALID_ARGUMENT
+     * otherwise). */
+    AnvilResult (*approve_mod_plugin_by_list)(AnvilPlugin *self, uint32_t index, const char *hash,
+                                              AnvilControlResult *out);
+    /* revoke_mod_plugin by the player of a version that is not withdrawn: it
+     * also records the id and mod in anvil/data/anvil/list-declined.toml, so
+     * the team's list does not approve it from that mod again until the
+     * player approves it by hand (approve_mod_plugin removes the record). A
+     * revocation from a withdrawal warning uses revoke_mod_plugin, which
+     * records nothing. Only on the player's request. */
+    AnvilResult (*revoke_mod_plugin_declined)(AnvilPlugin *self, uint32_t index, AnvilControlResult *out);
+} AnvilControlWrites;
+
 typedef struct AnvilControlService {
     uint32_t size; /* sizeof(AnvilControlService) as known by the core */
 
@@ -365,8 +482,8 @@ typedef struct AnvilControlService {
     /* --- settings of resolved plugins (design §11) --- */
     /* Since 1.23 also of a skipped or disabled local plugin whose plugin.toml
      * and settings.toml parse (ADR 0013): CURRENT and SAVED are the player's
-     * values, and a change only saves the player's file (`applied` 0, no
-     * callbacks); it is never locked. */
+     * values, and a change only saves the player's file; it is never locked.
+     * The changes are AnvilControlWrites'. */
     uint32_t (*setting_count)(const char *plugin_id); /* 0: unknown plugin or none declared */
     int (*setting_info)(const char *plugin_id, AnvilSetting setting, AnvilControlSetting *out);
     int (*setting_option)(const char *plugin_id, AnvilSetting setting, uint32_t index, const char **name,
@@ -375,16 +492,6 @@ typedef struct AnvilControlService {
      * int, a number, an option's name, the string, a key ("Ctrl+F12"). */
     int (*setting_value)(const char *plugin_id, AnvilSetting setting, uint32_t which, AnvilControlSink sink,
                          void *context);
-    /* Check, save in anvil/data/<id>/settings.toml, and for restart = false
-     * apply and run the plugin's callbacks on this thread. NOT_FOUND for an
-     * unknown plugin, NOT_DECLARED for an unknown setting, INVALID_ARGUMENT
-     * for a value that does not fit; since 1.23 WRONG_PHASE, with "locked in
-     * a multiplayer game" in `error`, for a setting that is locked. */
-    AnvilResult (*setting_set)(const char *plugin_id, AnvilSetting setting, const AnvilControlValue *value,
-                               AnvilControlResult *out);
-    AnvilResult (*setting_set_text)(const char *plugin_id, AnvilSetting setting, const char *text,
-                                    AnvilControlResult *out);
-    AnvilResult (*setting_reset)(const char *plugin_id, AnvilSetting setting, AnvilControlResult *out);
     /* Warnings of the player's file and of ANVIL_<ID>_<NAME> overrides. */
     int (*setting_warning)(const char *plugin_id, uint32_t index, AnvilControlSink sink, void *context);
 
@@ -395,48 +502,26 @@ typedef struct AnvilControlService {
      * call of the sink with the whole text. Returns the number of lines. */
     uint32_t (*log_tail)(uint32_t max_lines, AnvilControlSink sink, void *context);
 
-    /* --- "disable at the next start" --- */
-    /* Adds the id to disabled_plugins in anvil/anvil.toml, keeping the rest
-     * of the file and its comments, written atomically. Only on the player's
-     * request. ANVIL_OK when it is listed (also when it already was);
-     * NOT_FOUND: no such plugin at this start; INTERNAL: anvil.toml could not
-     * be written. Since 1.24 UNSUPPORTED, with "turn it off in Anvil Manager"
-     * in `error`, for anvil-overlay and a plugin it needs, as switch_set
-     * refuses them (switch_state's refusal "needed"). */
-    AnvilResult (*disable_next_start)(const char *plugin_id, AnvilControlResult *out);
-
-    /* --- plugins in mods (appended in 1.3, design §14) --- */
+    /* --- plugins in mods (since 1.3, design §14) --- */
     uint32_t (*mod_plugin_count)(void);
     /* 0 when index >= mod_plugin_count(). */
     int (*mod_plugin)(uint32_t index, AnvilControlModPlugin *out);
-    /* Approves the plugin at `index` with the hash the player was shown:
-     * copies it to anvil/data/anvil/approved/<id>/<hash>/, checks the copy
-     * and binds the id to its mod in anvil/trust.toml. It loads from the
-     * next start; the copy this start loaded stays. Since 1.29 it also
-     * removes the id and mod from list-declined.toml. Only on the player's
-     * request. INVALID_ARGUMENT when the hash is not the plugin's, NOT_FOUND
-     * for an unknown index, INTERNAL with `error` when it cannot be done. It
-     * copies and hashes files, so it may take a moment. */
-    AnvilResult (*approve_mod_plugin)(uint32_t index, const char *hash, AnvilControlResult *out);
-    /* Removes the approval of the plugin's id from anvil/trust.toml: it no
-     * longer loads from the next start. Only on the player's request. */
-    AnvilResult (*revoke_mod_plugin)(uint32_t index, AnvilControlResult *out);
 
-    /* --- the player's language (appended in 1.7, #158) --- */
+    /* --- the player's language (since 1.7, #158) --- */
     /* "en", "fr", "de", "es", since 1.9 "zh-Hans", "zh-Hant", "ja" or "ko", and
      * since 1.16 "pl": ANVIL_LANGUAGE, else EU4's settings.txt, else with Mei
      * loaded Steam's or Windows' Chinese, Japanese or Korean, else Steam's Polish,
      * else "en" (i18n::choose_language). */
     const char *(*language)(void);
 
-    /* --- a plugin by its handle (appended in 1.16, ADR 0008) --- */
+    /* --- a plugin by its handle (since 1.16, ADR 0008) --- */
     /* The entry plugin() gives for the resolved plugin whose AnvilPlugin *self
      * this is; 0 for any other pointer. anvil-script asks it which plugin
      * registers an effect (affects_gameplay, early) and whether the owner of
      * an effect is suspended now. */
     int (*plugin_of)(const AnvilPlugin *plugin, AnvilControlPlugin *out);
 
-    /* --- plugin translations (appended in 1.20, ADR 0010) --- */
+    /* --- plugin translations (since 1.20, ADR 0010) --- */
     /* A text of the plugin (its description, a setting's label, description,
      * group or option label, as setting_info and setting_option give them) in
      * the player's language, from translations/<code>.toml of its folder;
@@ -446,7 +531,7 @@ typedef struct AnvilControlService {
     const char *(*plugin_text)(const char *plugin_id, const char *english);
     const char *(*mod_plugin_text)(uint32_t index, const char *english);
 
-    /* --- plugin modules (appended in 1.22, working number; ADR 0011) --- */
+    /* --- plugin modules (since 1.22, ADR 0011) --- */
     /* The [[modules]] of a resolved plugin by id, in plugin.toml order; 0 for
      * an unknown id or a plugin without modules. Their names and descriptions
      * go through plugin_text like the plugin's own. Since 1.23 also of a
@@ -458,40 +543,26 @@ typedef struct AnvilControlService {
     uint32_t (*mod_plugin_module_count)(uint32_t index);
     int (*mod_plugin_module)(uint32_t index, uint32_t module, AnvilControlModule *out);
 
-    /* --- switches and opt-ins (appended in 1.23, ADR 0013 point 7) --- */
+    /* --- switches and opt-ins (since 1.23, ADR 0013 point 7) --- */
     /* `key` is the id of a plugin of this start (resolved, disabled or
      * skipped) or "<plugin>.<module>" of a module that module() gives; an
      * opt-in needs a plugin or module whose plugin.toml offers it. 0 for an
-     * unknown key or `which`. */
+     * unknown key or `which`. AnvilControlWrites' switch_set changes one. */
     int (*switch_state)(const char *key, uint32_t which, AnvilControlSwitch *out);
-    /* Sets the switch for the next start: writes anvil/anvil.toml atomically,
-     * keeping the rest of the file and its comments, the same text the
-     * Manager writes (a module on: out of disabled_modules, and into
-     * enabled_modules when it is off by default; off: into disabled_modules
-     * when on by default, else out of enabled_modules). The running game does
-     * not change. Fills `state` (may be NULL) with the state after the call,
-     * also when it fails. NOT_FOUND: an unknown key; INVALID_ARGUMENT: an
-     * unknown `which`; NOT_DECLARED: an opt-in plugin.toml does not offer;
-     * UNSUPPORTED: turning off anvil-overlay or a plugin it needs, with "turn
-     * it off in Anvil Manager" in `error`; INTERNAL: anvil.toml could not be
-     * written. ANVIL_OK also when it already was so. Only on the player's
-     * request. */
-    AnvilResult (*switch_set)(const char *key, uint32_t which, int on, AnvilControlSwitch *state,
-                              AnvilControlResult *out);
 
-    /* --- the record of the last start (appended in 1.23, ADR 0013 point 8) --- */
+    /* --- the record of the last start (since 1.23, ADR 0013 point 8) --- */
     /* anvil/data/anvil/last-start.toml as this start wrote it, one call of the
      * sink; 0 when this start wrote none. */
     int (*last_start)(AnvilControlSink sink, void *context);
 
-    /* --- dependencies (appended in 1.23, ADR 0013) --- */
+    /* --- dependencies (since 1.23, ADR 0013) --- */
     /* The [[dependencies]] of a plugin whose entry has its plugin.toml (a
      * resolved one, or a skipped or disabled local one), in plugin.toml
      * order, then the implied one; 0 when index is past the last or the id
      * is unknown. */
     int (*requirement)(const char *plugin_id, uint32_t index, AnvilControlRequirement *out);
 
-    /* --- the next start's plan (appended in 1.24, ADR 0014) --- */
+    /* --- the next start's plan (since 1.24, ADR 0014) --- */
     /* A plugin of this start by id (a local plugin before one from a mod),
      * and a plugin in a mod by its mod_plugin index; 0 for an unknown one,
      * one the next start does not see (a plugin in a mod a local plugin
@@ -499,16 +570,18 @@ typedef struct AnvilControlService {
     int (*next_start)(const char *plugin_id, AnvilControlNextStart *out);
     int (*mod_plugin_next_start)(uint32_t index, AnvilControlNextStart *out);
 
-    /* --- notes in crash reports (appended in 1.25, anvil#426) --- */
+    /* --- notes in crash reports (since 1.25, anvil#426) --- */
     /* The plugin `self` adds a note to every crash report of this process;
      * NULL removes it. One note per plugin: the plugin's handle and its
      * modules' handles share it, and the last one set counts. Four plugins at
      * most, and a plugin that ever set a note keeps its place:
      * ALREADY_EXISTS when four other plugins did, INVALID_ARGUMENT for a
      * handle without a plugin. The core calls the note only while the
-     * plugin is loaded or loading, after the report is first written. */
+     * plugin is loaded or loading, after the report is first written. Any
+     * plugin may call it: it changes only the caller's own note. */
     AnvilResult (*set_crash_note)(AnvilPlugin *self, AnvilControlCrashNote note, void *context);
-    /* --- settings profiles (appended in 1.28, ADR 0015) --- */
+
+    /* --- settings profiles (since 1.28, ADR 0015) --- */
     /* The profile selector of a plugin of this start; 0 for an unknown id or
      * a plugin without one. The selector is an enum setting whose options are
      * "auto", the profiles and "custom". Under a profile, setting_value gives
@@ -516,54 +589,24 @@ typedef struct AnvilControlService {
      * (this_start: this start's profile, next_start: the one the player's
      * file chose). */
     int (*profile)(const char *plugin_id, AnvilControlProfile *out);
-    /* Switches to Custom from the profile the player's file chose (ADR 0015,
-     * point 11): its module switches go into anvil.toml, its values into the
-     * player's file, and the selector to "custom". ANVIL_OK also when it was
-     * Custom. setting_set, setting_reset and switch_set of a module switch to
-     * Custom this way first when they change something a profile sets (since
-     * 1.29 a setting call they refuse, NOT_DECLARED or INVALID_ARGUMENT,
-     * changes nothing, the profile included), and
-     * setting_set of the selector to "custom" is this call while the player's
-     * files hold no custom set (point 12). Only on the player's request. */
-    AnvilResult (*profile_to_custom)(const char *plugin_id, AnvilControlResult *out);
-    /* --- the team's list (appended in 1.29, ADR 0016, design §14.2) --- */
+
+    /* --- the team's list (since 1.29, ADR 0016, design §14.2) --- */
     /* The folder hash (design §14.1, 64 hex digits) of a local plugin of this
      * start, by id, read now from anvil/plugins: the overlay hashes a local
      * plugin only when the list names its id. It reads every file of the
      * folder, so call it off the game's threads. 0 for an id that is not a
      * local plugin of this start or a folder that cannot be hashed. */
     int (*plugin_hash)(const char *plugin_id, AnvilControlSink sink, void *context);
-    /* Adds a folder hash to anvil/data/anvil/withdrawn-kept.txt (Keep using
-     * it): the overlay is its writer while the game runs. Only on the
-     * player's request; never for a blocked hash, which the caller checks. */
-    AnvilResult (*keep_withdrawn)(const char *hash, AnvilControlResult *out);
-
-    /* --- the opt-in Approve from the team's list (appended in 1.29, ADR 0016
-     * points 17-23, design §14.1) --- */
     /* `trusted_list` in anvil/anvil.toml now: 1 on, 0 off (missing or not
      * `true`). The core reads it on the first call, not at the start, and the
      * loader never acts on it. */
     int (*trusted_list)(void);
-    /* Turns the opt-in on or off in anvil/anvil.toml, every other line kept.
-     * The overlay is its writer while the game runs. It changes nothing that
-     * loads: the overlay then fetches the list and approves through
-     * approve_mod_plugin_by_list. Turning it off keeps the list's approvals
-     * and list-declined.toml. Only on the player's request. */
-    AnvilResult (*set_trusted_list)(int on, AnvilControlResult *out);
-    /* approve_mod_plugin for the team's list: the same checks and copy, and
-     * trust.toml records `by = "list"`. Only for a plugin whose
-     * list_may_approve is 1 now (INVALID_ARGUMENT otherwise) and a hash the
-     * caller found listed, not withdrawn and not blocked in a list it fetched
-     * in this run under the opt-in, which must be on (INVALID_ARGUMENT
-     * otherwise). */
-    AnvilResult (*approve_mod_plugin_by_list)(uint32_t index, const char *hash, AnvilControlResult *out);
-    /* revoke_mod_plugin by the player of a version that is not withdrawn: it
-     * also records the id and mod in anvil/data/anvil/list-declined.toml, so
-     * the team's list does not approve it from that mod again until the
-     * player approves it by hand (approve_mod_plugin removes the record). A
-     * revocation from a withdrawal warning uses revoke_mod_plugin, which
-     * records nothing. Only on the player's request. */
-    AnvilResult (*revoke_mod_plugin_declined)(uint32_t index, AnvilControlResult *out);
+
+    /* --- the writes (since 1.29) --- */
+    /* The table of writes for the overlay Anvil ships when `self` is its
+     * handle (AnvilControlWrites); NULL for any other caller, which anvil.log
+     * notes once per handle. Valid for the process. */
+    const AnvilControlWrites *(*writes)(AnvilPlugin *self);
 } AnvilControlService;
 
 #ifdef __cplusplus

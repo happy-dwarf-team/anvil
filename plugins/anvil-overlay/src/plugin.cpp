@@ -607,9 +607,11 @@ struct AnvilOverlay : anvil::Plugin {
         const auto* control = host.service<AnvilControlService>(ANVIL_CONTROL_SERVICE, ANVIL_CONTROL_VERSION);
         if (control == nullptr || control->size < sizeof(AnvilControlService)) {
             throw anvil::Error(ANVIL_ERROR_UNSUPPORTED,
-                               "needs the core service " ANVIL_CONTROL_SERVICE " v1, which this Anvil does not offer");
+                               "needs the core service " ANVIL_CONTROL_SERVICE " v2, which this Anvil does not offer");
         }
-        s.control = overlay::ControlClient(control);
+        // The writes come only to the overlay Anvil ships (design §15, "Who
+        // writes"); a copy loaded from elsewhere shows, and changes nothing.
+        s.control = overlay::ControlClient(control, host.self());
         apply_language();
         s.panel_key.store(cfg::panel_key.get().code);
         s.menu_badge.store(cfg::menu_badge.get());
