@@ -539,8 +539,25 @@ void ManagerApp::ask_revoke(size_t i) {
             return;
         }
         std::string error;
-        if (!revoke_shown_plugin(game_, m, error, declined)) {
-            failed(tr("The approval was not revoked"), error);
+        bool denied = false;
+        if (!revoke_shown_plugin(game_, m, error, declined, &denied)) {
+            std::optional<Elevation> retry;
+            if (denied) {
+                Elevation e;
+                e.step.kind = ElevatedStep::Kind::Revoke;
+                e.step.game = game_;
+                e.step.plugin_id = m.id;
+                e.step.mod = m.descriptor;
+                e.step.mod_name = m.mod;
+                e.step.declined = declined;
+                e.what = tr("The approval was not revoked");
+                e.done = [this, key, name](const ElevatedResult&) {
+                    revoked_entry_ = key;
+                    revoked_name_ = name;
+                };
+                retry = std::move(e);
+            }
+            failed(tr("The approval was not revoked"), error, std::move(retry));
         } else {
             revoked_entry_ = key;
             revoked_name_ = name;
@@ -558,8 +575,19 @@ void ManagerApp::keep_withdrawn(const std::string& hash) {
         return;
     }
     std::string error;
-    if (!add_withdrawn_kept(game_ / "anvil", hash, error)) {
-        failed(tr("The version was not kept"), error);
+    bool denied = false;
+    if (!keep_withdrawn_version(game_, hash, error, &denied)) {
+        std::optional<Elevation> retry;
+        if (denied) {
+            Elevation e;
+            e.step.kind = ElevatedStep::Kind::KeepWithdrawn;
+            e.step.game = game_;
+            e.step.plugin_hash = hash;
+            e.what = tr("The version was not kept");
+            e.done = [this](const ElevatedResult&) { rebuild_plugins(); };
+            retry = std::move(e);
+        }
+        failed(tr("The version was not kept"), error, std::move(retry));
         return;
     }
     rebuild_plugins();
@@ -724,7 +752,19 @@ void ManagerApp::ask_remove(const std::string& folder) {
             return;
         }
         std::string error;
-        if (!remove_plugin_folder(game_, folder, package_->standard_plugins, error)) failed(tr("The plugin was not removed"), error);
+        bool denied = false;
+        if (!remove_plugin_folder(game_, folder, package_->standard_plugins, error, &denied)) {
+            std::optional<Elevation> retry;
+            if (denied) {
+                Elevation e;
+                e.step.kind = ElevatedStep::Kind::RemovePlugin;
+                e.step.game = game_;
+                e.step.plugin_folder = folder;
+                e.what = tr("The plugin was not removed");
+                retry = std::move(e);
+            }
+            failed(tr("The plugin was not removed"), error, std::move(retry));
+        }
         refresh();
     };
     plugins_tab_.ask(std::move(c));

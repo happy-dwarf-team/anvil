@@ -19,7 +19,7 @@ namespace anvil::manager {
 // <folder>/request.toml, whose SHA-256 is on the command line Windows asks
 // the player about, so nothing can change it after the player said yes.
 struct ElevatedStep {
-    enum class Kind { Plan, PluginZip, WriteFile };
+    enum class Kind { Plan, PluginZip, WriteFile, Approve, Revoke, KeepWithdrawn, RemovePlugin };
     Kind kind = Kind::Plan;
     std::filesystem::path game;  // the game folder; it must hold eu4.exe
 
@@ -45,6 +45,20 @@ struct ElevatedStep {
     std::string expected_sha256;
     std::string content;
     bool remove = false;  // the write removes the file (a settings file back at its defaults)
+
+    // Approve: the plugin `plugin_id` of the mod whose descriptor is `mod`,
+    // with the folder hash the player was shown (`plugin_hash`), from the
+    // playset of `user_dir` (the player's EU4 user folder; the administrator's
+    // may be another). approve_shown_plugin reads the playset again.
+    // Revoke: the approval of `plugin_id` for `mod` (`mod_name` names it in an
+    // error); `declined` records the player's refusal of the team's list.
+    // KeepWithdrawn: the withdrawn version `plugin_hash`.
+    // RemovePlugin: the folder anvil/plugins/<plugin_folder>.
+    std::filesystem::path user_dir;
+    std::string mod;
+    std::string mod_name;
+    bool declined = false;
+    std::string plugin_folder;
 };
 
 struct ElevatedResult {

@@ -58,8 +58,11 @@ PluginInstallResult install_plugin_zip(const ZipArchive& zip, const PluginZipChe
                                        const std::filesystem::path& game_dir);
 
 // Removes anvil/plugins/<folder>; the player's data (anvil/data/<id>) stays.
-// Standard plugins are refused.
+// Standard plugins are refused. The folder moves out in one step, so a
+// failure leaves it whole; `access_denied` is set when Windows refused access
+// (running it as administrator may help).
 bool remove_plugin_folder(const std::filesystem::path& game_dir, const std::string& folder,
-                          const std::vector<std::string>& standard_plugins, std::string& error);
+                          const std::vector<std::string>& standard_plugins, std::string& error,
+                          bool* access_denied = nullptr);
 
 }  // namespace anvil::manager

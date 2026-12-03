@@ -227,7 +227,7 @@ PluginInstallResult install_plugin_zip(const ZipArchive& zip, const PluginZipChe
 }
 
 bool remove_plugin_folder(const fs::path& game_dir, const std::string& folder,
-                          const std::vector<std::string>& standard_plugins, std::string& error) {
+                          const std::vector<std::string>& standard_plugins, std::string& error, bool* access_denied) {
     if (folder.empty() || !unsafe_path_reason(folder).empty() || folder.find('/') != std::string::npos) {
         error = "'" + folder + "' is not a plugin folder";
         return false;
@@ -248,7 +248,9 @@ bool remove_plugin_folder(const fs::path& game_dir, const std::string& folder,
     const fs::path removed = fresh_folder(work, folder + ".removed", code);
     if (removed.empty() || !RemoveDirectoryW(removed.c_str()) || !MoveFileExW(path.c_str(), removed.c_str(), 0)) {
         if (code == 0) code = GetLastError();
+        // The folder did not move, so it is whole.
         error = i18n::trf("cannot remove {0} (error {1})", {narrow(path.wstring()), std::to_string(code)});
+        if (access_denied != nullptr) *access_denied = code == ERROR_ACCESS_DENIED;
         return false;
     }
     // A file that cannot be deleted now (a DLL still loaded) stays in the

@@ -14,6 +14,8 @@
 #include "mods.hpp"
 #include "core/trust.hpp"
 #include "core/anvil_toml_edit.hpp"
+#include "core/list_declined.hpp"
+#include "core/withdrawn_kept.hpp"
 #include "core/retired_move.hpp"
 #include "plugin_zip.hpp"
 #include "plugins_snapshot.hpp"
@@ -1883,6 +1885,159 @@ int main(int argc, char** argv) {
         r = run_step(*request, folder, *package, {});
         CHECK(r.ok && r.folder == "hello" && read(game / "anvil" / "plugins" / "hello" / "hello.dll") == "MZ");
         CHECK(fs::is_empty(game / "anvil" / "data" / "anvil" / "manager"));
+    });
+
+    run("elevated step: an approval, a revocation, a kept version and a removal change nothing when refused", [&] {
+        const auto package = make_package(version_dll);
+        CHECK(package.has_value());
+        if (!package) return;
+        const TempDir temp("elevated_plugin");
+        const fs::path game = make_game(temp.dir / "game");
+        const fs::path anvil = game / "anvil";
+        const fs::path user = temp.dir / "user";
+        fs::create_directories(anvil / "data" / "anvil" / "manager");
+        write(anvil / "plugins" / "hello" / "plugin.toml", plugin_toml("hello"));
+        write(anvil / "plugins" / "anvil-game" / "plugin.toml", plugin_toml("anvil-game"));
+        write(user / "mod" / "m" / "anvil" / "probe" / "plugin.toml", plugin_toml("probe"));
+        write(user / "mod" / "m" / "anvil" / "probe" / "probe.dll", "MZ");
+        write(user / "mod" / "m.mod", "name=\"M\"\npath=\"mod/m\"\n");
+        write(user / "dlc_load.json", "{\"enabled_mods\":[\"mod/m.mod\"]}");
+        cli::GameOptions options;
+        options.game_dir = game;
+        options.user_dir = user;
+        const cli::GameReport report = cli::check_game(options);
+        CHECK(report.mod_plugins.size() == 1);
+        if (report.mod_plugins.size() != 1) return;
+        const cli::GameModPlugin& shown = report.mod_plugins[0];
+        const fs::path approved = anvil / "data" / "anvil" / "approved" / "probe";
+        // The stand-in for Windows' question: the request as run_elevated writes it, read back by its
+        // SHA-256 and run as the elevated copy runs it. This process is not elevated, so a folder that
+        // denies writing refuses it again; with the denial lifted it stands for the administrator's rights.
+        const fs::path step_dir = temp.dir / "step";
+        fs::create_directories(step_dir);
+        const auto elevated = [&](const ElevatedStep& step) {
+            std::string error;
+            const auto request = read_step_request(step_dir, write_step_request(step_dir, step, nullptr, error), error);
+            CHECK(request.has_value());
+            return request ? run_step(*request, step_dir, *package, {}) : ElevatedResult{};
+        };
+        const bool wine = under_wine();
+        if (wine) wine_skip("an ACL that denies writing is enforced (Wine does not enforce ACLs)");
+        const auto deny = [](const fs::path& dir) {
+            _wsystem((L"icacls \"" + dir.wstring() + L"\" /deny *S-1-1-0:(W) >nul").c_str());
+        };
+        const auto allow = [](const fs::path& dir) {
+            _wsystem((L"icacls \"" + dir.wstring() + L"\" /remove:d *S-1-1-0 >nul").c_str());
+        };
+        std::string error;
+        bool denied = false;
+
+        // Approve: trust.toml's folder refuses, so the approved copy (whose folder may be written) is not made either.
+        ElevatedStep approve;
+        approve.kind = ElevatedStep::Kind::Approve;
+        approve.game = game;
+        approve.user_dir = user;
+        approve.plugin_id = "probe";
+        approve.mod = shown.descriptor;
+        approve.plugin_hash = shown.hash;
+        ElevatedResult r;
+        if (!wine) {
+            deny(anvil);
+            const bool refused = !approve_shown_plugin(game, user, report, shown, error, &denied);
+            r = elevated(approve);
+            allow(anvil);
+            CHECK(refused && denied && contains(error, "nothing was changed"));
+            CHECK(!r.ok && r.access_denied);
+            CHECK(!fs::exists(anvil / "trust.toml") && !fs::exists(approved));
+        }
+        ElevatedStep other = approve;
+        other.plugin_hash[0] = other.plugin_hash[0] == '0' ? '1' : '0';
+        r = elevated(other);
+        CHECK(!r.ok && contains(r.error, "changed since they were shown") && !fs::exists(anvil / "trust.toml"));
+        r = elevated(approve);
+        const TrustFile trusted = read_trust(anvil / "trust.toml");
+        CHECK(r.ok && trusted.find("probe") != nullptr && trusted.find("probe")->mod == shown.descriptor);
+        CHECK(fs::exists(approved / shown.hash / "probe.dll"));
+
+        // Revoke, declined: list-declined.toml's folder may be written, trust.toml's refuses.
+        ElevatedStep revoke;
+        revoke.kind = ElevatedStep::Kind::Revoke;
+        revoke.game = game;
+        revoke.plugin_id = "probe";
+        revoke.mod = shown.descriptor;
+        revoke.mod_name = shown.mod;
+        revoke.declined = true;
+        if (!wine) {
+            denied = false;
+            deny(anvil);
+            const bool refused = !revoke_shown_plugin(game, shown, error, true, &denied);
+            r = elevated(revoke);
+            allow(anvil);
+            CHECK(refused && denied && contains(error, "nothing was changed"));
+            CHECK(!r.ok && r.access_denied);
+            CHECK(read_trust(anvil / "trust.toml").find("probe") != nullptr && fs::exists(approved / shown.hash));
+            CHECK(!fs::exists(list_declined_path(anvil)));
+        }
+        r = elevated(revoke);
+        CHECK(r.ok && read_trust(anvil / "trust.toml").find("probe") == nullptr && !fs::exists(approved / shown.hash));
+        CHECK(read_list_declined(anvil).holds("probe", shown.descriptor));
+
+        // Keep a withdrawn version.
+        ElevatedStep keep;
+        keep.kind = ElevatedStep::Kind::KeepWithdrawn;
+        keep.game = game;
+        keep.plugin_hash = std::string(64, 'B');
+        if (!wine) {
+            denied = false;
+            deny(anvil / "data" / "anvil");
+            const bool refused = !keep_withdrawn_version(game, keep.plugin_hash, error, &denied);
+            r = elevated(keep);
+            allow(anvil / "data" / "anvil");
+            CHECK(refused && denied && contains(error, "nothing was changed"));
+            CHECK(!r.ok && r.access_denied && !fs::exists(withdrawn_kept_file(anvil)));
+        }
+        r = elevated(keep);
+        CHECK(r.ok && read_withdrawn_kept(anvil).size() == 1);  // its hash, as the file keeps it
+
+        // Remove: the folder cannot move out of anvil/plugins, so it stays whole.
+        ElevatedStep remove;
+        remove.kind = ElevatedStep::Kind::RemovePlugin;
+        remove.game = game;
+        remove.plugin_folder = "hello";
+        if (!wine) {
+            denied = false;
+            deny(anvil / "data" / "anvil" / "manager");
+            const bool refused = !remove_plugin_folder(game, "hello", package->standard_plugins, error, &denied);
+            r = elevated(remove);
+            allow(anvil / "data" / "anvil" / "manager");
+            CHECK(refused && denied && contains(error, "cannot remove"));
+            CHECK(!r.ok && r.access_denied && fs::exists(anvil / "plugins" / "hello" / "plugin.toml"));
+        }
+        r = elevated(remove);
+        CHECK(r.ok && !fs::exists(anvil / "plugins" / "hello"));
+        remove.plugin_folder = "anvil-game";
+        r = elevated(remove);
+        CHECK(!r.ok && contains(r.error, "comes with Anvil") && fs::exists(anvil / "plugins" / "anvil-game"));
+
+        // A link on the way is not followed.
+        const fs::path elsewhere = temp.dir / "elsewhere";
+        write(elsewhere / "plugin.toml", plugin_toml("elsewhere"));
+        const fs::path link = anvil / "plugins" / "linked";
+        CHECK(_wsystem((L"cmd /c mklink /J \"" + link.wstring() + L"\" \"" + elsewhere.wstring() + L"\" >nul").c_str()) == 0);
+        remove.plugin_folder = "linked";
+        r = elevated(remove);
+        CHECK(!r.ok && contains(r.error, "is a link") && fs::exists(elsewhere / "plugin.toml"));
+        RemoveDirectoryW(link.c_str());  // the junction alone
+
+        // A request that does not describe its step is refused before anything runs.
+        for (const char* bad : {"..", "a/b", "a\\b", ""}) {
+            remove.plugin_folder = bad;
+            CHECK(!read_step_request(step_dir, write_step_request(step_dir, remove, nullptr, error), error));
+        }
+        approve.user_dir = "relative";
+        CHECK(!read_step_request(step_dir, write_step_request(step_dir, approve, nullptr, error), error));
+        keep.plugin_hash = "short";
+        CHECK(!read_step_request(step_dir, write_step_request(step_dir, keep, nullptr, error), error));
     });
 
     manager_benchmark_tests();
