@@ -104,6 +104,33 @@ rva = 0xAD378E
 sha256 = "3E94DD1F999847A5AE6018A693AC8C6E72EF220B1745DE29325001B452D75C37"
 size = 5
 
+# --- the map mode enum: where two hooked functions switch over it. The numbers
+# anvil-map lends (modes.hpp, kPool) are debug modes of an enum of 85 values;
+# a build whose switch ends elsewhere fails these bytes, and the core skips the
+# plugin with the symbol, its RVA and the first differing byte in anvil.log. ---
+
+[symbol.label_mode_switch]
+sha256 = "0B19B49CD3F0321AF477BE5ADC4DF7608F66D7059C5E81FD72C7B4F58437E287"
+size = 9
+any = [5, 6, 7, 8]
+memory = "code"
+values.last = { at = 2, size = 1, is = 0x54 }
+note = "in map_mode_label: the switch over the map mode enum (cmp edx, 0x54; ja default): 85 modes"
+build."eu4-1.37.5-steam-win64" = { rva = 0x8225E0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x821940 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x821940 }
+
+[symbol.color_mode_switch]
+sha256 = "96C08483D7108DF48827807C74A41BB041E56A8417BD59C890A7EC43C1E0B4FC"
+size = 9
+any = [5, 6, 7, 8]
+memory = "code"
+values.last = { at = 2, size = 1, is = 0x54 }
+note = "in map_color: the switch over the map mode enum (cmp ebx, 0x54; ja default): 85 modes"
+build."eu4-1.37.5-steam-win64" = { rva = 0x12F0CED }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x12EAE4D }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x12EAE4D }
+
 # --- the tabs: the game's arrays of map modes in .data, compared by address only ---
 
 [symbol.tab_1]
