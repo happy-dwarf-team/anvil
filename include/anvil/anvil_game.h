@@ -391,9 +391,9 @@ typedef struct AnvilGameProvinceOwnerChange {
 
 /* Since anvil-game 1.29.0 (ANVIL_GAME_CAN_EVENT_SAVE): the game saved, or
  * tried to. Every save of the player goes through the one game function this
- * event watches: the save window's, the autosave's, an ironman or a cloud save
- * and the console's; the saves the game makes for itself (a multiplayer
- * hot-join, an out-of-sync dump) do not. Published after the outer frame in
+ * event watches: the save window's, the autosave's, an ironman or a cloud
+ * save; the saves the game writes through its own command (the console's save,
+ * a multiplayer hot-join) and an out-of-sync dump do not. Published after the outer frame in
  * which that function returned, one event per save, before that frame's
  * anvil-game.session. Payload const AnvilGameSave*, valid for the handler. */
 #define ANVIL_GAME_EVENT_SAVE "anvil-game.save"

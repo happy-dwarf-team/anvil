@@ -475,7 +475,7 @@ pub const PENDING_EVENT: Event<PendingChange> = unsafe { Event::new(c"anvil-game
 pub const PROVINCE_OWNER: Event<ProvinceOwnerChange> =
     unsafe { Event::new(c"anvil-game.province_owner") };
 /// The game saved, or tried to (anvil-game 1.29.0): a save from the save
-/// window, the autosave, an ironman or a cloud save or the console, after the
+/// window, the autosave, an ironman or a cloud save, after the
 /// outer frame its function returned in. Ask [`Game::supports`] with
 /// [`CAN_EVENT_SAVE`].
 // SAFETY: anvil_game.h names the payload type, which this one reads.
