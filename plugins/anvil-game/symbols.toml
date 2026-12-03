@@ -3185,3 +3185,13 @@ note = "the game's load of a save, from the main menu, the load window, a multip
 build."eu4-1.37.5-steam-win64" = { rva = 0x74B8A0 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0x74AAA0 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0x74AAA0 }
+
+[symbol.peace_execute]
+sha256 = "3809CC6FA5DB8820E78D3AA52104CAEDC48A97138345CC36135FAE2E618237D5"
+size = 17
+memory = "code"
+signature = "void (void* offer)"
+note = "the game's peace treaty, run when a peace is signed, by the player's peace window or the AI: the offer holds the negotiator that gives (+0x10) and the one that takes (+0x18), the demand flag (+0x20) and the valid terms (+0x88, a vector of pointers; a chosen term has its byte at +0x20 set)"
+build."eu4-1.37.5-steam-win64" = { rva = 0x976730 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x975710 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x975710 }

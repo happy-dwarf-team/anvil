@@ -242,8 +242,9 @@ typedef struct AnvilGameService {
  *
  * The events of anvil-game.game. PLAYER, WAR, PENDING and PROVINCE_OWNER come
  * only where anvil-game.world is, WAR and PENDING only where a port declared
- * their symbols, OOS only where it declared the out-of-sync symbols, and SAVE
- * and LOAD only where it declared the game's save and load functions. */
+ * their symbols, OOS only where it declared the out-of-sync symbols, SAVE
+ * and LOAD only where it declared the game's save and load functions, and
+ * PEACE only where anvil-game.world is and it declared the game's peace. */
 #define ANVIL_GAME_CAN_EVENT_READY 1u
 #define ANVIL_GAME_CAN_EVENT_FRAME 2u
 #define ANVIL_GAME_CAN_EVENT_SESSION 3u
@@ -258,6 +259,7 @@ typedef struct AnvilGameService {
 #define ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER 12u /* since anvil-game 1.29.0 */
 #define ANVIL_GAME_CAN_EVENT_SAVE 13u           /* since anvil-game 1.29.0 */
 #define ANVIL_GAME_CAN_EVENT_LOAD 14u           /* since anvil-game 1.29.0 */
+#define ANVIL_GAME_CAN_EVENT_PEACE 15u          /* since anvil-game 1.29.0 */
 
 /* Nonzero when `service` has `supports` and it answers yes for `capability`.
  * An anvil-game without `supports` (1.28.0 and older) is older than the rule.
@@ -429,6 +431,34 @@ typedef struct AnvilGameLoad {
     uint32_t loaded;   /* nonzero: the game loaded it; 0: the game's load failed */
     const char *name;  /* UTF-8, the file as the game opened it */
 } AnvilGameLoad;
+
+/* Since anvil-game 1.29.0 (ANVIL_GAME_CAN_EVENT_PEACE): a peace was signed. The
+ * game runs a peace treaty through one function, whoever offered it (the
+ * player's peace window, the AI, a demand accepted); this event watches it. A
+ * war that ends without a treaty (its leader gone, a script's white peace)
+ * comes only as anvil-game.war's ENDED. Published after the outer frame in
+ * which the treaty ran, before that frame's anvil-game.war and
+ * anvil-game.province_owner: what the terms changed comes after it (the
+ * owners, compared once a day, with the next day when it was signed in a
+ * pause). Payload const AnvilGamePeace*, valid for the handler. */
+#define ANVIL_GAME_EVENT_PEACE "anvil-game.peace"
+
+/* AnvilGamePeace.flags */
+#define ANVIL_GAME_PEACE_DEMAND 0x1u /* the side that takes asked for it; else the side that gives offered it */
+#define ANVIL_GAME_PEACE_WHITE 0x2u  /* no term was chosen: a white peace */
+
+typedef struct AnvilGamePeace {
+    uint32_t size;      /* sizeof(AnvilGamePeace) as known by anvil-game */
+    uint32_t flags;     /* ANVIL_GAME_PEACE_* */
+    uint64_t war;       /* the id of AnvilGameWar between the two, as it ran when the treaty was
+                         * signed; 0 when anvil-game found none. The war may have ended since:
+                         * anvil-game.war tells it, with this id */
+    AnvilGameTag giver; /* the negotiator of the side that gives (the side that lost) */
+    AnvilGameTag taker; /* the negotiator of the side that takes */
+    uint32_t terms;     /* the number of terms chosen; 0 for a white peace */
+    uint32_t reserved;
+    uint64_t session;   /* AnvilGameSession.number */
+} AnvilGamePeace;
 
 /* AnvilGameProvince.flags. Ask anvil-game.world whether it has the later ones
  * (ANVIL_GAME_WORLD_CAN_PROVINCE_*): an older anvil-game leaves them 0. */

@@ -1044,7 +1044,7 @@ unsafe extern "C" fn game_user_dir() -> *const u16 {
 
 // A build without the out-of-sync symbols.
 unsafe extern "C" fn game_supports(capability: u32) -> core::ffi::c_int {
-    core::ffi::c_int::from((1..=14).contains(&capability) && capability != ANVIL_GAME_CAN_EVENT_OOS)
+    core::ffi::c_int::from((1..=15).contains(&capability) && capability != ANVIL_GAME_CAN_EVENT_OOS)
 }
 
 static FAKE_GAME: Shared<AnvilGameService> = Shared({
@@ -2769,6 +2769,30 @@ fn world_reads_pending_events_and_statistics() {
             name: "save games/mp_Russia1719_03_17.eu4".to_owned(),
         }
     );
+
+    let peace = crate::sys::AnvilGamePeace {
+        size: std::mem::size_of::<crate::sys::AnvilGamePeace>() as u32,
+        flags: crate::sys::ANVIL_GAME_PEACE_DEMAND,
+        war: 0x1234,
+        giver: Tag::new("TUR").unwrap().to_raw(),
+        taker: rus.to_raw(),
+        terms: 2,
+        reserved: 0,
+        session: 3,
+    };
+    let read = unsafe { game::Peace::read(ptr::from_ref(&peace).cast()) }.unwrap();
+    assert_eq!(
+        read,
+        game::Peace {
+            demand: true,
+            war: Some(0x1234),
+            giver: Tag::new("TUR"),
+            taker: Some(rus),
+            terms: 2,
+            session: 3,
+        }
+    );
+    assert!(!read.white());
 }
 
 #[test]
@@ -3069,6 +3093,7 @@ fn event_and_service_names_are_the_headers() {
         ),
         (game::SAVE.name(), crate::sys::ANVIL_GAME_EVENT_SAVE),
         (game::LOAD.name(), crate::sys::ANVIL_GAME_EVENT_LOAD),
+        (game::PEACE.name(), crate::sys::ANVIL_GAME_EVENT_PEACE),
         (crate::benchmark::QUIT.name(), ANVIL_BENCHMARK_EVENT_QUIT),
         (map::SHOWN.name(), ANVIL_MAP_EVENT_SHOWN),
         (map::HIDDEN.name(), ANVIL_MAP_EVENT_HIDDEN),
@@ -3837,7 +3862,8 @@ fn supports_asks_the_provider_and_answers_for_an_older_one() {
     assert!(g.supports(game::CAN_EVENT_READY) && g.supports(game::CAN_EVENT_PENDING));
     assert!(g.supports(game::CAN_EVENT_PROVINCE_OWNER));
     assert!(g.supports(game::CAN_EVENT_SAVE) && g.supports(game::CAN_EVENT_LOAD));
-    assert!(!g.supports(game::CAN_EVENT_OOS) && !g.supports(0) && !g.supports(15));
+    assert!(g.supports(game::CAN_EVENT_PEACE));
+    assert!(!g.supports(game::CAN_EVENT_OOS) && !g.supports(0) && !g.supports(16));
     let w = world::World::get(&host).unwrap();
     assert!(w.supports(world::CAN_PROVINCE_HRE) && w.supports(world::CAN_PROVINCE_STATE));
     assert!(!w.supports(5) && w.c_api().supports(world::CAN_PROVINCE_CITY));
@@ -3865,7 +3891,7 @@ fn supports_asks_the_provider_and_answers_for_an_older_one() {
     }
     // An anvil-game before 1.29.0 never publishes PROVINCE_OWNER.
     assert!(!g.supports(game::CAN_EVENT_PROVINCE_OWNER) && !g.supports(game::CAN_EVENT_SAVE));
-    assert!(!g.supports(game::CAN_EVENT_LOAD));
+    assert!(!g.supports(game::CAN_EVENT_LOAD) && !g.supports(game::CAN_EVENT_PEACE));
     let w = world::World::get(&host).unwrap();
     assert!(w.supports(world::CAN_PROVINCE_HRE) && w.supports(world::CAN_PROVINCE_COASTAL));
     assert!(!w.supports(world::CAN_PROVINCE_STATE));

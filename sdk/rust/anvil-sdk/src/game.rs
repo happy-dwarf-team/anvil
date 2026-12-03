@@ -276,6 +276,32 @@ pub struct Load {
     pub name: String,
 }
 
+/// `anvil-game.peace`'s payload (anvil-game 1.29.0): a peace treaty signed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Peace {
+    /// The side that takes asked for it; `false` when the side that gives offered it.
+    pub demand: bool,
+    /// The id of the war between the two ([`WarChange::war`]) as it ran when
+    /// the treaty was signed; `None` when anvil-game found none.
+    pub war: Option<u64>,
+    /// The negotiator of the side that gives (the side that lost).
+    pub giver: Option<Tag>,
+    /// The negotiator of the side that takes.
+    pub taker: Option<Tag>,
+    /// The number of terms chosen; 0 for a white peace.
+    pub terms: u32,
+    /// The [`Session::number`].
+    pub session: u64,
+}
+
+impl Peace {
+    /// No term was chosen.
+    #[must_use]
+    pub const fn white(&self) -> bool {
+        self.terms == 0
+    }
+}
+
 /// How a pending event of the player changed (anvil-game 1.21.0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PendingChangeKind {
@@ -416,6 +442,22 @@ unsafe impl Payload for Load {
     }
 }
 
+// SAFETY: anvil-game.peace publishes a const AnvilGamePeace*.
+unsafe impl Payload for Peace {
+    unsafe fn read(raw: *const c_void) -> Option<Self> {
+        // SAFETY: the event's payload type.
+        let c = unsafe { read_sized::<crate::sys::AnvilGamePeace>(raw) }?;
+        Some(Self {
+            demand: c.flags & crate::sys::ANVIL_GAME_PEACE_DEMAND != 0,
+            war: (c.war != 0).then_some(c.war),
+            giver: Tag::from_raw(&c.giver),
+            taker: Tag::from_raw(&c.taker),
+            terms: c.terms,
+            session: c.session,
+        })
+    }
+}
+
 // SAFETY: anvil-game.pending_event publishes a const AnvilGamePendingChange*.
 unsafe impl Payload for PendingChange {
     unsafe fn read(raw: *const c_void) -> Option<Self> {
@@ -484,6 +526,11 @@ pub const SAVE: Event<Save> = unsafe { Event::new(c"anvil-game.save") };
 /// [`SESSION`] it begins. Ask [`Game::supports`] with [`CAN_EVENT_LOAD`].
 // SAFETY: anvil_game.h names the payload type, which this one reads.
 pub const LOAD: Event<Load> = unsafe { Event::new(c"anvil-game.load") };
+/// A peace treaty was signed (anvil-game 1.29.0), before the [`WAR`] and
+/// [`PROVINCE_OWNER`] events of what it changed. Ask [`Game::supports`] with
+/// [`CAN_EVENT_PEACE`].
+// SAFETY: anvil_game.h names the payload type, which this one reads.
+pub const PEACE: Event<Peace> = unsafe { Event::new(c"anvil-game.peace") };
 
 /// The `anvil-game.game` service.
 #[derive(Clone, Copy)]
@@ -711,6 +758,8 @@ pub const CAN_EVENT_PROVINCE_OWNER: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PROVI
 pub const CAN_EVENT_SAVE: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_SAVE;
 /// [`Game::supports`]: [`LOAD`] (anvil-game 1.29.0), where the build declares the game's load.
 pub const CAN_EVENT_LOAD: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_LOAD;
+/// [`Game::supports`]: [`PEACE`] (anvil-game 1.29.0), where `anvil-game.world` is and the build declares the game's peace.
+pub const CAN_EVENT_PEACE: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PEACE;
 
 /// [`Save::flags`]: an ironman save.
 pub const SAVE_IRONMAN: u32 = crate::sys::ANVIL_GAME_SAVE_IRONMAN;

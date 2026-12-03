@@ -260,6 +260,9 @@ int g_fake_saves = 0;
 bool g_fake_load_answer = true;
 int g_fake_loads = 0;
 std::function<void()> g_fake_load_body;
+// peace_execute (0x976730): the game runs the treaty; the test counts the calls.
+int g_fake_peaces = 0;
+void fake_peace_execute(void*) { ++g_fake_peaces; }
 int32_t fake_save_game(const void*) {
     ++g_fake_saves;
     return g_fake_save_status;
@@ -297,7 +300,7 @@ int fake_push_event(void* event) {
 // and the functions the plugin runs end in a jump, just after their declared
 // bytes, to a stand-in above that does what the game's function does:
 //   .text  0x1000    code   frame, set_session, is_multiplayer, is_paused, sdl_push_event,
-//                           save_game, load_game
+//                           save_game, load_game, peace_execute
 //   .rdata 0x1B66000 read   the export table (PHYSFS_getWriteDir), the game session's
 //                           vtable 0x1CB8460, the front end's 0x1D5A8C8
 //   .data  0x1FB0000 write  root global 0x233FE78, ready flag 0x233FF4E
@@ -309,7 +312,8 @@ struct FakeEu4 {
         base = static_cast<uint8_t*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
         g_image = base;
         commit(0x0, PAGE_READWRITE);
-        for (uint32_t page : {0x5CB000u, 0x6EA000u, 0x74B000u, 0x756000u, 0x7E0000u, 0x14C2000u, 0x1746000u, 0x1761000u}) {
+        for (uint32_t page : {0x5CB000u, 0x6EA000u, 0x74B000u, 0x756000u, 0x7E0000u, 0x976000u, 0x14C2000u,
+                              0x1746000u, 0x1761000u}) {
             commit(page, PAGE_EXECUTE_READWRITE);
         }
         commit(0x1B66000, PAGE_READWRITE);
@@ -322,7 +326,8 @@ struct FakeEu4 {
         write_headers();
 
         // The functions the plugin runs: their declared bytes (frame 26, set_session 22,
-        // is_multiplayer 22, is_paused 79, sdl_push_event 17, save_game 18, load_game 16),
+        // is_multiplayer 22, is_paused 79, sdl_push_event 17, save_game 18, load_game 16,
+        // peace_execute 17),
         // then the jump to the stand-in.
         jump(0x14C25A0 + 26, &fake_frame);
         jump(0x756A30 + 22, &fake_set_session);
@@ -331,6 +336,7 @@ struct FakeEu4 {
         jump(0x1746B90 + 17, &fake_push_event);
         jump(0x5CBDE0 + 18, &fake_save_game);
         jump(0x74B8A0 + 16, &fake_load_game);
+        jump(0x976730 + 17, &fake_peace_execute);
         // SDL's dynamic API: the init stores SDL_PushEvent in slot 88 (0x1FB02C0).
         put_pointer(0x1FB02C0, address(0x1746B90));
         put(0x1761F20, {0xB8, 0xD2, 0x04, 0x00, 0x00, 0xC3});  // SDL_GetTicks: mov eax,1234; ret
@@ -1190,6 +1196,15 @@ void listen_campaign(const char* event, const void* payload, void* context) {
         const auto* w = static_cast<const AnvilGameWarChange*>(payload);
         heard->push_back(std::string(w->change == ANVIL_GAME_WAR_STARTED ? "war started " : "war ended ") + w->name + " " +
                          w->attacker.text + " " + w->defender.text);
+        return;
+    }
+    if (name == ANVIL_GAME_EVENT_PEACE) {
+        // "peace TUR O00 flags=1 terms=2 war=<id>"
+        const auto* p = static_cast<const AnvilGamePeace*>(payload);
+        CHECK(p->size == sizeof(AnvilGamePeace) && p->reserved == 0 && p->session != 0);
+        heard->push_back(std::string("peace ") + p->giver.text + " " + p->taker.text + " flags=" +
+                         std::to_string(p->flags) + " terms=" + std::to_string(p->terms) +
+                         " war=" + std::to_string(p->war));
         return;
     }
     const auto* c = static_cast<const AnvilGameDateChange*>(payload);
@@ -2613,7 +2628,8 @@ int main(int argc, char** argv) {
               !event_supported(none, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PENDING));
         CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER));
         CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_SAVE) && !event_supported(none, ANVIL_GAME_CAN_EVENT_LOAD));
-        CHECK(!event_supported(none, 0) && !event_supported(none, 15));
+        CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_PEACE));
+        CHECK(!event_supported(none, 0) && !event_supported(none, 16));
         // The save and load hooks, each on its own.
         anvil_game::EventSymbols hooks;
         hooks.saves = true;
@@ -2622,6 +2638,11 @@ int main(int argc, char** argv) {
         hooks.loads = true;
         CHECK(!event_supported(hooks, ANVIL_GAME_CAN_EVENT_SAVE) && event_supported(hooks, ANVIL_GAME_CAN_EVENT_LOAD) &&
               !event_supported(hooks, ANVIL_GAME_CAN_EVENT_PLAYER));
+        // The peace hook tells only with the world, whose tags and wars it reads.
+        hooks.peace = true;
+        CHECK(!event_supported(hooks, ANVIL_GAME_CAN_EVENT_PEACE));
+        hooks.world = true;
+        CHECK(event_supported(hooks, ANVIL_GAME_CAN_EVENT_PEACE));
         anvil_game::EventSymbols world;
         world.world = true;
         CHECK(event_supported(world, ANVIL_GAME_CAN_EVENT_PLAYER) && event_supported(world, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER) &&
@@ -2718,7 +2739,7 @@ int main(int argc, char** argv) {
     Heard& heard = *new Heard;
     std::vector<std::string>& campaign = *new std::vector<std::string>;
     for (const char* event : {ANVIL_GAME_EVENT_DAY, ANVIL_GAME_EVENT_MONTH, ANVIL_GAME_EVENT_YEAR, ANVIL_GAME_EVENT_PLAYER,
-                              ANVIL_GAME_EVENT_WAR}) {
+                              ANVIL_GAME_EVENT_WAR, ANVIL_GAME_EVENT_PEACE}) {
         bus.subscribe("listener", event, listen_campaign, &campaign);
     }
     bus.subscribe("listener", ANVIL_GAME_EVENT_FRAME, run_in_frame_handler, nullptr);
@@ -2764,25 +2785,26 @@ int main(int argc, char** argv) {
         start.add(gp_toml);
         start.add(plugin_toml("other"));
         start.make();
-        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 225);
+        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 226);
         AnvilPlugin* p = start.load(ANVIL_GAME_ID);
         CHECK(p != nullptr);
         if (p == nullptr) return;
-        CHECK(changes.count(p->owner) == 4);
+        CHECK(changes.count(p->owner) == 5);
         CHECK(changes.chain_at(image.address(0x14C25A0)) == std::vector<OwnerId>{p->owner});
         CHECK(changes.chain_at(image.address(0x756A30)) == std::vector<OwnerId>{p->owner});
         CHECK(changes.chain_at(image.address(0x5CBDE0)) == std::vector<OwnerId>{p->owner});
         CHECK(changes.chain_at(image.address(0x74B8A0)) == std::vector<OwnerId>{p->owner});
+        CHECK(changes.chain_at(image.address(0x976730)) == std::vector<OwnerId>{p->owner});
         plugin = p;
         service = static_cast<const AnvilGameService*>(bus.get_service(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION));
         CHECK(service != nullptr && service->size == sizeof(AnvilGameService) && ANVIL_GAME_HAS(service, date) &&
               ANVIL_GAME_HAS(service, main_menu));
         // This build has the symbols of every event (ADR 0024); numbers past the list are no.
         if (service != nullptr) {
-            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_LOAD; ++e) {
+            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_PEACE; ++e) {
                 CHECK(ANVIL_GAME_SUPPORTS(service, e));
             }
-            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_LOAD + 1));
+            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PEACE + 1));
             // A caller built before the rule sees a table without it.
             AnvilGameService older = *service;
             older.size = static_cast<uint32_t>(offsetof(AnvilGameService, supports));
@@ -2791,6 +2813,7 @@ int main(int argc, char** argv) {
         CHECK(contains(log, "anvil-game: frame hook staged; events anvil-game.ready, anvil-game.frame, "
                             "anvil-game.session, anvil-game.main_menu; service anvil-game.game v1"));
         CHECK(contains(log, "anvil-game: save and load hooks staged; events anvil-game.save, anvil-game.load"));
+        CHECK(contains(log, "anvil-game: peace hook staged; event anvil-game.peace"));
         CHECK(contains(log, "anvil-game: service anvil-game.world v1 to v2; events anvil-game.day, anvil-game.month, "
                             "anvil-game.year, anvil-game.player, anvil-game.war, anvil-game.province_owner, "
                             "anvil-game.pending_event"));
@@ -5520,6 +5543,92 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         CHECK(campaign.empty() && owners_heard.empty());
         fake_wars = 1;
+    });
+
+    run("anvil-game.peace: the game's peace treaty, told after the outer frame before the wars", [&] {
+        constexpr int32_t kDay = 24;
+        const auto execute = reinterpret_cast<void (*)(void*)>(image.address(0x976730));
+        auto& fake_wars = *reinterpret_cast<int32_t*>(game.root + 0x1E3C);
+        const uint64_t great = *reinterpret_cast<uintptr_t*>(*reinterpret_cast<uintptr_t*>(game.root + 0x1E30));
+        // The offer: TUR gives to O00, a separate peace in the Great War (RUS and O00
+        // against TUR), which O00 demanded; two of its three valid terms are chosen.
+        alignas(8) static uint8_t offer[0x1C0];
+        alignas(8) static uint8_t terms[3][0x30];
+        static uintptr_t valid[3];
+        for (int i = 0; i < 3; ++i) valid[i] = reinterpret_cast<uintptr_t>(terms[i]);
+        terms[0][0x20] = 1;
+        terms[2][0x20] = 1;
+        const auto set_offer = [&](uint64_t giver, uint64_t taker, bool demand, int count) {
+            FakeWorld::set(offer, 0x10, giver);
+            FakeWorld::set(offer, 0x18, taker);
+            offer[0x20] = demand ? 1 : 0;
+            FakeWorld::set(offer, 0x88, reinterpret_cast<uintptr_t>(valid));
+            FakeWorld::set(offer, 0x90, reinterpret_cast<uintptr_t>(valid + count));
+        };
+        CHECK(ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PEACE));
+        int32_t date = 0;
+        std::memcpy(&date, game.root + 0x1DD0, sizeof date);
+
+        // Signed in a frame without a new day: told after it.
+        set_offer(game_tag("TUR", 1), game_tag("O00", 2, 7), true, 3);
+        campaign.clear();
+        const int runs = g_fake_peaces;
+        execute(offer);
+        CHECK(g_fake_peaces == runs + 1 && campaign.empty());
+        frame(game.app, 1);
+        CHECK((campaign == std::vector<std::string>{"peace TUR O00 flags=1 terms=2 war=" + std::to_string(great)}));
+        frame(game.app, 1);
+        CHECK(campaign.size() == 1);  // told once
+
+        // A white peace RUS offered to TUR, which ends the Great War on that day: the
+        // day, then the peace, then the war's end.
+        campaign.clear();
+        set_offer(game_tag("TUR", 1), game_tag("RUS", 0), false, 0);
+        std::memset(terms[1], 0, sizeof terms[1]);
+        execute(offer);
+        fake_wars = 0;
+        game.set_date(date + kDay);
+        frame(game.app, 1);
+        CHECK(campaign.size() == 3 && campaign[0].rfind("day 1 ", 0) == 0 &&
+              campaign[1] == "peace TUR RUS flags=2 terms=0 war=" + std::to_string(great) &&
+              campaign[2] == "war ended Great War RUS TUR");
+        fake_wars = 1;
+        game.set_date(date + 2 * kDay);
+        frame(game.app, 1);  // the war's start again, as a new war
+
+        // Two on one side (RUS and O00 both attack): no war between them, war 0.
+        campaign.clear();
+        set_offer(game_tag("O00", 2, 7), game_tag("RUS", 0), false, 1);
+        execute(offer);
+        frame(game.app, 1);
+        CHECK((campaign == std::vector<std::string>{"peace O00 RUS flags=0 terms=1 war=0"}));
+
+        // An offer whose terms cannot be read (their vector in the null page): the game
+        // still runs the treaty, nobody is told.
+        campaign.clear();
+        FakeWorld::set(offer, 0x88, uintptr_t{0x10});
+        FakeWorld::set(offer, 0x90, uintptr_t{0x18});
+        const int before = g_fake_peaces;
+        execute(offer);
+        frame(game.app, 1);
+        CHECK(g_fake_peaces == before + 1 && campaign.empty());
+
+        // Signed on another thread: told on the main thread, after the frame.
+        set_offer(game_tag("TUR", 1), game_tag("O00", 2, 7), true, 1);
+        std::thread([&] { execute(offer); }).join();
+        frame(game.app, 1);
+        CHECK((campaign == std::vector<std::string>{"peace TUR O00 flags=1 terms=1 war=" + std::to_string(great)}));
+
+        // In a frame that ends the session (a save loaded), the treaty is dropped.
+        campaign.clear();
+        const auto set_session = reinterpret_cast<void (*)(void*, void*)>(image.address(0x756A30));
+        execute(offer);
+        set_session(game.root, game.session);
+        frame(game.app, 1);
+        CHECK(campaign.empty());
+        frame(game.app, 1);
+        CHECK(campaign.empty());
+        game.set_date(date);
     });
 
     run("anvil-game.commands: the unit panel's commands, posted to the session", [&] {
