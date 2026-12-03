@@ -2,12 +2,15 @@
 
 #include "core/crash_history.hpp"
 #include "core/game_build.hpp"
+#include "core/list_declined.hpp"
 #include "core/log.hpp"
 #include "core/plugin_id.hpp"
+#include "core/withdrawn_kept.hpp"
 #include "files.hpp"
 #include "game.hpp"
 #include "i18n/message.hpp"
 #include "i18n/translate.hpp"
+#include "mods.hpp"
 #include "plugin_zip.hpp"
 
 #include <windows.h>
@@ -69,12 +72,18 @@ const char* kind_name(ElevatedStep::Kind kind) {
     case ElevatedStep::Kind::Plan: return "plan";
     case ElevatedStep::Kind::PluginZip: return "plugin_zip";
     case ElevatedStep::Kind::WriteFile: return "write_file";
+    case ElevatedStep::Kind::Approve: return "approve";
+    case ElevatedStep::Kind::Revoke: return "revoke";
+    case ElevatedStep::Kind::KeepWithdrawn: return "keep_withdrawn";
+    case ElevatedStep::Kind::RemovePlugin: return "remove_plugin";
     }
     return "";
 }
 
 std::optional<ElevatedStep::Kind> kind_named(std::string_view name) {
-    for (const auto kind : {ElevatedStep::Kind::Plan, ElevatedStep::Kind::PluginZip, ElevatedStep::Kind::WriteFile}) {
+    using Kind = ElevatedStep::Kind;
+    for (const auto kind : {Kind::Plan, Kind::PluginZip, Kind::WriteFile, Kind::Approve, Kind::Revoke, Kind::KeepWithdrawn,
+                            Kind::RemovePlugin}) {
         if (name == kind_name(kind)) return kind;
     }
     return std::nullopt;
@@ -133,14 +142,22 @@ ElevatedResult run_plugin_zip(const ElevatedStep& step, const fs::path& folder, 
     return result;
 }
 
-ElevatedResult run_write_file(const ElevatedStep& step) {
-    // No link below the game folder is followed: each part that exists is checked.
-    fs::path at = step.game;
-    for (const auto& part : fs::path(widen(step.target))) {
+// The first part of `path` below `game` that is a link, relative to `game`;
+// "" when none is. No step follows a link out of the game folder.
+std::string link_below(const fs::path& game, const fs::path& path) {
+    fs::path at = game;
+    for (const auto& part : path.lexically_relative(game)) {
         at /= part;
-        if (is_link(at)) return refused(utf8(at.lexically_relative(step.game)) + " is a link; nothing was written");
+        if (is_link(at)) return utf8(at.lexically_relative(game).generic_wstring());
     }
+    return {};
+}
+
+ElevatedResult run_write_file(const ElevatedStep& step) {
     const fs::path file = step.game / fs::path(widen(step.target)).make_preferred();
+    if (const std::string link = link_below(step.game, file); !link.empty()) {
+        return refused(link + " is a link; nothing was written");
+    }
     std::error_code ec;
     const bool exists = fs::exists(file, ec);
     const std::string now = exists ? sha256_file(file) : std::string();
@@ -158,6 +175,55 @@ ElevatedResult run_write_file(const ElevatedStep& step) {
         return result;
     }
     result.ok = write_file_atomic(file, step.content, result.error, &result.access_denied);
+    return result;
+}
+
+// Approve, Revoke, KeepWithdrawn and RemovePlugin: the Manager's own call,
+// which checks the folder as it is now and changes nothing when Windows
+// refuses one of its files.
+ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package) {
+    const fs::path anvil_dir = step.game / "anvil";
+    std::vector<fs::path> written;
+    switch (step.kind) {
+    case ElevatedStep::Kind::Approve:
+    case ElevatedStep::Kind::Revoke:
+        // trust.toml, list-declined.toml and the plugin's approved copies.
+        written = {anvil_dir / "trust.toml", list_declined_path(anvil_dir),
+                   anvil_dir / "data" / "anvil" / "approved" / widen(step.plugin_id)};
+        break;
+    case ElevatedStep::Kind::KeepWithdrawn: written = {withdrawn_kept_file(anvil_dir)}; break;
+    case ElevatedStep::Kind::RemovePlugin:
+        written = {anvil_dir / "plugins" / widen(step.plugin_folder), anvil_dir / "data" / "anvil" / "manager"};
+        break;
+    default: return refused("unknown step");
+    }
+    for (const fs::path& path : written) {
+        if (const std::string link = link_below(step.game, path); !link.empty()) {
+            return refused(link + " is a link; nothing was changed");
+        }
+    }
+    cli::GameModPlugin shown;
+    shown.id = step.plugin_id;
+    shown.descriptor = step.mod;
+    shown.mod = step.mod_name;
+    shown.hash = step.plugin_hash;
+    ElevatedResult result;
+    switch (step.kind) {
+    case ElevatedStep::Kind::Approve:
+        result.ok = approve_shown_plugin(step.game, step.user_dir, local_plugin_ids(step.game), shown, result.error,
+                                         &result.access_denied);
+        break;
+    case ElevatedStep::Kind::Revoke:
+        result.ok = revoke_shown_plugin(step.game, shown, result.error, step.declined, &result.access_denied);
+        break;
+    case ElevatedStep::Kind::KeepWithdrawn:
+        result.ok = keep_withdrawn_version(step.game, step.plugin_hash, result.error, &result.access_denied);
+        break;
+    default:
+        result.ok = remove_plugin_folder(step.game, step.plugin_folder, package.standard_plugins, result.error,
+                                         &result.access_denied);
+        break;
+    }
     return result;
 }
 
@@ -217,6 +283,20 @@ std::string write_step_request(const fs::path& folder, ElevatedStep step, const 
         table.insert("content", step.content);
         table.insert("remove", step.remove);
         break;
+    case ElevatedStep::Kind::Approve:
+        table.insert("user_dir", utf8(step.user_dir));
+        table.insert("plugin_id", step.plugin_id);
+        table.insert("mod", step.mod);
+        table.insert("plugin_hash", step.plugin_hash);
+        break;
+    case ElevatedStep::Kind::Revoke:
+        table.insert("plugin_id", step.plugin_id);
+        table.insert("mod", step.mod);
+        table.insert("mod_name", step.mod_name);
+        table.insert("declined", step.declined);
+        break;
+    case ElevatedStep::Kind::KeepWithdrawn: table.insert("plugin_hash", step.plugin_hash); break;
+    case ElevatedStep::Kind::RemovePlugin: table.insert("plugin_folder", step.plugin_folder); break;
     }
     std::ostringstream text;
     text << table << "\n";
@@ -290,6 +370,36 @@ std::optional<ElevatedStep> read_step_request(const fs::path& folder, std::strin
             return std::nullopt;
         }
         break;
+    case ElevatedStep::Kind::Approve:
+    case ElevatedStep::Kind::Revoke:
+        step.user_dir = from_utf8(value_or<std::string>(table, "user_dir", ""));
+        step.plugin_id = value_or<std::string>(table, "plugin_id", "");
+        step.mod = value_or<std::string>(table, "mod", "");
+        step.mod_name = value_or<std::string>(table, "mod_name", "");
+        step.plugin_hash = value_or<std::string>(table, "plugin_hash", "");
+        step.declined = value_or(table, "declined", false);
+        if (!is_valid_plugin_id(step.plugin_id) || step.mod.empty() ||
+            (step.kind == ElevatedStep::Kind::Approve &&
+             (step.plugin_hash.size() != 64 || !step.user_dir.is_absolute() || !fs::is_directory(step.user_dir, ec)))) {
+            error = "the request's plugin is not described";
+            return std::nullopt;
+        }
+        break;
+    case ElevatedStep::Kind::KeepWithdrawn:
+        step.plugin_hash = value_or<std::string>(table, "plugin_hash", "");
+        if (step.plugin_hash.size() != 64) {
+            error = "the request's version is not described";
+            return std::nullopt;
+        }
+        break;
+    case ElevatedStep::Kind::RemovePlugin:
+        step.plugin_folder = value_or<std::string>(table, "plugin_folder", "");
+        if (step.plugin_folder.empty() || step.plugin_folder.find_first_of("/\\") != std::string::npos ||
+            !unsafe_path_reason(step.plugin_folder).empty()) {
+            error = "the request's plugin folder is not one";
+            return std::nullopt;
+        }
+        break;
     }
     return step;
 }
@@ -303,6 +413,10 @@ ElevatedResult run_step(const ElevatedStep& step, const fs::path& folder, const 
     case ElevatedStep::Kind::Plan: return run_plan(step, package, manager_exe, schedule_removal);
     case ElevatedStep::Kind::PluginZip: return run_plugin_zip(step, folder, package);
     case ElevatedStep::Kind::WriteFile: return run_write_file(step);
+    case ElevatedStep::Kind::Approve:
+    case ElevatedStep::Kind::Revoke:
+    case ElevatedStep::Kind::KeepWithdrawn:
+    case ElevatedStep::Kind::RemovePlugin: return run_plugin_step(step, package);
     }
     return refused("unknown step");
 }

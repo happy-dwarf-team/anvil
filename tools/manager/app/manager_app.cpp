@@ -611,6 +611,17 @@ void ManagerApp::draw() {
                std::move(e));
         shot_dialog_.clear();
     }
+    if (shot_dialog_ == "denied-approve" && settled()) {
+        // An approval Windows refused before it changed anything, with the same offer.
+        const std::string what = tr("The plugin was not approved");
+        Elevation e;
+        e.step.kind = ElevatedStep::Kind::Approve;
+        e.step.game = game_;
+        e.what = what;
+        failed(what, trf("Windows refused access to {0} (error {1}); nothing was changed", {u8(game_ / "anvil"), "5"}),
+               std::move(e));
+        shot_dialog_.clear();
+    }
     if (shot_dialog_ == "elevating" && settled()) {
         shot_elevating_ = true;
         shot_dialog_.clear();
@@ -1311,21 +1322,38 @@ void ManagerApp::draw_approve_modal() {
         return;
     }
     if (answer == DialogAnswer::Act) {
+        // A listed version approved by hand with the opt-in off: the result offers it (design §14).
+        const bool offer = !snapshot_->report->choices.anvil_toml.trusted_list && mui::list_would_approve(prompt.origin);
+        const auto approved = [this, offer, id = p.id, version = p.version] {
+            offer_id_ = offer ? id : std::string();
+            if (offer) offer_version_ = version;
+        };
         std::string error;
-        if (!approve_shown_plugin(game_, eu4_user_dir(game_), *snapshot_->report, p, error)) {
+        bool denied = false;
+        const fs::path user = eu4_user_dir(game_);
+        if (!approve_shown_plugin(game_, user, *snapshot_->report, p, error, &denied)) {
+            std::optional<Elevation> retry;
+            if (denied) {
+                // The elevated copy reads the playset again and approves only the files the player saw.
+                Elevation e;
+                e.step.kind = ElevatedStep::Kind::Approve;
+                e.step.game = game_;
+                e.step.user_dir = user;
+                e.step.plugin_id = p.id;
+                e.step.mod = p.descriptor;
+                e.step.plugin_hash = p.hash;
+                e.what = tr("The plugin was not approved");
+                e.done = [approved](const ElevatedResult&) { approved(); };
+                retry = std::move(e);
+            }
             ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
             approve_.reset();
-            failed(tr("The plugin was not approved"), error);
+            failed(tr("The plugin was not approved"), error, std::move(retry));
             refresh();
             return;
         }
-        // A listed version approved by hand with the opt-in off: the result offers it (design §14).
-        offer_id_.clear();
-        if (!snapshot_->report->choices.anvil_toml.trusted_list && mui::list_would_approve(prompt.origin)) {
-            offer_id_ = p.id;
-            offer_version_ = p.version;
-        }
+        approved();
         approve_.reset();
         refresh();
         ImGui::CloseCurrentPopup();

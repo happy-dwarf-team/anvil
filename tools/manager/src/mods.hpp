@@ -3,8 +3,13 @@
 #include "cli/game.hpp"
 #include "core/list_approval.hpp"
 
+#include <windows.h>
+
 #include <filesystem>
+#include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace anvil::manager {
 
@@ -12,20 +17,45 @@ namespace anvil::manager {
 // approve_shown_plugin would take, and not what this mod already has approved.
 bool can_approve_shown(const cli::GameModPlugin& shown);
 
+// Whether Windows lets this process replace each of `files` the way
+// write_file_atomic does (a new file beside it, then the file replaced; a
+// folder still missing is made below the nearest one that exists), tried
+// before a step changes anything. 0, or the Windows error of the first it
+// refuses, with the file or folder in `refused`.
+DWORD refused_write(const std::vector<std::filesystem::path>& files, std::filesystem::path& refused);
+
 // Approves the plugin from a mod that the Manager showed (an entry of
 // `report`, which check_game made for `game_dir` and `user_dir`): the
 // playset is read again, and the approval goes through only when the same
 // mod still has that plugin with the hash that was shown (design §14). The
 // game is not running, so no approved copy is in use. False with `error`.
+// When Windows refuses a file the approval writes, nothing is changed and
+// `access_denied` is set: running it as administrator may help.
 bool approve_shown_plugin(const std::filesystem::path& game_dir, const std::filesystem::path& user_dir,
-                          const cli::GameReport& report, const cli::GameModPlugin& shown, std::string& error);
+                          const cli::GameReport& report, const cli::GameModPlugin& shown, std::string& error,
+                          bool* access_denied = nullptr);
+// The same with `local_ids`, the ids of anvil/plugins (local_plugin_ids), in
+// place of the report's; only the id, mod descriptor and hash of `shown` count.
+bool approve_shown_plugin(const std::filesystem::path& game_dir, const std::filesystem::path& user_dir,
+                          const std::set<std::string>& local_ids, const cli::GameModPlugin& shown, std::string& error,
+                          bool* access_denied = nullptr);
+
+// The ids of anvil/plugins as the plugin inventory has them: plugin.toml's,
+// or the folder's name where it does not parse.
+std::set<std::string> local_plugin_ids(const std::filesystem::path& game_dir);
 
 // Removes the approval of the shown plugin's id, when it binds the id to
 // that plugin's mod, and its approved copies. `declined`: the player revoked a
 // version that is not withdrawn, so the team's list does not approve it from
-// that mod again (list-declined.toml, ADR 0016 point 19).
+// that mod again (list-declined.toml, ADR 0016 point 19). `access_denied` as
+// for an approval.
 bool revoke_shown_plugin(const std::filesystem::path& game_dir, const cli::GameModPlugin& shown, std::string& error,
-                         bool declined = false);
+                         bool declined = false, bool* access_denied = nullptr);
+
+// Keeps a withdrawn version the player chose to keep (withdrawn-kept.txt,
+// add_withdrawn_kept). `access_denied` as for an approval.
+bool keep_withdrawn_version(const std::filesystem::path& game_dir, std::string_view hash, std::string& error,
+                            bool* access_denied = nullptr);
 
 // The team's list's approvals (ADR 0016 point 17), at the Manager's start and
 // when the player turns the opt-in on, while the game does not run: the
