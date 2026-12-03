@@ -644,6 +644,10 @@ if(ANVIL_BUILD_TESTS)
     target_link_libraries(anvil_script_tests PRIVATE anvil_loader)
     add_dependencies(anvil_script_tests anvil_script)
     add_test(NAME anvil_script_tests COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin)
+    # The same plugin on an image whose effect vtable it does not know: a
+    # process of its own, since the DLL loads once.
+    add_test(NAME anvil_script_unknown_vtable_tests
+        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-effect-vtable)
 
     # The symbols.lock of anvil-game and of every example matches its
     # symbols.toml (anvil check without --exe; the locks come from anvil check

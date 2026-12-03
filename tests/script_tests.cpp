@@ -381,7 +381,9 @@ struct FakeEu4 {
     static constexpr uint32_t kDlcVtable = 0x1D172B0;
     uint8_t* base = nullptr;
 
-    FakeEu4() {
+    // `known_effect_vtable` false: the effect vtable's member reader slot is
+    // not the hooked function, as on a build whose vtable this plugin does not know.
+    explicit FakeEu4(bool known_effect_vtable = true) {
         base = static_cast<uint8_t*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
         commit(0x0, PAGE_READWRITE);
         for (uint32_t page :
@@ -404,7 +406,7 @@ struct FakeEu4 {
         jump(0x5ED100, &fake_base_get_desc);
         jump(0x5ED200, &fake_slot);
         for (int i = 0; i < 19; ++i) put_pointer(kVtable + 8 * i, address(0x5ED200));
-        put_pointer(kVtable + 8 * 4, address(0x5DEC50));
+        if (known_effect_vtable) put_pointer(kVtable + 8 * 4, address(0x5DEC50));
         put_pointer(kVtable + 8 * 13, address(0x5ED100));
         g_vtable_address = address(kVtable);
         jump(0xCC5BA0 + 28, &fake_has_dlc_assign);
@@ -560,15 +562,92 @@ uint32_t consumer_describe(void*, const AnvilScriptCall* call, char* utf8, uint3
     return static_cast<uint32_t>(g_line.size());
 }
 
+// A build whose effect vtable is not the one the plugin knows: the plugin still
+// loads, without anvil-script.effects, and the Day end and has_dlc work. A
+// process of its own, since the plugin's DLL loads once.
+int unknown_effect_vtable_tests(const fs::path& plugins_dir) {
+    FakeEu4& image = *new FakeEu4(false);
+    TestStart& start = *new TestStart(image.address(0), FakeEu4::kSize, kBuild);
+    AnvilControlService& control = *new AnvilControlService{};
+    control.size = sizeof(control);
+    control.plugin_of = control_plugin_of;
+    control.status = control_status;
+    control.plugin = control_plugin;
+    CHECK(start.bus.register_service("anvil", ANVIL_CONTROL_SERVICE, ANVIL_CONTROL_VERSION, &control) == ANVIL_OK);
+
+    run("script plugin: an effect vtable it does not know costs only the effects", [&] {
+        const auto dir = plugins_dir / "anvil-script";
+        const std::filesystem::path laid_out = synthetic::synthetic_plugin(
+            dir, image.base, FakeEu4::kSize, kBuild,
+            {{"effect_vtable_site.vtable", FakeEu4::kVtable}, {"has_dlc_make.dlc_vtable", FakeEu4::kDlcVtable}});
+        CHECK(!laid_out.empty());
+        if (laid_out.empty()) return;
+        CHECK(start.add(laid_out) != nullptr);
+        start.add(plugin_toml("anvil-game"));
+        start.make();
+        AnvilPlugin* p = start.load("anvil-script");
+        CHECK(p != nullptr);
+        if (p == nullptr) return;
+        // The Day end's hook, has_dlc's and set_session's; none on the member reader.
+        CHECK(start.changes.count(p->owner) == 3);
+        CHECK(contains(start.log, "anvil-script: the effect vtable is not the one this plugin knows: no "
+                                  "anvil-script.effects"));
+        CHECK(start.bus.get_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION) == nullptr);
+
+        const auto* day_end = static_cast<const AnvilScriptDayEndService*>(
+            start.bus.get_service(ANVIL_SCRIPT_DAY_END_SERVICE, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION));
+        CHECK(day_end != nullptr);
+        if (day_end == nullptr) return;
+        auto* chisel = reinterpret_cast<AnvilPlugin*>(0x10);
+        g_plugins[chisel] = {"chisel", true, true, false};
+        static int days = 0;
+        CHECK(day_end->subscribe(chisel, [](void*, const AnvilScriptDay*) { ++days; }, nullptr) == ANVIL_OK);
+        FakeGameState& game_state = *new FakeGameState;
+        game_state.date = hours_of(1444, 12, 31);
+        reinterpret_cast<void (*)(void*)>(image.address(0x758430))(&game_state);
+        CHECK(days == 1);
+
+        // The game's member reader is not hooked: a member reaches it as it is.
+        Reader& reader = *new Reader;
+        std::snprintf(reader.lhs.text, sizeof reader.lhs.text, "%s", "chisel_set_terrain");
+        Parent parent;
+        g_read_keys.clear();
+        reinterpret_cast<ReadMemberFn*>(image.address(0x5DEC50))(&parent.effect, &reader, 0xF);
+        CHECK((g_read_keys == std::vector<std::string>{"chisel_set_terrain"}) && parent.children() == 0);
+
+        // has_dlc answers for a plugin's name.
+        FakeDlcTrigger gate;
+        gate.vtable = reinterpret_cast<const void*>(g_dlc_vtable_address);
+        Token& token = *new Token;
+        std::snprintf(token.text, sizeof token.text, "%s", "anvil:chisel");
+        CHECK(reinterpret_cast<bool (*)(void*, const void*)>(image.address(0xCC5BA0))(&gate, &token));
+        CHECK(gate.vtable != reinterpret_cast<const void*>(g_dlc_vtable_address));
+        AnvilGameSession s{};
+        s.size = sizeof(s);
+        s.change = ANVIL_GAME_SESSION_STARTED;
+        s.number = 1;
+        CHECK(start.host.publish(start.handle("anvil-game"), ANVIL_GAME_EVENT_SESSION, &s) == ANVIL_OK);
+        FakeScope scope{1, "RUS"};
+        CHECK(reinterpret_cast<bool (* const*)(void*, void*)>(gate.vtable)[6](&gate, &scope));
+    });
+
+    if (g_failures) {
+        for (const auto& l : start.log) std::printf("    log: %s\n", l.c_str());
+    }
+    std::printf("%d checks, %d failed\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: anvil_script_tests <plugins folder>\n");
+        std::printf("usage: anvil_script_tests <plugins folder> [--unknown-effect-vtable]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash in the game's stand-ins keeps what came before
     const fs::path plugins_dir = fs::absolute(argv[1]);
+    if (argc > 2 && std::string(argv[2]) == "--unknown-effect-vtable") return unknown_effect_vtable_tests(plugins_dir);
     registry_tests();
     day_end_tests();
     gate_tests();
@@ -621,6 +700,18 @@ int main(int argc, char** argv) {
         bus.get_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION));
     CHECK(service != nullptr && service->size == sizeof(AnvilScriptEffectsService));
     if (service == nullptr) return 1;
+
+    // anvil-game's session event, which the core hears first: it has suspended
+    // and resumed by the time anvil-script asks who is suspended.
+    AnvilPlugin& game_plugin = *start.handle("anvil-game");
+    const auto session = [&](std::uint32_t change, std::uint32_t multiplayer) {
+        AnvilGameSession s{};
+        s.size = sizeof(s);
+        s.change = change;
+        s.multiplayer = multiplayer;
+        s.number = 1;
+        CHECK(host.publish(&game_plugin, ANVIL_GAME_EVENT_SESSION, &s) == ANVIL_OK);
+    };
 
     auto* chisel = reinterpret_cast<AnvilPlugin*>(0x10);
     auto* reader_only = reinterpret_cast<AnvilPlugin*>(0x20);
@@ -725,13 +816,34 @@ int main(int argc, char** argv) {
         CHECK(g_executed.size() == 4 && g_executed[3].country.empty());
     });
 
-    run("script plugin: a suspended owner's effect does nothing", [&] {
+    run("script plugin: a suspended owner's effect does nothing, as of the last session event", [&] {
         FakeScope scope{295, "RUS"};
+        GameString prefix{}, out{};
         g_executed.clear();
         g_plugins[chisel].suspended = true;
+        // The core suspends when a session starts: until its event the answer stays.
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        CHECK(g_executed.size() == 1);
+        session(ANVIL_GAME_SESSION_STARTED, 0);
+        g_executed.clear();
+        g_strings.clear();
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        reinterpret_cast<DescribeFn*>(slots[13])(effect, &out, &scope, &prefix, 0, false);
+        CHECK(g_executed.empty() && g_strings.empty() && out.size == 0);
+        g_plugins[chisel].suspended = false;
+        session(ANVIL_GAME_SESSION_ENDED, 0);
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        CHECK(g_executed.size() == 1);
+        // A multiplayer lobby suspends outside a session (anvil#466): its event asks too.
+        g_plugins[chisel].suspended = true;
+        CHECK(host.publish(&game_plugin, "anvil-game.lobby", nullptr) == ANVIL_OK);
+        g_executed.clear();
         reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
         CHECK(g_executed.empty());
         g_plugins[chisel].suspended = false;
+        CHECK(host.publish(&game_plugin, "anvil-game.lobby", nullptr) == ANVIL_OK);
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        CHECK(g_executed.size() == 1);
     });
 
     run("script plugin: the description slot frees the prefix through the base and builds the game's string", [&] {
@@ -852,9 +964,11 @@ int main(int argc, char** argv) {
         CHECK(called.size() == 3 && called[0].day == 2 && called[0].flags == 0);
         game_state.date = hours_of(1445, 1, 31);
         g_plugins[late].suspended = true;
+        session(ANVIL_GAME_SESSION_STARTED, 0);
         called.clear();
         daily_tick(&game_state);
         g_plugins[late].suspended = false;
+        session(ANVIL_GAME_SESSION_ENDED, 0);
         CHECK(called.size() == 2 && called[0].who == "chisel" && called[1].who == "chisel2");
         if (called.size() == 2) {
             CHECK(called[0].month == 2 && called[0].day == 1 && called[0].flags == ANVIL_SCRIPT_DAY_NEW_MONTH);
@@ -882,15 +996,6 @@ int main(int argc, char** argv) {
 
     // has_dlc: anvil-game's session event decides; the game's own names stay the game's.
     auto* assign = reinterpret_cast<bool (*)(void*, const void*)>(image.address(0xCC5BA0));
-    AnvilPlugin& game_plugin = *start.handle("anvil-game");
-    const auto session = [&](std::uint32_t change, std::uint32_t multiplayer) {
-        AnvilGameSession s{};
-        s.size = sizeof(s);
-        s.change = change;
-        s.multiplayer = multiplayer;
-        s.number = 1;
-        CHECK(host.publish(&game_plugin, ANVIL_GAME_EVENT_SESSION, &s) == ANVIL_OK);
-    };
     const auto evaluate = [](FakeDlcTrigger& t) {
         using EvaluateFn = bool(void*, void*);
         FakeScope scope{1, "RUS"};

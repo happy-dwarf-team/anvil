@@ -111,7 +111,7 @@ A block on a registered key, and a value over 255 bytes, are passed to the game,
 
 **Execute.** The game calls slot 15 (the execution: the effect, the scope, an `int`) where it runs its own effects: an event option or a decision inside the command that every client runs, an on-action in the tick, a scripted effect wherever it is used [live: on the main thread, inside the command of an event option and of an AI decision; the `int` was 0]. The service:
 
-1. returns at once when the owner is suspended (design §13), asked through `anvil.control` at each call;
+1. returns at once when the owner is suspended (design §13), asked through `anvil.control` at each call (since Anvil 1.29: at each session event, design §4);
 2. fills `AnvilScriptScope` from the scope's own fields, as the game's simple effects read them: the province at `+0x28` of the scope (as the province culture effect reads it), the country's tag at `+0x44` when `+0x4B` is set and at `+0x2C` otherwise (as the treasury effect reads it), `""` when that tag is not valid. The effect's own getters of its scope's province ID and country tag are not used: they answer only for an effect's scope bits (`ROOT`, `FROM`, event targets), which the service's effects never have, and gave 0 and `---` in the game [live]. In a province scope the country is `""` [live];
 3. calls the plugin's `execute`.
 
