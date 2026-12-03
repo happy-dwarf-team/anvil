@@ -22,15 +22,17 @@ tried on a real Anbennar log of 19 649 lines and 18 831 messages); the reasons a
   switch is above the list of the **Plugins** tab of the Anvil panel, like every plugin's window.
 - Off: the window hides and is not refreshed. A table already started keeps counting until the
   game closes (nothing is unloaded in API 2).
-- The window needs `anvil-overlay` (an optional dependency) and, for its buttons,
-  `anvil-game`, as every overlay panel does. On OpenGL nothing is drawn.
+- The window needs `anvil-overlay` 1.29 or newer, whose panels send events, and `anvil-game`,
+  which runs them on the game's main thread (both optional dependencies,
+  [ADR 0019](adr/0019-panel-events-and-rows.md)); without them the plugin only throttles. On
+  OpenGL nothing is drawn.
 
 ## What it shows
 
 From the top:
 
-1. **Messages**: how many, and how many lines they have in all; **Show only new (N)** and
-   **Mark all seen**, the loop of a modder: change, reload, what is new. A message is new while
+1. **Messages**: how many, and how many lines they have in all; the checkbox **Show only new
+   (N)** and **Mark all seen**, the loop of a modder: change, reload, what is new. A message is new while
    its count is above the count it had when everything was marked seen; a heading counts its new
    items, and an item starts with `*`.
 2. One heading per kind, with its number of messages and lines, in this order:
@@ -42,8 +44,8 @@ From the top:
    - **Localisation**, **Interface (.gui, .gfx)**, **Graphics and fonts**, **Other**.
    - **Files the game could not open or check**, last: one item per kind of line (`Could not
      open file`, `Invalid file when updating checksum`), which opens to the list of files.
-3. Inside an open heading, its items by count, the largest first, at most 30. A click opens an
-   item's details:
+3. Inside an open heading, indented, its items by count, the largest first, at most 30. Each
+   item is a heading of its own; one is open at a time, with its details below it:
    - the text, and its count: lines written and lines counted by the throttle;
    - **Context**, when the game names what was running: its own `, Context: "<text>"`, which it
      writes before `, Error:` for a few paths only (below);
@@ -127,10 +129,13 @@ notification, a filter, an editor other than VS Code, a link to Etch.
   messages count only in `untracked`.
 - Strings never move and are never freed, so the service's pointers stay valid until the
   process ends, as API 2 requires.
-- The panel's thread wakes once a second. While the window is shown and the table's version has
-  changed, it reads only the messages whose version is newer, regroups, and hands the overlay
-  at most 1 000 rows. A hidden window costs that wake-up and nothing else; with the setting off
-  there is no thread.
+- The panel has no thread of its own (since 1.29). Its events run on the game's main thread: the
+  overlay sends a REFRESH once a second while the window is shown and drawn, and when the table's
+  version has changed the plugin reads only the messages whose version is newer, regroups, and
+  hands the overlay at most 1 000 rows. Looking up the files the messages name in the playset
+  reads the disk, so it runs on a thread started for that lookup, which hands over the rows when
+  it is done; a search and the opening of a link have threads of their own as before. A hidden
+  window gets no events and costs nothing; with the setting off nothing is queued.
 
 ## Tests
 

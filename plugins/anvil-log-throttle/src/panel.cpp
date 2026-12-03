@@ -1,19 +1,24 @@
-// The panel's thread, its clicks and what they do outside the panel (open a
+// The panel's events, its clicks and what they do outside the panel (open a
 // link, copy, search). The rows come from errors_model.cpp.
 //
-// One thread of the plugin, started when the setting is first on and Anvil
-// has loaded every plugin (anvil.plugins_loaded: only an active plugin hears
-// it, so a plugin whose changes could not be enabled shows no panel), does all
-// the panel's work: it creates and shows the panel (a setting's callback runs
-// inside the overlay's own drawing, where it must not call the overlay back),
-// and once a second, while the panel is shown, it reads what changed in the
-// table and hands over new rows. A hidden panel costs a wake-up a second.
-// Clicks come on the game's main thread (anvil-game's run_on_main_thread) and
-// only change the view and wake the thread; a search and the opening of a
-// link run on threads of their own. The files of the playset are read
-// outside g_mutex, so a click never waits for them.
+// The panel's events and clicks run on the game's main thread (ADR 0019,
+// anvil-game's run_on_main_thread), and so does the work a setting change or
+// anvil.plugins_loaded queues (a setting's callback runs inside the overlay's
+// own drawing, where it must not call the overlay back): it creates and shows
+// the panel once Anvil has loaded every plugin (only an active plugin hears
+// that event, so a plugin whose changes could not be enabled shows no panel).
+// While the panel is shown the overlay sends a REFRESH once a second; the
+// plugin then reads what changed in the table and hands over new rows. A
+// hidden panel gets no events, and the plugin has no thread of its own.
+//
+// What reads the disk stays off the main thread: the files the messages name
+// are looked up in the playset on a thread started for that lookup, which
+// hands over the rows when it is done; a search and the opening of a link run
+// on threads of their own. The files are read outside g_mutex, so a click
+// never waits for them.
 #include "panel.hpp"
 
+#include <anvil/anvil_game.h>
 #include <anvil/anvil_panel.h>
 
 #include <windows.h>
@@ -22,7 +27,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -39,25 +43,24 @@ namespace se = script_errors;
 
 namespace {
 
+constexpr std::uint32_t kRefreshMs = 1000;
+
 const AnvilPanelService* g_panels = nullptr;
+const AnvilGameService* g_game = nullptr;
 Tally* g_tally = nullptr;
-AnvilPanel* g_panel = nullptr;  // the thread's
+AnvilPanel* g_panel = nullptr;  // the main thread's
 
 std::atomic<bool> g_on{false};
-std::atomic<bool> g_show{false};  // show it at the next wake-up
-std::atomic<bool> g_started{false};
+std::atomic<bool> g_queued{false};   // apply() is queued
+std::atomic<bool> g_looking{false};  // a lookup thread runs
 // anvil.plugins_loaded came: the plugin's changes are live. With g_on a
 // Dekker pair (set_on stores g_on and reads g_active, the event stores
 // g_active and reads g_on): both sides use sequentially consistent order, or
-// each could miss the other's store and no thread would start.
+// each could miss the other's store and the panel would not show.
 std::atomic<bool> g_active{false};
-bool g_from_start = false;  // set before the thread starts
+bool g_from_start = false;  // set at load
 
-std::mutex g_wake_mutex;
-std::condition_variable g_wake_cv;
-bool g_wake = false;
-
-// The model and the view, for the thread, the clicks and the searches.
+// The model and the view, for the events, the clicks and the threads.
 std::mutex g_mutex;
 se::Model& g_model = *new se::Model;  // kept for the process, like every pointer of a panel
 se::View g_view;
@@ -66,15 +69,11 @@ std::uint64_t g_version = 0;  // of the table, as far as the model has read it
 std::vector<se::Layer> g_layers;
 bool g_layers_read = false;
 
-se::Texts texts() { return se::Texts{se::lang_of(g_panels->language != nullptr ? g_panels->language() : "en")}; }
+// Rows handed over one at a time, each built from the model as it is then, so
+// the last set_rows always shows the latest model.
+std::mutex g_publish;
 
-void wake() {
-    {
-        std::lock_guard lock(g_wake_mutex);
-        g_wake = true;
-    }
-    g_wake_cv.notify_one();
-}
+se::Texts texts() { return se::Texts{se::lang_of(g_panels->language != nullptr ? g_panels->language() : "en")}; }
 
 // The playset's layers, read once. Not under g_mutex: the files are read
 // outside it, and two threads that both read them keep the first answer.
@@ -101,16 +100,42 @@ struct Lookup {
     std::string layer;
 };
 
-// Under g_mutex: a message to look up.
-void want_locked(const se::Message& m, std::vector<Lookup>& out) {
-    if (m.resolve_tried || m.file.empty() || m.kind == se::Kind::files) return;
-    out.push_back(Lookup{m.index, m.file, {}, {}});
+// Under g_mutex: the files the game names, looked up once, for the messages
+// the panel can show with them.
+std::vector<Lookup> wanted_locked() {
+    std::vector<Lookup> out;
+    const auto want = [&out](const se::Message& m) {
+        if (m.resolve_tried || m.file.empty() || m.kind == se::Kind::files) return;
+        out.push_back(Lookup{m.index, m.file, {}, {}});
+    };
+    for (std::uint64_t i = 0; i < g_model.size(); ++i) {
+        const se::Message* m = g_model.message(i);
+        if (m != nullptr && m->kind == se::Kind::located) want(*m);
+    }
+    for (const se::Message* m : g_model.item(g_view.selected)) {
+        if (m->kind != se::Kind::located) want(*m);
+    }
+    return out;
+}
+
+// Off the main thread: reads the disk.
+void resolve(std::vector<Lookup>& lookups) {
+    const std::vector<se::Layer> found_in = layers();
+    for (Lookup& l : lookups) se::resolve(found_in, l.file, l.resolved, l.layer);
+    std::lock_guard lock(g_mutex);
+    for (Lookup& l : lookups) {
+        se::Message* m = g_model.message(l.index);
+        if (m == nullptr || m->resolve_tried || m->file != l.file) continue;
+        m->resolve_tried = true;
+        m->resolved = std::move(l.resolved);
+        m->layer = std::move(l.layer);
+    }
 }
 
 // What changed in the table since the last read, into the model.
-bool read_table() {
+void read_table() {
     const TallyTotals totals = g_tally->totals();
-    if (totals.version == g_version) return false;
+    if (totals.version == g_version) return;
     std::vector<TallyRow> rows;
     std::uint64_t first = 0;
     std::lock_guard lock(g_mutex);
@@ -124,41 +149,15 @@ bool read_table() {
     }
     g_version = totals.version;
     g_dirty = true;
-    return true;
 }
 
-void publish() {
+// Any thread: the rows of the model as it is now.
+void hand_over() {
     const se::Texts t = texts();
+    std::lock_guard publishing(g_publish);
     std::vector<se::Row> rows;
-    // The files the game names: looked up once, for the messages the panel can
-    // show with them. Collected under g_mutex, looked up outside it.
-    std::vector<Lookup> lookups;
     {
         std::lock_guard lock(g_mutex);
-        if (!g_dirty) return;
-        // A click while the files are looked up sets it again: the next pass shows it.
-        g_dirty = false;
-        for (std::uint64_t i = 0; i < g_model.size(); ++i) {
-            const se::Message* m = g_model.message(i);
-            if (m != nullptr && m->kind == se::Kind::located) want_locked(*m, lookups);
-        }
-        for (const se::Message* m : g_model.item(g_view.selected)) {
-            if (m->kind != se::Kind::located) want_locked(*m, lookups);
-        }
-    }
-    if (!lookups.empty()) {
-        const std::vector<se::Layer> found_in = layers();
-        for (Lookup& l : lookups) se::resolve(found_in, l.file, l.resolved, l.layer);
-    }
-    {
-        std::lock_guard lock(g_mutex);
-        for (Lookup& l : lookups) {
-            se::Message* m = g_model.message(l.index);
-            if (m == nullptr || m->resolve_tried || m->file != l.file) continue;
-            m->resolve_tried = true;
-            m->resolved = std::move(l.resolved);
-            m->layer = std::move(l.layer);
-        }
         const TallyTotals totals = g_tally->totals();
         rows = g_model.rows(g_view, se::Totals{totals.untracked, g_from_start}, t);
     }
@@ -168,15 +167,73 @@ void publish() {
         out[i].label = rows[i].kind == se::kSeparator ? nullptr : rows[i].label.c_str();
         out[i].value = rows[i].has_value ? rows[i].value.c_str() : nullptr;
         out[i].id = rows[i].id;
+        out[i].indent = rows[i].indent;
+        out[i].state = rows[i].state ? 1u : 0u;
     }
     const AnvilResult r =
         g_panels->set_rows(g_panel, out.data(), static_cast<std::uint32_t>(out.size()), sizeof(AnvilPanelRow));
     if (r != ANVIL_OK) anvil::Host{}.warn("the script errors panel: set_rows failed ({}) for {} rows", static_cast<int>(r), out.size());
 }
 
-// The panel's click callback runs these, under g_mutex, inside the overlay's
-// call: an exception must leave neither the callback nor a thread (which would
-// end the game through std::terminate).
+// The lookup thread: looks up until nothing is wanted, then hands over.
+void look_up() {
+    try {
+        for (;;) {
+            std::vector<Lookup> lookups;
+            {
+                std::lock_guard lock(g_mutex);
+                lookups = wanted_locked();
+            }
+            if (lookups.empty()) break;
+            resolve(lookups);
+        }
+        g_looking.store(false);
+        hand_over();
+    } catch (const std::exception&) {
+        // A failed allocation: the next REFRESH or click tries again.
+        g_looking.store(false);
+        std::lock_guard lock(g_mutex);
+        g_dirty = true;
+    }
+}
+
+// On the main thread, after a change: the rows now, or after a lookup.
+void publish() {
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_dirty) return;
+        g_dirty = false;
+        if (!wanted_locked().empty()) {
+            // A lookup thread that runs takes this want on its next pass, or
+            // the next REFRESH starts one (g_dirty).
+            if (g_looking.exchange(true)) {
+                g_dirty = true;
+                return;
+            }
+            try {
+                std::thread(look_up).detach();
+                return;
+            } catch (const std::exception&) {
+                g_looking.store(false);
+                anvil::Host{}.warn("the script errors panel: cannot start a thread to look up its files");
+            }
+        }
+    }
+    hand_over();
+}
+
+// A search's or a link's thread: the new state, at once.
+void hand_over_from_thread() {
+    try {
+        hand_over();
+    } catch (const std::exception&) {
+        // The next REFRESH shows it.
+    }
+}
+
+// Under g_mutex, inside the overlay's call on the main thread: an exception
+// must leave neither the callback nor a thread (which would end the game
+// through std::terminate).
 void open_link(const std::string& uri, const std::string& what) {
     anvil::Host{}.info("the script errors panel opens {}", uri);
     try {
@@ -192,7 +249,7 @@ void open_link(const std::string& uri, const std::string& what) {
             } catch (const std::exception&) {
                 // A failed allocation: the note stays as it was.
             }
-            wake();
+            hand_over_from_thread();
         }).detach();
     } catch (const std::exception&) {
         anvil::Host{}.warn("the script errors panel: cannot start a thread to open {}", uri);
@@ -248,7 +305,7 @@ bool start_search(std::uint64_t key, std::string token, se::FindIn in) {
                 } catch (const std::exception&) {
                 }
             }
-            wake();
+            hand_over_from_thread();
         }).detach();
         return true;
     } catch (const std::exception&) {
@@ -257,93 +314,117 @@ bool start_search(std::uint64_t key, std::string token, se::FindIn in) {
     }
 }
 
-void click(std::uint64_t id);
+void click(std::uint64_t id) {
+    std::lock_guard lock(g_mutex);
+    g_dirty = true;
+    if (g_model.apply_click(g_view, id)) return;
+    const std::vector<se::Message*> item = g_model.item(g_view.selected);
+    if (item.empty()) return;
+    se::Message& m = *item.front();
+    switch (se::action_of(id)) {
+    case se::Action::open:
+        if (!m.resolved.empty()) open_link(se::vscode_uri(m.resolved, m.line), file_line(m.file, m.line));
+        break;
+    case se::Action::copy:
+        if (!m.resolved.empty()) {
+            const std::string text = file_line(m.resolved, m.line);
+            copy_text(text);
+            g_view.note = texts().f("Copied {0}", {text});
+        }
+        break;
+    case se::Action::open_hit:
+        if (const std::uint64_t h = se::arg_of(id); h < m.hits.size()) {
+            open_link(se::vscode_uri(m.hits[h].abs, m.hits[h].line), file_line(m.hits[h].rel, m.hits[h].line));
+        }
+        break;
+    case se::Action::find:
+        if (m.search == 0 && !m.find.empty()) {
+            m.search = 1;
+            if (!start_search(g_view.selected, m.find, m.find_in)) m.search = 0;
+        }
+        break;
+    default:
+        break;
+    }
+}
 
-// The overlay calls this through a C pointer on the main thread, after a
-// frame: no exception may leave it (the click is then lost, not the game).
+// The overlay calls these through C pointers on the main thread, after a
+// frame: no exception may leave them (the click or event is then lost, not
+// the game).
 void on_click(void*, std::uint64_t id) {
     try {
         click(id);
+        publish();
     } catch (...) {
     }
 }
 
-void click(std::uint64_t id) {
-    {
-        std::lock_guard lock(g_mutex);
-        g_dirty = true;
-        if (!g_model.apply_click(g_view, id)) {
-            const std::vector<se::Message*> item = g_model.item(g_view.selected);
-            if (item.empty()) return;
-            se::Message& m = *item.front();
-            switch (se::action_of(id)) {
-            case se::Action::open:
-                if (!m.resolved.empty()) open_link(se::vscode_uri(m.resolved, m.line), file_line(m.file, m.line));
-                break;
-            case se::Action::copy:
-                if (!m.resolved.empty()) {
-                    const std::string text = file_line(m.resolved, m.line);
-                    copy_text(text);
-                    g_view.note = texts().f("Copied {0}", {text});
-                }
-                break;
-            case se::Action::open_hit:
-                if (const std::uint64_t h = se::arg_of(id); h < m.hits.size()) {
-                    open_link(se::vscode_uri(m.hits[h].abs, m.hits[h].line), file_line(m.hits[h].rel, m.hits[h].line));
-                }
-                break;
-            case se::Action::find:
-                if (m.search == 0 && !m.find.empty()) {
-                    m.search = 1;
-                    if (!start_search(g_view.selected, m.find, m.find_in)) m.search = 0;
-                }
-                break;
-            default:
-                break;
+void on_event(void*, const AnvilPanelEvent* e) {
+    try {
+        switch (e->kind) {
+        case ANVIL_PANEL_EVENT_SHOWN:
+            {
+                std::lock_guard lock(g_mutex);
+                g_dirty = true;  // the language may have changed while it was hidden
             }
-        }
-    }
-    wake();
-}
-
-void run() {
-    for (;;) {
-        {
-            std::unique_lock lock(g_wake_mutex);
-            g_wake_cv.wait_for(lock, std::chrono::seconds(1), [] { return g_wake; });
-            g_wake = false;
-        }
-        try {
-            if (!g_on.load(std::memory_order_acquire)) {
-                if (g_panel != nullptr && g_panels->shown(g_panel)) g_panels->show(g_panel, 0);
-                continue;
-            }
-            if (g_panel == nullptr) {
-                if (g_panels->create(texts()("Script errors"), &g_panel) != ANVIL_OK) {
-                    anvil::Host{}.warn("the script errors panel: the overlay has no room for another panel");
-                    g_on.store(false);
-                    continue;
-                }
-                g_panels->on_click(g_panel, &on_click, nullptr);
-            }
-            if (g_show.exchange(false)) g_panels->show(g_panel, 1);
-            if (!g_panels->shown(g_panel)) continue;
             read_table();
             publish();
+            break;
+        case ANVIL_PANEL_EVENT_REFRESH:
+            read_table();
+            publish();
+            break;
+        case ANVIL_PANEL_EVENT_CHANGED: {
+            bool changed = false;
+            {
+                std::lock_guard lock(g_mutex);
+                changed = se::Model::apply_change(g_view, e->id, e->state != 0);
+                if (changed) g_dirty = true;
+            }
+            if (changed) publish();
+            break;
+        }
+        default: break;  // HIDDEN: nothing runs until it shows again
+        }
+    } catch (...) {
+        try {
+            std::lock_guard lock(g_mutex);
+            g_dirty = true;
         } catch (...) {
-            // A failed allocation: the next wake-up tries again.
         }
     }
 }
 
-void start_thread() {
-    if (!g_active.load() || g_started.exchange(true)) return;
-    // Called from a setting's callback too: an exception must not leave it.
+// Work on the main thread: the panel follows the setting.
+void apply(void*) {
+    g_queued.store(false);
     try {
-        std::thread(run).detach();
-    } catch (const std::exception&) {
-        g_started.store(false);  // the next switch on tries again
-        anvil::Host{}.warn("the script errors panel: cannot start its thread");
+        if (!g_on.load()) {
+            if (g_panel != nullptr && g_panels->shown(g_panel)) g_panels->show(g_panel, 0);
+            return;
+        }
+        if (g_panel == nullptr) {
+            if (g_panels->create(texts()("Script errors"), &g_panel) != ANVIL_OK) {
+                anvil::Host{}.warn("the script errors panel: the overlay has no room for another panel");
+                g_panel = nullptr;
+                return;
+            }
+            g_panels->on_click(g_panel, &on_click, nullptr);
+            g_panels->set_refresh(g_panel, kRefreshMs);
+            if (g_panels->on_event(g_panel, &on_event, nullptr) != ANVIL_OK) {
+                anvil::Host{}.warn("the script errors panel: the overlay sends it no events");
+            }
+        }
+        g_panels->show(g_panel, 1);
+    } catch (...) {
+    }
+}
+
+void queue_apply() {
+    if (!g_active.load() || g_queued.exchange(true)) return;
+    if (g_game->run_on_main_thread(&apply, nullptr) != ANVIL_OK) {
+        g_queued.store(false);
+        anvil::Host{}.warn("the script errors panel: cannot queue work on the main thread");
     }
 }
 
@@ -352,22 +433,22 @@ void start_thread() {
 void load(const anvil::Host& host, Tally& tally, bool on) {
     g_tally = &tally;
     g_panels = host.service<AnvilPanelService>(ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION);
-    if (g_panels == nullptr || g_panels->size < sizeof(AnvilPanelService)) {
+    g_game = host.service<AnvilGameService>(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION);
+    if (g_panels == nullptr || !ANVIL_PANEL_HAS(g_panels, set_refresh) || g_game == nullptr) {
         g_panels = nullptr;
-        host.info("no anvil-overlay.panel: the script errors panel is not available");
+        host.info("no anvil-overlay.panel with events or no anvil-game: the script errors panel is not available");
         return;
     }
     // Only an active plugin hears this: when its changes cannot be enabled, Anvil
     // drops the subscription with them and no panel is shown.
     host.subscribe(ANVIL_EVENT_PLUGINS_LOADED, [](std::string_view, const void*) {
         g_active.store(true);
-        if (g_on.load()) start_thread();
+        if (g_on.load()) queue_apply();
     });
     if (!on) return;
     tally.keep(GetTickCount64());
     g_from_start = true;
     g_on.store(true);
-    g_show.store(true);
     host.info("the script errors panel is on: it counts every message of the throttled logs from now on");
 }
 
@@ -375,9 +456,7 @@ void set_on(bool on) {
     if (g_panels == nullptr) return;
     if (on) g_tally->keep(GetTickCount64());
     g_on.store(on);
-    if (on) g_show.store(true);
-    start_thread();
-    wake();
+    queue_apply();
 }
 
 }  // namespace log_throttle::panel

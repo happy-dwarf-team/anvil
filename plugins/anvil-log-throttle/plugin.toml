@@ -15,9 +15,14 @@ affects_gameplay = false
 issues = "https://github.com/happy-dwarf-team/anvil/issues"
 repository = "https://github.com/happy-dwarf-team/anvil"
 
-# The script errors panel is a window of the overlay; without it the plugin
-# only throttles.
+# The script errors panel is a window of the overlay, whose events anvil-game
+# runs on the main thread; without both the plugin only throttles.
 [[dependencies]]
 id = "anvil-overlay"
+version = "^1"
+optional = true
+
+[[dependencies]]
+id = "anvil-game"
 version = "^1"
 optional = true
