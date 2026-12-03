@@ -1,5 +1,6 @@
 // plugin.toml v2 (design §5.1): schema, strict keys, API 1 rejection.
 #include "core/manifest.hpp"
+#include "core/plugin_check.hpp"
 #include "test_support.hpp"
 
 #include <windows.h>
@@ -105,6 +106,37 @@ id = "legacy"
         CHECK(error_of(plugin_toml("a", "game_builds = [\"*\"]\n")) == "plugin.toml: unknown key 'game_builds'");
         CHECK(error_of(plugin_toml("a", "[[expect]]\nbuild = \"*\"\nrva = 0\nbytes = \"4D 5A\"\n")) ==
               "plugin.toml: unknown key 'expect'");
+    });
+
+    run("manifest: the anvil requirement is reported before the schema", [] {
+        // A plugin for a newer Anvil with a key this one does not know: the
+        // player reads the requirement, not "unknown key".
+        const std::string newer = "requires Anvil >=999.0.0, this is Anvil " + std::string(ANVIL_VERSION);
+        const auto r = parse_manifest_text(plugin_toml("a", "new_key = 1\nanvil = \">=999.0.0\"\n"), L"C:\\p");
+        CHECK(!r.manifest && r.error == "plugin.toml: " + newer);
+        CHECK(r.line == 9 && r.anvil_requirement && r.anvil_requirement->text() == ">=999.0.0");
+        CHECK(error_of(plugin_toml("a", "anvil = \">=999.0.0\"\n", "1.0.0", "late")) == "plugin.toml: " + newer);
+        CHECK(error_of(plugin_toml("a", "anvil = \"<0.0.1\"\n[[modules]]\nid = \"m\"\nname = \"M\"\nnew = 1\n"))
+                  .starts_with("plugin.toml: requires Anvil <0.0.1, this is Anvil "));
+        // A requirement that holds leaves the schema's error; a range that
+        // does not parse is its own error.
+        const auto held = parse_manifest_text(plugin_toml("a", "anvil = \">=0.1.0\"\nnew_key = 1\n"), L"C:\\p");
+        CHECK(held.error == "plugin.toml: unknown key 'new_key'" && !held.anvil_requirement);
+        CHECK(error_of(plugin_toml("a", "new_key = 1\nanvil = \"soon\"\n")).find("anvil must be a SemVer range") !=
+              std::string::npos);
+        // A manifest that parses keeps its range for the resolver, as before.
+        const auto parsed = parse_manifest_text(plugin_toml("a", "anvil = \">=999.0.0\"\n"), L"C:\\p");
+        CHECK(parsed.manifest && parsed.manifest->anvil && parsed.manifest->anvil->text() == ">=999.0.0" &&
+              !parsed.anvil_requirement);
+        // The player reads it by its message code, which the overlay and the
+        // Manager translate.
+        namespace fs = std::filesystem;
+        const fs::path folder = fs::temp_directory_path() / ("anvil-manifest-newer-" + std::to_string(GetCurrentProcessId()));
+        fs::create_directories(folder);
+        std::ofstream(folder / "plugin.toml", std::ios::binary) << plugin_toml("a", "new_key = 1\nanvil = \">=999.0.0\"\n");
+        const PluginCheck check = check_plugin_folder(folder, GameImage{});
+        CHECK(check.skip.code == "anvil_version" && check.skip.args.size() == 2 && check.skip.args[0].text == ">=999.0.0");
+        fs::remove_all(folder);
     });
 
     run("manifest v2: api", [] {
