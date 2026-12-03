@@ -11,6 +11,7 @@
 #include "ui/origin_view.hpp"
 #include "ui/plugin_widgets.hpp"
 #include "ui/plugins_view.hpp"
+#include "ui/setting_field.hpp"
 
 #include "test_support.hpp"
 
@@ -582,6 +583,184 @@ int main() {
         const int ended = g.FrameCountEnded;
         anvil::ui::end_failed_frame();
         CHECK(g.FrameCountEnded == ended);
+    });
+
+    // A setting's control (src/ui/setting_field.hpp), as both apps' hosts draw it.
+    run("setting field: a step button commits once, and the value stays inside its limits", [] {
+        anvil::ui::NumberField field;
+        field.has_min = field.has_max = true;
+        field.min = {0, 0.0};
+        field.max = {10, 0.0};
+        field.step = {1, 0.0};
+        anvil::ui::Number value{9, 0.0};
+        anvil::ui::FieldEdits edits;
+        int commits = 0;
+        const auto body = [&] {
+            ImGui::SetNextItemWidth(160);
+            if (anvil::ui::number_field("Level", field, value, edits, "p/level")) ++commits;
+        };
+        frame(ImVec2(-100, -100), body);
+        const std::vector<ImRect> plus = items("+");
+        CHECK(plus.size() == 1 && items("-").size() == 1);
+        if (plus.size() != 1) return;
+        click(plus[0].GetCenter(), body);
+        CHECK(commits == 1 && value.integer == 10 && edits.numbers.empty());
+        // At the limit a step changes nothing, so nothing is written.
+        click(plus[0].GetCenter(), body);
+        CHECK(commits == 1 && value.integer == 10 && edits.numbers.empty());
+        // Without a step there are no buttons (the overlay's field).
+        field.step = {};
+        frame(ImVec2(-100, -100), body);
+        CHECK(items("+").empty() && items("-").empty());
+    });
+
+    run("setting field: a number typed is the player's once the field is left, clamped", [] {
+        anvil::ui::NumberField field;
+        field.has_max = true;
+        field.max = {50, 0.0};
+        anvil::ui::Number value{3, 0.0};
+        anvil::ui::FieldEdits edits;
+        int commits = 0;
+        const auto body = [&] {
+            ImGui::SetNextItemWidth(160);
+            if (anvil::ui::number_field("Level", field, value, edits, "p/level")) ++commits;
+        };
+        frame(ImVec2(-100, -100), body);
+        const std::vector<ImRect> input = items("Level");
+        CHECK(input.size() == 1);
+        if (input.size() != 1) return;
+        ImGuiIO& keys = ImGui::GetIO();
+        click(input[0].GetCenter(), body);
+        keys.AddKeyEvent(ImGuiMod_Ctrl, true);
+        keys.AddKeyEvent(ImGuiKey_A, true);
+        frame(ImVec2(-100, -100), body);
+        keys.AddKeyEvent(ImGuiKey_A, false);
+        keys.AddKeyEvent(ImGuiMod_Ctrl, false);
+        frame(ImVec2(-100, -100), body);
+        keys.AddInputCharactersUTF8("70");
+        frame(ImVec2(-100, -100), body);
+        // Being typed: not the player's value yet.
+        CHECK(commits == 0 && value.integer == 3);
+        keys.AddKeyEvent(ImGuiKey_Enter, true);
+        frame(ImVec2(-100, -100), body);
+        keys.AddKeyEvent(ImGuiKey_Enter, false);
+        frame(ImVec2(-100, -100), body);
+        CHECK(commits == 1 && value.integer == 50 && edits.numbers.empty());
+    });
+
+    run("setting field: a slider between two limits commits when it is let go", [] {
+        anvil::ui::NumberField field;
+        field.integer = false;
+        field.has_min = field.has_max = true;
+        field.min = {0, 0.0};
+        field.max = {0, 2.0};
+        field.slider = true;
+        anvil::ui::Number value{0, 0.5};
+        anvil::ui::FieldEdits edits;
+        int commits = 0;
+        const auto body = [&] {
+            ImGui::SetNextItemWidth(160);
+            if (anvil::ui::number_field("Speed", field, value, edits, "p/speed")) ++commits;
+        };
+        frame(ImVec2(-100, -100), body);
+        const std::vector<ImRect> slider = items("Speed");
+        CHECK(slider.size() == 1 && items("+").empty());
+        if (slider.size() != 1) return;
+        const ImVec2 right(slider[0].Max.x - 1.0f, slider[0].GetCenter().y);
+        frame(right, body);
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame(right, body);
+        frame(right, body);
+        CHECK(commits == 0 && value.real == 0.5 && edits.numbers.count("p/speed") == 1);  // held down: not written yet
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame(right, body);
+        frame(ImVec2(-100, -100), body);
+        CHECK(commits == 1 && value.real == 2.0 && edits.numbers.empty());
+        // With one limit only it is a field, slider or not.
+        field.has_min = false;
+        frame(ImVec2(-100, -100), body);
+        CHECK(items("Speed").size() == 1);
+    });
+
+    run("setting field: a choice returns the option picked, and nothing for the one it has", [] {
+        const std::vector<std::string> options = {"Low", "High"};
+        int index = 0;
+        int picks = 0;
+        ImGuiID combo_id = 0;  // a combo reports no label to the test hooks
+        const auto body = [&] {
+            ImGui::SetNextItemWidth(160);
+            combo_id = ImGui::GetID("Quality");
+            if (anvil::ui::choice_field("Quality", options, index, "?")) ++picks;
+        };
+        frame(ImVec2(-100, -100), body);
+        CHECK(g_item_rects.count(combo_id) == 1);
+        if (g_item_rects.count(combo_id) != 1) return;
+        const std::vector<ImRect> combo = {g_item_rects[combo_id]};
+        click(combo[0].GetCenter(), body);
+        std::vector<ImRect> high = items("High");
+        CHECK(high.size() == 1 && items("Low").size() == 1);
+        if (high.size() != 1) return;
+        click(high[0].GetCenter(), body);
+        CHECK(picks == 1 && index == 1);
+        click(combo[0].GetCenter(), body);
+        high = items("High");
+        CHECK(high.size() == 1);
+        if (high.size() != 1) return;
+        click(high[0].GetCenter(), body);
+        CHECK(picks == 1 && index == 1);
+    });
+
+    run("setting field: a text is the player's on Enter, and an unchanged one writes nothing", [] {
+        std::string value;
+        anvil::ui::FieldEdits edits;
+        int commits = 0;
+        const auto body = [&] {
+            if (anvil::ui::text_field("Name", value, edits, "p/name", 200.0f)) ++commits;
+        };
+        frame(ImVec2(-100, -100), body);
+        const std::vector<ImRect> input = items("Name");
+        CHECK(input.size() == 1 && std::fabs(input[0].GetWidth() - 200.0f) < 1.0f);
+        if (input.size() != 1) return;
+        ImGuiIO& keys = ImGui::GetIO();
+        const auto enter = [&] {
+            keys.AddKeyEvent(ImGuiKey_Enter, true);
+            frame(ImVec2(-100, -100), body);
+            keys.AddKeyEvent(ImGuiKey_Enter, false);
+            frame(ImVec2(-100, -100), body);
+        };
+        click(input[0].GetCenter(), body);
+        keys.AddInputCharactersUTF8("abc");
+        frame(ImVec2(-100, -100), body);
+        CHECK(commits == 0 && value.empty());
+        enter();
+        CHECK(commits == 1 && value == "abc");
+        click(input[0].GetCenter(), body);
+        enter();
+        CHECK(commits == 1 && value == "abc");
+        // What the host's source holds shows again when nothing is being typed.
+        value = "from the file";
+        frame(ImVec2(-100, -100), body);
+        frame(ImVec2(-100, -100), body);
+        CHECK(edits.texts["p/name"] == "from the file");
+    });
+
+    run("setting field: a yes/no toggle switches at once; values as a row's note reads them", [] {
+        bool on = false;
+        int switched = 0;
+        const auto body = [&] {
+            if (anvil::ui::flag_field("Show the minimap", on)) ++switched;
+        };
+        frame(ImVec2(-100, -100), body);
+        const std::vector<ImRect> toggle = items("##bool");
+        CHECK(toggle.size() == 1);
+        if (toggle.size() != 1) return;
+        click(toggle[0].GetCenter(), body);
+        CHECK(switched == 1 && on);
+        click(toggle[0].GetCenter(), body);
+        CHECK(switched == 2 && !on);
+        CHECK(anvil::ui::shown_flag(true) == "on" && anvil::ui::shown_flag(false) == "off");
+        CHECK(anvil::ui::shown_option("High", "high") == "High" && anvil::ui::shown_option("", "high") == "high");
+        CHECK(anvil::ui::shown_key("Ctrl+F12") == "Ctrl+F12" && anvil::ui::shown_key("") == "no key");
     });
 
     ImGui::DestroyContext();

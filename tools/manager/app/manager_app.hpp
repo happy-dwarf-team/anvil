@@ -18,6 +18,7 @@
 #include "ui/log_view.hpp"
 #include "ui/plugin_model.hpp"
 #include "ui/plugins_view.hpp"
+#include "ui/setting_field.hpp"
 
 #include <windows.h>
 
@@ -248,7 +249,9 @@ private:
     // The Plugins tab's model, rebuilt from each snapshot; its sources point into snapshot_->report.
     std::optional<PluginsSnapshot> plugins_;
     anvil::ui::PluginsTab plugins_tab_;  // the selection, the search, the chips, the confirmation
-    std::map<std::string, std::string> setting_texts_;  // "<plugin>/<setting>": string and key settings as typed
+    // "<plugin>/<setting>": what is being typed into a setting's field (src/ui/setting_field.hpp), and a key's name as typed.
+    anvil::ui::FieldEdits setting_edits_;
+    std::map<std::string, std::string> setting_texts_;
     // A text of the plugin in `folder` in the player's language from its
     // translations/ (design §5.4), or `english` itself. Each file is read
     // once per language.

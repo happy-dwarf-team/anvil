@@ -18,11 +18,13 @@
 #include "ui/list_origin.hpp"
 #include "ui/plugin_widgets.hpp"
 #include "ui/plugins_view.hpp"
+#include "ui/setting_field.hpp"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
+#include <functional>
 #include <set>
 #include <span>
 #include <string_view>
@@ -61,16 +63,16 @@ std::span<const cli::Problem> problems_shown(const cli::CheckReport& report) {
     return report.exe_build.empty() ? all.first(std::min<size_t>(all.size(), 1)) : all;
 }
 
-// A setting's value as the player reads it.
-std::string shown_value(const Setting& setting, const SettingValue& value) {
+// A setting's value as the player reads it; `told` gives an option's label in the player's language.
+std::string shown_value(const Setting& setting, const SettingValue& value,
+                        const std::function<std::string(const std::string&)>& told) {
     switch (setting.type) {
-        case SettingType::Bool: return value.integer != 0 ? tr("on") : tr("off");
+        case SettingType::Bool: return mui::shown_flag(value.integer != 0);
         case SettingType::Enum: {
             const auto i = static_cast<size_t>(value.integer);
-            return i < setting.options.size() ? (setting.options[i].label.empty() ? setting.options[i].name : setting.options[i].label)
-                                              : std::string("?");
+            return i < setting.options.size() ? mui::shown_option(told(setting.options[i].label), setting.options[i].name) : std::string("?");
         }
-        case SettingType::Key: return value.integer == 0 ? std::string(tr("no key")) : key_name(value.integer);
+        case SettingType::Key: return mui::shown_key(value.integer == 0 ? std::string() : key_name(value.integer));
         case SettingType::String: return value.text;
         default: return setting_toml(setting, value);
     }
@@ -104,8 +106,12 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
             }
             return mui::profile_option_label(app.plugins_->model.plugins[i], std::string(kProfileAuto), "Automatic");
         }
-        if (value == value_text(setting, setting.default_value)) return manager::shown_value(setting, setting.default_value);
-        if (s < src.values.size() && value == value_text(setting, src.values[s])) return manager::shown_value(setting, src.values[s]);
+        // An option's label as the control shows it: in the player's language.
+        const auto told = [&](const std::string& english) {
+            return english.empty() || !src.manifest ? english : app.plugin_text(src.manifest->folder, english);
+        };
+        if (value == value_text(setting, setting.default_value)) return manager::shown_value(setting, setting.default_value, told);
+        if (s < src.values.size() && value == value_text(setting, src.values[s])) return manager::shown_value(setting, src.values[s], told);
         return value;
     }
 
@@ -261,6 +267,7 @@ void ManagerApp::rebuild_plugins() {
         }
     }
     setting_texts_.clear();
+    setting_edits_.clear();
     // What waits for the next start is measured against the record of the last start (ADR 0013,
     // point 8). Without one (a folder no Anvil 1.23 has started from), what the files held when the
     // Manager first read this folder, or when the game last started from it, is what is in effect: a
@@ -400,68 +407,63 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
     const Setting& setting = source.schema->settings[s];
     // ADR 0015: with a profile selector the control shows the next start's
     // value and a change goes through the model, which switches to Custom.
-    const bool profiled = plugins_->model.plugins[i].profile.active();
+    const mui::PluginSnap& plugin = plugins_->model.plugins[i];
+    const bool profiled = plugin.profile.active();
     SettingValue next_value = profiled ? next_values(source)[s] : SettingValue{};
     SettingValue& value = profiled ? next_value : source.values[s];
-    const mui::SettingSnap& snap = plugins_->model.plugins[i].settings[s];
-    std::string& text = setting_texts_[plugins_->model.plugins[i].id + "/" + setting.name];
-    if (text.empty()) text = setting.type == SettingType::Key ? (value.integer == 0 ? std::string() : key_name(value.integer)) : value.text;
+    const mui::SettingSnap& snap = plugin.settings[s];
+    const std::string key = plugin.id + "/" + setting.name;
     (void)disabled;  // the shared row disables the control
+    // The shared fields (src/ui/setting_field.hpp) over the schema's values; the key is the Manager's own.
     bool commit = false;
     switch (setting.type) {
         case SettingType::Bool: {
-            // A yes/no setting acts at once, so it is a toggle, its label after it.
-            const bool on = value.integer != 0;
-            if (::anvil::ui::toggle("##bool", on, nullptr, false, true)) {
-                value.integer = on ? 0 : 1;
+            bool on = value.integer != 0;
+            if (mui::flag_field(snap.label, on)) {
+                value.integer = on ? 1 : 0;
                 commit = true;
             }
-            ::anvil::ui::setting_label(snap.label);
             break;
         }
-        case SettingType::Int: {
-            const int64_t step = setting.step ? setting.step->integer : 1;
-            const bool changed = ImGui::InputScalar(snap.label.c_str(), ImGuiDataType_S64, &value.integer, &step);
-            if (setting.min) value.integer = std::max(value.integer, setting.min->integer);
-            if (setting.max) value.integer = std::min(value.integer, setting.max->integer);
-            commit = (changed && !ImGui::IsItemActive()) || ImGui::IsItemDeactivatedAfterEdit();
-            break;
-        }
+        case SettingType::Int:
         case SettingType::Float: {
-            const double step = setting.step ? setting.step->real : 0.0;
-            const bool changed = ImGui::InputDouble(snap.label.c_str(), &value.real, step, step * 10, "%.4g");
-            if (setting.min) value.real = std::max(value.real, setting.min->real);
-            if (setting.max) value.real = std::min(value.real, setting.max->real);
-            commit = (changed && !ImGui::IsItemActive()) || ImGui::IsItemDeactivatedAfterEdit();
+            mui::NumberField field;
+            field.integer = setting.type == SettingType::Int;
+            field.has_min = setting.min.has_value();
+            field.has_max = setting.max.has_value();
+            if (setting.min) field.min = {setting.min->integer, setting.min->real};
+            if (setting.max) field.max = {setting.max->integer, setting.max->real};
+            // Step buttons: the setting's step, and 1 for a whole number without one.
+            field.step = {setting.step ? setting.step->integer : 1, setting.step ? setting.step->real : 0.0};
+            mui::Number number{value.integer, value.real};
+            if (mui::number_field(snap.label, field, number, setting_edits_, key)) {
+                value.integer = number.integer;
+                value.real = number.real;
+                commit = true;
+            }
             break;
         }
         case SettingType::Enum: {
-            const auto index = static_cast<size_t>(value.integer);
-            const auto option_label = [&](size_t k) {
-                if (setting.profile_selector) return mui::profile_option_label(plugins_->model.plugins[i], setting.options[k].name,
-                                                                               plugin_text(source.manifest->folder, setting.options[k].label));
-                return plugin_text(source.manifest->folder, setting.options[k].label);
-            };
-            const std::string current = index < setting.options.size() ? option_label(index) : "?";
-            if (ImGui::BeginCombo(snap.label.c_str(), current.c_str())) {
-                for (size_t k = 0; k < setting.options.size(); ++k) {
-                    if (ImGui::Selectable(option_label(k).c_str(), k == index)) {
-                        value.integer = static_cast<int64_t>(k);
-                        commit = true;
-                    }
-                }
-                ImGui::EndCombo();
+            std::vector<std::string> options;
+            for (const SettingOption& option : setting.options) {
+                const std::string label = plugin_text(source.manifest->folder, option.label);
+                options.push_back(setting.profile_selector ? mui::profile_option_label(plugin, option.name, label)
+                                                           : mui::shown_option(label, option.name));
+            }
+            int index = static_cast<int>(value.integer);
+            if (mui::choice_field(snap.label, options, index, "?")) {
+                value.integer = index;
+                commit = true;
             }
             break;
         }
         case SettingType::String:
-            ImGui::InputText(snap.label.c_str(), &text);
-            if (ImGui::IsItemDeactivatedAfterEdit()) {
-                value.text = text;
-                commit = true;
-            }
+            commit = mui::text_field(snap.label, value.text, setting_edits_, key);
             break;
-        case SettingType::Key:
+        case SettingType::Key: {
+            // The key's name as typed, until it names a key.
+            std::string& text = setting_texts_[key];
+            if (text.empty()) text = value.integer == 0 ? std::string() : key_name(value.integer);
             ImGui::InputTextWithHint(snap.label.c_str(), tr("no key"), &text);
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 if (text.empty()) {
@@ -477,9 +479,10 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
                 ImGui::TextColored(kBad, "%s", tr("not a key (e.g. Ctrl+Shift+F12)"));
             }
             break;
+        }
     }
     if (commit && profiled) {
-        apply_edits(mui::set_setting(plugins_->model.plugins[i], setting.name, value_text(setting, value)), mui::OnRefusal::Stop);
+        apply_edits(mui::set_setting(plugin, setting.name, value_text(setting, value)), mui::OnRefusal::Stop);
     } else if (commit) {
         save_plugin_settings(i);
     }
@@ -652,7 +655,9 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
         }
         if (e.kind == mui::Edit::Kind::Setting || e.kind == mui::Edit::Kind::ToCustom) {
             ok = apply_setting_edit(plugins_->sources[i], e, error);
-            setting_texts_.erase(e.plugin + "/" + e.setting);  // a string or key field shows the new value
+            // A field shows the new value, not what was being typed into it.
+            setting_texts_.erase(e.plugin + "/" + e.setting);
+            setting_edits_.erase(e.plugin + "/" + e.setting);
             if (ok && std::find(settings.begin(), settings.end(), i) == settings.end()) settings.push_back(i);
             // ADR 0015: the selector decides the modules' switches too, so the folder is read again.
             if (plugins_->model.plugins[i].profile.active()) switches = true;
