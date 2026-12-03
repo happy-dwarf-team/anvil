@@ -190,7 +190,7 @@ set_target_properties(version_dll PROPERTIES OUTPUT_NAME version)
 
 # anvil.exe = the command-line tool for plugin authors (design §16). Its
 # commands live in anvil_tool so the tests can run them in-process.
-add_library(anvil_tool STATIC src/cli/check.cpp src/cli/game.cpp src/cli/gen.cpp src/cli/port.cpp src/cli/port_match.cpp)
+add_library(anvil_tool STATIC src/cli/check.cpp src/cli/fill.cpp src/cli/game.cpp src/cli/gen.cpp src/cli/port.cpp src/cli/port_match.cpp)
 target_link_libraries(anvil_tool PUBLIC anvil_core)
 add_executable(anvil src/cli/anvil_cli.cpp)
 target_link_libraries(anvil PRIVATE anvil_tool)

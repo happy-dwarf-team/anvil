@@ -237,7 +237,7 @@ values.date_offset = { at = 9, size = 4, is = 0x1DD0 }                          
 
 [symbol.local_example]                        # bytes: the local authoring form (an invented pattern, not eu4.exe's)
 rva = 0x123400
-bytes = "B8 2A 00 00 00 ?? C3"                # hex pairs, ?? = any byte; tools/symbols-to-digest.py turns it into sha256, size and any
+bytes = "B8 2A 00 00 00 ?? C3"                # hex pairs, ?? = any byte; anvil check --fill turns it into sha256, size and any
 memory = "code"
 
 [symbol.physfs_get_write_dir]                 # by export name instead of RVA

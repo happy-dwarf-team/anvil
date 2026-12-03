@@ -49,6 +49,7 @@ Within API 2 ([ADR 0001](0001-plugin-api-2-compatibility.md)): new keys, no new 
 2. For each plugin: run the tool, read the comments it leaves (a comment that spells out game code stays until someone removes it), run `anvil check --exe` once per build, raise `anvil`, and release.
 3. Mei changes `tools/gen-symbols.py`, which writes its file. `anvil-game` moves last, after its test.
 4. To add a symbol: write `bytes` locally and run the tool before committing. A later `anvil check --exe --fill` could write the digest directly.
+   *Amended 2026-12-03:* Anvil 1.29 has it. `anvil check --fill --exe <eu4.exe>` rewrites `bytes` as the digest, and fills `sha256` for a symbol that gives only `rva` and `size`, so a new symbol needs no `bytes` at all (design §16). The tool stays in the SDK archive until a later release removes it.
 
 ## Considered options
 

@@ -1,5 +1,6 @@
 #include "cli/check.hpp"
 
+#include "cli/fill.hpp"
 #include "cli/gen.hpp"
 #include "core/files.hpp"
 #include "core/game_build.hpp"
@@ -420,7 +421,7 @@ std::string dump_bytes_text(const SymbolFile& file, const SymbolVerification& ve
            " check --dump-bytes.\n"
            "# eu4.exe SHA-256 " + exe_sha256 + ".\n"
            "# They are the game's own code: keep this file for yourself. Do not commit it, publish it or ship it with a\n"
-           "# plugin. A `bytes` line may go into symbols.toml while you work; run tools/symbols-to-digest.py before you\n"
+           "# plugin. A `bytes` line may go into symbols.toml while you work; run anvil check --fill before you\n"
            "# commit, so the file states sha256 and size instead.\n"
            "build = " + json_string(file.build) + "\n" + body;
 }
@@ -721,6 +722,38 @@ CheckReport check_plugin(const CheckOptions& options) {
         game.unknown_build = unknown_build_reason(options.exe.parent_path());
         game.exe_name = report.exe_name;
     }
+    // --fill rewrites symbols.toml before the check reads it.
+    std::vector<Problem> fill_notes, fill_problems;
+    if (options.fill && manifest.manifest) {
+        const std::filesystem::path relative = utf8_path(manifest.manifest->symbols);
+        const std::string symbols_path = shown_path(options.plugin_dir, relative);
+        std::string text;
+        if (manifest.manifest->symbols.empty()) {
+            fill_notes.push_back({shown_path(options.plugin_dir, "plugin.toml"), 0, "--fill: the plugin has no symbols.toml"});
+        } else if (read_file(options.plugin_dir / relative, text)) {  // one it cannot read, the check reports
+            const bool bom = text.starts_with("\xEF\xBB\xBF");
+            if (bom) text.erase(0, 3);
+            FillGame fill_game;
+            if (reads_exe && game.build_id != nullptr) {
+                fill_game = {game.reader, game.build_id, report.exe_name};
+            } else if (reads_exe) {
+                fill_notes.push_back({symbols_path, 0, "--fill: Anvil does not know the build of " + report.exe_name +
+                                                           ", so no sha256 is read from it"});
+            }
+            FillResult filled = fill_symbols(text, symbols_path, fill_game.reader != nullptr ? &fill_game : nullptr);
+            fill_problems = std::move(filled.problems);
+            if (filled.changed && fill_problems.empty()) {
+                std::string error;
+                if (!write_file_atomic(options.plugin_dir / relative, (bom ? "\xEF\xBB\xBF" : "") + filled.text, error)) {
+                    return cannot("--fill: cannot write " + symbols_path + ": " + error);
+                }
+            }
+            fill_notes.insert(fill_notes.end(), filled.notes.begin(), filled.notes.end());
+            if (!filled.changed && fill_problems.empty() && filled.notes.empty()) {
+                fill_notes.push_back({symbols_path, 0, "--fill: nothing to fill"});
+            }
+        }
+    }
     const PluginCheck check = check_plugin_folder(options.plugin_dir, game);
     CheckReport out = check_report(check, options, reads_exe ? &game : nullptr);
     out.with_exe = report.with_exe;
@@ -729,6 +762,11 @@ CheckReport check_plugin(const CheckOptions& options) {
         if (const std::string note = source_note(*out.manifest); !note.empty()) {
             out.notes.push_back({shown_path(options.plugin_dir, "plugin.toml"), 0, note});
         }
+    }
+    out.notes.insert(out.notes.end(), fill_notes.begin(), fill_notes.end());
+    if (!fill_problems.empty()) {
+        out.problems.insert(out.problems.end(), fill_problems.begin(), fill_problems.end());
+        if (out.exit_code == kExitOk) out.exit_code = kExitProblems;
     }
     if (options.dump_bytes.empty() || out.exit_code == kExitCannotCheck) return out;
     if (!reads_exe || !check.symbols) {
