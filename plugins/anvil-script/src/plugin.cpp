@@ -34,6 +34,7 @@
 #include "day_end.hpp"
 #include "dlc_gate.hpp"
 #include "registry.hpp"
+#include "scripted.hpp"
 #include "world_window.h"
 #include "text.hpp"
 #include "symbols.gen.hpp"
@@ -44,6 +45,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <new>
 #include <string>
 
@@ -180,6 +182,14 @@ private:
     bool open_;
 };
 
+// The offset of the seed in the game's scope; 0 on a build without the
+// scripted effects' symbols.
+std::size_t g_scope_seed = 0;
+
+std::uint32_t scope_seed(const void* scope) noexcept {
+    return g_scope_seed != 0 ? read_at<std::uint32_t>(scope, g_scope_seed) : 0;
+}
+
 AnvilScriptCall call_of(Effect* e, void* scope) {
     AnvilScriptCall call{};
     call.size = sizeof(call);
@@ -222,6 +232,9 @@ void execute(void* self, void* scope, int) noexcept {
     if (effect_suspended(e->entry)) return;  // as if the plugin were missing
     const AnvilScriptCall call = call_of(e, scope);
     const WorldWindow window;
+    // The runs of scripted effects from inside take their seeds from the
+    // scope the game gave this effect, which every client has the same.
+    const InCallback inside(entry.owner, Callback::Execute, scope_seed(scope));
     try {
         entry.execute(entry.context, &call);
     } catch (...) {
@@ -261,6 +274,7 @@ void* get_desc(void* self, void* out, void* scope, void* prefix, int indent, boo
     const AnvilScriptCall call = call_of(e, scope);
     char line[kMaxLine + 1] = {};
     const WorldWindow window;
+    const InCallback inside(entry.owner, Callback::Describe, 0);
     try {
         if (entry.describe(entry.context, &call, line, sizeof line) == 0) return out;
     } catch (...) {  // as no line: the tooltip keeps the base's empty one
@@ -352,11 +366,15 @@ void detour_daily_tick(void* game_state) noexcept {
         anvil::Host{}.warn("day end on thread {}, the first was on thread {}; the game's day moved threads", thread,
                            first);
     }
-    const AnvilScriptDay day = decode_day(read_at<std::int32_t>(game_state, g_date_offset));
+    const std::int32_t hours = read_at<std::int32_t>(game_state, g_date_offset);
+    const AnvilScriptDay day = decode_day(hours);
     const WorldWindow window;
     for (std::size_t i = 0; i < n; ++i) {
         const DayEndEntry& e = g_day_end.entry(i);
         if (g_day_end_suspended[i].load(std::memory_order_relaxed)) continue;
+        // The runs of scripted effects from inside take their seeds from the
+        // date and the subscriber's place, which every client has the same.
+        const InCallback inside(e.owner, Callback::DayEnd, day_seed(hours) + static_cast<std::uint32_t>(i));
         // "Must not throw" (anvil_script.h); one that does is skipped for this
         // day, and the others still run.
         try {
@@ -433,6 +451,202 @@ AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect) 
 }
 
 const AnvilScriptEffectsService kService{sizeof(AnvilScriptEffectsService), svc_register_effect};
+
+// --- a mod's scripted effects (docs/adr/0018-scripted-effect-runs.md) -----------------
+//
+// A run builds what the game builds when a script names a scripted effect:
+// the template by its name, the effect object with its arguments, its
+// children read by the game's parser, and the validation the game runs on
+// every effect it has read. Then it executes that object on a scope of its
+// own, through the object's own execute slot, as the game executes any effect.
+// Every step is the game's function; nothing of the world is written here.
+
+constexpr std::size_t kMaxScope = 0x200;
+constexpr std::size_t kMaxScriptedEffect = 0x400;
+// The tag "---": no country (the valid byte, +7, is clear).
+constexpr std::uint64_t kNoTag = 0x00000000002D2D2Dull;
+
+struct ScriptedLayout {
+    std::size_t effect_size = 0, arguments = 0, valid_slot = 0;
+    std::size_t scope_size = 0, scope_seed = 0;
+} g_scripted_layout;
+std::uintptr_t g_image_base = 0, g_image_end = 0;
+std::atomic<const AnvilGameWorldService*> g_world{nullptr};
+std::mutex g_built_mutex;
+BuiltTable g_built;
+std::atomic<std::uint64_t> g_runs{0}, g_builds{0};
+std::atomic<std::uint32_t> g_run_logged{0};  // bit r: a refusal with result r is in the log
+
+// A string and a pair of strings as the game lays them out. The game's own
+// constructor fills them (its heap), and the game's functions take them over
+// or destroy them: nothing here frees one.
+struct GameString {
+    std::uint8_t bytes[32];
+};
+struct GamePair {
+    GameString name, value;
+};
+
+bool in_image(const void* pointer) noexcept {
+    const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+    return address >= g_image_base && address < g_image_end;
+}
+
+// An object's virtual function; nullptr when the object's vtable or the slot
+// is not eu4.exe's.
+void* slot_of(const void* object, std::size_t slot) noexcept {
+    void* const* vtable = read_at<void* const*>(object, 0);
+    if (!in_image(vtable) || !in_image(vtable + slot)) return nullptr;
+    return in_image(vtable[slot]) ? vtable[slot] : nullptr;
+}
+
+void destroy_scripted(void* effect) noexcept {
+    using DeletingDtorFn = void* (*)(void*, unsigned);
+    // Flags 0: the game destroys the object and frees nothing; the memory is ours.
+    if (void* dtor = slot_of(effect, kSlotDeletingDtor)) reinterpret_cast<DeletingDtorFn>(dtor)(effect, 0);
+    ::operator delete(effect);
+}
+
+// The effect object for a request, built by the game; nullptr with `result`
+// and `why` set.
+void* build_scripted(const RunRequest& request, AnvilResult& result, std::string& why) {
+    anvil::Host host;
+    void* templates = host.call(sym::scripted_effect_templates);
+    GameString name;
+    host.call(sym::cstring_from_text, static_cast<void*>(&name), request.effect.c_str());
+    // The game takes the name by value: it destroys it.
+    void* scripted_template = host.call(sym::scripted_effect_find, templates, static_cast<void*>(&name));
+    using ValidFn = bool (*)(void*);
+    void* valid = scripted_template != nullptr ? slot_of(scripted_template, g_scripted_layout.valid_slot) : nullptr;
+    if (valid == nullptr || !reinterpret_cast<ValidFn>(valid)(scripted_template)) {
+        why = "the game has no scripted effect of that name";
+        result = ANVIL_ERROR_NOT_FOUND;
+        return nullptr;
+    }
+    void* effect = ::operator new(g_scripted_layout.effect_size, std::nothrow);
+    if (effect == nullptr) {
+        why = "out of memory";
+        result = ANVIL_ERROR_OUT_OF_MEMORY;
+        return nullptr;
+    }
+    std::memset(effect, 0, g_scripted_layout.effect_size);
+    host.call(sym::scripted_effect_ctor, effect, scripted_template);
+    void* arguments = static_cast<std::uint8_t*>(effect) + g_scripted_layout.arguments;
+    for (const auto& argument : request.arguments) {
+        // The append moves both strings into the array.
+        GamePair pair;
+        host.call(sym::cstring_from_text, static_cast<void*>(&pair.name), argument.first.c_str());
+        host.call(sym::cstring_from_text, static_cast<void*>(&pair.value), argument.second.c_str());
+        host.call(sym::argument_append, arguments, static_cast<void*>(&pair));
+    }
+    host.call(sym::scripted_effect_build, effect);
+    host.call(sym::effect_validate, effect);
+    if (slot_of(effect, kSlotExecute) == nullptr) {
+        destroy_scripted(effect);
+        why = "the scripted effect's object is not the one this plugin knows";
+        result = ANVIL_ERROR_INTERNAL;
+        return nullptr;
+    }
+    g_builds.fetch_add(1, std::memory_order_relaxed);
+    return effect;
+}
+
+AnvilResult run_checked(const RunRequest& request, std::string& why) {
+    anvil::Host host;
+    std::uint64_t tag = kNoTag;
+    if (request.province > 0) {
+        const AnvilGameWorldService* world = g_world.load(std::memory_order_acquire);
+        const std::int32_t limit = world != nullptr ? world->province_limit() : 0;
+        if (limit <= 0) {
+            why = "a run on a province needs anvil-game.world, which checks the ID";
+            return ANVIL_ERROR_UNSUPPORTED;
+        }
+        if (request.province >= limit) {
+            why = "no province with that ID";
+            return ANVIL_ERROR_NOT_FOUND;
+        }
+    } else {
+        void* const* countries = host.data(sym::countries);
+        if (countries != nullptr && *countries != nullptr) {
+            host.call(sym::country_tag_find, *countries, static_cast<void*>(&tag), static_cast<const char*>(request.country),
+                      true);
+        }
+        if ((tag >> 56) == 0) {
+            why = "no country with that tag";
+            return ANVIL_ERROR_NOT_FOUND;
+        }
+    }
+
+    void* effect = nullptr;
+    {
+        std::lock_guard lock(g_built_mutex);
+        effect = g_built.acquire(request.key);
+    }
+    bool kept = effect != nullptr;
+    if (effect == nullptr) {
+        AnvilResult result = ANVIL_ERROR_INTERNAL;
+        effect = build_scripted(request, result, why);
+        if (effect == nullptr) return result;
+        void* evicted = nullptr;
+        try {
+            std::lock_guard lock(g_built_mutex);
+            kept = g_built.add(request.key, effect, evicted);
+        } catch (...) {  // out of memory for the table: the effect runs once and goes
+            kept = false;
+        }
+        if (evicted != nullptr) destroy_scripted(evicted);
+    }
+    {
+        const InRun in;
+        alignas(16) std::uint8_t scope[kMaxScope] = {};
+        host.call(sym::scope_ctor, static_cast<void*>(scope), tag, request.province, static_cast<int>(request.seed));
+        using ExecuteFn = void (*)(void*, void*, int);
+        reinterpret_cast<ExecuteFn>(slot_of(effect, kSlotExecute))(effect, scope, 0);
+        host.call(sym::scope_dtor, static_cast<void*>(scope));
+    }
+    g_runs.fetch_add(1, std::memory_order_relaxed);
+    if (kept) {
+        std::lock_guard lock(g_built_mutex);
+        g_built.release(request.key);
+    } else {
+        destroy_scripted(effect);
+    }
+    return ANVIL_OK;
+}
+
+AnvilResult run_scripted(AnvilPlugin* self, const AnvilScriptRun* run) {
+    AnvilControlPlugin info;
+    const bool known = caller_of(self, info);
+    RunRequest request;
+    std::string why;
+    AnvilResult r = check_run(known, known && info.affects_gameplay != 0, self, run, current_frame(), request, why);
+    if (r == ANVIL_OK) r = run_checked(request, why);
+    if (r != ANVIL_OK) {
+        const std::uint32_t bit = 1u << (static_cast<std::uint32_t>(r) & 31u);
+        if (!(g_run_logged.fetch_or(bit) & bit)) {
+            const std::string owner = known && info.id != nullptr ? std::string(info.id) : std::string("an unknown plugin");
+            const char* effect = run != nullptr && run->effect != nullptr && valid_effect_name(std::string_view(
+                                     run->effect, strnlen(run->effect, kMaxName + 1)))
+                                     ? run->effect
+                                     : "(no name)";
+            anvil::Host{}.warn("{}: run of the scripted effect {} refused: {} (logged once per reason)", owner, effect,
+                               why);
+        }
+    }
+    return r;
+}
+
+AnvilResult svc_run_scripted(AnvilPlugin* self, const AnvilScriptRun* run) {
+    try {
+        return run_scripted(self, run);
+    } catch (const std::bad_alloc&) {
+        return ANVIL_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+}
+
+const AnvilScriptScriptedEffectsService kScriptedService{sizeof(AnvilScriptScriptedEffectsService), svc_run_scripted};
 
 // --- has_dlc for plugin names ------------------------------------------------------
 
@@ -514,7 +728,7 @@ void on_gate_session(const void* payload) {
     anvil::Host{}.info("has_dlc for this {}: {}", allowed ? "session" : (s.change == ANVIL_GAME_SESSION_STARTED ? "multiplayer session" : "menu"), answers);
 }
 
-bool g_effects = false, g_day_end_hooked = false, g_gate = false;
+bool g_effects = false, g_day_end_hooked = false, g_gate = false, g_scripted = false;
 
 void on_session(const void* payload) {
     refresh_suspended();
@@ -557,12 +771,22 @@ void claim_window(const anvil::Host& host) {
     host.info("anvil-game.world answers at a Day end and in an effect's execute and description");
 }
 
+// A run on a province asks anvil-game.world whether the ID is a province's.
+void find_world(const anvil::Host& host) {
+    const auto* world = host.service<AnvilGameWorldService>(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION);
+    if (world != nullptr &&
+        world->size >= offsetof(AnvilGameWorldService, province_limit) + sizeof(world->province_limit)) {
+        g_world.store(world, std::memory_order_release);
+    }
+}
+
 void report_ready() {
     anvil::Host host;
     // Every plugin has loaded by now: one that registered before the core
     // knew whether it is suspended has its answer from here on.
     refresh_suspended();
     claim_window(host);
+    if (g_scripted) find_world(host);
     const std::size_t n = g_registry.size();
     const std::string day_end = day_end_subscribers() + "; " + gate_names();
     if (!g_effects) {
@@ -618,6 +842,17 @@ struct AnvilScript : anvil::Plugin {
         } else {
             host.warn("the day end's symbols are absent on this build: no anvil-script.day_end");
         }
+        // A run needs a callback to be inside: without the effects and the Day end
+        // there is no caller.
+        g_scripted = (g_effects || g_day_end_hooked) &&
+                     all({host.present(sym::scripted_effect_templates), host.present(sym::scripted_effect_find),
+                          host.present(sym::scripted_effect_make_site), host.present(sym::scripted_effect_ctor),
+                          host.present(sym::argument_append), host.present(sym::scripted_effect_build),
+                          host.present(sym::effect_validate), host.present(sym::scope_ctor),
+                          host.present(sym::scope_dtor), host.present(sym::country_tag_find),
+                          host.present(sym::country_database_site), host.present(sym::cstring_from_text)});
+        if (g_scripted) g_scripted = load_scripted(host);
+        else host.warn("the scripted effects' symbols are absent on this build: no anvil-script.scripted_effects");
         if (!g_effects && !g_day_end_hooked && !g_gate) {
             throw anvil::Error(ANVIL_ERROR_BYTES_MISMATCH,
                                "the effect's and the has_dlc trigger's vtables are not the ones this plugin knows, and "
@@ -653,6 +888,30 @@ struct AnvilScript : anvil::Plugin {
         host.hook(g_has_dlc_assign, sym::has_dlc_assign, &detour_has_dlc_assign);
         if (host.present(sym::set_session)) host.hook(g_set_session, sym::set_session, &detour_set_session);
         else host.warn("set_session is absent on this build: has_dlc keeps the previous session's answers while a save loads");
+        return true;
+    }
+
+    // The sizes and offsets a run uses, from the bytes the symbols verified;
+    // one this plugin has no room for leaves the service out.
+    static bool load_scripted(anvil::Host& host) {
+        g_scripted_layout.effect_size = host.value(sym::scripted_effect_make_site, "size");
+        g_scripted_layout.valid_slot = host.value(sym::scripted_effect_make_site, "valid") / sizeof(void*);
+        g_scripted_layout.arguments = host.value(sym::scripted_effect_ctor, "arguments");
+        g_scripted_layout.scope_size = host.value(sym::scope_dtor, "size");
+        g_scripted_layout.scope_seed = host.value(sym::scope_ctor, "seed");
+        g_image_base = host.game().image_base;
+        g_image_end = g_image_base + host.game().image_size;
+        if (g_scripted_layout.effect_size > kMaxScriptedEffect ||
+            g_scripted_layout.arguments + 3 * sizeof(void*) > g_scripted_layout.effect_size ||
+            g_scripted_layout.scope_size > kMaxScope ||
+            g_scripted_layout.scope_seed + sizeof(std::uint32_t) > g_scripted_layout.scope_size) {
+            host.warn("the scripted effect's or the scope's layout is not the one this plugin knows: no "
+                      "anvil-script.scripted_effects");
+            return false;
+        }
+        g_scope_seed = g_scripted_layout.scope_seed;
+        host.register_service(ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE, ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION,
+                              kScriptedService);
         return true;
     }
 
