@@ -85,6 +85,8 @@ NtCreateFileFn g_nt_create = nullptr;
 HANDLE g_probe_go = nullptr;  // auto-reset
 HANDLE g_probe_ok = nullptr;  // manual reset
 DWORD g_main_thread = 0;
+const StageText kLoaderStage{"loader", "the loader starting"};
+std::atomic<const StageText*> g_stage{&kLoaderStage};  // set_stage
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_game_ready{false};
 std::atomic<bool> g_helper_ready{false};  // the helper has dbghelp and the pending dump file
@@ -534,6 +536,10 @@ void write_report(void*) {
     in.before_game_ready = !g_game_ready.load();
     in.unfinished_starts = setup.unfinished_starts;
     in.safe_mode = setup.safe_mode;
+    in.start = setup.start_id.c_str();
+    const StageText* stage = g_stage.load(std::memory_order_acquire);
+    in.stage = stage->key;
+    in.stage_words = stage->words;
     static SeenException seen[kSeenMax];  // the helper's, one report at a time
     in.seen = seen;
     in.seen_count = seen_snapshot(seen, in.seen_total);
@@ -846,6 +852,10 @@ bool guard_thread(ULONG guarantee) {
 }
 
 void set_game_ready() { g_game_ready.store(true); }
+
+void set_stage(const StageText* stage) {
+    if (stage != nullptr) g_stage.store(stage, std::memory_order_release);
+}
 
 bool reported() { return g_reports.load(std::memory_order_acquire) > 0; }
 

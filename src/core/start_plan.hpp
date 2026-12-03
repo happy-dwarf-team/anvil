@@ -45,10 +45,12 @@ PlayerChoices read_player_choices(const PluginInventory& inventory, AnvilSetting
 // The conditions of a start that are not the player's choices.
 struct StartConditions {
     bool anvil_disabled = false;  // ANVIL_DISABLE=1: nothing loads
-    // Safe mode (design §10) and, in it, the crash reports of the starts that
-    // led to it (safe_mode_crashes): a standard plugin one of them was in is
-    // left out.
+    // Safe mode (design §10): only the standard plugins load. With
+    // plugins_off instead, only the plugins a crash was in are left out. In
+    // both, `crashes` are the reports of the failed starts that led to it
+    // (StartRecord::crashes): a plugin one of them was in is left out.
     bool safe_mode = false;
+    bool plugins_off = false;
     std::vector<CrashSummary> crashes;
     // A benchmark start (docs/spec/benchmark-v1.md §2): without:<id> leaves
     // the compared plugin out.
@@ -196,12 +198,12 @@ std::vector<RetiredMoveNote> carry_out_retired_move_now(const PlannedRetiredMove
 // whose update waits, its approved copy's); nullptr when there is none.
 const PluginCheck* check_of(const PluginInventory& inventory, const StartPlan& plan, const PlannedPlugin& plugin);
 
-// The conditions of the next start as anvil/data/anvil/unfinished-starts.txt
-// and anvil/crashes say them, without counting a start in: what the Manager
-// and anvil check --game say about the next start.
+// The conditions of the next start as the start journal and anvil/crashes
+// say them, without adding a start: what the Manager and anvil check --game
+// say about the next start.
 struct NextStart {
     StartRecord record;
-    StartConditions conditions;  // safe_mode and crashes from `record`
+    StartConditions conditions;  // safe_mode, plugins_off and crashes from `record`
 };
 NextStart read_next_start(const std::filesystem::path& anvil_dir);
 

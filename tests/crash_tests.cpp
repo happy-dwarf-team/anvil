@@ -207,6 +207,12 @@ __declspec(noinline) int call_scratch(Fn f, int x) { return f(x) + 1; }
 
 void quiet(AnvilCpuContext*, void*) {}
 
+// Start ids of processes that cannot run (no such pid).
+constexpr const char* kGone1 = "999999999-0000000000000001";
+constexpr const char* kGone2 = "999999999-0000000000000002";
+constexpr const char* kGone3 = "999999999-0000000000000003";
+constexpr const char* kGone4 = "999999999-0000000000000004";
+
 // ---- the child process ---------------------------------------------------------
 
 volatile int* volatile g_null = nullptr;
@@ -394,10 +400,11 @@ int child(const std::string& mode, const fs::path& dir) {
     setup.sources.build_id = "test-build";
     setup.anvil_version = "9.9.9";
     QueryPerformanceCounter(&setup.start);
-    // The start marker as the runtime keeps it: counted in before install.
-    static StartMarker marker;
-    const StartRecord start = marker.begin(dir / "unfinished-starts.txt");
+    // The start journal as the runtime keeps it: this start goes in before install.
+    static StartJournal journal;
+    const StartRecord start = journal.begin(dir, current_start_id());
     setup.unfinished_starts = start.unfinished;
+    setup.start_id = current_start_id();
     std::string error;
     if (!crash::install(setup, error)) {
         std::printf("install: %s\n", error.c_str());
@@ -410,6 +417,12 @@ int child(const std::string& mode, const fs::path& dir) {
     }
     // As the game does after Anvil's entry: through its own import.
     const bool keep_running = mode == "survive" || mode == "again";
+    // As the runtime does as the main menu goes away for a game to load.
+    static const crash::StageText loading{stage_key(StartStage::loading), stage_words(StartStage::loading)};
+    if (mode == "survive") {
+        journal.stage(StartStage::loading);
+        crash::set_stage(&loading);
+    }
     g_handed_over = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     SetUnhandledExceptionFilter(keep_running ? child_keep_running_filter : child_next_filter);
     if (mode == "exit-overflow") {
@@ -492,8 +505,8 @@ int child(const std::string& mode, const fs::path& dir) {
     // as runtime.cpp handles them.
     if (WaitForSingleObject(g_handed_over, 60000) != WAIT_OBJECT_0) return 14;
     if (kept_dumps(dir / "crashes") == 1) std::ofstream(dir / "dump-while-running.txt") << "yes";
-    marker.game_ready(crash::reported());
-    if (marker.active() && !crash::crashed()) marker.clean_exit();
+    journal.stage(StartStage::in_game);
+    if (journal.active()) journal.end(crash::crashed() ? StartEnd::crash : StartEnd::clean);
     ExitProcess(0x5AFE);
 }
 
@@ -516,7 +529,8 @@ ChildResult run_child(const char* mode, const fs::path& dir) {
     ChildResult r;
     fs::remove_all(dir);
     fs::create_directories(dir / "crashes");
-    std::ofstream(dir / "unfinished-starts.txt") << "1\n";  // one unfinished start before this one
+    fs::create_directories(dir / "data" / "anvil");
+    std::ofstream(dir / "data" / "anvil" / "unfinished-starts.txt") << "1\n";  // one failed start before this one
     // Older reports: the oldest go, 10 stay.
     for (int i = 0; i < 12; ++i) {
         char stem[32];
@@ -1226,58 +1240,160 @@ int main(int argc, char** argv) {
         CHECK(j.view() == "\"a\\\"\\\\\\u0001\"");
     });
 
-    run("safe mode: two starts that ended before game_ready, then one safe start", [] {
-        // One folder per process: a second run of these tests at the same time does not share it.
-        const fs::path dir = fs::temp_directory_path() / ("anvil-safe-mode-test-" + std::to_string(GetCurrentProcessId()));
+    run("start journal: its lines, the stages a start reaches and how it ends", [] {
+        const fs::path dir = fs::temp_directory_path() / ("anvil-journal-test-" + std::to_string(GetCurrentProcessId()));
         std::error_code ignored;
         fs::remove_all(dir, ignored);
-        const fs::path file = dir / "data" / "anvil" / "unfinished-starts.txt";
+        const fs::path file = dir / "data" / "anvil" / "start-journal.txt";
+        // Lines it does not know are left out; a report name goes with its start.
+        const auto parsed = parse_journal("# a comment\nstart 1-A stage menu end clean safe none\nnonsense\n"
+                                          "start 2-B stage nowhere end clean\nstart 3-C stage loading end crash safe "
+                                          "plugins_off report 2026-12-03_01-00-00\r\n");
+        CHECK(parsed.size() == 2 && parsed[0].start == "1-A" && parsed[1].stage == StartStage::loading);
+        CHECK(parsed.size() == 2 && parsed[1].end == StartEnd::crash && parsed[1].safe == SafeStart::plugins_off &&
+              parsed[1].report == "2026-12-03_01-00-00");
+        CHECK(parse_journal(journal_text(parsed)).size() == 2 && contains(journal_text(parsed), "start 1-A stage menu end clean safe none\n"));
+
+        StartJournal j;
+        const StartRecord first = j.begin(dir, kGone1);
+        CHECK(first.unfinished == 0 && first.safe() == SafeStart::none && j.active());
+        CHECK(contains(read_file(file), "start " + std::string(kGone1) + " stage loader end running safe none\n"));
+        j.stage(StartStage::early_plugins);
+        j.stage(StartStage::main_plugins);
+        j.stage(StartStage::menu);
+        j.stage(StartStage::main_plugins);  // the main phase may finish after the menu: stages up to it only go forward
+        CHECK(j.current() == StartStage::menu);
+        j.stage(StartStage::loading);
+        j.stage(StartStage::menu);  // back to the menu from the nation selection
+        j.stage(StartStage::in_game);
+        CHECK(contains(read_file(file), "stage in_game end running"));
+        j.end(StartEnd::clean);
+        j.end(StartEnd::crash);  // once
+        CHECK(!j.active() && contains(read_file(file), "start " + std::string(kGone1) + " stage in_game end clean safe none\n"));
+        CHECK(!fs::exists(file.wstring() + L".anvil-new"));
+        // It keeps the last 8 starts.
+        for (int i = 0; i < 9; ++i) {
+            StartJournal k;
+            k.begin(dir, "999999999-00000000000000" + std::to_string(10 + i));
+            k.stage(StartStage::menu);
+            k.end(StartEnd::clean);
+        }
+        const auto kept = parse_journal(read_file(file));
+        CHECK(kept.size() == kJournalKept && kept.back().start == "999999999-0000000000000018");
+        fs::remove_all(dir, ignored);
+    });
+
+    run("safe mode: decided from how far the failed starts came and what their crashes were in", [] {
+        const fs::path dir = fs::temp_directory_path() / ("anvil-safe-mode-test-" + std::to_string(GetCurrentProcessId()));
+        std::error_code ignored;
+        const auto fresh = [&] {
+            fs::remove_all(dir, ignored);
+            fs::create_directories(dir / "crashes");
+            fs::create_directories(dir / "data" / "anvil");
+        };
+        const auto journal = [&](const std::string& lines) {
+            std::ofstream(dir / "data" / "anvil" / "start-journal.txt", std::ios::binary) << lines;
+        };
+        const auto report = [&](const std::string& name, const std::string& start, const char* stage, const char* level,
+                                const char* plugin) {
+            std::ofstream(dir / "crashes" / (name + ".json"), std::ios::binary)
+                << "{\n  \"format\": 1,\n  \"before_game_ready\": true,\n  \"start\": \"" << start << "\",\n  \"stage\": \""
+                << stage << "\",\n  \"level\": \"" << level << "\",\n  \"summary\": \"in plugin " << plugin
+                << "'s code\",\n  \"plugins_involved\": [\"" << plugin << "\"]\n}\n";
+        };
+
+        // Two starts ended unseen before the menu (killed, hung, or a crash
+        // no report caught): safe mode, then every plugin again.
+        fresh();
         {
-            StartMarker m;
-            const StartRecord s = m.begin(file);
-            CHECK(s.unfinished == 0 && !s.safe_mode && m.active());
-            CHECK(read_file(file) == "1\n");
-        }  // crashed: nothing else happens
-        {
-            StartMarker m;
-            const StartRecord s = m.begin(file);
-            CHECK(s.unfinished == 1 && !s.safe_mode);
-            CHECK(read_file(file) == "2\n");
+            StartJournal a;
+            CHECK(a.begin(dir, kGone1).unfinished == 0);
+            a.stage(StartStage::main_plugins);
         }
         {
-            StartMarker m;
-            const StartRecord s = m.begin(file);
-            CHECK(s.unfinished == 2 && s.safe_mode && !m.active());
-            CHECK(!fs::exists(file));  // the next start loads the plugins again
-            m.game_ready(false);
-            m.clean_exit();
-            CHECK(!fs::exists(file));
+            StartJournal b;
+            CHECK(b.begin(dir, kGone2).unfinished == 1);
         }
         {
-            StartMarker m;
-            CHECK(!m.begin(file).safe_mode);
-            m.game_ready(false);  // a good start forgets the earlier ones
-            CHECK(!fs::exists(file) && !m.active());
-            m.clean_exit();
-            CHECK(!fs::exists(file));
+            StartJournal c;
+            const StartRecord r = c.begin(dir, kGone3);
+            CHECK(r.unfinished == 2 && r.safe_mode && !r.plugins_off && r.crashes.empty());
+            CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"), "end unknown safe none\nstart " + std::string(kGone3) + " stage loader end running safe all_off\n"));
+            c.stage(StartStage::main_plugins);  // the safe start fails too
         }
         {
-            StartMarker m;
-            m.begin(file);
-            StartMarker n;
-            CHECK(n.begin(file).unfinished == 1);
-            n.clean_exit();  // closed before game_ready without a crash: back to 1
-            CHECK(read_file(file) == "1\n");
-            StartMarker o;
-            CHECK(o.begin(file).unfinished == 1);
-            o.game_ready(true);  // ready after a crash report: still counted
-            CHECK(read_file(file) == "2\n" && !o.active());
-            o.clean_exit();
-            CHECK(read_file(file) == "2\n");
+            StartJournal d;
+            const StartRecord r = d.begin(dir, kGone4);
+            CHECK(r.unfinished == 0 && r.safe() == SafeStart::none);  // counting starts again after safe mode
         }
-        std::ofstream(file) << "garbage";
-        StartMarker g;
-        CHECK(g.begin(file).unfinished == 0);
+
+        // Closed by the player or ended from outside before the menu: neither
+        // counted nor a reset. Reaching the menu resets.
+        fresh();
+        journal("start 1-A stage early_plugins end unknown safe none\nstart 1-B stage main_plugins end clean safe none\n"
+                "start 1-C stage loader end outside safe none\n");
+        CHECK(read_start_record(dir).unfinished == 1);
+        journal("start 1-A stage early_plugins end unknown safe none\nstart 1-B stage menu end unknown safe none\n");
+        CHECK(read_start_record(dir).unfinished == 0);
+
+        // A crash while a game loads counts; one in a running game does not.
+        // Two in a plugin's code leave that plugin out first.
+        fresh();
+        report("2026-12-03_01-00-00", "2-A", "loading", "in_plugin_code", "x");
+        report("2026-12-03_01-00-01", "2-B", "menu", "in_plugin_change", "y");
+        journal("start 2-Z stage in_game end clean safe none\nstart 2-A stage loading end running safe none\n"
+                "start 2-B stage menu end crash safe none\n");
+        StartRecord r = read_start_record(dir);
+        CHECK(r.unfinished == 2 && r.plugins_off && !r.safe_mode && r.crashes.size() == 2);
+        CHECK(crash_plugins(r.crashes) == std::vector<std::string>({"y", "x"}));
+        CHECK(!safe_mode_exclusion("x", r.crashes).empty() && safe_mode_exclusion("z", r.crashes).empty());
+        report("2026-12-03_01-00-02", "2-C", "in_game", "in_plugin_code", "x");
+        journal("start 2-A stage loading end crash safe none report 2026-12-03_01-00-00\nstart 2-C stage in_game end crash safe none\n");
+        CHECK(read_start_record(dir).unfinished == 0);
+
+        // The start with those plugins off failed too: safe mode.
+        {
+            fresh();
+            report("2026-12-03_01-00-00", "2-A", "loading", "in_plugin_code", "x");
+            report("2026-12-03_01-00-01", "2-B", "main_plugins", "in_plugin_code", "x");
+            journal("start 2-A stage loading end crash safe none\nstart 2-B stage main_plugins end crash safe none\n");
+            StartJournal off;
+            CHECK(off.begin(dir, kGone1).plugins_off);
+            off.stage(StartStage::early_plugins);
+            off.end(StartEnd::crash);  // a fatal-looking exception right before the exit, no report
+            StartJournal safe;
+            const StartRecord s = safe.begin(dir, kGone2);
+            CHECK(s.safe_mode && s.unfinished == 3 && s.crashes.size() == 2);
+            CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"),
+                           "start " + std::string(kGone1) + " stage early_plugins end crash safe plugins_off report -\n"));
+        }
+
+        // No crash names a plugin: safe mode at once.
+        fresh();
+        report("2026-12-03_01-00-00", "3-A", "loader", "no_plugin", "x");
+        journal("start 3-A stage loader end running safe none\nstart 3-B stage loader end unknown safe none\n");
+        r = read_start_record(dir);
+        CHECK(r.safe_mode && r.crashes.size() == 1 && crash_plugins(r.crashes).empty());
+
+        // A start whose process still runs is neither: another game, or this one read by the Manager.
+        std::vector<JournalEntry> live = parse_journal("start 4-A stage loader end unknown\nstart 4-B stage loader end running\n");
+        CrashReports none(dir / "crashes");
+        resolve_journal(live, none, [](const std::string& start) { return start == "4-B"; });
+        CHECK(live[1].end == StartEnd::running && judge_start(live[1], nullptr) == StartVerdict::neutral);
+        CHECK(decide_start(live, none).unfinished == 1);
+
+        // The count before the journal (unfinished-starts.txt) counts as that many failed starts, once.
+        fresh();
+        std::ofstream(dir / "data" / "anvil" / "unfinished-starts.txt") << "2\n";
+        CHECK(read_start_record(dir).safe_mode);
+        {
+            StartJournal m;
+            CHECK(m.begin(dir, kGone1).safe_mode);
+        }
+        CHECK(!fs::exists(dir / "data" / "anvil" / "unfinished-starts.txt"));
+        fresh();
+        std::ofstream(dir / "data" / "anvil" / "start-journal.txt") << "garbage";
+        CHECK(read_start_record(dir).unfinished == 0);
         CHECK(!loads_in_safe_mode("tongs") && loads_in_safe_mode("anvil-game") && loads_in_safe_mode("anvil-overlay"));
         fs::remove_all(dir, ignored);
     });
@@ -1400,7 +1516,16 @@ int main(int argc, char** argv) {
         CHECK(r.exit == 0x5AFE);
         CHECK(contains(r.json, "\"unfinished_starts\": 1"));
         CHECK(contains(r.json, "\"before_game_ready\": true"));
-        CHECK(read_file(dir / "unfinished-starts.txt") == "2\n");  // still counted: the next start is safe
+        // The crash was while a game loaded, in plugin crasher's code: the game
+        // went on, yet this start failed, and with the one before it the next
+        // start leaves crasher out.
+        CHECK(contains(r.json, "\"stage\": \"loading\""));
+        CHECK(contains(r.text, "Stage: after the main menu, before a game was running (a save or a new game loading)\r\n"));
+        CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"), " stage in_game end crash safe none\n"));
+        const StartRecord next = read_start_record(dir);
+        CHECK(next.unfinished == 2 && next.plugins_off && !next.safe_mode);
+        CHECK(next.crashes.size() == 1 && contains(r.json, "\"start\": \"" + next.crashes[0].start + "\""));
+        CHECK(crash_plugins(next.crashes) == std::vector<std::string>({"crasher"}));
         CHECK(fs::exists(dir / "dump-while-running.txt"));       // the dump was kept before readiness
         CHECK(contains(r.json, "\"minidump\": \"20"));
         CHECK(r.dump && !r.pending_left);

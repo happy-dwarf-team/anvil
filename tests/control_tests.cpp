@@ -397,7 +397,6 @@ void control_tests() {
         created("2026-10-25_02-10-00.json", 130);
         CHECK(crash_report_names(dir) ==
               std::vector<std::string>({"2026-10-25_02-10-00", "2026-10-25_02-45-00", "2026-10-25_01-00-00"}));
-        CHECK(safe_mode_crashes(dir, 1).size() == 1 && safe_mode_crashes(dir, 1)[0].name == "2026-10-25_02-10-00");
         fs::remove_all(dir);
     });
 
@@ -407,16 +406,16 @@ void control_tests() {
         write_file(dir / "2026-10-20_10-00-00.json", report_json("in_plugin_code", {"anvil-overlay"}, true, "in X"));
         write_file(dir / "2026-10-20_11-00-00.json", report_json("in_plugin_code", {"anvil-game"}, false));
         write_file(dir / "2026-10-20_12-00-00.json", report_json("plugin_on_stack", {"anvil-game"}, true));
-        // Two unfinished starts: the two newest reports from before readiness.
-        auto crashes = safe_mode_crashes(dir, 2);
-        CHECK(crashes.size() == 2 && crashes[0].name == "2026-10-20_12-00-00" && crashes[1].name == "2026-10-20_10-00-00");
+        // The reports of the two failed starts (the start journal picks them).
+        const std::vector<CrashSummary> crashes = {*load_crash_summary(dir, "2026-10-20_12-00-00"),
+                                                   *load_crash_summary(dir, "2026-10-20_10-00-00")};
         const std::string reason = anvil::i18n::english(safe_mode_exclusion("anvil-overlay", crashes));
         CHECK(reason.find("safe mode") == 0 && reason.find("in X") != std::string::npos &&
               reason.find("2026-10-20_10-00-00") != std::string::npos);
-        CHECK(safe_mode_exclusion("anvil-game", crashes).empty());  // only on the stack, or after readiness
-        CHECK(safe_mode_crashes(dir, 1).size() == 1);
-        CHECK(safe_mode_exclusion("anvil-overlay", safe_mode_crashes(dir, 1)).empty());
-        CHECK(safe_mode_crashes(dir / "missing", 2).empty());
+        CHECK(safe_mode_exclusion("anvil-game", crashes).empty());  // only on the stack
+        CHECK(crash_plugins(crashes) == std::vector<std::string>({"anvil-overlay"}));
+        CHECK(safe_mode_exclusion("anvil-overlay", {crashes[0]}).empty());
+        CHECK(!load_crash_summary(dir / "missing", "2026-10-20_12-00-00"));
         fs::remove_all(dir);
     });
 

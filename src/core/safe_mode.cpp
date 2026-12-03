@@ -1,47 +1,267 @@
 #include "safe_mode.hpp"
 
-#include <windows.h>
-
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace anvil {
 namespace {
 
-// Win32 only: clean_exit runs from DllMain at process exit.
-unsigned read_count(const std::wstring& file) {
-    const HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                 nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    char text[16] = {};
-    DWORD read = 0;
-    const BOOL ok = ReadFile(h, text, sizeof(text) - 1, &read, nullptr);
-    CloseHandle(h);
-    if (!ok) return 0;
-    unsigned long value = 0;
-    for (DWORD i = 0; i < read && text[i] >= '0' && text[i] <= '9'; ++i) value = value * 10 + (text[i] - '0');
-    return value > 1000 ? 1000 : static_cast<unsigned>(value);
+namespace fs = std::filesystem;
+
+struct StageName {
+    StartStage stage;
+    const char* key;
+    const char* words;
+};
+constexpr std::array<StageName, 6> kStages{{
+    {StartStage::loader, "loader", "the loader starting"},
+    {StartStage::early_plugins, "early_plugins", "loading the early plugins"},
+    {StartStage::main_plugins, "main_plugins", "loading the plugins, before the main menu"},
+    {StartStage::menu, "menu", "the main menu"},
+    {StartStage::loading, "loading", "after the main menu, before a game was running (a save or a new game loading)"},
+    {StartStage::in_game, "in_game", "a game running"},
+}};
+
+constexpr std::array<const char*, 5> kEnds{"running", "clean", "crash", "outside", "unknown"};
+constexpr std::array<const char*, 3> kSafes{"none", "plugins_off", "all_off"};
+
+template <typename E, size_t N>
+std::optional<E> parse_key(const std::array<const char*, N>& keys, std::string_view key) {
+    for (size_t i = 0; i < N; ++i) {
+        if (key == keys[i]) return static_cast<E>(i);
+    }
+    return std::nullopt;
 }
 
-void write_count(const std::wstring& file, unsigned count) {
-    if (count == 0) {
-        DeleteFileW(file.c_str());
-        return;
+// The count the loader kept before the journal (anvil/data/anvil/unfinished-starts.txt).
+unsigned read_legacy_count(const fs::path& file) {
+    const auto text = read_text_file(file, 64);
+    if (!text) return 0;
+    unsigned long value = 0;
+    for (size_t i = 0; i < text->size() && (*text)[i] >= '0' && (*text)[i] <= '9'; ++i) {
+        value = value * 10 + ((*text)[i] - '0');
+        if (value > 1000) break;
     }
-    const HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
-                                 FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return;
-    char text[16];
-    const int n = std::snprintf(text, sizeof(text), "%u\n", count);
-    DWORD written = 0;
-    WriteFile(h, text, static_cast<DWORD>(n), &written, nullptr);
-    CloseHandle(h);
+    return static_cast<unsigned>(value > 1000 ? 1000 : value);
 }
+
+fs::path journal_file(const fs::path& anvil_dir) { return anvil_dir / "data" / "anvil" / "start-journal.txt"; }
+fs::path legacy_file(const fs::path& anvil_dir) { return anvil_dir / "data" / "anvil" / "unfinished-starts.txt"; }
+
+// The journal as written, or, before there was one, the older count as that
+// many starts that failed unseen.
+std::vector<JournalEntry> load_journal(const fs::path& anvil_dir) {
+    if (const auto text = read_text_file(journal_file(anvil_dir), 64 * 1024)) return parse_journal(*text);
+    std::vector<JournalEntry> journal;
+    const unsigned legacy = read_legacy_count(legacy_file(anvil_dir));
+    for (unsigned i = 0; i < legacy && i < kJournalKept; ++i) {
+        JournalEntry e;
+        e.start = "legacy";
+        e.end = StartEnd::unknown;
+        journal.push_back(std::move(e));
+    }
+    return journal;
+}
+
+constexpr const char* kHeader =
+    "# Anvil's start journal (docs/design.md, section 10): the last starts, oldest first. Written by the loader.\n";
 
 constexpr std::array<std::string_view, 2> kSafeModePlugins{"anvil-game", "anvil-overlay"};
 
 }  // namespace
+
+const char* stage_key(StartStage stage) { return kStages[static_cast<size_t>(stage)].key; }
+const char* stage_words(StartStage stage) { return kStages[static_cast<size_t>(stage)].words; }
+std::optional<StartStage> parse_stage(std::string_view key) {
+    for (const StageName& s : kStages) {
+        if (key == s.key) return s.stage;
+    }
+    return std::nullopt;
+}
+const char* end_key(StartEnd end) { return kEnds[static_cast<size_t>(end)]; }
+const char* safe_key(SafeStart safe) { return kSafes[static_cast<size_t>(safe)]; }
+
+std::string start_id(DWORD pid, const FILETIME& created) {
+    char id[48];
+    std::snprintf(id, sizeof(id), "%lu-%08lX%08lX", pid, created.dwHighDateTime, created.dwLowDateTime);
+    return id;
+}
+
+std::string current_start_id() {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+    return start_id(GetCurrentProcessId(), created);
+}
+
+bool start_running(const std::string& start) {
+    const size_t dash = start.find('-');
+    if (dash == std::string::npos || dash == 0) return false;
+    const unsigned long pid = std::strtoul(start.substr(0, dash).c_str(), nullptr, 10);
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == nullptr) return false;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    DWORD code = 0;
+    const bool same = GetProcessTimes(process, &created, &exited, &kernel, &user) &&
+                      GetExitCodeProcess(process, &code) && code == STILL_ACTIVE && start_id(pid, created) == start;
+    CloseHandle(process);
+    return same;
+}
+
+std::vector<JournalEntry> parse_journal(std::string_view text) {
+    std::vector<JournalEntry> journal;
+    while (!text.empty()) {
+        const size_t eol = text.find('\n');
+        std::string_view line = text.substr(0, eol);
+        text.remove_prefix(eol == std::string_view::npos ? text.size() : eol + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        std::vector<std::string_view> words;
+        while (!line.empty()) {
+            const size_t space = line.find(' ');
+            if (space != 0) words.push_back(line.substr(0, space));
+            line.remove_prefix(space == std::string_view::npos ? line.size() : space + 1);
+        }
+        if (words.size() < 2 || words[0] != "start") continue;
+        JournalEntry e;
+        e.start = std::string(words[1]);
+        bool known = true;
+        for (size_t i = 2; i + 1 < words.size(); i += 2) {
+            const std::string_view key = words[i], value = words[i + 1];
+            if (key == "stage") {
+                const auto stage = parse_stage(value);
+                known = known && stage.has_value();
+                if (stage) e.stage = *stage;
+            } else if (key == "end") {
+                const auto end = parse_key<StartEnd>(kEnds, value);
+                known = known && end.has_value();
+                if (end) e.end = *end;
+            } else if (key == "safe") {
+                e.safe = parse_key<SafeStart>(kSafes, value).value_or(SafeStart::none);
+            } else if (key == "report") {
+                e.report = std::string(value);
+            }
+        }
+        if (known) journal.push_back(std::move(e));
+    }
+    return journal;
+}
+
+size_t journal_line(const JournalEntry& entry, char* out, size_t capacity) {
+    const bool report = !entry.report.empty() && entry.report.size() < 96;
+    const int n = std::snprintf(out, capacity, "start %.64s stage %s end %s safe %s%s%s\n", entry.start.c_str(),
+                                stage_key(entry.stage), end_key(entry.end), safe_key(entry.safe), report ? " report " : "",
+                                report ? entry.report.c_str() : "");
+    return n > 0 && static_cast<size_t>(n) < capacity ? static_cast<size_t>(n) : 0;
+}
+
+std::string journal_text(const std::vector<JournalEntry>& journal) {
+    std::string text = kHeader;
+    char line[kLineMax];
+    for (const JournalEntry& e : journal) text.append(line, journal_line(e, line, sizeof(line)));
+    return text;
+}
+
+const CrashReports::Loaded& CrashReports::load(const std::string& name) {
+    for (const Loaded& l : loaded_) {
+        if (l.name == name) return l;
+    }
+    loaded_.push_back({name, load_crash_summary(dir_, name)});
+    return loaded_.back();
+}
+
+const CrashSummary* CrashReports::by_name(const std::string& name) {
+    if (name.empty()) return nullptr;
+    const Loaded& l = load(name);
+    return l.summary ? &*l.summary : nullptr;
+}
+
+const CrashSummary* CrashReports::by_start(const std::string& start) {
+    if (start.empty()) return nullptr;
+    if (!names_) names_ = crash_report_names(dir_);
+    for (const std::string& name : *names_) {  // newest first
+        const Loaded& l = load(name);
+        if (l.summary && l.summary->start == start) return &*l.summary;
+    }
+    return nullptr;
+}
+
+void resolve_journal(std::vector<JournalEntry>& journal, CrashReports& reports,
+                     const std::function<bool(const std::string&)>& running) {
+    for (JournalEntry& e : journal) {
+        if (e.end == StartEnd::running) {
+            if (running(e.start)) continue;
+            const CrashSummary* report = reports.by_start(e.start);
+            e.end = report != nullptr ? StartEnd::crash : StartEnd::unknown;
+            if (report != nullptr) e.report = report->name;
+        } else if (e.end == StartEnd::crash && e.report.empty()) {
+            const CrashSummary* report = reports.by_start(e.start);
+            e.report = report != nullptr ? report->name : "-";  // looked for once
+        }
+    }
+}
+
+StartVerdict judge_start(const JournalEntry& entry, const CrashSummary* report) {
+    switch (entry.end) {
+    case StartEnd::running:
+        return StartVerdict::neutral;  // its process still runs
+    case StartEnd::crash: {
+        // Where it crashed: the report says; without one, as far as it came.
+        StartStage at = entry.stage;
+        if (report != nullptr) at = parse_stage(report->stage).value_or(at);
+        return at < StartStage::in_game ? StartVerdict::failed : StartVerdict::passed;
+    }
+    case StartEnd::unknown:
+        return entry.stage < StartStage::menu ? StartVerdict::failed : StartVerdict::passed;
+    case StartEnd::clean:
+    case StartEnd::outside:
+        return entry.stage < StartStage::menu ? StartVerdict::neutral : StartVerdict::passed;
+    }
+    return StartVerdict::neutral;
+}
+
+std::vector<std::string> crash_plugins(const std::vector<CrashSummary>& crashes) {
+    std::vector<std::string> ids;
+    for (const CrashSummary& crash : crashes) {
+        for (const std::string& id : crash.plugins) {
+            if (crash_in_plugin(crash, id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+        }
+    }
+    return ids;
+}
+
+StartRecord decide_start(const std::vector<JournalEntry>& journal, CrashReports& reports) {
+    StartRecord record;
+    bool newest_failed_safe = false;
+    for (auto it = journal.rbegin(); it != journal.rend(); ++it) {
+        if (it->safe == SafeStart::all_off) break;  // safe mode lasts one start; counting starts again after it
+        const CrashSummary* report = it->report == "-" ? nullptr : reports.by_name(it->report);
+        const StartVerdict verdict = judge_start(*it, report);
+        if (verdict == StartVerdict::passed) break;
+        if (verdict != StartVerdict::failed) continue;
+        if (record.unfinished == 0) newest_failed_safe = it->safe != SafeStart::none;
+        ++record.unfinished;
+        if (report != nullptr) record.crashes.push_back(*report);
+    }
+    if (record.unfinished >= kSafeModeAfter) {
+        // The plugins the crashes were in go first; when that start failed
+        // too, or no crash names a plugin, only the standard plugins load.
+        if (!newest_failed_safe && !crash_plugins(record.crashes).empty()) {
+            record.plugins_off = true;
+        } else {
+            record.safe_mode = true;
+        }
+    }
+    return record;
+}
+
+StartRecord read_start_record(const fs::path& anvil_dir) {
+    std::vector<JournalEntry> journal = load_journal(anvil_dir);
+    CrashReports reports(anvil_dir / "crashes");
+    resolve_journal(journal, reports);
+    return decide_start(journal, reports);
+}
 
 bool loads_in_safe_mode(std::string_view id) {
     for (const std::string_view standard : kSafeModePlugins) {
@@ -60,45 +280,66 @@ i18n::Message safe_mode_exclusion(std::string_view id, const std::vector<CrashSu
     return {};
 }
 
-std::vector<CrashSummary> safe_mode_crashes(const std::filesystem::path& crash_dir, unsigned unfinished) {
-    std::vector<CrashSummary> crashes;
-    for (const std::string& name : crash_report_names(crash_dir)) {
-        if (crashes.size() >= unfinished) break;
-        if (auto crash = load_crash_summary(crash_dir, name); crash && crash->before_game_ready) {
-            crashes.push_back(std::move(*crash));
-        }
-    }
-    return crashes;
-}
-
-StartRecord read_start_record(const std::filesystem::path& file) {
-    StartRecord record;
-    record.unfinished = read_count(file.wstring());
-    record.safe_mode = record.unfinished >= kSafeModeAfter;
-    return record;
-}
-
-StartRecord StartMarker::begin(const std::filesystem::path& file) {
+StartRecord StartJournal::begin(const fs::path& anvil_dir, const std::string& start) {
     std::error_code ignored;
-    std::filesystem::create_directories(file.parent_path(), ignored);
-    file_ = file.wstring();
-    const StartRecord record = read_start_record(file);
-    previous_ = record.safe_mode ? 0 : record.unfinished;
-    write_count(file_, record.safe_mode ? 0 : record.unfinished + 1);
-    active_ = !record.safe_mode;
+    fs::create_directories(anvil_dir / "data" / "anvil", ignored);
+    file_ = journal_file(anvil_dir).wstring();
+    temporary_ = file_ + L".anvil-new";
+    std::vector<JournalEntry> journal = load_journal(anvil_dir);
+    CrashReports reports(anvil_dir / "crashes");
+    resolve_journal(journal, reports);
+    const StartRecord record = decide_start(journal, reports);
+    if (journal.size() >= kJournalKept) journal.erase(journal.begin(), journal.end() - (kJournalKept - 1));
+    before_ = journal_text(journal);
+    entry_ = JournalEntry{};
+    entry_.start = start;
+    entry_.safe = record.safe();
+    active_ = true;
+    write();
+    DeleteFileW(legacy_file(anvil_dir).c_str());
     return record;
 }
 
-void StartMarker::game_ready(bool crash_reported) {
-    if (!active_) return;
-    active_ = false;
-    if (!crash_reported) write_count(file_, 0);
+void StartJournal::stage(StartStage stage) {
+    AcquireSRWLockExclusive(&lock_);
+    const bool back = stage < StartStage::menu && stage < entry_.stage;
+    if (active_ && stage != entry_.stage && !back) {
+        entry_.stage = stage;
+        current_.store(stage);
+        write();
+    }
+    ReleaseSRWLockExclusive(&lock_);
 }
 
-void StartMarker::clean_exit() {
-    if (!active_) return;
-    active_ = false;
-    write_count(file_, previous_);
+void StartJournal::end(StartEnd end) {
+    // At exit a thread ExitProcess ended may have held the lock: then the
+    // entry stays running and the next start settles it.
+    if (!TryAcquireSRWLockExclusive(&lock_)) return;
+    if (active_) {
+        entry_.end = end;
+        write();
+        active_ = false;
+    }
+    ReleaseSRWLockExclusive(&lock_);
+}
+
+// Win32 only and no allocation: it runs at exit too.
+void StartJournal::write() {
+    char line[kLineMax];
+    const size_t n = journal_line(entry_, line, sizeof(line));
+    const HANDLE out =
+        CreateFileW(temporary_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    bool ok = before_.size() < MAXDWORD &&
+              WriteFile(out, before_.data(), static_cast<DWORD>(before_.size()), &written, nullptr) &&
+              written == before_.size();
+    ok = ok && WriteFile(out, line, static_cast<DWORD>(n), &written, nullptr) && written == n;
+    ok = ok && FlushFileBuffers(out);
+    CloseHandle(out);
+    if (!ok || !MoveFileExW(temporary_.c_str(), file_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temporary_.c_str());
+    }
 }
 
 }  // namespace anvil

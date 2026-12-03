@@ -45,8 +45,9 @@ struct Setup {
     CrashSources sources;             // what addresses are attributed against
     const char* anvil_version = "";
     LARGE_INTEGER start{};            // time 0 of "seconds since start"
-    unsigned unfinished_starts = 0;   // from the start marker (safe_mode.hpp)
+    unsigned unfinished_starts = 0;   // from the start journal (safe_mode.hpp)
     bool safe_mode = false;
+    std::string start_id;             // this start's id in the journal: reports carry it
 };
 
 // False (with `error`) when a part could not be set up; the rest still works.
@@ -82,6 +83,15 @@ bool guard_thread(ULONG guarantee);
 
 // The game is ready: later reports say "after game_ready".
 void set_game_ready();
+
+// How far the start has come (the start journal's stage, safe_mode.hpp):
+// reports name it by `key`, as the journal writes it, and in their text by
+// `words`. `stage` is a static object; reports read it whole.
+struct StageText {
+    const char* key;
+    const char* words;
+};
+void set_stage(const StageText* stage);
 
 // A report was written (or is being written) in this process. Such a start
 // is not clean even when the game goes on: EU4's handler may let the process

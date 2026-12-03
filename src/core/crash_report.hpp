@@ -183,8 +183,11 @@ struct ReportInput {
     SYSTEMTIME time{};
     double seconds = 0;  // since Anvil started
     bool before_game_ready = true;
-    unsigned unfinished_starts = 0;  // safe mode counter at this start
+    unsigned unfinished_starts = 0;  // failed starts before this one (the start journal)
     bool safe_mode = false;
+    const char* start = "";        // this start's id in the start journal
+    const char* stage = "";        // how far the start had come: the journal's key
+    const char* stage_words = "";  // and the words for the text
     const SeenException* seen = nullptr;  // the last ones the vectored handler saw, oldest first
     size_t seen_count = 0;
     size_t seen_total = 0;  // how many it saw in the process; more than seen_count when the oldest were dropped

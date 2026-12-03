@@ -27,6 +27,8 @@ struct CrashSummary {
     std::vector<std::string> plugins;  // involved, most involved first
     std::string issues;                // the first issues link of an involved plugin, or ""
     bool before_game_ready = false;
+    std::string start;  // the id of the start that wrote it (the start journal); "" in older reports
+    std::string stage;  // how far that start had come: loader ... in_game; "" in older reports
 };
 
 CrashSummary parse_crash_summary(std::string_view json);

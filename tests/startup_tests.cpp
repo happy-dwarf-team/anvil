@@ -398,10 +398,13 @@ int main(int argc, char** argv) {
         CHECK(contains(log, "[mod-probe] probe target called 3 times"));
         CHECK(contains(log, "[anvil] call counters at exit (profile = true): 1 counted change(s)"));
         CHECK(contains(log, "[mod-probe] calls: function hook ") && contains(log, ": 3 calls"));
-        // Closed before the game was ready, without a crash: not an unfinished start.
-        CHECK(!fs::exists(game.anvil / "data" / "anvil" / "unfinished-starts.txt"));
+        // Closed before the game was ready, without a crash: a clean end in
+        // the start journal, which the next start does not count.
+        std::ifstream journal_file(game.anvil / "data" / "anvil" / "start-journal.txt");
+        const std::string journal((std::istreambuf_iterator<char>(journal_file)), std::istreambuf_iterator<char>());
+        CHECK(contains(journal, " end clean "));
         log = game.start();
-        CHECK(contains(log, kRunning) && !contains(log, "ended before the game was ready"));
+        CHECK(contains(log, kRunning) && !contains(log, "previous start(s) failed"));
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

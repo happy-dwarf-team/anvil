@@ -38,6 +38,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <map>
 #include <set>
@@ -68,7 +69,7 @@ struct Runtime {
     HostContext context;  // what every plugin's host calls act on
     AnvilHost host{};
     std::unique_ptr<PluginSet> plugins;  // every plugin of this start, once resolved
-    StartMarker start_marker;  // safe mode: starts that ended before game_ready
+    StartJournal journal;  // how far this start came and how it ended (safe mode, design §10)
     ModDiscovery mods;  // plugins in the playset's mods (design §14), as the plan decided them
     // What this start found (ADR 0014): anvil.control plans the next start from it.
     std::unique_ptr<PluginInventory> inventory;
@@ -253,23 +254,53 @@ void benchmark_ready() {
     }
 }
 
-// The game is ready (anvil-game.ready): logged, and this start no longer
-// counts for safe mode, unless it already wrote a crash report. Without
-// anvil-game there is no such event.
+// How far this start came: in the start journal, and in a crash report
+// written from now on (design §10, §12).
+void at_stage(StartStage stage) {
+    static const std::array<crash::StageText, 6> texts = [] {
+        std::array<crash::StageText, 6> t{};
+        for (size_t i = 0; i < t.size(); ++i) {
+            t[i] = {stage_key(static_cast<StartStage>(i)), stage_words(static_cast<StartStage>(i))};
+        }
+        return t;
+    }();
+    g_runtime->journal.stage(stage);
+    crash::set_stage(&texts[static_cast<size_t>(g_runtime->journal.current())]);
+}
+
+// The game is ready (anvil-game.ready): the main menu is up. A start that
+// gets here fails only by a crash before a game runs. Without anvil-game
+// there is no such event.
 void on_game_ready(const char*, const void*, void*) {
     if (g_runtime->arm) benchmark_ready();
     log_info("game ready at " + fmt_ms(elapsed_ms()));
-    const bool reported = crash::reported();
-    if (reported && g_runtime->start_marker.active()) {
-        log_warning("the game is ready after a crash report; this start still counts for safe mode");
-    }
-    g_runtime->start_marker.game_ready(reported);
+    if (crash::reported()) log_warning("the game is ready after a crash report; this start counts as failed for safe mode");
+    at_stage(StartStage::menu);
     crash::set_game_ready();
     std::string by;
     if (!crash::check_filter(by)) {
         log_warning("the unhandled-exception filter was replaced by " + by +
                     "; Anvil's crash reports depend on that filter calling the one it replaced");
     }
+}
+
+// A game started or ended (anvil-game.session): in a game, or out of one
+// until the main menu comes up or another game starts.
+void on_session(const char*, const void* payload, void*) {
+    const auto* s = static_cast<const AnvilGameSession*>(payload);
+    if (s == nullptr || s->size < offsetof(AnvilGameSession, change) + sizeof(s->change)) return;
+    if (s->change == ANVIL_GAME_SESSION_STARTED) at_stage(StartStage::in_game);
+    else if (s->change == ANVIL_GAME_SESSION_ENDED) at_stage(StartStage::loading);
+}
+
+// The main menu came up or went away (anvil-game.main_menu): away with no
+// game running is the nation selection or a game loading.
+void on_main_menu(const char*, const void*, void*) {
+    const auto* game =
+        static_cast<const AnvilGameService*>(g_runtime->bus.get_service(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION));
+    if (game == nullptr || !ANVIL_GAME_HAS(game, main_menu)) return;
+    if (game->main_menu() != 0) at_stage(StartStage::menu);
+    else if (game->session(nullptr) == 0) at_stage(StartStage::loading);
 }
 
 // ---- loading ---------------------------------------------------------------
@@ -316,6 +347,7 @@ DWORD WINAPI main_phase(LPVOID) {
     const std::filesystem::path history = g_runtime->anvil_dir / "data" / "anvil" / "last-start.txt";
     g_runtime->previous_start = read_start_history(history);
     g_runtime->history_read.store(true, std::memory_order_release);
+    at_stage(StartStage::main_plugins);
     load_phase(Phase::Main);
     // The end of the core start-up of design §17 (entry point -> end of loading).
     log_info("plugins loaded at " + fmt_ms(elapsed_ms()));
@@ -450,24 +482,30 @@ void startup_impl(const std::filesystem::path& game_dir) {
         Log::instance().write(ANVIL_LOG_INFO, owner_name(owner), message);
     });
 
-    // Safe mode (design §10): counted before anything can crash.
-    const StartRecord record =
-        g_runtime->start_marker.begin(g_runtime->anvil_dir / "data" / "anvil" / "unfinished-starts.txt");
+    // The start journal (design §10): this start goes in before anything can
+    // crash, and the earlier ones decide whether it is a safe start.
+    const std::string this_start = current_start_id();
+    const StartRecord record = g_runtime->journal.begin(g_runtime->anvil_dir, this_start);
+    const std::string failed = "the last " + std::to_string(record.unfinished) +
+                               " starts failed (a crash before a game was running, or an end before the main menu "
+                               "that nothing saw)";
     if (record.safe_mode) {
-        log_warning("safe mode: the last " + std::to_string(record.unfinished) +
-                    " starts ended before the game was ready (a crash, a hang or a killed process); no plugins "
-                    "are loaded on this start, the next one loads them again (reports: anvil/crashes)");
+        log_warning("safe mode: " + failed + "; only Anvil's standard plugins load on this start, the next one "
+                    "loads every plugin again (reports: anvil/crashes; data/anvil/start-journal.txt)");
+    } else if (record.plugins_off) {
+        std::string ids;
+        for (const std::string& id : crash_plugins(record.crashes)) ids += (ids.empty() ? "" : ", ") + id;
+        log_warning("safe start: " + failed + ", and their crashes were in " + ids +
+                    ": left out of this start, the next one loads them again (reports: anvil/crashes)");
     } else if (record.unfinished > 0) {
-        log_warning(std::to_string(record.unfinished) + " previous start(s) ended before the game was ready; safe mode "
-                    "after " + std::to_string(kSafeModeAfter));
+        log_warning(std::to_string(record.unfinished) + " previous start(s) failed; a safe start after " +
+                    std::to_string(kSafeModeAfter) + " (data/anvil/start-journal.txt)");
     }
-    // The newest crash report of an earlier start, for the overlay; and in
-    // safe mode the reports of the starts that led to it: a standard plugin
-    // the crash was in is left out, so the safe start cannot end the same way.
+    // The newest crash report of an earlier start, for the overlay; and for
+    // a safe start the reports of the failed starts that led to it: a plugin
+    // a crash was in is left out, so the safe start cannot end the same way.
     const std::filesystem::path crash_dir = g_runtime->anvil_dir / "crashes";
     const std::vector<std::string> crash_names = crash_report_names(crash_dir);
-    std::vector<CrashSummary> safe_mode_reports;
-    if (record.safe_mode) safe_mode_reports = safe_mode_crashes(crash_dir, record.unfinished);
     // Crash capture (design §12): the vectored handler, the filter ahead of
     // the game's and the helper thread, before any plugin code runs.
     crash::Setup capture;
@@ -485,6 +523,7 @@ void startup_impl(const std::filesystem::path& game_dir) {
     capture.start = g_runtime->start;
     capture.unfinished_starts = record.unfinished;
     capture.safe_mode = record.safe_mode;
+    capture.start_id = this_start;
     if (std::string error; !crash::install(capture, error)) log_warning("crash capture: " + error);
     if (const ULONG guarantee = crash::thread_guarantee(); guarantee != 0) {
         log_info("crash capture: the CPU state saved with an exception does not fit in a thread's default stack "
@@ -508,6 +547,8 @@ void startup_impl(const std::filesystem::path& game_dir) {
         });
     g_runtime->policy->subscribe();
     g_runtime->bus.subscribe("anvil", ANVIL_GAME_EVENT_READY, on_game_ready, nullptr);
+    g_runtime->bus.subscribe("anvil", ANVIL_GAME_EVENT_SESSION, on_session, nullptr);
+    g_runtime->bus.subscribe("anvil", ANVIL_GAME_EVENT_MAIN_MENU, on_main_menu, nullptr);
     char header[160];
     std::snprintf(header, sizeof(header), "timestamp 0x%08X, image 0x%X, checksum 0x%08X, entry 0x%X",
                   identity->pe_timestamp, identity->size_of_image, identity->pe_checksum, identity->entry_point_rva);
@@ -543,7 +584,8 @@ void startup_impl(const std::filesystem::path& game_dir) {
     const PlayerChoices choices = read_player_choices(inventory, settings);
     StartConditions conditions;
     conditions.safe_mode = record.safe_mode;
-    conditions.crashes = safe_mode_reports;
+    conditions.plugins_off = record.plugins_off;
+    conditions.crashes = record.crashes;
     conditions.benchmark = arm;
     conditions.host_version = Version::parse(kAnvilVersion);
     // ADR 0015: ANVIL_<ID>_<NAME> of a profile selector chooses the profile for this start.
@@ -826,6 +868,7 @@ void startup_impl(const std::filesystem::path& game_dir) {
     }
 
     // Early plugins: here, before the game's runtime starts.
+    at_stage(StartStage::early_plugins);
     load_phase(Phase::Early);
     log_info("early phase done at " + fmt_ms(elapsed_ms()));
 
@@ -871,9 +914,10 @@ void shutdown() {
     if (done.exchange(true)) return;
     try {
         if (g_runtime != nullptr && g_runtime->changes && g_runtime->profile) write_call_counts();
-        // Closed before the game was ready, without a crash: not counted.
-        if (g_runtime != nullptr && g_runtime->start_marker.active() && !crash::crashed()) {
-            g_runtime->start_marker.clean_exit();
+        // How this start ended, in the start journal: a crash report or a
+        // fatal-looking exception right before the exit makes it a crash.
+        if (g_runtime != nullptr && g_runtime->journal.active()) {
+            g_runtime->journal.end(crash::crashed() ? StartEnd::crash : StartEnd::clean);
         }
     } catch (...) {
         // Never throw out of ExitProcess or DllMain.

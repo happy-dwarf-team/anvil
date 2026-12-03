@@ -220,6 +220,36 @@ void start_plan_tests() {
         CHECK(loaded(plan) == "anvil-game" && entry(plan, "anvil-overlay").kind == SkipKind::safe_mode);
     });
 
+    run("start plan: a safe start with plugins off leaves out only the plugins a crash was in", [] {
+        PluginInventory inv = inventory({local("anvil-game"), local("anvil-overlay"), local("bellows"), local("tongs")});
+        inv.mods = {in_mod("One", "m-crash", "h1"), in_mod("One", "m-ok", "h2")};
+        PlayerChoices choices;
+        choices.trust.entries = {approval("One", "m-crash", "h1"), approval("One", "m-ok", "h2")};
+        CrashSummary crash;
+        crash.name = "2026-12-03_10-00-00";
+        crash.level = "in_plugin_code";
+        crash.summary = "in plugin bellows's code";
+        crash.plugins = {"bellows"};
+        CrashSummary in_change = crash;
+        in_change.level = "in_plugin_change";
+        in_change.plugins = {"m-crash"};
+        CrashSummary on_stack = crash;
+        on_stack.level = "plugin_on_stack";
+        on_stack.plugins = {"tongs"};
+        StartConditions conditions;
+        conditions.plugins_off = true;
+        conditions.crashes = {crash, in_change, on_stack};
+        const StartPlan plan = plan_start(inv, choices, conditions);
+        CHECK(!plan.safe_mode && loaded(plan) == "anvil-game,anvil-overlay,m-ok,tongs");
+        CHECK(entry(plan, "bellows").kind == SkipKind::safe_mode && entry(plan, "bellows").why.code == "safe_mode_crash");
+        CHECK(anvil::i18n::english(entry(plan, "bellows").why) ==
+              "safe mode; the crash before it was in plugin bellows's code (report 2026-12-03_10-00-00)");
+        CHECK(entry(plan, "m-crash").kind == SkipKind::safe_mode);
+        // Without the condition the same reports leave nothing out.
+        conditions.plugins_off = false;
+        CHECK(loaded(plan_start(inv, choices, conditions)) == "anvil-game,anvil-overlay,bellows,m-crash,m-ok,tongs");
+    });
+
     run("start plan: the benchmark arm without:<id> leaves the compared plugin out", [] {
         const PluginInventory inv = inventory({local("anvil-game"), local("bellows"), local("needs-bellows", requires_plugin("bellows"))});
         StartConditions without;
