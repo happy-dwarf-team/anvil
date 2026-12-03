@@ -148,8 +148,9 @@ bool make_junction(const fs::path& link, const fs::path& target) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc >= 2 && std::string(argv[1]) == "--sleep") {  // the "game" of the running-game test
-        Sleep(30000);
+    // The "game" of the running-game test, and the crash helper process of the apply test.
+    if (argc >= 2 && std::string(argv[1]) == "--sleep") {
+        Sleep(argc >= 3 ? static_cast<DWORD>(std::atoi(argv[2])) : 30000);
         return 0;
     }
     // The runner tests' game; also started as eu4.exe by a Manager (no arguments, the arm in its environment).
@@ -398,6 +399,45 @@ int main(int argc, char** argv) {
         CHECK(copy.steps.size() == 1 && copy.steps[0].kind == Step::Kind::CopyManager);
         CHECK(apply_plan(*package, copy, game, manager).ok && read(game / "AnvilManager.exe") == "newer manager");
         CHECK(!fs::exists(game / "anvil" / "anvil.toml.anvil-new"));
+    });
+
+    run("apply: a file the folder's crash helper process holds waits for it to end", [&] {
+        const auto package = make_package(version_dll);
+        if (!package) return;
+        const TempDir temp("helper");
+        const fs::path game = make_game(temp.dir / "game");
+        apply_plan(*package, plan_install(*package, inspect_installation(*package, game), game, {}, false), game, {});
+        // The test stands in for anvil-crash.exe, which runs on for a moment after its game.
+        wchar_t self[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const fs::path helper = game / kCrashHelperExe;
+        CHECK(CopyFileW(self, helper.c_str(), FALSE));
+        const auto start = [&](const wchar_t* sleep_ms) {
+            std::wstring command = L"\"" + helper.wstring() + L"\" --sleep " + sleep_ms;
+            STARTUPINFOW startup{sizeof(startup)};
+            PROCESS_INFORMATION process{};
+            CHECK(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process));
+            CloseHandle(process.hThread);
+            return process.hProcess;
+        };
+        // Still running after the wait: the plan stops, saying so, and elevation would not help.
+        HANDLE process = start(L"30000");
+        Plan remove;
+        remove.steps.push_back({Step::Kind::Remove, kCrashHelperExe});
+        const ApplyResult held = apply_plan(*package, remove, game, {}, 200);
+        CHECK(!held.ok && held.helper_running && !held.access_denied && held.done == 0);
+        CHECK(contains(held.error, "anvil-crash.exe") && fs::exists(helper));
+        TerminateProcess(process, 0);
+        WaitForSingleObject(process, 5000);
+        CloseHandle(process);
+        // Ending within the wait: uninstalling everything goes through.
+        process = start(L"1000");
+        const Plan uninstall = plan_uninstall(*package, inspect_installation(*package, game), true);
+        const ApplyResult removed = apply_plan(*package, uninstall, game, {});
+        CHECK(removed.ok && !removed.helper_running && removed.done == uninstall.steps.size());
+        CHECK(!fs::exists(game / "anvil") && !fs::exists(game / "version.dll"));
+        CHECK(WaitForSingleObject(process, 0) == WAIT_OBJECT_0);
+        CloseHandle(process);
     });
 
     run("repair: what differs is written again, extra files go, anvil.toml stays", [&] {

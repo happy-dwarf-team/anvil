@@ -28,6 +28,12 @@ struct Package {
 
 inline constexpr const char* kPlayerToml = "anvil/anvil.toml";
 inline constexpr const char* kManagerExe = "AnvilManager.exe";
+// The crash helper process (ADR 0022): it runs next to each game and can
+// outlive it by a moment, while it records how the start ended.
+inline constexpr const char* kCrashHelperExe = "anvil/anvil-crash.exe";
+// How long a step on a file in use waits for the crash helper processes of
+// its folder before it tries once more.
+inline constexpr uint32_t kCrashHelperWaitMs = 5000;
 
 // Checks that `zip` is a package (version.dll, anvil/anvil.toml, at least one
 // standard plugin) and hashes its files.
@@ -169,13 +175,18 @@ struct ApplyResult {
     bool access_denied = false;  // Windows refused access: elevation may help
     // RemoveManager found the running exe: the caller removes it after exiting.
     bool manager_left = false;
+    // A crash helper process of the folder still held a file after the wait
+    // (`access_denied` is then false: elevation would not help).
+    bool helper_running = false;
     size_t done = 0;
 };
 
 // Runs the steps in order and stops at the first that fails. Files are
 // written through a temporary file each; a folder is removed only below the
-// game folder.
+// game folder. A write or removal refused access while a crash helper process
+// runs from the folder (anvil/anvil-crash.exe, which can outlive its game by a
+// moment) waits up to `crash_helper_wait_ms` for it to end and runs once more.
 ApplyResult apply_plan(const Package& package, const Plan& plan, const std::filesystem::path& game_dir,
-                       const std::filesystem::path& manager_exe);
+                       const std::filesystem::path& manager_exe, uint32_t crash_helper_wait_ms = kCrashHelperWaitMs);
 
 }  // namespace anvil::manager
