@@ -97,6 +97,7 @@ void fill_settings(mui::PluginSnap& p, PluginSource& source, const fs::path& gam
     source.schema = *schema.file;
     PlayerSettings player = load_player_settings(*source.schema, source.player_file);
     source.settings_warnings = std::move(player.warnings);
+    source.player_text = std::move(player.file_text);
     for (const Setting& setting : source.schema->settings) {
         const SettingValue value = player.values[setting.id].value_or(setting.default_value);
         source.values.push_back(value);
@@ -345,6 +346,7 @@ void reread_player_settings(PluginSource& source, mui::PluginSnap& plugin) {
     if (!source.schema) return;
     PlayerSettings player = load_player_settings(*source.schema, source.player_file);
     source.settings_warnings = std::move(player.warnings);
+    source.player_text = std::move(player.file_text);
     for (const Setting& setting : source.schema->settings) {
         source.values[setting.id] = player.values[setting.id].value_or(setting.default_value);
         plugin.settings[setting.id].saved = value_text(setting, source.values[setting.id]);

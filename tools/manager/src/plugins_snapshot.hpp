@@ -30,6 +30,7 @@ struct PluginSource {
     std::filesystem::path player_file;       // anvil/data/<id>/settings.toml
     std::string settings_error;              // the plugin's settings.toml cannot be read
     std::vector<std::string> settings_warnings;  // lines of the player's file that were ignored
+    std::optional<std::string> player_text;      // the player's file as read (nullopt: missing or unreadable)
     // ADR 0015: what Automatic gives for the mod set (the start plan's), for
     // a plugin with a profile selector; `values` are then the custom set.
     std::string automatic;
