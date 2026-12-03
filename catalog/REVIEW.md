@@ -233,3 +233,8 @@ The procedure:
 
 Anvil never revokes anything by itself: it warns the players who run, installed or would approve the version and
 offers them to revoke or disable it (point 21).
+
+A proposed amendment of ADR 0016 (2026-12-03), not accepted, would change three things here: a malicious listed
+version is withdrawn with `kind` `security` and `"harmful": true`, and Anvil stops loading a harmful hash (a block or
+such a withdrawal) until the player overrules it in the Manager; a mistaken withdrawal or block gets
+`"cleared": {date, reason}` instead of staying final in effect; and CI refuses removing `harmful` or `cleared`.
