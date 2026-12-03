@@ -226,6 +226,14 @@ _Avoid_: world lock, snapshot, mid-tick reads
 One execution of a mod's scripted effect that a gameplay plugin asks for through `anvil-script.scripted_effects`, with arguments, on a province or a country, inside the plugin's own Day end callback or its own effect's execution. It is how a plugin changes the world: the game's effects make the change.
 _Avoid_: write, command, script call
 
+**Compiled trigger**:
+A trigger block's text that the game's reader has parsed once for a plugin, through `anvil-script.triggers`, and that the plugin then evaluates on provinces or countries to true or false. A question to the game's script: it changes nothing.
+_Avoid_: condition object, script query, predicate
+
+**Script bridge**:
+Every path between Anvil and the game's script, in both directions: script asks a plugin (effect keys, `has_dlc`), a plugin asks script (scripted effect runs, compiled triggers). All of it is in `anvil-script`.
+_Avoid_: script API, scripting layer
+
 ### The script profiler
 
 **Script block**:
