@@ -656,6 +656,70 @@ rva = 0x31DE1D
 sha256 = "27E1CE59F974D7DECA2FF5991FEDAC3CA5DB61A83B2897E0191866EC6FA981FF"
 size = 74
 
+# --- names and localised text (anvil-game.world) ------------------------------------
+# Three getters that only look up: they hash the key and search the game's own tables,
+# allocate nothing for a three-character tag and change nothing.
+
+[symbol.country_name]
+memory = "code"
+signature = "const void* (const void* tag, uint8_t a, uint8_t b, uint8_t c)"
+note = "a country tag's name as the game shows it (the tag at the country's +0x20; three flags the game passes as 0 at nearly every call): the custom name, the revolutionary name or the tag's name in the game's language, a std::string the game keeps"
+
+[symbol.country_name.build."eu4-1.37.5-steam-win64"]
+rva = 0x2892A0
+sha256 = "7F49C8A71C69A4A72CB4AC4CC275E74C47759219C79095C3A362B23768712114"
+size = 53
+
+[symbol.country_name.build."eu4-1.37.5.2-gog-win64"]
+rva = 0x289250
+sha256 = "4663D8A80AE00E9CB369D883EF409398ABA7BAC3474466E5FFC2A24311414028"
+size = 53
+
+[symbol.country_name.build."eu4-1.37.5.0-gog-win64"]
+rva = 0x289250
+sha256 = "4663D8A80AE00E9CB369D883EF409398ABA7BAC3474466E5FFC2A24311414028"
+size = 53
+
+[symbol.country_adjective]
+memory = "code"
+signature = "const void* (const void* tag)"
+note = "a country tag's adjective as the game shows it: the custom one, or the tag's in the game's language, a std::string the game keeps"
+
+[symbol.country_adjective.build."eu4-1.37.5-steam-win64"]
+rva = 0x289600
+sha256 = "E2AA7B2AB617BD2B1E097A635D136776627B1B1D8FCFBA9B0B2FD69E0C1EC72C"
+size = 41
+
+[symbol.country_adjective.build."eu4-1.37.5.2-gog-win64"]
+rva = 0x2895B0
+sha256 = "67E598D6CE0503AF3144F467968FF252779E819C934202B0DCFA3A2700881893"
+size = 41
+
+[symbol.country_adjective.build."eu4-1.37.5.0-gog-win64"]
+rva = 0x2895B0
+sha256 = "67E598D6CE0503AF3144F467968FF252779E819C934202B0DCFA3A2700881893"
+size = 41
+
+[symbol.localise]
+memory = "code"
+signature = "const char* (const char* key)"
+note = "the game's text for a localisation key in its language: the key's FNV-1a hash searched in the language's sorted table; null for a key it does not have"
+
+[symbol.localise.build."eu4-1.37.5-steam-win64"]
+rva = 0x16FD880
+sha256 = "6D1EAC7925F745D354E540DC8E45672B13E6376EA7A4C0D8629A6FEF292F9F36"
+size = 62
+
+[symbol.localise.build."eu4-1.37.5.2-gog-win64"]
+rva = 0x16E76D0
+sha256 = "3F45B36461FF586617D3B04270ECD42D8DDFB9BE5A60E837457761D7E2635E86"
+size = 62
+
+[symbol.localise.build."eu4-1.37.5.0-gog-win64"]
+rva = 0x16E76D0
+sha256 = "3F45B36461FF586617D3B04270ECD42D8DDFB9BE5A60E837457761D7E2635E86"
+size = 62
+
 [symbol.country_provinces]
 sha256 = "7AC27BBE991F6101DDB50E2C7279EB14D7C43260F2103B4BEEBED2A4989CE52A"
 size = 18

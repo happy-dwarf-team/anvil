@@ -1431,8 +1431,74 @@ static FAKE_WORLD_FULL: Shared<AnvilGameWorldService> = Shared({
     table.country_key = Some(world_country_key);
     table.supports = Some(world_supports);
     table.countries = Some(world_countries);
+    table.country_name = Some(world_country_name);
+    table.country_adjective = Some(world_country_adjective);
+    table.localised = Some(world_localised);
     table
 });
+
+// A text into the caller's buffer, as the service gives it.
+unsafe fn give_fake_text(
+    text: &[u8],
+    utf8: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+) -> AnvilResult {
+    unsafe {
+        *length = text.len() as u32;
+        if capacity > 0 {
+            let fits = text.len().min(capacity as usize - 1);
+            ptr::copy_nonoverlapping(text.as_ptr().cast(), utf8, fits);
+            *utf8.add(fits) = 0;
+        }
+    }
+    ANVIL_OK
+}
+
+// RUS's name and adjective; any other tag is not found.
+unsafe fn fake_country_text(
+    tag: *const c_char,
+    text: &[u8],
+    utf8: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+) -> AnvilResult {
+    if unsafe { std::ffi::CStr::from_ptr(tag) }.to_bytes() != b"RUS" {
+        return ANVIL_ERROR_NOT_FOUND;
+    }
+    unsafe { give_fake_text(text, utf8, capacity, length) }
+}
+
+unsafe extern "C" fn world_country_name(
+    tag: *const c_char,
+    utf8: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+) -> AnvilResult {
+    unsafe { fake_country_text(tag, "Русь".as_bytes(), utf8, capacity, length) }
+}
+
+unsafe extern "C" fn world_country_adjective(
+    tag: *const c_char,
+    utf8: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+) -> AnvilResult {
+    unsafe { fake_country_text(tag, b"Russian", utf8, capacity, length) }
+}
+
+unsafe extern "C" fn world_localised(
+    key: *const c_char,
+    utf8: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+) -> AnvilResult {
+    match unsafe { std::ffi::CStr::from_ptr(key) }.to_bytes() {
+        b"PRESTIGE" => unsafe { give_fake_text(b"Prestige", utf8, capacity, length) },
+        b"" => ANVIL_ERROR_INVALID_ARGUMENT,
+        _ => ANVIL_ERROR_NOT_FOUND,
+    }
+}
 
 unsafe extern "C" fn world_supports(capability: u32) -> core::ffi::c_int {
     core::ffi::c_int::from((1..=4).contains(&capability))
@@ -2241,6 +2307,10 @@ fn world_reads_grow_their_buffers_and_old_services_answer_unsupported() {
     assert_eq!(w.war_ids().unwrap_err().code(), ErrorCode::Unsupported);
     assert_eq!(w.countries().unwrap_err().code(), ErrorCode::Unsupported);
     assert_eq!(
+        w.localised("PRESTIGE").unwrap_err().code(),
+        ErrorCode::Unsupported
+    );
+    assert_eq!(
         w.selected_units().unwrap_err().code(),
         ErrorCode::Unsupported
     );
@@ -2398,6 +2468,19 @@ fn world_reads_diplomacy() {
     let tur = Tag::new("TUR").unwrap();
     assert_eq!(w.countries().unwrap(), [rus, tur]);
     assert_eq!(w.countries_on_map().unwrap(), [rus]);
+    assert_eq!(w.country_name(rus).unwrap(), "Русь");
+    assert_eq!(w.country_adjective(rus).unwrap(), "Russian");
+    assert_eq!(w.country_name(tur).unwrap_err().code(), ErrorCode::NotFound);
+    assert_eq!(w.localised("PRESTIGE").unwrap(), "Prestige");
+    assert_eq!(
+        w.localised("NO_SUCH_KEY").unwrap_err().code(),
+        ErrorCode::NotFound
+    );
+    // A NUL inside the key is dropped, so this asks for "".
+    assert_eq!(
+        w.localised("\0").unwrap_err().code(),
+        ErrorCode::InvalidArgument
+    );
     let alliances = w
         .country_relations(rus, world::RelationKind::Alliance)
         .unwrap();

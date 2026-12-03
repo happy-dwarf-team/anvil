@@ -1682,6 +1682,86 @@ AnvilResult read_region_text(const WorldLayout& l, std::int32_t index, bool key,
     return ANVIL_OK;
 }
 
+// ---- names and localised text (1.29.0) ----------------------------------------------
+
+namespace {
+
+constexpr std::size_t kMaxKey = 1024;  // a longer localisation key is refused
+
+// No objects with destructors here: the bodies run under __try, as the picks'.
+// The three getters only look up: they hash the key and search the game's own
+// tables, allocate nothing for a three-character tag and take no lock, so a
+// swallowed access violation leaves nothing behind.
+bool call_country_text(const WorldLayout& l, bool adjective, const void* tag, const void** out) {
+    __try {
+        *out = adjective ? l.country_adjective(tag) : l.country_name(tag, 0, 0, 0);
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                  : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
+
+bool call_localise(const char* (*localise)(const char*), const char* key, const char** out) {
+    __try {
+        *out = localise(key);
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                  : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
+
+// A text with a NUL the game keeps, read under the guard a page at a time, so
+// a read never runs into the next page before the NUL says it must.
+bool read_c_text(std::uintptr_t address, std::string& out) {
+    out.clear();
+    char chunk[256];
+    while (out.size() <= kMaxText) {
+        const std::size_t n = std::min<std::size_t>(sizeof chunk, 0x1000 - (address & 0xFFF));
+        if (!read_raw(address, chunk, n)) return false;
+        if (const void* nul = std::memchr(chunk, 0, n)) {
+            out.append(chunk, static_cast<std::size_t>(static_cast<const char*>(nul) - chunk));
+            return true;
+        }
+        out.append(chunk, n);
+        address += n;
+    }
+    return false;
+}
+
+}  // namespace
+
+AnvilResult read_country_text(const WorldLayout& l, std::string_view tag, bool adjective, std::string& utf8) {
+    if (l.country_name == nullptr || l.country_adjective == nullptr) return ANVIL_ERROR_NOT_DECLARED;
+    std::uintptr_t country = 0;
+    std::uint64_t own = 0;
+    if (const AnvilResult r = country_at(l, tag, country, own); r != ANVIL_OK) return r;
+    const void* text = nullptr;
+    std::string raw;
+    if (!call_country_text(l, adjective, reinterpret_cast<const void*>(country + l.country_tag), &text) ||
+        text == nullptr || !read_string(reinterpret_cast<std::uintptr_t>(text), raw)) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+    utf8 = game_text_to_utf8(raw);
+    return ANVIL_OK;
+}
+
+AnvilResult read_localised(const WorldLayout& l, std::string_view key, std::string& utf8) {
+    if (key.empty() || key.size() > kMaxKey || key.find('\0') != std::string_view::npos) {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    if (l.localise == nullptr) return ANVIL_ERROR_NOT_DECLARED;
+    const std::string copy(key);
+    const char* text = nullptr;
+    if (!call_localise(l.localise, copy.c_str(), &text)) return ANVIL_ERROR_INTERNAL;
+    if (text == nullptr) return ANVIL_ERROR_NOT_FOUND;
+    std::string raw;
+    if (!read_c_text(reinterpret_cast<std::uintptr_t>(text), raw)) return ANVIL_ERROR_INTERNAL;
+    utf8 = game_text_to_utf8(raw);
+    return ANVIL_OK;
+}
+
 // ---- diplomacy (1.22.0) -------------------------------------------------------------
 
 namespace {

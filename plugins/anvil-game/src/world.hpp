@@ -243,6 +243,13 @@ struct WorldLayout {
     std::int32_t (*pick)(void* map, const float* point) = nullptr;
     void* (*pick_object)(void* map, const float* point, void* selection, std::uint8_t a, std::uint8_t b) = nullptr;
 
+    // Names and localised text: null when absent on this build. The two
+    // getters take a country's own tag (its `country_tag`) and answer a
+    // std::string the game keeps; the lookup answers the text or null.
+    const void* (*country_name)(const void* tag, std::uint8_t a, std::uint8_t b, std::uint8_t c) = nullptr;
+    const void* (*country_adjective)(const void* tag) = nullptr;
+    const char* (*localise)(const char* key) = nullptr;
+
     // Regions: `regions` 0 when absent on this build; the exploration lists
     // also need `explore_regions` and `game_delete`.
     std::uintptr_t game_map = 0;            // the address of CMap's global
@@ -466,6 +473,13 @@ AnvilResult read_exploration_regions(const WorldLayout& l, std::string_view tag,
 // The region's translation (`key` false) or its script key, as UTF-8;
 // NOT_FOUND for an index past the map's regions.
 AnvilResult read_region_text(const WorldLayout& l, std::int32_t region, bool key, std::string& utf8);
+// A country's name, or with `adjective` its adjective, as the game shows it:
+// the game's getter of its tag, called under a guard. ANVIL_ERROR_NOT_DECLARED
+// when the getters are absent on this build.
+AnvilResult read_country_text(const WorldLayout& l, std::string_view tag, bool adjective, std::string& utf8);
+// The game's text for a localisation key, through its lookup: ANVIL_ERROR_NOT_FOUND
+// for a key it does not have, ANVIL_ERROR_NOT_DECLARED when the lookup is absent.
+AnvilResult read_localised(const WorldLayout& l, std::string_view key, std::string& utf8);
 
 // `kind` is ANVIL_GAME_RELATION_*; the caller checks it. Each relation must
 // name the country as `first` or `second`.

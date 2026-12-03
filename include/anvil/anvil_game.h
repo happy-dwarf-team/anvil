@@ -1031,6 +1031,28 @@ typedef struct AnvilGameWorldService {
      * walks the list once. ANVIL_ERROR_INVALID_ARGUMENT for another `which`;
      * ANVIL_ERROR_NOT_DECLARED when a port declared its symbol absent. */
     AnvilResult (*countries)(uint32_t which, AnvilGameTag *out, uint32_t capacity, uint32_t *count);
+    /* Since anvil-game 1.29.0, for the three calls below: names and localised
+     * text as the game shows them, in UTF-8 with a NUL, cut at a whole
+     * character, as province_name gives its text. Each calls a lookup of the
+     * game's that changes nothing (docs/design.md §13.1). The text follows
+     * the language the game runs in, which can differ between the machines
+     * of a multiplayer game. ANVIL_ERROR_NOT_DECLARED when a port declared
+     * their symbols absent.
+     *
+     * A country's name ("Russia"), as its windows and the map show it: a
+     * custom name a player gave it, the name of its revolutionary form, or
+     * its tag's name. `tag` ignores case. */
+    AnvilResult (*country_name)(const char *tag, char *utf8, uint32_t capacity, uint32_t *length);
+    /* Its adjective ("Russian"), the same way. */
+    AnvilResult (*country_adjective)(const char *tag, char *utf8, uint32_t capacity, uint32_t *length);
+    /* The game's text for a localisation key ("PRESTIGE", a mod's own key),
+     * as its localisation files give it: the game's colour codes are left
+     * out, and its $...$ placeholders and other formatting stay as they are.
+     * The game finds a key by its 32-bit hash, so a key it does not have can,
+     * rarely, answer another key's text, as it would in the game.
+     * ANVIL_ERROR_NOT_FOUND for a key the game does not have;
+     * ANVIL_ERROR_INVALID_ARGUMENT for NULL, "" or a key over 1024 bytes. */
+    AnvilResult (*localised)(const char *key, char *utf8, uint32_t capacity, uint32_t *length);
 } AnvilGameWorldService;
 
 /* Nonzero when `service` provides `field`. */

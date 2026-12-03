@@ -736,6 +736,46 @@ impl World {
         Ok(raw.iter().filter_map(Tag::from_raw).collect())
     }
 
+    /// A country's name as the game shows it ("Russia"): a custom name, the
+    /// name of its revolutionary form, or its tag's name (anvil-game 1.29.0).
+    /// It follows the language the game runs in, which can differ between
+    /// the machines of a multiplayer game.
+    pub fn country_name(&self, tag: Tag) -> Result<String> {
+        let f = function!(self.table, AnvilGameWorldService, country_name)?;
+        let text = tag.c_text();
+        // SAFETY: a NUL-terminated tag; the service fills at most `capacity` bytes.
+        read_text(
+            || format!("world country_name {tag}"),
+            |buffer, capacity, length| unsafe { f(text.as_ptr(), buffer, capacity, length) },
+        )
+    }
+
+    /// A country's adjective as the game shows it ("Russian"), the same way
+    /// as [`World::country_name`] (anvil-game 1.29.0).
+    pub fn country_adjective(&self, tag: Tag) -> Result<String> {
+        let f = function!(self.table, AnvilGameWorldService, country_adjective)?;
+        let text = tag.c_text();
+        // SAFETY: a NUL-terminated tag; the service fills at most `capacity` bytes.
+        read_text(
+            || format!("world country_adjective {tag}"),
+            |buffer, capacity, length| unsafe { f(text.as_ptr(), buffer, capacity, length) },
+        )
+    }
+
+    /// The game's text for a localisation key ("PRESTIGE", a mod's own key),
+    /// without its colour codes; `$...$` placeholders stay as they are
+    /// (anvil-game 1.29.0). [`ErrorCode::NotFound`] for a key the game does
+    /// not have. Like the names, it follows the language the game runs in.
+    pub fn localised(&self, key: &str) -> Result<String> {
+        let f = function!(self.table, AnvilGameWorldService, localised)?;
+        let key_c = crate::text::c_string(key);
+        // SAFETY: a NUL-terminated key; the service fills at most `capacity` bytes.
+        read_text(
+            || format!("world localised {key}"),
+            |buffer, capacity, length| unsafe { f(key_c.as_ptr(), buffer, capacity, length) },
+        )
+    }
+
     /// The ids of the running wars.
     pub fn war_ids(&self) -> Result<Vec<u64>> {
         let f = function!(self.table, AnvilGameWorldService, war_ids)?;

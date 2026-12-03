@@ -1759,6 +1759,36 @@ AnvilResult world_countries(std::uint32_t which, AnvilGameTag* out, std::uint32_
     return give_tags([&](auto& t) { return anvil_game::read_countries(g_world, which, t); }, out, capacity, count);
 }
 
+template <class Read>
+AnvilResult give_game_text(const char* name, Read read, char* utf8, std::uint32_t capacity, std::uint32_t* length) {
+    if (name == nullptr || (capacity != 0 && utf8 == nullptr)) return ANVIL_ERROR_INVALID_ARGUMENT;
+    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    try {
+        std::string text;
+        const AnvilResult r = read(text);
+        return r == ANVIL_OK ? give_text(text, utf8, capacity, length) : r;
+    } catch (const std::bad_alloc&) {
+        return ANVIL_ERROR_OUT_OF_MEMORY;
+    }
+}
+
+AnvilResult world_country_name(const char* tag, char* utf8, std::uint32_t capacity, std::uint32_t* length) {
+    return give_game_text(
+        tag, [&](std::string& t) { return anvil_game::read_country_text(g_world, tag, false, t); }, utf8, capacity,
+        length);
+}
+
+AnvilResult world_country_adjective(const char* tag, char* utf8, std::uint32_t capacity, std::uint32_t* length) {
+    return give_game_text(
+        tag, [&](std::string& t) { return anvil_game::read_country_text(g_world, tag, true, t); }, utf8, capacity,
+        length);
+}
+
+AnvilResult world_localised(const char* key, char* utf8, std::uint32_t capacity, std::uint32_t* length) {
+    return give_game_text(
+        key, [&](std::string& t) { return anvil_game::read_localised(g_world, key, t); }, utf8, capacity, length);
+}
+
 constexpr AnvilGameWorldService kWorldService = {
     sizeof(AnvilGameWorldService), world_player,         world_province_limit, world_province,
     world_province_name,           world_province_cores, world_country,        world_country_provinces,
@@ -1780,7 +1810,7 @@ constexpr AnvilGameWorldService kWorldService = {
     world_exploration_regions,     world_region_name,       world_region_key,
     world_province_triggered_modifier_keys,
     world_province_key,            world_country_key,      world_supports,
-    world_countries,
+    world_countries,               world_country_name,     world_country_adjective, world_localised,
 };
 
 // A port may declare these symbols absent on a new build (ADR 0004): the game
@@ -2225,6 +2255,11 @@ void load_world(anvil::Host& host) {
         l.overlord = sym::country_overlord.overlord;
         l.subjects = sym::country_subjects.subjects;
     }
+    if (host.present(sym::country_name) && host.present(sym::country_adjective)) {
+        l.country_name = host.function(sym::country_name);
+        l.country_adjective = host.function(sym::country_adjective);
+    }
+    if (host.present(sym::localise)) l.localise = host.function(sym::localise);
     g_world = l;
     g_world_available = true;
     g_note_provinces.root = l.root;
