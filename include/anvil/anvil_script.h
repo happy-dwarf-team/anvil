@@ -107,6 +107,21 @@ extern "C" {
 
 #define ANVIL_SCRIPT_EFFECTS_SERVICE "anvil-script.effects"
 #define ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION 1
+/* Version 2: the same table, and register_effect also takes
+ * ANVIL_SCRIPT_EFFECT_BLOCK. Ask for it when an effect takes a block. */
+#define ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2 2
+
+/* AnvilScriptEffect.flags, version 2 of the service. */
+/* The effect also takes a block of members:
+ *     chisel_set_terrain = { terrain = mountains province = 295 }
+ * Each `name = value` of the block reaches the callbacks in AnvilScriptCall's
+ * members, in the file's order, and `value` is "". Limits: 32 members, a name
+ * of 1-63 bytes, a value of at most 255 bytes. A member past a limit is left
+ * out, and so is one whose value is itself a block (`name = { ... }` is read
+ * past); each is one line in anvil.log per key. The same key with a plain
+ * value (`key = value`) still works and has no members. Without the flag a
+ * block is left to the game, as in version 1. */
+#define ANVIL_SCRIPT_EFFECT_BLOCK 0x1u
 
 /* Where an effect runs: the scope the game gives it. */
 typedef struct AnvilScriptScope {
@@ -114,6 +129,13 @@ typedef struct AnvilScriptScope {
     int32_t province; /* the scope's province ID; 0 when the scope has none */
     char country[4];  /* the scope's country tag, "RUS"; "" when it has none */
 } AnvilScriptScope;
+
+/* One member of a block effect's block, `name = value`, as the file has it
+ * (a quoted value without its quotes). */
+typedef struct AnvilScriptMember {
+    const char *name;
+    const char *value;
+} AnvilScriptMember;
 
 /* One execution or description of one effect. Valid only during the call.
  * `size` is anvil-script's: a plugin built with a newer header reads only that
@@ -123,8 +145,12 @@ typedef struct AnvilScriptCall {
     uint32_t size; /* set by the service */
     uint32_t reserved;
     const char *key;   /* the registered key */
-    const char *value; /* the right-hand side as the file has it, without quotes */
+    const char *value; /* the right-hand side as the file has it, without quotes; "" for a block */
     AnvilScriptScope scope;
+    /* Since version 2 of the service (read them only when `size` covers
+     * member_count): the members of a block; NULL and 0 for `key = value`. */
+    const AnvilScriptMember *members;
+    uint32_t member_count;
 } AnvilScriptCall;
 
 /* Runs where the game runs its own effects. */
@@ -136,7 +162,7 @@ typedef uint32_t (*AnvilScriptDescribe)(void *context, const AnvilScriptCall *ca
 
 typedef struct AnvilScriptEffect {
     uint32_t size;  /* sizeof(AnvilScriptEffect) as known by the caller */
-    uint32_t flags; /* 0 in version 1 */
+    uint32_t flags; /* 0 in version 1; ANVIL_SCRIPT_EFFECT_* in version 2 */
     const char *key;
     AnvilScriptExecute execute;   /* required */
     AnvilScriptDescribe describe; /* NULL: no tooltip line */
@@ -152,7 +178,9 @@ typedef struct AnvilScriptEffectsService {
      *   WRONG_PHASE       the caller is not early, or the game already parsed an effect
      *   INVALID_ARGUMENT  the key is not "<owner>_<name>"
      *   ALREADY_EXISTS    another registration has the key
-     *   UNSUPPORTED       flags other than 0
+     *   UNSUPPORTED       version 1: flags other than 0; version 2: a flag it
+     *                     does not know, or ANVIL_SCRIPT_EFFECT_BLOCK on a build
+     *                     of the game whose block reader anvil-script does not know
      *   OUT_OF_MEMORY     256 keys are registered already */
     AnvilResult (*register_effect)(AnvilPlugin *self, const AnvilScriptEffect *effect);
 } AnvilScriptEffectsService;

@@ -365,3 +365,28 @@ size = 7
 rva = 0x75A94A
 sha256 = "1006EA40911300A91790CF3505B3B50ACD7CBC89576C8927351D576EBB4543C7"
 size = 7
+
+# --- effects that take a block ---
+# The game reads the block of a plugin's effect itself, as it reads the block
+# of its own containers.
+
+[symbol.effect_read_block]
+# the prologue and the first reads of the lexer, up to the first address that differs between builds
+sha256 = "BC974FD8A2FE14380A84C65C373AABAFE76AFBBBDD94194D290CDF8697FB1057"
+size = 81
+memory = "code"
+signature = "void (void* object, void* reader)"
+note = "the game's block reader, slot 3 of the effect's vtable: reads name = value statements up to the closing brace and gives each to the object's member reader (slot 4); never hooked, only compared with the slot"
+build."eu4-1.37.5-steam-win64" = { rva = 0x17068B0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x16F04D0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x16F04D0 }
+
+[symbol.reader_skip_block]
+sha256 = "8824BC639721798D9FE491081FB0F7750FB967B69EF85ABD8A6973D354060519"
+size = 22
+memory = "code"
+signature = "bool (void* reader)"
+note = "reads past a block value: when the value's token is an opening brace, takes tokens up to the brace that closes it"
+build."eu4-1.37.5-steam-win64" = { rva = 0x170A4E0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x16F4100 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x16F4100 }

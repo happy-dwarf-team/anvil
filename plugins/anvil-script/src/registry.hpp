@@ -24,6 +24,7 @@ struct Entry {
     AnvilScriptDescribe describe = nullptr;
     void* context = nullptr;
     const AnvilPlugin* owner = nullptr;
+    bool block = false;  // registered with ANVIL_SCRIPT_EFFECT_BLOCK
 };
 
 // What the core says about the caller.
@@ -41,8 +42,10 @@ bool valid_key(std::string_view owner_id, std::string_view key);
 class Registry {
 public:
     // The checks of register_effect in the spec's order; `why` names the
-    // reason of a refusal for the log.
-    AnvilResult add(const Caller& caller, const AnvilPlugin* self, const AnvilScriptEffect* effect, std::string& why);
+    // reason of a refusal for the log. `allowed_flags`: the flags the service
+    // version the caller asked for takes on this build (none in version 1).
+    AnvilResult add(const Caller& caller, const AnvilPlugin* self, const AnvilScriptEffect* effect, std::string& why,
+                    std::uint32_t allowed_flags = 0);
 
     // The first parse: no registration after it. Cheap after the first call.
     void close() noexcept {
