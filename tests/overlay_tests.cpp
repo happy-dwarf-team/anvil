@@ -1010,7 +1010,11 @@ int main() {
         older.size = static_cast<uint32_t>(offsetof(AnvilControlService, next_start));
         ControlClient old_client(&older, test_overlay());
         CHECK(!old_client.has_next_start());
+        // Nor the generation: such a client reads everything each time.
+        const std::optional<uint64_t> before = client.generation();
+        CHECK(before.has_value() && !old_client.generation().has_value());
         CHECK(old_client.approve_mod_plugin(old_client.mod_plugins()[0]).empty());
+        CHECK(client.generation().has_value() && client.generation() != before);  // the approval moved it
         m = model_of(old_client);
         CHECK(m.model.plugins.size() == 1 && m.model.plugins[0].approved && m.model.plugins[0].next.loads);
         CHECK(!anvil::ui::waits_for_approval(m.model.plugins[0]) && anvil::ui::to_approve(m.model) == 0);

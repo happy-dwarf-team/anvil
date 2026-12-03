@@ -132,6 +132,9 @@ public:
     // The core gave this overlay its writes; without them every change
     // returns why.
     bool can_write() const { return writes_ != nullptr; }
+    // The core's generation (anvil_control.h): while it stays, the reads
+    // answer as they did. Empty from a core without it.
+    std::optional<uint64_t> generation() const;
 
     AnvilControlStatus status() const;
     // The player's language ("en" from a core before 1.7).

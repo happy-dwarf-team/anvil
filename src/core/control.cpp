@@ -9,8 +9,11 @@
 #include "plugin_set.hpp"
 #include "plugin_settings.hpp"
 #include "plugin_hash.hpp"
+#include "services.hpp"
 #include "symbols.hpp"
 #include "withdrawn_kept.hpp"
+
+#include <anvil/anvil_game.h>
 
 #include <algorithm>
 #include <charconv>
@@ -62,15 +65,11 @@ AnvilResult finish_change(const PluginSettings::Change& change, AnvilControlResu
 // ---- the C table ---------------------------------------------------------------
 
 // Only as far as the caller's `size` says, since fields are appended (1.23).
-// Before 1.23 the core filled the whole struct whatever its `size`, so a
-// caller that leaves it 0 still gets all of it.
-template <typename T> uint32_t caller_size(const T* out) {
-    return out->size == 0 ? static_cast<uint32_t>(sizeof(T)) : std::min<uint32_t>(out->size, sizeof(T));
-}
-
+// A `size` of 0 gets nothing: v1 filled the whole struct then, for callers
+// from before 1.23, and wrote past an older caller's struct (v2, 1.29).
 void svc_status(AnvilControlStatus* out) {
-    if (out == nullptr) return;
-    const uint32_t size = caller_size(out);
+    if (out == nullptr || out->size < sizeof(uint32_t)) return;
+    const uint32_t size = std::min<uint32_t>(out->size, sizeof(AnvilControlStatus));
     AnvilControlStatus full{};
     full.size = sizeof(full);
     if (g_control != nullptr) g_control->status(full);
@@ -112,10 +111,7 @@ uint32_t svc_setting_count(const char* plugin_id) {
 }
 
 int svc_setting_info(const char* plugin_id, AnvilSetting setting, AnvilControlSetting* out) {
-    if (plugin_id == nullptr || out == nullptr) return 0;
-    // Only as far as the caller's `size` says, since fields are appended
-    // (1.23); a caller that leaves it 0 gets all of it, as before.
-    out->size = caller_size(out);
+    if (plugin_id == nullptr) return 0;
     return fill_sized(out, [&](AnvilControlSetting& full) { return g_control->setting_info(plugin_id, setting, full); });
 }
 
@@ -483,20 +479,37 @@ AnvilResult svc_keep_withdrawn(AnvilPlugin* self, const char* hash, AnvilControl
 
 const AnvilControlWrites* svc_writes(AnvilPlugin* self) { return g_control != nullptr ? g_control->writes(self) : nullptr; }
 
+uint64_t svc_generation() { return g_control != nullptr ? g_control->generation() : 0; }
+
+// A write moves the generation once it is over, whatever it answers or
+// throws: one that failed half way may still have changed something.
+template <auto F> struct Writing;
+template <typename... A, AnvilResult (*F)(A...)> struct Writing<F> {
+    static AnvilResult call(A... a) {
+        struct Moved {
+            ~Moved() {
+                if (g_control != nullptr) g_control->changed();
+            }
+        } moved;
+        return F(a...);
+    }
+};
+template <auto F> inline constexpr auto writing = &Writing<F>::call;
+
 const AnvilControlWrites kWrites{
     sizeof(AnvilControlWrites),
-    c_api<svc_setting_set>,
-    c_api<svc_setting_set_text>,
-    c_api<svc_setting_reset>,
-    c_api<svc_disable_next_start>,
-    c_api<svc_approve_mod_plugin>,
-    c_api<svc_revoke_mod_plugin>,
-    c_api<svc_switch_set>,
-    c_api<svc_profile_to_custom>,
-    c_api<svc_keep_withdrawn>,
-    c_api<svc_set_trusted_list>,
-    c_api<svc_approve_mod_plugin_by_list>,
-    c_api<svc_revoke_mod_plugin_declined>,
+    c_api<writing<svc_setting_set>>,
+    c_api<writing<svc_setting_set_text>>,
+    c_api<writing<svc_setting_reset>>,
+    c_api<writing<svc_disable_next_start>>,
+    c_api<writing<svc_approve_mod_plugin>>,
+    c_api<writing<svc_revoke_mod_plugin>>,
+    c_api<writing<svc_switch_set>>,
+    c_api<writing<svc_profile_to_custom>>,
+    c_api<writing<svc_keep_withdrawn>>,
+    c_api<writing<svc_set_trusted_list>>,
+    c_api<writing<svc_approve_mod_plugin_by_list>>,
+    c_api<writing<svc_revoke_mod_plugin_declined>>,
 };
 
 const AnvilControlService kService{
@@ -531,6 +544,7 @@ const AnvilControlService kService{
     c_api<svc_plugin_hash>,
     c_api<svc_trusted_list>,
     c_api<svc_writes>,
+    c_api<svc_generation>,
 };
 
 // The reason as a message for the overlay (i18n::serialize).
@@ -668,6 +682,21 @@ void Control::loading_done() {
         }
     }
     loading_done_.store(true, std::memory_order_release);
+    changed();
+}
+
+// Both parts only grow (the log keeps at most Log::kMaxWarnings warnings and
+// then none), so their sum moves whenever one of them does.
+uint64_t Control::generation() const {
+    return changes_.load(std::memory_order_acquire) + Log::instance().warning_count();
+}
+
+void Control::changed() { changes_.fetch_add(1, std::memory_order_acq_rel); }
+
+void Control::follow_sessions(ServiceBus& bus) {
+    bus.subscribe(
+        "anvil", ANVIL_GAME_EVENT_SESSION,
+        [](const char*, const void*, void* context) { static_cast<Control*>(context)->changed(); }, this);
 }
 
 const PluginRecord* Control::loadable(std::string_view plugin_id) const {
@@ -848,11 +877,7 @@ bool Control::plugin_of(const AnvilPlugin* plugin, AnvilControlPlugin& out) cons
     return false;
 }
 
-std::optional<std::string> Control::warning(uint32_t index) const {
-    const auto lines = Log::instance().warnings();
-    if (index >= lines.size()) return std::nullopt;
-    return lines[index];
-}
+std::optional<std::string> Control::warning(uint32_t index) const { return Log::instance().warning(index); }
 
 PluginSettings* Control::settings_of(std::string_view plugin_id) const {
     const PluginRecord* p = declared(plugin_id);

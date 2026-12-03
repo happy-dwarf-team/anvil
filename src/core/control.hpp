@@ -28,6 +28,7 @@ namespace anvil {
 class PluginRecord;
 class PluginSet;
 class PluginSettings;
+class ServiceBus;
 
 // What anvil.control reports on. The runtime fills it once the plugins are
 // resolved; the tests build their own.
@@ -101,6 +102,16 @@ public:
     // Every plugin was processed: the plugins' outcomes are final from now on
     // and the service reports them.
     void loading_done();
+
+    // Moves whenever a read may answer otherwise (anvil_control.h,
+    // generation): the changes counted here plus the warnings the log keeps.
+    uint64_t generation() const;
+    // Something the reads report changed: a write, the end of loading, a
+    // session (follow_sessions).
+    void changed();
+    // A session that starts or ends moves the generation, after the gameplay
+    // policy acted on it: call it after the policy's own subscribe().
+    void follow_sessions(ServiceBus& bus);
 
     void status(AnvilControlStatus& out) const;
     bool plugin(uint32_t index, AnvilControlPlugin& out) const;
@@ -228,6 +239,7 @@ private:
     // plugins' made once, the others' at loading_done.
     std::vector<std::string> messages_;
     std::atomic<bool> loading_done_{false};
+    std::atomic<uint64_t> changes_{0};  // generation(): what changed() counted
     mutable std::mutex mutex_;
     std::set<std::string, std::less<>> disabled_next_;  // under mutex_
     Lists start_;                                       // fixed

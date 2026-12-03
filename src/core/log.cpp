@@ -261,6 +261,13 @@ std::vector<std::string> Log::warnings() const {
     return s.warnings;
 }
 
+std::optional<std::string> Log::warning(size_t index) const {
+    LogState& s = state();
+    std::lock_guard lock(s.mutex);
+    if (index >= s.warnings.size()) return std::nullopt;
+    return s.warnings[index];
+}
+
 size_t Log::warning_count() const {
     LogState& s = state();
     std::lock_guard lock(s.mutex);

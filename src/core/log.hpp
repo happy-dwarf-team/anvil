@@ -5,6 +5,7 @@
 #include "core/log_line.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +32,8 @@ public:
     static constexpr size_t kMaxWarnings = 256;
     std::vector<std::string> warnings() const;
     size_t warning_count() const;
+    // warnings()[index] alone, without copying the others.
+    std::optional<std::string> warning(size_t index) const;
 
 private:
     Log() = default;

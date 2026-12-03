@@ -23,12 +23,14 @@
  * A struct the caller passes for the core to fill starts with `size`: the
  * caller sets it to sizeof that struct as the header it was built with
  * declares it, and the core writes no further (AnvilControlCrash and
- * AnvilControlResult have not grown and are written whole). status and
- * setting_info take a `size` of 0 as the size in this header, since before
- * 1.23 the core filled them whole: only a caller built with this same header
- * may pass 0 there, and one built with an older header that passes 0 is
- * written past its struct. The other calls fill nothing and return 0 when
- * `size` is smaller than the field itself.
+ * AnvilControlResult have not grown and are written whole). A call fills
+ * nothing, and returns 0 where it returns a number, when `size` is smaller
+ * than the field itself, 0 included. (v1's status and setting_info took 0 as
+ * the size in the core's own header, for callers from before 1.23, and so
+ * wrote past the struct of a caller built with an older header.)
+ *
+ * generation() moves whenever a read may answer otherwise, so a caller that
+ * keeps the answers reads them again only when it moved (design §15).
  *
  * Not part of the SDK: it lives in the Anvil repository, only Anvil's own
  * plugins use it, and it may change in a minor release (a new version is
@@ -607,6 +609,14 @@ typedef struct AnvilControlService {
      * handle (AnvilControlWrites); NULL for any other caller, which anvil.log
      * notes once per handle. Valid for the process. */
     const AnvilControlWrites *(*writes)(AnvilPlugin *self);
+
+    /* A number that moves whenever a read above may answer otherwise: after
+     * a write of AnvilControlWrites, at the end of loading, at each warning
+     * the log keeps, and when a session starts or ends (the policy has
+     * acted by then, design §13). While it stays, every read answers as it
+     * did, except log_tail and plugin_hash, which read files. Compare it only
+     * for equality; it never moves back. */
+    uint64_t (*generation)(void);
 } AnvilControlService;
 
 #ifdef __cplusplus

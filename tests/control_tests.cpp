@@ -12,11 +12,14 @@
 #include "core/plugin_inventory.hpp"
 #include "core/resolver.hpp"
 #include "core/safe_mode.hpp"
+#include "core/services.hpp"
 #include "core/withdrawn_kept.hpp"
 #include "core/settings.hpp"
 #include "plugin_set_fixture.hpp"
 
 #include <windows.h>
+
+#include <anvil/anvil_game.h>
 
 #include <atomic>
 #include <chrono>
@@ -536,6 +539,7 @@ void control_tests() {
         CHECK(svc.size == sizeof(AnvilControlService));
 
         AnvilControlStatus status{};
+        status.size = sizeof(status);
         svc.status(&status);
         CHECK(status.size == sizeof(status) && status.safe_mode == 1 && status.unfinished_starts == 2);
         CHECK(std::string(status.anvil_version) == "1.1.0" && std::string(status.game_build) == "eu4-1.37.5-steam-win64");
@@ -567,6 +571,7 @@ void control_tests() {
         CHECK(svc.setting_count("anvil-overlay") == 6 && svc.setting_count("gameplay") == 0 &&
               svc.setting_count("missing") == 0 && svc.setting_count(nullptr) == 0);
         AnvilControlSetting info{};
+        info.size = sizeof(info);
         CHECK(svc.setting_info("anvil-overlay", 0, &info) == 1 && std::string(info.name) == "panel_key" &&
               std::string(info.label) == "Panel key" && info.type == ANVIL_CONTROL_SETTING_KEY && info.restart == 0);
         CHECK(svc.setting_info("anvil-overlay", 1, &info) == 1 && info.type == ANVIL_CONTROL_SETTING_FLOAT &&
@@ -683,6 +688,7 @@ void control_tests() {
             readers.emplace_back([&] {
                 while (!stop.load()) {
                     AnvilControlStatus status{};
+                    status.size = sizeof(status);
                     svc.status(&status);
                     if (status.plugins != 4) ++bad;
                     for (uint32_t i = 0; i < 5; ++i) {
@@ -715,6 +721,7 @@ void control_tests() {
         CHECK(calls.load() > 6);
         std::printf("    %ld rounds of reads on 6 threads\n", calls.load());
         AnvilControlStatus status{};
+        status.size = sizeof(status);
         svc.status(&status);
         CHECK(status.loading_done == 1 && status.loaded == 2 && status.failed == 1);
         AnvilControlPlugin p{};
@@ -760,6 +767,7 @@ default = false
         // The plugin's own handle does not affect gameplay; drill_all does and
         // is on; chase is off by default; tongs is a whole gameplay plugin.
         AnvilControlStatus status{};
+        status.size = sizeof(status);
         svc.status(&status);
         CHECK(status.gameplay_active == 2 &&
               std::string(status.gameplay_hash) == plugin_set_hash({"smithy.drill_all 1.2.3", "tongs 1.2.3"}));
@@ -1701,6 +1709,83 @@ restart = false
         CHECK(contains_text(tail.value, "plugin tongs asked to change the player's choices"));
     });
 
+    run("control: the generation moves when a read may answer otherwise, and only then (design §15)", [] {
+        const fs::path dir = fresh_dir("anvil-control-generation");
+        const fs::path anvil = dir / "anvil";
+        TestStart start;
+        add_plugin(start, "anvil-overlay", true, "", anvil / "data", kOverlaySchema, "early");
+        add_plugin(start, "tongs", true, "", anvil / "data");
+        ControlSources sources;
+        sources.anvil_dir = anvil;
+        sources.plugins = &start.make();
+        AnvilPlugin* overlay = start.handle("anvil-overlay");
+        sources.overlay = overlay;
+        Control control(sources);
+        const AnvilControlService& svc = *control.service();
+        CHECK(svc.size >= offsetof(AnvilControlService, generation) + sizeof(void*));
+        const uint64_t g0 = svc.generation();
+
+        // Reads leave it.
+        AnvilControlStatus status{};
+        status.size = sizeof(status);
+        svc.status(&status);
+        AnvilControlPlugin p{};
+        p.size = sizeof(p);
+        CHECK(svc.plugin(0, &p) == 1);
+        Text value;
+        CHECK(svc.setting_value("anvil-overlay", 0, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &value) == 1);
+        CHECK(svc.generation() == g0);
+
+        // The end of loading, a warning the log keeps, a session: each moves it.
+        control.loading_done();
+        const uint64_t g1 = svc.generation();
+        CHECK(g1 != g0);
+        const size_t kept = Log::instance().warning_count();
+        Log::instance().write(ANVIL_LOG_WARNING, "tongs", "a warning the panel lists");
+        const uint64_t g2 = svc.generation();
+        if (kept < Log::kMaxWarnings) {
+            CHECK(g2 != g1);
+            CHECK(Log::instance().warning(kept) == std::optional<std::string>("[tongs] a warning the panel lists"));
+        } else {
+            CHECK(g2 == g1);  // the log keeps no more, so the list does not change
+        }
+        CHECK(!Log::instance().warning(Log::instance().warning_count()).has_value());
+        ServiceBus bus;
+        control.follow_sessions(bus);
+        CHECK(bus.publish(ANVIL_GAME_EVENT_SESSION, nullptr) == 1);
+        const uint64_t g3 = svc.generation();
+        CHECK(g3 != g2);
+
+        // A write moves it once it is over; the reads after it leave it.
+        AnvilControlResult result{};
+        CHECK(control.writes(overlay)->setting_set_text(overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK);
+        const uint64_t g4 = svc.generation();
+        CHECK(g4 != g3);
+        svc.status(&status);
+        CHECK(svc.setting_value("anvil-overlay", 0, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &value) == 1 &&
+              value.value == "F11");
+        CHECK(svc.generation() == g4);
+
+        // A struct with a size of 0 gets nothing (v1 filled status and
+        // setting_info whole, past the struct of a caller with an older header).
+        constexpr size_t kLarger = sizeof(AnvilControlStatus) > sizeof(AnvilControlSetting) ? sizeof(AnvilControlStatus)
+                                                                                         : sizeof(AnvilControlSetting);
+        alignas(8) unsigned char raw[kLarger + 16];
+        std::memset(raw, 0xAB, sizeof(raw));
+        const uint32_t zero = 0;
+        std::memcpy(raw, &zero, sizeof(zero));
+        svc.status(reinterpret_cast<AnvilControlStatus*>(raw));
+        bool untouched = true;
+        for (size_t i = sizeof(zero); i < sizeof(raw); ++i) untouched = untouched && raw[i] == 0xAB;
+        CHECK(untouched);
+        std::memset(raw, 0xAB, sizeof(raw));
+        std::memcpy(raw, &zero, sizeof(zero));
+        CHECK(svc.setting_info("anvil-overlay", 0, reinterpret_cast<AnvilControlSetting*>(raw)) == 0);
+        untouched = true;
+        for (size_t i = sizeof(zero); i < sizeof(raw); ++i) untouched = untouched && raw[i] == 0xAB;
+        CHECK(untouched);
+    });
+
     run("control: the previous crash is new once", [] {
         const fs::path dir = fresh_dir("anvil-control-previous");
         const fs::path anvil = dir / "anvil";
@@ -1746,6 +1831,7 @@ restart = false
             svc = control.service();
         }
         AnvilControlStatus status{};
+        status.size = sizeof(status);
         svc->status(&status);
         AnvilControlPlugin p{};
         AnvilControlCrash crash{};
