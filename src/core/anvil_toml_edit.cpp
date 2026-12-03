@@ -205,16 +205,16 @@ std::string without_item(std::string_view text, const ListItems& list, size_t in
     return std::string(text.substr(0, from)) + std::string(text.substr(to));
 }
 
-// A string value without its quotes, when it is a one-line string without
-// escapes (plugin ids need none).
-std::optional<std::string_view> plain_string(std::string_view value) {
-    if (value.size() < 2 || (value.front() != '"' && value.front() != '\'') || value.back() != value.front()) {
-        return std::nullopt;
+// A string value of a list as TOML reads it: escapes ("bellows") and
+// multi-line strings decoded, so a value the parser reads as the id is found.
+std::optional<std::string> plain_string(std::string_view value) {
+    if (value.empty() || (value.front() != '"' && value.front() != '\'')) return std::nullopt;
+    try {
+        const toml::table read = toml::parse("v = " + std::string(value));
+        if (const auto text = read["v"].value_exact<std::string>()) return *text;
+    } catch (const toml::parse_error&) {
     }
-    if (value.size() >= 6 && value.substr(0, 3) == std::string(3, value.front())) return std::nullopt;
-    const std::string_view inner = value.substr(1, value.size() - 2);
-    if (value.front() == '"' && inner.find('\\') != std::string_view::npos) return std::nullopt;
-    return inner;
+    return std::nullopt;
 }
 
 bool is_plugin_list(std::string_view key) {
