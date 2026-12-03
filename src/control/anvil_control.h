@@ -313,7 +313,12 @@ typedef struct AnvilControlNextStart {
 enum {
     ANVIL_CONTROL_VALUE_CURRENT = 0, /* what the plugin reads now */
     ANVIL_CONTROL_VALUE_SAVED = 1,   /* what the next start reads: the player's own value, else the profile's, else the default */
-    ANVIL_CONTROL_VALUE_DEFAULT = 2
+    ANVIL_CONTROL_VALUE_DEFAULT = 2,
+    /* Since 1.29 (ADR 0023): the next start's value without the player's own
+     * entry (the profile's, else the default). setting_set to it removes the
+     * own entry, as setting_reset does. The selector's is the profile under
+     * the player's own choices ("auto" or a profile's id). */
+    ANVIL_CONTROL_VALUE_UNDERNEATH = 3
 };
 
 /* A value for setting_set: `integer` for bool (0/1), int, enum (the option's
@@ -352,6 +357,11 @@ typedef struct AnvilControlSwitch {
     const char *refusal;
     /* Appended in 1.29 (ADR 0023). */
     uint32_t from; /* a module's ANVIL_CONTROL_SWITCH_ON: ANVIL_CONTROL_FROM_* of next_start; 0 otherwise */
+    /* A module's ANVIL_CONTROL_SWITCH_ON: on at the next start without the
+     * player's own switch or pin (the profile's, else plugin.toml's
+     * `default`). switch_set to it removes the own switch. Any other switch:
+     * the same as next_start. */
+    int underneath;
 } AnvilControlSwitch;
 
 typedef struct AnvilControlCrash {
@@ -389,6 +399,7 @@ typedef struct AnvilControlProfile {
     uint32_t own;           /* the player's own choices: own values, own module switches and pins */
     uint32_t differs;       /* those that differ from the profile underneath */
     int has_set_aside;      /* choices wait for Custom: the player chose a profile over them */
+    const char *base_at_start; /* `base` as this start read it: what Undo goes back to */
 } AnvilControlProfile;
 
 /* What the player changes in the overlay (anvil.control v2, design §15,

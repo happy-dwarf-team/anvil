@@ -189,6 +189,12 @@ struct EffectiveChoices {
     // By [[modules]] index.
     std::vector<bool> modules_on;
     std::vector<ChoiceFrom> module_from;
+    // The layer underneath by itself: what each value and switch is without
+    // the player's own entry or pin (the profile's, else the plugin's
+    // default). Setting a value or a switch to it removes the own entry
+    // (apply_player_edit), so it is what a reset goes back to.
+    std::vector<SettingValue> under_values;
+    std::vector<bool> under_modules;
 };
 
 // `environment`: ANVIL_<ID>_<SELECTOR> for one start (nullopt: none). A

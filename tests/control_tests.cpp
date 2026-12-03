@@ -1331,12 +1331,17 @@ default = false
               std::string(profile.mod_name) == "Fast mod" && std::string(profile.mod_version) == "2" &&
               profile.has_custom_set == 0);
         CHECK(std::string(profile.base) == "auto" && std::string(profile.underneath) == "fast" && profile.own == 0 &&
-              profile.differs == 0 && profile.has_set_aside == 0);
+              profile.differs == 0 && profile.has_set_aside == 0 && std::string(profile.base_at_start) == "auto");
         // A caller built before 1.29 gets only the fields it knows.
         AnvilControlProfile old{};
         old.size = offsetof(AnvilControlProfile, base);
         old.own = 77;
         CHECK(svc.profile("lode", &old) == 1 && old.size == offsetof(AnvilControlProfile, base) && old.own == 77);
+        AnvilControlSwitch narrow{};
+        narrow.size = offsetof(AnvilControlSwitch, underneath);
+        narrow.underneath = 77;
+        CHECK(svc.switch_state("lode.b", ANVIL_CONTROL_SWITCH_ON, &narrow) == 1 && narrow.underneath == 77 &&
+              narrow.from == ANVIL_CONTROL_FROM_PROFILE);
         const auto state = [&](const char* key) {
             AnvilControlSwitch st{};
             st.size = sizeof(st);
@@ -1354,10 +1359,19 @@ default = false
             svc.setting_info("lode", id, &info);
             return info.from;
         };
+        // What a value is without the player's own entry: what a reset goes back to.
+        const auto under = [&](AnvilSetting id) {
+            Text text;
+            svc.setting_value("lode", id, ANVIL_CONTROL_VALUE_UNDERNEATH, Text::sink, &text);
+            return text.value;
+        };
         const std::string head = "# lode" + std::string(kChoicesHead);
         // Under the profile its switches and values are in effect.
         CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 1 && state("lode.b").from == ANVIL_CONTROL_FROM_PROFILE);
         CHECK(saved(0) == "auto" && saved(1) == "5" && from(1) == ANVIL_CONTROL_FROM_PROFILE);
+        CHECK(under(0) == "auto" && under(1) == "5" && state("lode.b").underneath == 1 && state("lode.a").underneath == 1);
+        // The plugin's own switch and an opt-in have nothing underneath: the same as the next start's.
+        CHECK(state("lode").underneath == state("lode").next_start);
         // Automatic that resolved to the profile it names is no pending change: in effect it is Automatic too.
         Text current;
         svc.setting_value("lode", 0, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &current);
@@ -1382,6 +1396,8 @@ default = false
         CHECK(svc.profile("lode", &profile) == 1 && profile.has_custom_set == 1 && profile.own == 1 && profile.differs == 1 &&
               std::string(profile.base) == "auto" && std::string(profile.underneath) == "fast" &&
               std::string(profile.resolved) == "fast");  // this start's profile does not change
+        // Underneath b is still the profile's, and the selector's is the profile under the choice, not Custom.
+        CHECK(state("lode.b").underneath == 1 && under(0) == "auto" && std::string(profile.base_at_start) == "auto");
 
         // Back to Automatic: the profile again, and the player's switch waits for Custom.
         CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "auto", &result) == ANVIL_OK);
@@ -1406,6 +1422,7 @@ default = false
         // A setting changed under the profile is one own value; b stays the profile's.
         CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "7", &result) == ANVIL_OK && result.saved == 1);
         CHECK(saved(0) == "custom" && saved(1) == "7" && state("lode.b").next_start == 1 && from(1) == ANVIL_CONTROL_FROM_OWN);
+        CHECK(under(1) == "5");
         CHECK(read_file(player) == head + "x = 7\nset-aside.module-switch.b = false\n" && read_file(toml) == toml_before);
         // Reset takes the own value back: the profile's again, and Automatic by itself.
         CHECK(writes_of(svc).setting_reset(test_overlay(), "lode", 1, &result) == ANVIL_OK && result.saved == 1);

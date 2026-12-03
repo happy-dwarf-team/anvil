@@ -4,9 +4,11 @@
 // the folder's files and the start plan (tools/manager/src/plugins_snapshot.cpp).
 // plugin_snap() turns the facts into the model's PluginSnap, so every rule that
 // is not the source's own is written once: which name stands in for a missing
-// one, what "changes the game" covers, which plugins a plugin requires, what a
-// settings profile marks, which version of a plugin from a mod is shown and
-// whether it is approved, and how the plan's verdict reads.
+// one, what "changes the game" covers, which plugins a plugin requires, which
+// version of a plugin from a mod is shown and whether it is approved, and how
+// the plan's verdict reads. Which value a settings profile gives and which is
+// the player's own is not such a rule: the core works it out (ADR 0023), and
+// the facts carry its answer.
 //
 // What differs between the apps is a field of the facts, never a second copy of
 // a rule: `in_game` (the overlay's running game), the choices made in this game
@@ -38,6 +40,11 @@ struct SettingFacts {
     std::string default_value;
     std::string saved;
     std::string in_effect;
+    // ADR 0023, as the core says it of the saved value: the player's own entry,
+    // or the profile's; and the value without the own entry ("": the default).
+    bool own = false;
+    bool by_profile = false;
+    std::string underneath;
 };
 
 struct ModuleFacts {
@@ -50,9 +57,16 @@ struct ModuleFacts {
     Offers offers;
     Switches saved;
     Switches in_effect;
+    // ADR 0023, of `saved.on`: the player's own switch or an entry of
+    // anvil.toml's module lists, or the profile's; and the switch without the
+    // player's own (nullopt: `default_on`).
+    bool own = false;
+    bool by_profile = false;
+    std::optional<bool> underneath_on;
 };
 
-// ADR 0015: the plugin's profile selector and what Automatic gives.
+// ADR 0015, ADR 0023: the plugin's profile selector, what Automatic gives, and
+// the player's layer over the profile as the core counts it.
 struct ProfileFacts {
     std::string setting;  // the selector's name
     // Automatic and Custom as the app writes a setting's value (ProfileSnap).
@@ -62,7 +76,16 @@ struct ProfileFacts {
     std::string automatic_label;  // "": the id stands in
     std::string mod_name;         // the mod that chose it; "" for none
     std::string mod_version;
+    // The player has choices of their own, or choices set aside for Custom.
     bool has_custom_set = false;
+    // The profile under the player's own choices as a value of the selector,
+    // saved and as the last start or the running game read it ("": not known).
+    std::string base;
+    std::string base_in_effect;
+    std::string underneath;        // its id, Automatic resolved
+    std::string underneath_label;  // "": the id stands in
+    std::size_t own = 0;
+    std::size_t differs = 0;
 };
 
 // A plugin a mod ships (design §14), as the core's ModPluginState says it.

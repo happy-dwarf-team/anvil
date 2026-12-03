@@ -131,6 +131,7 @@ int svc_setting_value(const char* plugin_id, AnvilSetting setting, uint32_t whic
     case ANVIL_CONTROL_VALUE_CURRENT: value = s->current(setting); break;
     case ANVIL_CONTROL_VALUE_SAVED: value = s->saved(setting); break;
     case ANVIL_CONTROL_VALUE_DEFAULT: value = d->default_value; break;
+    case ANVIL_CONTROL_VALUE_UNDERNEATH: value = s->underneath(setting); break;
     default: return 0;
     }
     if (!value) return 0;
@@ -1187,6 +1188,7 @@ bool Control::state_of(const Target& t, uint32_t which, AnvilControlSwitch& out)
             };
             out.this_start = on(start_);
             out.next_start = on(next_);
+            out.underneath = t.module->enabled_by_default ? 1 : 0;
             // ADR 0023: the player's own switch or pin, over the profile's, over the default.
             const size_t index = static_cast<size_t>(t.module - t.plugin->manifest().modules.data());
             const PluginSettings& settings = t.plugin->settings();
@@ -1197,9 +1199,14 @@ bool Control::state_of(const Target& t, uint32_t which, AnvilControlSwitch& out)
                     out.next_start = next.modules_on[index];
                     out.from = static_cast<uint32_t>(next.module_from[index]);
                 }
+                if (index < next.under_modules.size()) out.underneath = next.under_modules[index] ? 1 : 0;
+            } else if (out.next_start != out.underneath) {
+                // Its settings were not read at this start: the lists alone say the switch.
+                out.from = ANVIL_CONTROL_FROM_PIN;
             }
             out.can_set = 1;
         }
+        if (t.module == nullptr) out.underneath = out.next_start;
         return true;
     }
     if (which != ANVIL_CONTROL_SWITCH_IRONMAN && which != ANVIL_CONTROL_SWITCH_MULTIPLAYER) return false;
@@ -1211,6 +1218,7 @@ bool Control::state_of(const Target& t, uint32_t which, AnvilControlSwitch& out)
     const auto& next = ironman ? next_.ironman : next_.multiplayer;
     out.this_start = start.contains(t.key);
     out.next_start = next.contains(t.key);
+    out.underneath = out.next_start;
     // An opt-in plugin.toml does not offer can still be taken out.
     out.can_set = allow == Allow::OptIn || out.next_start;
     if (!out.can_set) out.refusal = kNotOffered;
@@ -1366,6 +1374,7 @@ bool Control::profile(std::string_view plugin_id, AnvilControlProfile& out) cons
     std::lock_guard lock(mutex_);
     out.base = intern(next.base);
     out.underneath = intern(next.underneath);
+    out.base_at_start = intern(settings.start().base);
     return true;
 }
 

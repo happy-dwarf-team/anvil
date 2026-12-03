@@ -46,6 +46,8 @@ ModuleSnap module(const std::string& id, bool on = true, const std::string& grou
     m.default_on = true;
     m.saved.on = on;
     m.in_effect.on = on;
+    m.own = !on;  // as a source without a profile says it: a switch that is not the default is the player's
+    m.underneath_on = true;
     return m;
 }
 
@@ -59,6 +61,8 @@ SettingSnap setting(const std::string& name, const std::string& value, const std
     s.default_value = def;
     s.saved = value;
     s.in_effect = value;
+    s.own = value != def;  // as a source without a profile says it
+    s.underneath = def;
     return s;
 }
 
@@ -241,6 +245,9 @@ void pending_tests() {
         p.settings[0].saved = "2";
         CHECK(pending_count(p) == 3);
         CHECK(setting_pending(p.settings[0]));
+        // "changed" is the source's word (the player's own entry), not a comparison with the default.
+        CHECK(!setting_changed(p.settings[0]));
+        p.settings[0].own = true;
         CHECK(setting_changed(p.settings[0]));
     });
     run("undo restores what is in effect, not approvals", [] {
@@ -595,72 +602,114 @@ void line_break_tests() {
     });
 }
 
-// ADR 0015: a plugin with a profile selector `profile`, under Automatic
-// (profile "default"), with a module and a setting the profile sets.
-PluginSnap profiled(const std::string& selector_value = std::string("\"auto\"")) {
+// ADR 0015, ADR 0023: a plugin with a profile selector `profile` under
+// Automatic (profile "default"), two modules the profile names and a setting x
+// whose value the profile gives (2; the default is 1). With `own_x` the player
+// has a value of their own for x, and the selector reads Custom.
+PluginSnap profiled(const std::string& own_x = "") {
+    const bool own = !own_x.empty();
     PluginSnap p = plugin("p");
     p.modules = {module("m"), module("n", false)};
-    p.modules[0].by_profile = true;
-    p.modules[1].by_profile = true;
-    SettingSnap selector = setting("profile", selector_value, std::string("\"auto\""));
+    for (ModuleSnap& m : p.modules) {
+        m.by_profile = true;
+        m.own = false;
+        m.underneath_on = m.saved.on;
+    }
+    SettingSnap selector = setting("profile", own ? "\"custom\"" : "\"auto\"", "\"auto\"");
     selector.selector = true;
-    p.settings = {selector, setting("x", "2", "1", "m")};
-    p.settings[1].by_profile = selector_value != std::string_view("\"custom\"");
+    SettingSnap x = setting("x", own ? own_x : std::string("2"), "1", "m");
+    x.own = own;
+    x.by_profile = !own;
+    x.underneath = "2";
+    p.settings = {selector, x};
     p.profile.setting = "profile";
     p.profile.automatic = "default";
     p.profile.automatic_label = "Default";
+    p.profile.base = "\"auto\"";
+    p.profile.base_in_effect = "\"auto\"";
+    p.profile.underneath = "default";
+    p.profile.underneath_label = "Default";
+    p.profile.own = own ? 1 : 0;
+    p.profile.differs = own ? 1 : 0;
+    p.profile.has_custom_set = own;
     return p;
 }
 
 void selector_tests() {
     run("profiles: a profile's value is set by profile, not changed, and has no reset", [] {
         const PluginSnap p = profiled();
-        CHECK(profile_selector(p) == &p.settings[0] && under_profile(p));
-        CHECK(!setting_changed(p.settings[1]));
+        CHECK(profile_selector(p) == &p.settings[0] && profile_selector(plugin("q")) == nullptr);
+        CHECK(!setting_changed(p.settings[0]) && !setting_changed(p.settings[1]));
         CHECK(reset_setting(p, "x").empty() && reset_module_settings(p, "m").empty());
         CHECK(changed_module_settings(p, "m") == 0);
-        CHECK(!under_profile(profiled(std::string("\"custom\""))) && !under_profile(plugin("q")));
     });
-    run("profiles: a setting changed under a profile switches to Custom from it first", [] {
+    run("profiles: a change under a profile is one edit, which the source keeps as the player's own", [] {
         const PluginSnap p = profiled();
         const std::vector<Edit> edits = set_setting(p, "x", "5");
-        // m on, n off as the profile has them; ToCustom; then x.
-        CHECK(edits.size() == 4);
-        CHECK(edits[0].kind == Edit::Kind::Switch && edits[0].key() == "p.m" && edits[0].on);
-        CHECK(edits[1].kind == Edit::Kind::Switch && edits[1].key() == "p.n" && !edits[1].on);
-        CHECK(edits[2].kind == Edit::Kind::ToCustom && edits[2].plugin == "p");
-        CHECK(edits[3].kind == Edit::Kind::Setting && edits[3].setting == "x" && edits[3].value == "5");
-    });
-    run("profiles: a module switched under a profile switches to Custom; ironman does not", [] {
-        const PluginSnap p = profiled();
-        const std::vector<Edit> edits = set_switch(p, "n", Which::On, true);
-        CHECK(edits.size() == 4 && edits[2].kind == Edit::Kind::ToCustom && edits[3].key() == "p.n" && edits[3].on);
+        CHECK(edits.size() == 1 && edits[0].kind == Edit::Kind::Setting && edits[0].setting == "x" && edits[0].value == "5");
+        const std::vector<Edit> on = set_switch(p, "n", Which::On, true);
+        CHECK(on.size() == 1 && on[0].kind == Edit::Kind::Switch && on[0].key() == "p.n" && on[0].on);
         const std::vector<Edit> ironman = set_switch(p, "m", Which::Ironman, true);
         CHECK(ironman.size() == 1 && ironman[0].which == Which::Ironman);
     });
-    run("profiles: choosing a profile or Automatic is one edit, and Custom keeps or starts the custom set", [] {
+    run("profiles: a reset goes back to what is underneath, the profile's value and not the default", [] {
+        const PluginSnap p = profiled("5");
+        CHECK(setting_changed(p.settings[0]) && setting_changed(p.settings[1]) && changed_module_settings(p, "m") == 1);
+        const std::vector<Edit> reset = reset_setting(p, "x");
+        CHECK(reset.size() == 1 && reset[0].value == "2" && reset[0].old_value == "5");
+        const std::vector<Edit> module_reset = reset_module_settings(p, "m");
+        CHECK(module_reset.size() == 1 && module_reset[0].setting == "x" && module_reset[0].value == "2");
+        // The selector's reset chooses Automatic.
+        const std::vector<Edit> automatic = reset_setting(p, "profile");
+        CHECK(automatic.size() == 1 && automatic[0].value == std::string_view("\"auto\""));
+    });
+    run("profiles: choosing a profile or Automatic is one edit, and Custom only brings back what waits for it", [] {
         PluginSnap p = profiled();
         const std::vector<Edit> to_profile = set_setting(p, "profile", "\"mt3\"");
         CHECK(to_profile.size() == 1 && to_profile[0].setting == "profile");
-        // No custom set yet: Custom starts from the profile (ADR 0015, point 12).
-        const std::vector<Edit> fresh = set_setting(p, "profile", std::string("\"custom\""));
-        CHECK(fresh.size() == 3 && fresh[2].kind == Edit::Kind::ToCustom);
-        p.profile.has_custom_set = true;
+        // Nothing of the player's own and nothing set aside: Custom has nothing to bring back.
+        CHECK(set_setting(p, "profile", std::string("\"custom\"")).empty());
+        p.profile.has_custom_set = true;  // choices were set aside when the player chose a profile
         const std::vector<Edit> back = set_setting(p, "profile", std::string("\"custom\""));
         CHECK(back.size() == 1 && back[0].kind == Edit::Kind::Setting && back[0].value == std::string_view("\"custom\""));
-        // Under Custom, changes are the player's as before.
-        const PluginSnap c = profiled(std::string("\"custom\""));
-        const std::vector<Edit> plain = set_setting(c, "x", "5");
-        CHECK(plain.size() == 1 && plain[0].setting == "x");
-        CHECK(to_custom(c).empty());
     });
-    run("profiles: undo back to a profile leaves out the module and setting edits", [] {
-        PluginSnap p = profiled(std::string("\"custom\""));
-        p.settings[0].in_effect = std::string("\"auto\"");  // the game ran under Automatic
-        p.settings[1].in_effect = "9";
+    run("profiles: a reset of the plugin takes the player's own back first, then goes to Automatic", [] {
+        PluginSnap p = profiled("5");
+        p.modules[1].saved.on = true;  // n turned on over the profile, which has it off
+        p.modules[1].own = true;
+        p.modules[1].by_profile = false;
+        p.profile.base = "\"mt3\"";  // on a profile the player chose
+        const std::vector<Edit> all = reset_plugin(p);
+        CHECK(all.size() == 3);
+        CHECK(all[0].setting == "x" && all[0].value == "2");
+        CHECK(all[1].kind == Edit::Kind::Switch && all[1].key() == "p.n" && !all[1].on);
+        CHECK(all[2].setting == "profile" && all[2].value == std::string_view("\"auto\""));
+        // Under Automatic already, the selector is left alone: it follows the entries that went.
+        p.profile.base = "\"auto\"";
+        CHECK(reset_plugin(p).size() == 2);
+    });
+    run("profiles: undo over the same profile takes back the edits and leaves the selector to follow", [] {
+        PluginSnap p = profiled("5");  // x changed since the start, which read the profile's 2
+        p.settings[1].in_effect = "2";
+        const std::vector<Edit> undo = undo_pending(p);
+        CHECK(undo.size() == 1 && undo[0].setting == "x" && undo[0].value == "2");
+    });
+    run("profiles: undo after another profile was chosen clears the layer, goes back, and sets each value as it was", [] {
+        PluginSnap p = profiled("5");
+        p.profile.base = "\"mt3\"";  // chosen since the start, which was on Automatic with choices of the player's own
+        p.settings[0].in_effect = "\"custom\"";
+        p.settings[1].in_effect = "7";
         p.modules[1].in_effect.on = true;
         const std::vector<Edit> undo = undo_pending(p);
-        CHECK(undo.size() == 1 && undo[0].setting == "profile" && undo[0].value == std::string_view("\"auto\""));
+        CHECK(undo.size() == 5);
+        // The own entry of now goes, so that going back sets nothing aside over what was.
+        CHECK(undo[0].setting == "x" && undo[0].value == "2");
+        CHECK(undo[1].setting == "profile" && undo[1].value == std::string_view("\"auto\""));
+        CHECK(undo[2].key() == "p.m" && undo[2].on && undo[3].key() == "p.n" && undo[3].on);
+        CHECK(undo[4].setting == "x" && undo[4].value == "7");
+        // A source that does not know that start's profile leaves the selector alone.
+        p.profile.base_in_effect.clear();
+        CHECK(undo_pending(p).size() == 2);
     });
 }
 
@@ -1032,35 +1081,66 @@ void builder_tests() {
         CHECK(running.settings[0].overridden == "2" && running.settings[0].in_effect == "1" && running.settings[0].saved == "1");
         CHECK(running.settings[1].overridden.empty() && running.settings[1].in_effect == "2");
     });
-    run("builder: a profile marks the selector, and what follows it unless the selector is Custom", [] {
+    run("builder: a profile marks the selector and carries the player's layer as the source counts it", [] {
         PluginFacts f = facts("p");
         ModuleFacts m;
         m.id = "m";
+        m.by_profile = true;
         f.modules = {m};
-        f.settings = {setting_facts("profile", "\"auto\"", "\"auto\"", true), setting_facts("x", "1", "1", false)};
+        SettingFacts x = setting_facts("x", "1", "1", false);
+        x.by_profile = true;
+        f.settings = {setting_facts("profile", "\"auto\"", "\"auto\"", true), x};
         ProfileFacts profile;
         profile.setting = "profile";
         profile.automatic = "mt3";
         profile.mod_name = "Meiou";
         profile.mod_version = "3.0";
-        profile.has_custom_set = true;
+        profile.base = "\"auto\"";
+        profile.underneath = "mt3";
         f.profile = profile;
         const PluginSnap p = plugin_snap(f);
-        CHECK(p.profile.active() && p.profile.setting == "profile" && p.profile.automatic == "mt3" && p.profile.has_custom_set);
-        CHECK(p.profile.automatic_label == "mt3");  // the id stands in for a missing label
+        CHECK(p.profile.active() && p.profile.setting == "profile" && p.profile.automatic == "mt3" && !p.profile.has_custom_set);
+        CHECK(p.profile.automatic_label == "mt3" && p.profile.underneath_label == "mt3");  // the id stands in for a missing label
         CHECK(p.profile.reason == "Automatic chose it for the mod Meiou 3.0.");
-        CHECK(p.settings[0].selector && !p.settings[0].by_profile);
-        CHECK(!p.settings[1].selector && p.settings[1].by_profile && p.modules[0].by_profile);
-        CHECK(under_profile(p));
+        // The selector is never "set by profile"; under Automatic it is not changed, and its reset is Automatic.
+        CHECK(p.settings[0].selector && !p.settings[0].by_profile && !p.settings[0].own);
+        CHECK(p.settings[0].underneath == std::string_view("\"auto\""));
+        CHECK(!p.settings[1].selector && p.settings[1].by_profile && !p.settings[1].own && p.settings[1].underneath == "1");
+        CHECK(p.modules[0].by_profile && !p.modules[0].own);
+        CHECK(p.profile.own == 0 && p.profile.base == std::string_view("\"auto\"") && p.profile.underneath == "mt3");
 
+        // The player changed x: the source says which value is theirs, and the selector reads Custom.
         f.settings[0].saved = "\"custom\"";
+        f.settings[1].saved = "5";
+        f.settings[1].own = true;
+        f.settings[1].by_profile = false;
+        f.settings[1].underneath = "3";
+        f.profile->own = 1;
+        f.profile->differs = 1;
+        f.profile->has_custom_set = true;
         f.profile->automatic_label = "M&T 3";
+        f.profile->underneath_label = "M&T 3";
         f.profile->mod_name.clear();
         const PluginSnap custom = plugin_snap(f);
-        CHECK(custom.settings[0].selector && !custom.settings[1].by_profile && !custom.modules[0].by_profile);
-        CHECK(custom.profile.automatic_label == "M&T 3");
+        CHECK(custom.settings[0].selector && custom.settings[0].own && custom.settings[1].own && !custom.settings[1].by_profile);
+        CHECK(custom.settings[1].underneath == "3" && custom.modules[0].by_profile);
+        CHECK(custom.profile.own == 1 && custom.profile.differs == 1 && custom.profile.has_custom_set);
+        CHECK(custom.profile.automatic_label == "M&T 3" && custom.profile.underneath_label == "M&T 3");
         CHECK(custom.profile.reason == "No profile matches the enabled mods, so Automatic uses the default.");
         CHECK(!plugin_snap(facts("q")).profile.active());
+    });
+    run("builder: a module's switch without the player's own is its default unless the source says otherwise", [] {
+        PluginFacts f = facts("p");
+        ModuleFacts plain;  // on by default
+        plain.id = "m";
+        ModuleFacts by_profile;
+        by_profile.id = "n";
+        by_profile.underneath_on = false;  // on by default; the profile has it off
+        f.modules = {plain, by_profile};
+        const PluginSnap p = plugin_snap(f);
+        CHECK(p.modules[0].underneath_on && !p.modules[1].underneath_on);
+        f.modules[0].default_on = false;
+        CHECK(!plugin_snap(f).modules[0].underneath_on);
     });
     run("builder: a profile's Automatic and Custom are compared in the app's own value form", [] {
         PluginFacts f = facts("p");
@@ -1071,9 +1151,10 @@ void builder_tests() {
         profile.custom_value = "custom";
         f.profile = profile;
         const PluginSnap custom = plugin_snap(f);
-        CHECK(custom.profile.auto_value == "auto" && custom.profile.custom_value == "custom" && !custom.settings[1].by_profile);
+        CHECK(custom.profile.auto_value == "auto" && custom.profile.custom_value == "custom");
+        CHECK(custom.settings[0].own && custom.settings[0].underneath == "auto");
         f.settings[0].saved = "auto";
-        CHECK(plugin_snap(f).settings[1].by_profile);
+        CHECK(!plugin_snap(f).settings[0].own);
     });
     run("builder: a plugin from a mod shows the version that runs and the update that waits", [] {
         PluginFacts f = facts("p");

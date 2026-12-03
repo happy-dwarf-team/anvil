@@ -42,11 +42,11 @@ std::string moved_retired_text(const MovedRetiredRecord& record);
 // Through a temporary file; an empty record removes the file.
 bool write_moved_retired(const std::filesystem::path& file, const MovedRetiredRecord& record, std::string& error);
 
-// ADR 0013, point 4: the one-time move of a plugin's retired settings, read
-// from the files as they are now and carried out at once. A start plans it
-// (plan_retired_settings, ADR 0014) and carries the plan out; the Manager
-// makes it this way before a switch (carry_out_retired_move_now), so a
-// setting saved since the plan stays. For every value of the player's
+// ADR 0013, point 4, as the releases before ADR 0023 made it; no start and no
+// app makes it since 1.29, where the player's file holds the switch (the tests
+// keep it as what 1.28 gave for the same files). The one-time move of a
+// plugin's retired settings, read from the files as they are now and carried
+// out at once. For every value of the player's
 // file (`player_file`, anvil/data/<id>/settings.toml) named as a
 // [retired.<name>] of `schema`: a value in its `off` or `on` sets the switch
 // of "<plugin>.<module>" by the rule of module_switch_edits (the Manager's

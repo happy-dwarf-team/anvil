@@ -243,6 +243,18 @@ std::optional<SettingValue> PluginSettings::saved(AnvilSetting id) const {
     return normalized(s, next_.values[id]);
 }
 
+std::optional<SettingValue> PluginSettings::underneath(AnvilSetting id) const {
+    const std::lock_guard lock(mutex_);
+    if (id >= next_.under_values.size() || id >= schema_.settings.size()) return std::nullopt;
+    const Setting& s = schema_.settings[id];
+    if (s.profile_selector) {
+        SettingValue base;
+        base.integer = option_of(s, next_.base);
+        return base;
+    }
+    return normalized(s, next_.under_values[id]);
+}
+
 EffectiveChoices PluginSettings::next() const {
     const std::lock_guard lock(mutex_);
     return next_;

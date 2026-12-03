@@ -125,6 +125,10 @@ public:
     // unknown id.
     std::optional<SettingValue> current(AnvilSetting id) const;
     std::optional<SettingValue> saved(AnvilSetting id) const;
+    // The next start's value without the player's own entry: the profile's,
+    // else the default, which a reset goes back to. The selector's is the
+    // profile underneath as saved ("auto" or a profile).
+    std::optional<SettingValue> underneath(AnvilSetting id) const;
 
     // subscribe_setting: NOT_DECLARED for an unknown id, WRONG_KIND for a
     // restart = true setting, INVALID_ARGUMENT without a callback.

@@ -1313,7 +1313,7 @@ int main(int argc, char** argv) {
         CHECK(s.model.plugins[1].approved_in_effect);
     });
 
-    run("plugins tab: two entries of one id keep their approvals and read one settings file", [] {
+    run("plugins tab: two entries of one id keep their approvals; a saved value shows without reading the folder again", [] {
         // Two mods in conflict over one id: each entry has its own approval.
         cli::GameModPlugin one;
         one.id = "sieges";
@@ -1335,23 +1335,35 @@ int main(int argc, char** argv) {
         CHECK(!s.model.plugins[0].approved_in_effect && s.model.plugins[1].approved_in_effect);
         CHECK(anvil::ui::pending_count(s.model) == 1);  // the first entry's approval, not the second's
 
-        // The second entry's schema reads what the first one wrote to the same player's file.
-        TempDir temp("entry-settings");
+        // A plain value saved for the second entry shows without reading the folder again
+        // (show_saved_values); a key that only the first entry's schema has is kept and named.
         const SettingsFileResult schema = parse_settings_text("[setting.speed]\ntype = \"int\"\ndefault = 3\nlabel = \"Speed\"\n");
         CHECK(schema.file.has_value());
         if (!schema.file) return;
         PluginSource& second = s.sources[1];
+        second.manifest = manifest(plugin_toml("sieges"));
         second.schema = *schema.file;
-        second.values = {schema.file->settings[0].default_value};
-        second.player_file = temp.dir / "settings.toml";
+        second.state = read_player_state(*second.schema, *second.manifest,
+                                         parse_player_file(*second.schema, *second.manifest, std::string("speed = 5\nwidth = 2\n")), {});
+        CHECK(second.state->warnings.size() == 1 && contains(second.state->warnings[0], "width"));
         anvil::ui::SettingSnap speed;
         speed.name = "speed";
+        speed.default_value = "3";
         speed.saved = "3";
         s.model.plugins[1].settings = {speed};
-        write(second.player_file, "speed = 5\nwidth = 2\n");  // width: the first entry's schema only
-        reread_player_settings(second, s.model.plugins[1]);
-        CHECK(second.values[0].integer == 5 && s.model.plugins[1].settings[0].saved == "5");
-        CHECK(second.settings_warnings.size() == 1);
+        show_saved_values(second, s.model.plugins[1]);
+        const anvil::ui::SettingSnap& shown = s.model.plugins[1].settings[0];
+        CHECK(shown.saved == "5" && shown.own && shown.underneath == "3");
+        // Set back to what is underneath, it is no longer the player's own (ADR 0023, point 9).
+        const std::vector<anvil::ui::Edit> back = anvil::ui::reset_setting(s.model.plugins[1], "speed");
+        CHECK(back.size() == 1);
+        if (back.size() != 1) return;
+        std::string error;
+        const std::optional<PlayerEdit> edit = player_edit_of(second, back[0], error);
+        CHECK(back[0].value == "3" && edit && apply_player_edit(*second.schema, *second.manifest, *second.state, *edit, error) &&
+              error.empty());
+        show_saved_values(second, s.model.plugins[1]);
+        CHECK(shown.saved == "3" && !shown.own && !second.state->has_own());
     });
 
     run("plugins tab: Undo writes back the last start's value, neither the default nor the saved one", [] {
@@ -1361,43 +1373,55 @@ int main(int argc, char** argv) {
         CHECK(schema.file.has_value());
         if (!schema.file) return;
         PluginSource source;
+        source.manifest = manifest(plugin_toml("tuning"));
         source.schema = *schema.file;
-        source.values = {SettingValue{}, SettingValue{}};
-        source.values[0].integer = 40;  // saved 40, the last start had 20, the default is 10
-        source.values[1].integer = 2;   // saved "none", the last start had "full"
+        const SettingsFile& file = *source.schema;
+        const Manifest& m = *source.manifest;
+        // Saved 40 and "none"; the last start had 20 and "full"; the defaults are 10 and "brief".
+        source.state = read_player_state(file, m, parse_player_file(file, m, std::string("max_armies = 40\nstyle = \"none\"\n")), {});
+        source.effective = effective_choices(file, m, *source.state);
+        CHECK(source.effective->values[0].integer == 40 && source.effective->values[1].integer == 2);
 
         anvil::ui::PluginSnap p;
         p.id = "tuning";
         anvil::ui::SettingSnap armies;
         armies.name = "max_armies";
-        armies.default_value = value_text(source.schema->settings[0], source.schema->settings[0].default_value);
-        armies.saved = value_text(source.schema->settings[0], source.values[0]);
+        armies.default_value = value_text(file.settings[0], file.settings[0].default_value);
+        armies.saved = value_text(file.settings[0], source.effective->values[0]);
         armies.in_effect = "20";
         anvil::ui::SettingSnap style;
         style.name = "style";
-        style.default_value = value_text(source.schema->settings[1], source.schema->settings[1].default_value);
-        style.saved = value_text(source.schema->settings[1], source.values[1]);
+        style.default_value = value_text(file.settings[1], file.settings[1].default_value);
+        style.saved = value_text(file.settings[1], source.effective->values[1]);
         style.in_effect = "\"full\"";
         p.settings = {armies, style};
 
+        // Each edit of the model becomes the core's change of the player's choices (player_edit_of).
         const std::vector<anvil::ui::Edit> undo = anvil::ui::undo_pending(p);
         CHECK(undo.size() == 2);
+        if (undo.size() != 2) return;
         std::string error;
-        for (const anvil::ui::Edit& e : undo) CHECK(apply_setting_edit(source, e, error) && error.empty());
-        CHECK(source.values[0].integer == 20 && source.values[1].integer == 1);
+        for (const anvil::ui::Edit& e : undo) {
+            const std::optional<PlayerEdit> edit = player_edit_of(source, e, error);
+            CHECK(edit && error.empty() && apply_player_edit(file, m, *source.state, *edit, error));
+        }
+        const EffectiveChoices after = effective_choices(file, m, *source.state);
+        CHECK(after.values[0].integer == 20 && after.values[1].integer == 1 && source.state->own_count() == 2);
 
         // A value the schema refuses still fails, and leaves the saved one.
         anvil::ui::Edit bad = undo[0];
         bad.value = "\"many\"";
-        CHECK(!apply_setting_edit(source, bad, error) && contains(error, "unknown value"));
-        CHECK(source.values[0].integer == 20);
+        CHECK(!player_edit_of(source, bad, error) && contains(error, "unknown value"));
+        CHECK(effective_choices(file, m, *source.state).values[0].integer == 20);
         // MU5: the refusal is shown to the player, in the Manager's language.
         anvil::i18n::set_language(anvil::i18n::Language::Polish);
-        CHECK(!apply_setting_edit(source, bad, error) && contains(error, "nieznana warto"));
+        CHECK(!player_edit_of(source, bad, error) && contains(error, "nieznana warto"));
         anvil::ui::Edit missing = undo[0];
         missing.setting = "nope";
-        CHECK(!apply_setting_edit(source, missing, error) && contains(error, "brak ustawienia nope"));
+        CHECK(!player_edit_of(source, missing, error) && contains(error, "brak ustawienia nope"));
         anvil::i18n::set_language(anvil::i18n::Language::English);
+        // A plugin whose choices were not read takes no edit.
+        CHECK(!player_edit_of(PluginSource{}, undo[0], error) && contains(error, "no settings"));
     });
 
     run("crashes tab: a report not yet readable whole is read again after the next refresh", [] {
@@ -1453,10 +1477,16 @@ int main(int argc, char** argv) {
         CHECK(report.choices.anvil_toml.disabled_modules.empty() && report.plan.lists.disabled_modules.empty());
         CHECK(report.plan.writes.player_files.size() == 1 && report.plan.writes.player_files[0].plugin == "lode");
         CHECK(report.plan.find("lode") != nullptr && report.plan.find("lode")->loads() && !flows_on(report));
-        // The Plugins page takes a module's switch from the lists until its host reads the plan's
-        // choices (the change that follows this one, ADR 0023): the page is built, and loads the plugin.
+        // The Plugins page shows the module as the plan has it: off, as the player's own choice,
+        // beside the value the file holds, and knows that the next start writes the file.
         PluginsSnapshot snapshot = build_plugins_snapshot(game, report, {}, text);
         CHECK(snapshot.model.plugins.size() == 1 && snapshot.model.plugins[0].modules.size() == 1 && snapshot.model.plugins[0].next.loads);
+        if (snapshot.model.plugins.size() == 1 && snapshot.model.plugins[0].modules.size() == 1) {
+            const anvil::ui::PluginSnap& page = snapshot.model.plugins[0];
+            CHECK(!page.modules[0].saved.on && page.modules[0].own && page.modules[0].underneath_on);
+            CHECK(page.settings.size() == 1 && page.settings[0].saved == "3" && page.settings[0].own);
+            CHECK(snapshot.sources[0].state && snapshot.sources[0].state->needs_write());
+        }
         const std::string shown = cli::format_game_report(report, cli::Format::Text);
         CHECK(contains(shown, "the next start writes first (1):") && contains(shown, "writes the player's choices for lode in "));
         CHECK(contains(cli::format_game_report(report, cli::Format::Json), "\"player_files\": [{\"plugin\": \"lode\""));
@@ -1513,6 +1543,92 @@ int main(int argc, char** argv) {
         CHECK(p.requires_ids == std::vector<std::string>({"anvil-game"}));
         CHECK(!p.next.loads && p.next.why == anvil::ui::LoadState::Why::NotInstalled && p.next.missing == "anvil-game");
         CHECK(p.next.reason.empty() && p.saved.on && p.in_effect.on && !p.profile.active());
+    });
+
+    run("plugins tab: a settings profile, the player's choices over it, Reset and Undo through the core (ADR 0023)", [] {
+        TempDir temp("snapshot-profile");
+        const fs::path game = make_game(temp.dir / "game");
+        const fs::path user = temp.dir / "user";
+        fs::create_directories(user);
+        const fs::path lode = game / "anvil" / "plugins" / "lode";
+        write(lode / "plugin.toml", plugin_toml("lode", "settings = \"settings.toml\"\n\n[[modules]]\nid = \"flows\"\nname = \"Flows\"\n"
+                                                        "affects_gameplay = false\n\n[[modules]]\nid = \"deep\"\nname = \"Deep\"\n"
+                                                        "affects_gameplay = false\ndefault = false\n"));
+        write(lode / "lode.dll", "MZ");
+        write(lode / "settings.toml", "[setting.profile]\ntype = \"profile\"\nlabel = \"Settings profile\"\n\n"
+                                      "[setting.level]\ntype = \"int\"\ndefault = 1\nlabel = \"Level\"\n\n"
+                                      "[setting.width]\ntype = \"int\"\ndefault = 2\nlabel = \"Width\"\n\n"
+                                      "[profile.default]\nlabel = \"Default\"\n\n"
+                                      "[profile.big]\nlabel = \"Big mods\"\n"
+                                      "match = [{ workshop_id = \"2630437525\", version = \">=3.0, <3.1\" }]\n"
+                                      "modules = { deep = true }\nvalues = { level = 7 }\n");
+        write(game / "anvil" / "data" / "lode" / "settings.toml",
+              "anvil-format = 2\nprofile = \"big\"\nwidth = 5\nmodule-switch.flows = false\n");
+        cli::GameOptions options;
+        options.game_dir = game;
+        options.user_dir = user;
+        const auto text = [](const fs::path&, const std::string& english) { return english; };
+        const cli::GameReport report = cli::check_game(options);
+        PluginsSnapshot snapshot = build_plugins_snapshot(game, report, {}, text);
+        CHECK(snapshot.model.plugins.size() == 1 && snapshot.sources.size() == 1);
+        if (snapshot.model.plugins.size() != 1 || snapshot.sources.size() != 1) return;
+        anvil::ui::PluginSnap& p = snapshot.model.plugins[0];
+        PluginSource& source = snapshot.sources[0];
+        CHECK(source.state && source.effective && source.settings_error.empty());
+        CHECK(p.settings.size() == 3 && p.modules.size() == 2 && p.profile.active());
+        if (!source.state || !source.effective || p.settings.size() != 3 || p.modules.size() != 2) return;
+        CHECK(!source.state->needs_write());  // format 2 already: the page reads what the start will
+
+        // The profile underneath is the one the file names; two choices of the player's own are over it.
+        CHECK(p.profile.setting == "profile" && p.profile.base == "\"big\"" && p.profile.base_in_effect == "\"big\"");
+        CHECK(p.profile.underneath == "big" && p.profile.underneath_label == "Big mods" && p.profile.automatic == "default");
+        CHECK(p.profile.own == 2 && p.profile.differs == 2 && p.profile.has_custom_set);
+        // The selector reads Custom while that layer is not empty; a value and a switch say where they come from.
+        CHECK(p.settings[0].selector && p.settings[0].saved == "\"custom\"" && p.settings[0].own && p.settings[0].underneath == "\"auto\"");
+        CHECK(p.settings[1].saved == "7" && p.settings[1].by_profile && !p.settings[1].own && p.settings[1].underneath == "7");
+        CHECK(p.settings[2].saved == "5" && p.settings[2].own && !p.settings[2].by_profile && p.settings[2].underneath == "2");
+        CHECK(!p.modules[0].saved.on && p.modules[0].own && !p.modules[0].by_profile && p.modules[0].underneath_on);
+        CHECK(p.modules[1].saved.on && p.modules[1].by_profile && !p.modules[1].own && p.modules[1].underneath_on);
+
+        const auto apply = [&](PlayerState& state, const std::vector<anvil::ui::Edit>& edits) {
+            std::string error;
+            for (const anvil::ui::Edit& e : edits) {
+                const std::optional<PlayerEdit> edit = player_edit_of(source, e, error);
+                if (!edit || !apply_player_edit(*source.schema, *source.manifest, state, *edit, error)) return false;
+            }
+            return true;
+        };
+        // "Reset plugin": each choice of the player's own goes back to what is underneath, then the
+        // profile to Automatic, which finds no layer to set aside.
+        PlayerState reset = *source.state;
+        const std::vector<anvil::ui::Edit> resets = anvil::ui::reset_plugin(p);
+        CHECK(resets.size() == 3 && apply(reset, resets));
+        EffectiveChoices now = effective_choices(*source.schema, *source.manifest, reset);
+        CHECK(!reset.has_own() && !reset.set_aside && now.base == "auto" && now.profile && now.profile->selected == "auto");
+        CHECK(now.underneath == "default" && now.values[1].integer == 1 && now.values[2].integer == 2 &&
+              now.modules_on == std::vector<bool>({true, false}));
+
+        // The last start had the default profile with a width of the player's own. Undo goes back to
+        // that profile first, then to each value and switch as that start had it.
+        LastStart last;
+        last.profiles["lode"] = {"custom", "custom", "default"};
+        last.modules["lode"] = {{"flows", true}, {"deep", false}};
+        last.settings["lode"] = {{"profile", "\"custom\""}, {"level", "1"}, {"width", "4"}};
+        apply_last_start(snapshot, last);
+        CHECK(p.profile.base_in_effect == "\"default\"" && p.modules[0].in_effect.on && !p.modules[1].in_effect.on);
+        CHECK(p.settings[1].in_effect == "1" && p.settings[2].in_effect == "4");
+        PlayerState undone = *source.state;
+        const std::vector<anvil::ui::Edit> undo = anvil::ui::undo_pending(p);
+        CHECK(undo.size() == 7 && apply(undone, undo));
+        now = effective_choices(*source.schema, *source.manifest, undone);
+        CHECK(now.base == "default" && undone.own_count() == 1 && !undone.set_aside);
+        CHECK(now.values[1].integer == 1 && now.values[2].integer == 4 && now.modules_on == std::vector<bool>({true, false}));
+
+        // A record written before 1.29 has no profile underneath for a start that read Custom: Undo
+        // then leaves the profile and takes back the values and switches that differ.
+        last.profiles["lode"] = {"custom", "custom", ""};
+        apply_last_start(snapshot, last);
+        CHECK(p.profile.base_in_effect.empty() && anvil::ui::undo_pending(p).size() == 4);
     });
 
     run("the team's list read with the catalog: the copy in use, the log line and the From mods line", [] {
