@@ -12,7 +12,7 @@ How to read the evidence. **[code]**: read in this repository. **[static]**: the
 2. **`anvil-script` opens it, and nobody else can.** `anvil-game` registers a private service, `anvil-game.world_window` version 1 (`plugins/anvil-game/src/world_window.h`, not installed with the SDK). Its one function hands the window (`enter`, `leave`) to the plugin `anvil-script` and refuses every other caller with `ANVIL_ERROR_WRONG_KIND`. `anvil-script` claims it at `anvil-game.ready` and enters around each callback; the calls nest and are counted.
 3. **Off the main thread nothing opens.** `enter` answers 0 there, so a callback the game makes on another thread reads nothing, as before.
 4. **Reads of one client's screen stay with the frame.** `selected_units`, `province_view`, `selected_province`, `province_at` and `unit_at` answer `ANVIL_ERROR_WRONG_PHASE` in the window, and so do `anvil-game.camera` and `anvil-game.commands`.
-5. **A save that loads keeps the world closed** in the window as after a frame: from the moment the game puts another session into its root until the next frame reports that session.
+5. **A save that loads keeps the world closed** in the window as after a frame: from the moment the game puts another session into its root until the next frame reports that session. The game runs the `on_startup` on-action inside that span, so an effect used there still reads nothing.
 6. **It is version 2 of the service, with the same table.** `anvil-game` registers the table as versions 1 and 2. `ANVIL_GAME_WORLD_SERVICE_VERSION` stays 1, and `ANVIL_GAME_WORLD_SERVICE_VERSION_2` names the version a plugin asks for when it reads in the window.
 7. **`describe` may read and must not change anything.** A tooltip is built for one client, so what a plugin does there is never part of the campaign.
 
@@ -20,11 +20,28 @@ How to read the evidence. **[code]**: read in this repository. **[static]**: the
 
 **The Day end.** ADR 0009 ("Where the day ends") stands: the daily update (`0x758430`, GOG `0x7575F0`) has one caller, the execution of the day's command (`0xB79520`), which after the update's return only logs and calls the sync check (`0x742420`). Every parallel pass of the day waits for its tasks before it returns, so the callbacks run with the day finished and before its checksum [static]. A worker of the game's two task pools that has no task waits on its pool's condition variable (the worker loop at `0x1712D70`), it does not spin [static].
 
-**An effect's `execute`.** The service's effect object stands in the game's own list of effects, and the game calls its execution slot where it calls the next effect's: after the effects before it in the block have changed the world and before the ones after it do. The game's own effects read and write countries and provinces at that call [static: the treasury and province culture effects, as ADR 0008 read them for the scope], so a read there sees what the game's effect in the same place would. The callers found: the command of an event option (`0x6F2700`), which the game takes from the same queue as the day's command, the console's commands (`0xE4F1D0`, `0xE5BB30`), and the day's own serial parts (daily `0x75BBE0`, monthly `0x75D690`, yearly `0x75E260`) for on-actions and events [static, live below].
+**An effect's `execute`.** The service's effect object stands in the game's own list of effects, and the game calls its execution slot where it calls the next effect's: after the effects before it in the block have changed the world and before the ones after it do. The game's own effects read and write countries and provinces at that call [static: the treasury and province culture effects, as ADR 0008 read them for the scope], so a read there sees what the game's effect in the same place would. The callers found: the command of an event option (`0x6F2700`), which the game takes from the same queue as the day's command, the console's commands (`0xE4F1D0`, `0xE5BB30`), and the day's own serial parts (daily `0x75BBE0`, monthly `0x75D690`, yearly `0x75E260`) for on-actions and events [static, live below]. The game showed two more: other commands of the same queue (a decision a country takes, `0x4896D0`; a province developed, `0x2A7310`) and the load of a save, which runs `on_startup` before the session's first frame [live below].
 
 **An effect's `describe`.** The game builds a tooltip's text when its interface asks for it, on the main thread [live below]. The interface is drawn after the update and also inside it: the function that draws a frame inside the update (`0x769EA0`, GOG `0x769060`) is called only from serial code, never from the body of a parallel task [static: every call site is in the between-commands hook, the daily update, the serial updates of countries, provinces and the AI, or the daily and monthly parts; in the AI's update the call comes before its parallel pass]. A description built in such a frame reads a day that is half applied, as the game's own lines of the same tooltip do.
 
 **The main thread is not enough by itself.** While a parallel pass waits for its tasks, the thread that started it runs tasks too [static: the wait at `0x179E90` takes tasks from the pool]. So "on the main thread" does not say that no pass is in flight, and the world does not open by thread alone: it opens at points whose place in the update is known.
+
+## Seen in the game
+
+One run of the build `692a8c7` on a copy of the Steam 1.37.5 game: single player, the base game with a test mod, a late-game save from 1719-03-17 to 1720-02-03 at speed 5, with 12 workers in the game's task pools. A probe plugin registered one effect, which the mod uses in on-actions, events with and without a window, a decision and an option, and subscribed to the Day end. At each callback it recorded its thread, the return addresses on its stack, what every pool worker was doing (waiting or running) and the answers of `province` and `selected_province`. The run was driven through Tongs, so it is a check and not a measurement.
+
+| Callback | Calls | On the main thread | Pool workers running | `province` | `selected_province` |
+| --- | --- | --- | --- | --- | --- |
+| Day end | 321 | 321 | 0 of 3852 samples | OK in 321 | `WRONG_PHASE` in 321 |
+| `execute` | 3727 | 3727 | 0 of 44724 samples | OK in 3636, `WRONG_PHASE` in 91 | `WRONG_PHASE` in 3726 |
+| `describe` | 67 | 67 | 0 of 804 samples | OK in 67 | `WRONG_PHASE` in 63 |
+
+- **The Day end.** Every stack was the day's command (`0xB79520`) under the frame loop. What the callback read of a province equalled what the same read answered after the next outer frame on 320 of 320 days.
+- **`execute`, by caller.** 2498 under the daily update's serial parts (the monthly and yearly pulses and the immediate effects of the events they fire, a recruited regiment, a battle and a siege won, events with a mean time to happen), 1064 under the command of an event option (also the options of events without a window), 73 under another command of the queue (43 decisions of the AI, 28 provinces it developed, 2 more), and 1 under the console's `event` command.
+- **The 91 that read nothing** are the `on_startup` on-action, which the game ran while the save loaded: the loader was on the stack and no frame had reported the session (point 5).
+- **`describe`.** 59 of the 67 ran in a frame outside a command, where the interface drew an option's tooltip; 4 under the console's command, 3 under an event option's command and 1 under the daily update, where the game builds the text of an event it opens.
+- **The five reads of the screen that answered** (1 `execute`, 4 `describe`) ran under the console's command, which the test driver calls from its handler of an outer frame: there the rule of version 1 already opens every read. Inside the update all of them were refused.
+- The build before this change (`8834cfe`, the same save for 76 days) answered `WRONG_PHASE` to the same probe's `province` at 76 of 76 Day ends and in 1199 of 1200 executions.
 
 ## Why these callbacks, and why `anvil-script` opens them
 
@@ -67,5 +84,7 @@ ADR 0001 makes documented behaviour part of the contract: "changing it needs a n
 ## Limits
 
 - The callers of the execution slot were found from the game's commands and from stacks seen in the game, not by reading every effect container of the game. An execution on another thread, if the game has one, leaves the world closed (point 3).
+- One run, one save, one mod: no effect ran off the main thread or with a pool worker running in it, which does not show that none can.
 - Multiplayer was not tried: what every client reads at the same point is argued from the game running the same commands in the same order, not measured with the game's full sync check.
 - GOG was read only where a hook already uses the address; the game test ran on the Steam build.
+- An effect in `on_startup` reads nothing (point 5). A plugin that needs the world when a session starts reads it at `anvil-game.session`.

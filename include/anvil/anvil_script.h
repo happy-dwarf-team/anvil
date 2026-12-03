@@ -25,7 +25,9 @@
  *     the game's effect in the same place would, after the effects before it
  *     in the block. Until 1.28 it answered ANVIL_ERROR_WRONG_PHASE there.
  *     describe only reads: a tooltip is built on one client and changes
- *     nothing.
+ *     nothing. An effect the game runs while a save loads (the on_startup
+ *     on-action) still gets ANVIL_ERROR_WRONG_PHASE: its session has not
+ *     started.
  *   - Suspension: while Anvil suspends the owner (ironman, multiplayer
  *     without the player's opt-in), its effects do nothing. Anvil suspends
  *     and resumes when a session starts or ends, and the service takes its
