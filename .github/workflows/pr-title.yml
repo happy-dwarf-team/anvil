@@ -2,8 +2,14 @@ name: pr-title
 
 # Pull requests are squash-merged, so the title becomes the commit on main and
 # the changelog entry. It must follow Conventional Commits (see CONTRIBUTING.md).
+#
+# The trigger is pull_request: GitHub blocks pull_request_target on public
+# repositories unless an Actions policy allows it, and these checks need no
+# secret. They read the title and the description from the API and never run the
+# branch's code. A pull request from a fork gets a read-only token, which is
+# enough for both checks.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:
