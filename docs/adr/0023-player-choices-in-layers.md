@@ -155,3 +155,19 @@ How to read the evidence. **[code]**: read in this repository on `main` of 2026-
 - The shapes of point 12 were read from the code of the tags and of `main`, not collected from players' folders [hypothesis: no released Anvil wrote a shape that is not in the table].
 - A plugin whose files do not parse at the first start of 1.29 is migrated when they parse again. If it has a selector, no file and list entries, those entries are read as pins from the second start on (the exception of point 12 looks only at the last start).
 - Going back to 1.28 puts a plugin with a selector on its profile and loses the effect of switches made in 1.29 (point 15). The backup gives the earlier files back; nothing does that for the player.
+
+## Amendment: a selector the plugin did not have at the last start (2026-12-03)
+
+Point 12 reads a format 1 file of a plugin with a selector as 1.28 meant it: values and list entries without `profile = "custom"` waited for Custom, so they are set aside. That holds when the plugin had its selector at the start that last used the file. At the start where a plugin first has one it is wrong. Until then the values and the list entries were in effect, as they are for every plugin without a selector, and setting them aside turns a module the player switched off back on without any change of theirs (#773). The file does not show the difference: both cases are format 1 with values or list entries and no selector line. Bellows is the first plugin in this position: its released version has no selector and its `main` has one [code]. The maintainer accepted the rule below on 2026-12-03.
+
+- **What tells the two apart.** `last-start.toml` has an entry in `[profiles]` for each plugin that had a selector at that start (ADR 0015, point 15; since 1.28) [code: `runtime.cpp`, `last_start.cpp`]. A plugin without an entry had none at that start. That is also so when the record is from an Anvil before 1.28, and when there is no record.
+- **Point 12, the row "No selector line or a profile's id, with values or list entries (1.28)".** It applies as written when the file names a profile, or when the plugin has an entry in `[profiles]` of the last start. For a plugin that has a selector now, no selector line in its file and no such entry, the file is read as for a plugin without a selector: its values are own values and the list entries stay pins. The profile underneath is Automatic.
+- **Point 12, the exception** (a plugin with a selector, no file and list entries). The entries are set aside when the last start was an Anvil before 1.29 and its `[profiles]` has the plugin; otherwise they are pins.
+- **The rule the tests hold the migration to** gets a second case. For a plugin whose selector is new since the last start, what the player's file and the lists said stays in effect, and where they were silent the profile underneath decides. The fixtures get such a plugin.
+- **The Manager** decides the same way before its first write to a plugin's file (point 13); it reads the record of the last start already, for "At the next start" (ADR 0013, point 8).
+
+Limits.
+
+- A plugin that had a selector under 1.28 and did not load at the last start (disabled, skipped or failed) has no entry either. Its values without a selector line are then read as the player's own, although 1.28 held them for Custom. No released plugin has a selector yet, so this takes a development build [hypothesis: read for the team's plugins only].
+- A player who installs the plugin's version with the selector while still on 1.28 loses the effect of their values at that start, before any migration, and 1.28 records the entry; the file then reads as 1.28's. A plugin avoids it by requiring, in the release that adds its selector, the Anvil that reads layers.
+- It is built after the loader reads layers, in a pull request of its own.
