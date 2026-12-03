@@ -966,6 +966,7 @@ int main() {
         origin.level = anvil::ui::SourceLevel::Verified;
         anvil::ui::Confirm c = anvil::ui::approve_confirm(m, "Hello", origin);
         CHECK(c.title == "New plugin from a mod" && c.button == "Approve" && c.prompt.has_value() && !c.action);
+        CHECK(c.lines.empty());
         if (!c.prompt) return;
         CHECK(c.prompt->name == "Hello" && c.prompt->version == "2.4.0" && c.prompt->old_version.empty());
         CHECK(c.prompt->byline == anvil::ui::prompt_byline("Ada", "Hello Mod"));
@@ -977,6 +978,14 @@ int main() {
         m.approved_version = "2.3.0";
         c = anvil::ui::approve_confirm(m, "Hello", origin);
         CHECK(c.title == "Plugin update from a mod" && c.prompt && c.prompt->old_version == "2.3.0");
+        // A plugin that presents itself as a listed one from another Workshop item: a banner under the card.
+        m.imitates = "bellows";
+        c = anvil::ui::approve_confirm(m, "Hello", origin);
+        CHECK(c.lines == std::vector<std::string>{anvil::ui::imitation_text("bellows")});
+        CHECK(c.lines.size() == 1 && c.lines[0] == "It presents itself as bellows, but it is not the Workshop item the team's list names "
+                                                   "for bellows. Its name, authors and repository are what the mod says: Anvil cannot "
+                                                   "check them.");
+        m.imitates.clear();
         // The card offers the opt-in for a version the list would approve, with the opt-in off.
         CHECK(anvil::ui::offers_list(false, origin) && !anvil::ui::offers_list(true, origin));
         CHECK(!anvil::ui::offers_list(false, anvil::ui::OriginFacts{}));

@@ -913,6 +913,45 @@ void warning_tests() {
         CHECK(newest_date(list) == "2026-12-03");
         CHECK(newest_date(anvil::trusted::List{}).empty());
     });
+    run("warnings: a plugin from a mod that presents itself as a listed plugin from another Workshop item", [] {
+        const std::string listed_hash(64, 'a'), other_hash(64, 'd');
+        anvil::trusted::List list;
+        anvil::trusted::ListedPlugin bellows;
+        bellows.game = "eu4";
+        bellows.id = "bellows";
+        bellows.repository = "https://github.com/happy-dwarf-team/bellows";
+        bellows.workshop = "3823747170";
+        bellows.versions = {anvil::trusted::ListedVersion{"1.2.0", listed_hash, std::string(40, 'b'), "", "", "2026-12-02",
+                                                          anvil::trusted::Basis::Reviewed, {}}};
+        anvil::trusted::ListedPlugin nowhere;  // an entry that names no Workshop item
+        nowhere.game = "eu4";
+        nowhere.id = "zip-only";
+        nowhere.repository = "https://github.com/example/zip-only";
+        anvil::trusted::ListedPlugin elsewhere = bellows;  // another game's entry
+        elsewhere.game = "ck3";
+        elsewhere.id = "other-game";
+        elsewhere.repository = "https://github.com/example/other-game";
+        list.plugins = {bellows, nowhere, elsewhere};
+        const auto claims = [&](std::string_view id, std::string_view repository, std::string_view item, std::string_view hash) {
+            const anvil::trusted::ListedPlugin* p = imitated_listed(list, id, repository, item, hash);
+            return p != nullptr ? p->id : std::string();
+        };
+        // The listed plugin's own Workshop item, with a version the list does not have yet: no claim to doubt.
+        CHECK(claims("bellows", "https://github.com/happy-dwarf-team/bellows", "3823747170", other_hash).empty());
+        // Its id from another item, from a local mod, or under another id with its repository.
+        CHECK(claims("bellows", "", "111", other_hash) == "bellows");
+        CHECK(claims("bellows", "", "", other_hash) == "bellows");
+        CHECK(claims("faster-game", "https://github.com/Happy-Dwarf-Team/bellows.git/", "111", other_hash) == "bellows");
+        CHECK(claims("faster-game", "https://github.com/happy-dwarf-team/bellows", "111", "") == "bellows");
+        // The listed bytes are the plugin, whatever mod holds them (ADR 0016 point 19).
+        CHECK(claims("bellows", "https://github.com/happy-dwarf-team/bellows", "111", listed_hash).empty());
+        // Nothing of the list in it; an entry without a Workshop item; another game's entry.
+        CHECK(claims("faster-game", "https://example.com/bellows", "111", other_hash).empty());
+        CHECK(claims("faster-game", "", "", other_hash).empty());
+        CHECK(claims("zip-only", "https://github.com/example/zip-only", "111", other_hash).empty());
+        CHECK(claims("other-game", "", "111", other_hash).empty());
+        CHECK(claims("bellows", "", "111", other_hash) == "bellows" && imitated_listed(anvil::trusted::List{}, "bellows", "", "111", "") == nullptr);
+    });
 }
 
 // The one builder of the snapshot (ui/plugin_facts.hpp): the rules both apps'

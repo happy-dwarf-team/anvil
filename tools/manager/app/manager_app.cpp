@@ -1269,13 +1269,15 @@ void ManagerApp::draw_approve_modal() {
     const mui::PluginPrompt& prompt = *question->prompt;
     if (const std::string link = mui::draw_prompt_top(prompt, &approve_ack_); !link.empty()) open_url(link);
     // What stays under the card: a mod that presents itself as another, a conflict, a skip.
-    if (catalog_) {
-        if (const CatalogPlugin* claimed = impersonated_plugin(*catalog_, m.id, m.name, m.repository, p.workshop_id)) {
-            banner("impersonated", Tone::Bad,
-                   trf("It presents itself as {0}, but it is not the Workshop item the catalog lists for {0}. "
-                       "Its name, authors and repository are what the mod says: Anvil cannot check them.",
-                       {claimed->name}));
-        }
+    // The catalog knows a plugin's name too; the team's list, the plugins the catalog does not have.
+    const CatalogPlugin* claimed = catalog_ ? impersonated_plugin(*catalog_, m.id, m.name, m.repository, p.workshop_id) : nullptr;
+    if (claimed != nullptr) {
+        banner("impersonated", Tone::Bad,
+               trf("It presents itself as {0}, but it is not the Workshop item the catalog lists for {0}. "
+                   "Its name, authors and repository are what the mod says: Anvil cannot check them.",
+                   {claimed->name}));
+    } else {
+        for (const std::string& line : question->lines) banner("impersonated", Tone::Bad, line);
     }
     if (p.state == ModPluginState::Conflict) weak_wrapped(tr("Other enabled mods have a plugin with this id; this approval picks this one."));
     if (!offered.skip_reason.empty()) {

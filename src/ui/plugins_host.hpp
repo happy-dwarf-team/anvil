@@ -39,6 +39,9 @@ struct ModEntry {
     std::vector<std::string> problems;  // the Manager: what `anvil check` finds in the offered files
     bool can_approve = false;
     bool can_revoke = false;
+    // The id of the listed plugin it presents itself as from another Workshop
+    // item (imitated_listed, list_origin.hpp); "" for none.
+    std::string imitates;
     // The approval prompt's chips.
     bool changes_game = false;
     std::size_t modules = 0;
@@ -64,8 +67,11 @@ struct ApprovalLine {
 std::optional<ApprovalLine> mod_approval_line(const ModEntry& mod, const PluginSnap& plugin);
 
 // The approval prompt of a plugin from a mod (design §14): its title, the card,
-// the chips and Details. The app adds its action, and the banners only it can
-// know of (Confirm::lines).
+// the chips and Details, and under the card the banner of a plugin that
+// presents itself as a listed one (ModEntry::imitates). The app adds its
+// action, and the banners only it can know of (Confirm::lines).
+// imitation_text is that banner's sentence.
+std::string imitation_text(const std::string& listed_id);
 Confirm approve_confirm(const ModEntry& mod, const std::string& name, const OriginFacts& origin);
 // After an approval by hand: the plugin's card offers the opt-in when the
 // team's list would have approved this version and the opt-in is off.
