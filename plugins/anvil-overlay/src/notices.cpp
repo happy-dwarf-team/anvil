@@ -422,11 +422,15 @@ std::vector<Notice> session_notices(const SessionFacts& facts) {
         // so the player can close it once the hash is compared.
         n.closable = true;
         n.title = tr("Multiplayer");
+        // What the code covers and what it cannot prove (design §13): it goes by
+        // what each plugin says of itself, and a plugin is code that can do more.
         if (facts.gameplay_active == 0) {
-            n.lines.push_back(tr("No plugin that changes the game acts in this game."));
+            n.lines.push_back(tr("No plugin that says it changes the game acts in this game."));
         } else {
-            n.lines.push_back(trf("Gameplay plugins: {0} ({1} active). Every player should see the same.",
-                                  {facts.gameplay_hash, std::to_string(facts.gameplay_active)}));
+            n.lines.push_back(trf("Multiplayer code: {0}. Every player should see the same.", {facts.gameplay_hash}));
+            n.lines.push_back(tr("It covers Anvil's version and the files and settings of the plugins that change the game "
+                                 "and act here. A plugin that says it doesn't change the game is not in it, and a plugin "
+                                 "can do more than it says."));
         }
         notices.push_back(std::move(n));
     }

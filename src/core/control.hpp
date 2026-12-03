@@ -231,7 +231,8 @@ private:
         std::set<std::string, std::less<>> ironman, multiplayer, enabled_modules, disabled_modules;
     };
     bool state_of(const Target& t, uint32_t which, AnvilControlSwitch& out) const;  // mutex_ held
-    // The hash line of a handle (ADR 0013): "<key> <version>" and the values
+    // The hash line of a handle (ADR 0013, design §13): "<key> <version>
+    // <folder hash>" ('?' for a folder that could not be hashed) and the values
     // in effect of the owner's settings that count, names sorted.
     std::string hash_line(const PluginRecord& p, const std::string& key, const Module* module) const;
 
@@ -287,9 +288,14 @@ private:
 // decimal int, a number, an option's name, the string, a key name.
 std::string setting_text(const Setting& setting, const SettingValue& value);
 
-// The hash of design §13 over plugin ids and versions ("id version" lines in
-// byte order), shown as "XXXX-XXXX-XXXX-XXXX" (the start of a SHA-256);
-// "" for none.
+// The hash of design §13 over lines ("id version ..." lines in byte order),
+// shown as "XXXX-XXXX-XXXX-XXXX" (the start of a SHA-256); "" for none.
 std::string plugin_set_hash(std::vector<std::string> ids_and_versions);
+
+// The multiplayer code (design §13): plugin_set_hash of the lines of what
+// changes the game and acts ("<plugin>[.<module>] <version> <folder hash>"
+// with the values of its settings that count) and the line "anvil <version>";
+// "" when nothing acts.
+std::string multiplayer_code(std::string_view anvil_version, std::vector<std::string> lines);
 
 }  // namespace anvil

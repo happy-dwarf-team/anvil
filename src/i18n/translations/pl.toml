@@ -164,7 +164,6 @@ status = "checked"
 "GOG build unknown: Anvil runs on {0}. If yours is older, update it in GOG Galaxy; if it is newer, wait for an Anvil update." = "Nieznana wersja GOG: Anvil działa na {0}. Jeśli twoja jest starsza, zaktualizuj ją w GOG Galaxy; jeśli nowsza, poczekaj na aktualizację Anvila."
 "GOG calls this version {0}." = "GOG nazywa tę wersję {0}."
 "GOG has the game here:" = "GOG ma grę tutaj:"
-"Gameplay plugins: {0} ({1} active). Every player should see the same." = "Wtyczki zmieniające rozgrywkę: {0} (aktywne: {1}). Każdy gracz powinien widzieć to samo."
 "Get the current list" = "Pobierz aktualną listę"
 "GitHub's reply is not a release of Anvil" = "Odpowiedź GitHuba nie jest wydaniem Anvila"
 "Hide" = { text = "Ukryj", status = "draft" }
@@ -203,6 +202,7 @@ status = "checked"
 "It cannot load." = { text = "Nie może się załadować.", status = "draft" }
 "It cannot load: {0}" = { text = "Nie może się załadować: {0}", status = "draft" }
 "It changes the game. Anvil keeps it out of ironman and multiplayer games unless you allow it there." = "Zmienia grę. Anvil nie dopuszcza jej do gier w trybie ironman i wieloosobowych, chyba że na to zezwolisz."
+"It covers Anvil's version and the files and settings of the plugins that change the game and act here. A plugin that says it doesn't change the game is not in it, and a plugin can do more than it says." = { text = "Obejmuje wersję Anvila oraz pliki i ustawienia wtyczek, które zmieniają grę i działają w niej. Wtyczki, która twierdzi, że nie zmienia gry, w nim nie ma, a wtyczka może robić więcej, niż deklaruje.", status = "draft" }
 "It covers each plugin's own folder, not the rest of the mod it comes in. In the game the Anvil panel approves; without it (OpenGL, safe mode, the panel turned off) only Anvil Manager approves, when it starts." = { text = "Obejmuje własny folder każdej wtyczki, a nie resztę moda, z którym przychodzi. W grze zatwierdza panel Anvila; bez niego (OpenGL, tryb awaryjny, wyłączony panel) zatwierdza tylko Anvil Manager, przy swoim starcie.", status = "draft" }
 "It covers the plugin's own folder, not the rest of its mod." = { text = "Obejmuje własny folder wtyczki, a nie resztę jej moda.", status = "draft" }
 "It is installed only if its SHA-256 is {0}, the one in the list. Before that you see what it holds and what anvil check finds." = "Zostanie zainstalowana tylko wtedy, gdy jej SHA-256 to {0}, ten z listy. Wcześniej zobaczysz, co zawiera i co znajdzie anvil check."
@@ -244,6 +244,7 @@ status = "checked"
 "Modules ({0})" = { text = "Moduły ({0})", status = "draft" }
 "Multiplayer" = "Gra wieloosobowa"
 "Multiplayer code for a game started now: {0}" = { text = "Kod gry wieloosobowej rozpoczętej teraz: {0}", status = "draft" }
+"Multiplayer code: {0}. Every player should see the same." = { text = "Kod gry wieloosobowej: {0}. Każdy gracz powinien widzieć ten sam.", status = "draft" }
 "Needed by {0}. Turning it off stops it too; it keeps its own switch." = { text = "Potrzebuje jej {0}. Wyłączenie zatrzyma i tamto, ale zachowa ono własny przełącznik.", status = "draft" }
 "Needs a look:" = { text = "Do przejrzenia:", status = "draft" }
 "Needs attention" = { text = "Wymaga uwagi", status = "draft" }
@@ -271,7 +272,7 @@ status = "checked"
 "No more reminders at start." = { text = "Bez dalszych przypomnień przy uruchomieniu.", status = "draft" }
 "No plugin matches \"{0}\" with these filters." = { text = "Żadna wtyczka nie pasuje do „{0}” przy tych filtrach.", status = "draft" }
 "No plugin matches \"{0}\"." = { text = "Żadna wtyczka nie pasuje do „{0}”.", status = "draft" }
-"No plugin that changes the game acts in this game." = "W tej grze nie działa żadna wtyczka zmieniająca rozgrywkę."
+"No plugin that says it changes the game acts in this game." = { text = "W tej grze nie działa żadna wtyczka, która deklaruje, że zmienia rozgrywkę.", status = "draft" }
 "No plugin to compare: turn one on, or approve one, on the Plugins page." = { text = "Brak wtyczki do porównania: włącz albo zatwierdź jakąś na stronie Wtyczki.", status = "draft" }
 "No plugin was involved." = "Żadna wtyczka nie była w to zamieszana."
 "No plugins are installed." = "Nie ma zainstalowanych wtyczek."

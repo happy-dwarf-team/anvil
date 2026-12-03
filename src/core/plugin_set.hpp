@@ -97,6 +97,13 @@ public:
     // A plugin from a mod: the hash its approved copy must have right before
     // LoadLibrary (design §14); "" for a local plugin.
     const std::string& approved_hash() const { return approved_hash_; }
+    // The folder hash of the bytes that loaded, which the multiplayer code
+    // covers (design §13): a plugin from a mod's approved hash, checked right
+    // before LoadLibrary; for a local plugin that changes the game (itself or
+    // a module), its folder hashed then, under the same locks. "" for any
+    // other plugin, and for a folder that could not be hashed (logged).
+    // Written before the outcome, so a reader that sees the outcome sees it.
+    const std::string& loaded_hash() const { return loaded_hash_; }
     // The entry DLL while it is loaded; null before and after a load that
     // could not run anvil_plugin_load.
     HMODULE dll() const { return dll_.load(std::memory_order_acquire); }
@@ -117,6 +124,7 @@ private:
     std::wstring plugin_dir_;
     std::wstring data_dir_;
     std::string approved_hash_;
+    std::string loaded_hash_;
     i18n::Message cannot_load_;
     std::atomic<HMODULE> dll_{nullptr};
     std::string mod_;

@@ -10,6 +10,7 @@
 #include "core/list_declined.hpp"
 #include "core/log.hpp"
 #include "core/mod_plugins.hpp"
+#include "core/plugin_hash.hpp"
 #include "core/plugin_inventory.hpp"
 #include "core/resolver.hpp"
 #include "core/safe_mode.hpp"
@@ -513,6 +514,57 @@ void control_tests() {
         CHECK(h.size() == 19 && h[4] == '-' && h[9] == '-' && h[14] == '-');
         CHECK(h == plugin_set_hash({"a 2.0.0", "b 1.0.0"}));
         CHECK(h != plugin_set_hash({"a 2.0.0", "b 1.0.1"}));
+        // The multiplayer code adds Anvil's version to the lines, and is "" when nothing acts.
+        CHECK(multiplayer_code("1.29.0", {}).empty());
+        CHECK(multiplayer_code("1.29.0", {"a 2.0.0"}) == plugin_set_hash({"a 2.0.0", "anvil 1.29.0"}));
+        CHECK(multiplayer_code("1.29.0", {"a 2.0.0"}) != multiplayer_code("1.28.0", {"a 2.0.0"}));
+    });
+
+    run("multiplayer code: the bytes that loaded and Anvil's version (design §13)", [] {
+        const fs::path dir = fresh_dir("anvil-control-mp-code");
+        // Three folders of one plugin with the same id and version: b differs
+        // from a by one byte, c is a copy of a.
+        const auto folder = [&](const char* name, std::string_view data) {
+            fs::create_directories(dir / name);
+            write_file(dir / name / "data.txt", data);
+            return dir / name;
+        };
+        const fs::path a = folder("a", "flip_ratio = 1.5"), b = folder("b", "flip_ratio = 1.6"), c = folder("c", "flip_ratio = 1.5");
+        // The code of a start with lode from `from`: a local plugin, or one from a
+        // mod whose approved copy it is (`approved`), and the hash it loaded with.
+        const auto code = [&](const fs::path& from, const char* version, bool approved, std::string* loaded = nullptr) {
+            TestStart start;
+            ResolvedPlugin& r = start.add(plugin_toml("lode", "", "1.2.3", "main"), from);
+            r.manifest.entry = narrow((mod_probe_dir() / "mod-probe.dll").wstring());
+            r.manifest.affects_gameplay = true;
+            if (approved) r.approved_hash = hash_plugin_folder(from).sha256;
+            start.make();
+            CHECK(start.load("lode") != nullptr);
+            if (loaded != nullptr) *loaded = start.plugin("lode").loaded_hash();
+            ControlSources sources;
+            sources.anvil_dir = dir / "anvil";
+            sources.anvil_version = version;
+            sources.plugins = &start.set();
+            sources.overlay = test_overlay();
+            Control control(sources);
+            control.loading_done();
+            AnvilControlStatus s{};
+            s.size = sizeof(s);
+            control.service()->status(&s);
+            CHECK(std::string(s.next_game_hash).empty());  // lode offers no multiplayer
+            return std::string(s.gameplay_hash);
+        };
+        std::string loaded;
+        const std::string local_a = code(a, "1.29.0", false, &loaded);
+        CHECK(loaded == hash_plugin_folder(a).sha256 && loaded.size() == 64);
+        CHECK(local_a == multiplayer_code("1.29.0", {"lode 1.2.3 " + loaded}));
+        // The same id and version with other bytes is another code; the same bytes the same one.
+        CHECK(code(b, "1.29.0", false) != local_a);
+        CHECK(code(c, "1.29.0", false) == local_a);
+        // Another Anvil is another code.
+        CHECK(code(a, "1.28.0", false) != local_a);
+        // From a mod, the approved hash checked at load: the same bytes, the same code.
+        CHECK(code(a, "1.29.0", true, &loaded) == local_a && loaded == hash_plugin_folder(a).sha256);
     });
 
     run("control: status, plugins and the service table", [] {
@@ -552,7 +604,11 @@ void control_tests() {
         control.loading_done();
         svc.status(&status);
         CHECK(status.loading_done == 1 && status.loaded == 2 && status.failed == 1 && status.session == 0);
-        CHECK(status.gameplay_active == 1 && std::string(status.gameplay_hash) == plugin_set_hash({"gameplay 1.2.3"}));
+        // Its folder does not exist, so the code has '?' for its bytes, and the log says why.
+        CHECK(status.gameplay_active == 1 &&
+              std::string(status.gameplay_hash) == multiplayer_code("1.1.0", {"gameplay 1.2.3 ?"}));
+        CHECK(start.logged_containing("cannot hash its folder for the multiplayer code") == 1);
+        CHECK(start.plugin("anvil-overlay").loaded_hash().empty());  // it does not change the game: not hashed
         CHECK(svc.plugin(0, &p) == 1 && std::string(p.id) == "anvil-overlay" && std::string(p.version) == "1.2.3");
         CHECK(std::string(p.state) == "loaded" && p.early == 1 && p.settings == 6 && p.disabled_next_start == 0);
         CHECK(svc.plugin(1, &p) == 1 && p.affects_gameplay == 1 && std::string(p.issues) == "https://example.org/g");
@@ -782,8 +838,8 @@ default = false
         status.size = sizeof(status);
         svc.status(&status);
         CHECK(status.gameplay_active == 2 &&
-              std::string(status.gameplay_hash) == plugin_set_hash({"smithy.drill_all 1.2.3", "tongs 1.2.3"}));
-        CHECK(std::string(status.gameplay_hash) != plugin_set_hash({"smithy 1.2.3", "tongs 1.2.3"}));
+              std::string(status.gameplay_hash) == multiplayer_code("", {"smithy.drill_all 1.2.3 ?", "tongs 1.2.3 ?"}));
+        CHECK(std::string(status.gameplay_hash) != multiplayer_code("", {"smithy 1.2.3 ?", "tongs 1.2.3 ?"}));
 
         AnvilControlPlugin p{};
         p.size = sizeof(p);
@@ -1047,13 +1103,13 @@ affects_gameplay = false
             svc.status(&s);
             return s;
         };
-        const std::string own = "lode 1.2.3 cooldown_months=24";
+        const std::string own = "lode 1.2.3 ? cooldown_months=24";
         // Outside a session every gameplay handle acts; a multiplayer game
         // started now would keep only lode, which the player allows.
         AnvilControlStatus s = status();
-        CHECK(std::string(s.gameplay_hash) == plugin_set_hash({own, "lode.flows 1.2.3 flip_ratio=1.5"}));
-        CHECK(std::string(s.next_game_hash) == plugin_set_hash({own}) && s.settings_locked == 0);
-        CHECK(std::string(s.gameplay_hash) != plugin_set_hash({"lode 1.2.3", "lode.flows 1.2.3"}));
+        CHECK(std::string(s.gameplay_hash) == multiplayer_code("", {own, "lode.flows 1.2.3 ? flip_ratio=1.5"}));
+        CHECK(std::string(s.next_game_hash) == multiplayer_code("", {own}) && s.settings_locked == 0);
+        CHECK(std::string(s.gameplay_hash) != multiplayer_code("", {"lode 1.2.3 ?", "lode.flows 1.2.3 ?"}));
 
         AnvilControlSetting info{};
         info.size = sizeof(info);
@@ -1066,8 +1122,8 @@ affects_gameplay = false
         CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 3, "2", &r) == ANVIL_OK && r.applied == 1);
         CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "12", &r) == ANVIL_OK && r.applied == 0);
         s = status();
-        CHECK(std::string(s.gameplay_hash) == plugin_set_hash({own, "lode.flows 1.2.3 flip_ratio=2"}));
-        CHECK(std::string(s.next_game_hash) == plugin_set_hash({own}));
+        CHECK(std::string(s.gameplay_hash) == multiplayer_code("", {own, "lode.flows 1.2.3 ? flip_ratio=2"}));
+        CHECK(std::string(s.next_game_hash) == multiplayer_code("", {own}));
         // What does not count changes no code.
         CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "true", &r) == ANVIL_OK && writes_of(svc).setting_set_text(test_overlay(), "lode", 4, "blue", &r) == ANVIL_OK);
         CHECK(std::string(status().gameplay_hash) == std::string(s.gameplay_hash));
@@ -1075,7 +1131,7 @@ affects_gameplay = false
         // A multiplayer session: flows is suspended, the counting settings lock.
         start.policy.session_started(SessionMode{false, true});
         s = status();
-        CHECK(s.multiplayer == 1 && s.settings_locked == 1 && std::string(s.gameplay_hash) == plugin_set_hash({own}) &&
+        CHECK(s.multiplayer == 1 && s.settings_locked == 1 && std::string(s.gameplay_hash) == multiplayer_code("", {own}) &&
               std::string(s.next_game_hash) == std::string(s.gameplay_hash));
         CHECK(svc.setting_info("lode", 0, &info) == 1 && info.counts == 1 && info.locked == 1);
         CHECK(svc.setting_info("lode", 1, &info) == 1 && info.locked == 0);

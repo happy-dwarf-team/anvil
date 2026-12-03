@@ -101,11 +101,14 @@ typedef struct AnvilControlStatus {
     int ironman, multiplayer;
     /* Loaded plugins with affects_gameplay = true that act now (not suspended). */
     uint32_t gameplay_active;
-    /* A hash of the active gameplay plugin set (ids and versions), for
-     * players to compare by hand in multiplayer; "" when there are none.
-     * Since 1.23 each line also holds the values in effect of the owner's
-     * settings that count (AnvilControlSetting.counts), names sorted:
-     * "lodestone 1.2.0 cooldown_months=24 flip_ratio=1.5". */
+    /* The multiplayer code (design §13): a hash of the active gameplay plugin
+     * set, for players to compare by hand in multiplayer; "" when there are
+     * none. Since 1.23 each line also holds the values in effect of the
+     * owner's settings that count (AnvilControlSetting.counts), names sorted.
+     * Since 1.29 each line holds the folder hash of the bytes that loaded
+     * ('?' when it could not be computed), and the hash covers a line
+     * "anvil <version>":
+     * "lodestone 1.2.0 <64 hex> cooldown_months=24 flip_ratio=1.5". */
     char gameplay_hash[20];
     /* Appended in 1.23 (ADR 0013, point 14). The code of a multiplayer game
      * started now: gameplay_hash as a multiplayer session would compute it,
