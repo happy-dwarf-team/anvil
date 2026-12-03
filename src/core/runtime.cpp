@@ -851,6 +851,9 @@ void startup_impl(const std::filesystem::path& game_dir) {
         }
     }
     g_runtime->control = std::make_unique<Control>(std::move(sources));
+    // After the policy's subscription, so a session's generation moves once
+    // the policy has acted on it, and before any plugin's.
+    g_runtime->control->follow_sessions(g_runtime->bus);
     if (g_runtime->bus.register_service("anvil", ANVIL_CONTROL_SERVICE, ANVIL_CONTROL_VERSION,
                                         g_runtime->control->service()) != ANVIL_OK) {
         log_warning("cannot register " ANVIL_CONTROL_SERVICE);

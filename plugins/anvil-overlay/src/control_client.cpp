@@ -331,6 +331,11 @@ std::string ControlClient::revoke_mod_plugin(const ModRow& plugin) const {
     return result_text(writes_->revoke_mod_plugin(self_, plugin.index, &out), out);
 }
 
+std::optional<uint64_t> ControlClient::generation() const {
+    if (service_ == nullptr || service_->size < offsetof(AnvilControlService, generation) + sizeof(void*)) return std::nullopt;
+    return service_->generation();
+}
+
 bool ControlClient::has_switches() const {
     return service_ != nullptr && service_->size >= offsetof(AnvilControlService, requirement) + sizeof(void*);
 }

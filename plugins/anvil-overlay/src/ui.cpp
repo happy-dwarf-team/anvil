@@ -74,9 +74,11 @@ struct Ui {
     bool system_fonts = false;  // the CJK fonts of Windows are merged in
     ImGuiStyle base_style;
 
-    // The badge in the main menu: the status it shows, read once a second.
+    // The badge in the main menu: the status it shows, read again at most once
+    // a second and only when the core's generation moved.
     AnvilControlStatus badge_status{};
     ULONGLONG badge_refreshed = 0;
+    std::optional<uint64_t> badge_generation;
     size_t waiting_for_build = 0;  // plugins_waiting_for_build at the start
 
     // Notices
@@ -105,8 +107,12 @@ struct Ui {
     // The offer after a hand approval of a listed version with the opt-in off.
     std::string offer_id, offer_version;
 
-    // Panel caches
+    // Panel caches: read again at most once a second, and then only when the
+    // core's generation moved or the overlay's own facts did (facts_moved,
+    // model_stale).
     ULONGLONG refreshed = 0;
+    std::optional<uint64_t> generation;  // the core's, as the caches read it
+    bool facts_moved = false;            // the overlay's own facts moved since (a dirty frame)
     AnvilControlStatus status{};
     std::vector<PluginRow> plugins;
     std::vector<ModRow> mods;
@@ -252,6 +258,15 @@ void refresh(bool force) {
     const ULONGLONG now = GetTickCount64();
     if (!force && u.refreshed != 0 && now - u.refreshed < 1000) return;
     const ControlClient& control = shared().control;
+    // Taken before the reads: a change while they run moves it again, and the
+    // next check reads again.
+    const std::optional<uint64_t> generation = control.generation();
+    if (!force && !u.facts_moved && u.refreshed != 0 && generation.has_value() && generation == u.generation) {
+        u.refreshed = now;
+        return;
+    }
+    u.generation = generation;
+    u.facts_moved = false;
     u.status = control.status();
     u.plugins = control.plugins();
     u.mods = control.mod_plugins();
@@ -1288,7 +1303,11 @@ void draw_badge(ULONGLONG now) {
     Shared& s = shared();
     Ui& u = ui();
     if (u.badge_refreshed == 0 || now - u.badge_refreshed >= 1000) {
-        u.badge_status = s.control.status();
+        const std::optional<uint64_t> generation = s.control.generation();
+        if (u.badge_refreshed == 0 || !generation.has_value() || generation != u.badge_generation) {
+            u.badge_generation = generation;
+            u.badge_status = s.control.status();
+        }
         u.badge_refreshed = now;
     }
     const AnvilControlStatus& status = u.badge_status;
@@ -2028,6 +2047,9 @@ void ui_frame(IDirect3DDevice9* device) {
     const ULONGLONG frame_ms = u.last_frame != 0 ? now - u.last_frame : 0;
     u.last_frame = now;
     if (s.dirty.exchange(false, std::memory_order_acq_rel)) {
+        // The overlay's own facts (the team's list, the folder hashes, a
+        // session) moved: the next refresh reads again, whatever the generation.
+        u.facts_moved = true;
         if (list_fetch().done.exchange(false)) take_list_result();
         if (s.start_ready.load() && !(u.start_built && u.look_built)) build_start_notices();
         if (s.session_changed.exchange(false)) build_session_notices();
