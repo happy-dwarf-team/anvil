@@ -9,7 +9,8 @@ if(NOT COMMAND anvil_add_plugin)
     find_package(AnvilPlugin REQUIRED)
 endif()
 
-# The text rule is anvil-map's (ADR 0007), from its own source.
+# The text rule is anvil-map's (ADR 0007), from its own source; the world
+# window is anvil-game's (ADR 0017), from its own header.
 anvil_add_plugin(anvil_script SOURCES src/plugin.cpp src/registry.cpp src/day_end.cpp src/dlc_gate.cpp ../anvil-map/src/text.cpp)
 target_include_directories(anvil_script PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src/control
-    ${CMAKE_CURRENT_SOURCE_DIR}/../anvil-map/src)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../anvil-map/src ${CMAKE_CURRENT_SOURCE_DIR}/../anvil-game/src)

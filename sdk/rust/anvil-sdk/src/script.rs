@@ -9,10 +9,12 @@
 //! its [`Plugin::load`](crate::Plugin), before the game parses its first
 //! effect. Keys are `<owner>_<name>`: the plugin's id with `-` as `_`, lower
 //! case. The handlers run where the game runs its own effects and tooltips
-//! (the main thread, inside a command or the day), where
-//! [`World`](crate::world::World) answers `WrongPhase`. In multiplayer every
-//! client runs its own copy of the effect, so `execute` must be
-//! deterministic. While Anvil suspends the plugin, its effects do nothing.
+//! (the main thread, inside a command or the day). There
+//! [`World`](crate::world::World) answers since anvil-game 1.29.0
+//! ([`World::version`](crate::world::World::version) 2) and answered
+//! `WrongPhase` before. In multiplayer every client runs its own copy of the
+//! effect, so `execute` must be deterministic. While Anvil suspends the
+//! plugin, its effects do nothing.
 //!
 //! **`anvil-script.day_end`** ([`DayEnd`], ADR 0009): a callback at the Day
 //! end, once a day after the game has finished the day (with its month and
@@ -20,8 +22,9 @@
 //! the game compares checksums. Only a plugin with `affects_gameplay = true`
 //! subscribes, and only before the first Day end of the process: in its
 //! `Plugin::load`. The handler runs inside the game's day command, where
-//! `World` answers `WrongPhase` too, must be deterministic for multiplayer,
-//! and is not called while Anvil suspends the plugin.
+//! `World` answers by the same rule and reads the finished day, must be
+//! deterministic for multiplayer, and is not called while Anvil suspends the
+//! plugin.
 //!
 //! Depend on anvil-script in plugin.toml (`[[dependencies]] id =
 //! "anvil-script"`, `version = "^1.16"` for the effects, `"^1.18"` for the Day

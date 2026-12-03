@@ -11,6 +11,7 @@
 
 #include "../plugins/anvil-script/src/day_end.hpp"
 #include "../plugins/anvil-script/src/dlc_gate.hpp"
+#include "../plugins/anvil-game/src/world_window.h"
 #include "../plugins/anvil-script/src/registry.hpp"
 #include "anvil_control.h"
 
@@ -535,16 +536,38 @@ using ExecuteFn = void(void* effect, void* scope, int value);
 using DescribeFn = void*(void* effect, void* out, void* scope, void* prefix, int indent, bool flag);
 using DeletingDtorFn = void*(void* effect, unsigned flags);
 
+// A stand-in for anvil-game's world window (its world_window.h): how deep it
+// is open, how often it was opened, and who claimed it.
+int g_window_depth = 0, g_window_enters = 0;
+bool g_window_main_thread = true;  // false: enter answers 0, as off the game's main thread
+AnvilPlugin* g_window_claimer = nullptr;
+uint32_t fake_window_enter() {
+    if (!g_window_main_thread) return 0;
+    ++g_window_depth;
+    ++g_window_enters;
+    return 1;
+}
+void fake_window_leave() { --g_window_depth; }
+const AnvilGameWorldWindow kFakeWindow = {sizeof(AnvilGameWorldWindow), fake_window_enter, fake_window_leave};
+AnvilResult fake_window_claim(AnvilPlugin* self, const AnvilGameWorldWindow** out) {
+    g_window_claimer = self;
+    *out = &kFakeWindow;
+    return ANVIL_OK;
+}
+
 struct Recorded {
     std::string key, value, country;
     int province = 0;
+    int window = 0;  // how deep the world window was open inside the callback
 };
 std::vector<Recorded> g_executed;
+int g_described_window = -1;
 
 struct DayCalled {
     std::string who;
     int year, month, day;
     std::uint32_t flags;
+    int window;
 };
 std::string g_line = "Mountains ahead";
 // A plugin that breaks the contract: its callbacks throw.
@@ -552,11 +575,12 @@ bool g_throw = false;
 
 void consumer_execute(void* context, const AnvilScriptCall* call) {
     CHECK(context == &g_executed && call->size == sizeof(AnvilScriptCall));
-    g_executed.push_back({call->key, call->value, call->scope.country, call->scope.province});
+    g_executed.push_back({call->key, call->value, call->scope.country, call->scope.province, g_window_depth});
     if (g_throw) throw std::runtime_error("execute");
 }
 uint32_t consumer_describe(void*, const AnvilScriptCall* call, char* utf8, uint32_t capacity) {
     CHECK(std::string(call->value) == "mountains" && call->scope.province == 295);
+    g_described_window = g_window_depth;
     if (g_throw) throw std::bad_alloc();
     std::snprintf(utf8, capacity, "%s", g_line.c_str());
     return static_cast<uint32_t>(g_line.size());
@@ -846,6 +870,43 @@ int main(int argc, char** argv) {
         CHECK(g_executed.size() == 1);
     });
 
+    run("script plugin: anvil-game's world window is open in execute and describe, once the game is ready", [&] {
+        FakeScope scope{295, "RUS"};
+        GameString prefix{}, out{};
+        g_executed.clear();
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        CHECK(g_executed.size() == 1 && g_executed[0].window == 0 && g_window_enters == 0);  // none claimed yet
+
+        // anvil-game may load after anvil-script: the window is claimed at its ready event.
+        static AnvilGameWorldWindowService window_service = {sizeof(AnvilGameWorldWindowService), fake_window_claim};
+        CHECK(bus.register_service("anvil-game", ANVIL_GAME_WORLD_WINDOW_SERVICE, ANVIL_GAME_WORLD_WINDOW_SERVICE_VERSION,
+                                   &window_service) == ANVIL_OK);
+        CHECK(host.publish(&game_plugin, "anvil-game.ready", nullptr) == ANVIL_OK);
+        CHECK(g_window_claimer == plugin);
+        CHECK(contains(log, "anvil-script: anvil-game.world answers at a Day end and in an effect's execute and "
+                            "description"));
+
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        CHECK(g_executed.size() == 2 && g_executed[1].window == 1 && g_window_depth == 0 && g_window_enters == 1);
+        reinterpret_cast<DescribeFn*>(slots[13])(effect, &out, &scope, &prefix, 0, false);
+        CHECK(g_described_window == 1 && g_window_depth == 0 && g_window_enters == 2);
+
+        // A suspended owner's effect opens nothing.
+        g_plugins[chisel].suspended = true;
+        session(ANVIL_GAME_SESSION_STARTED, 0);
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        reinterpret_cast<DescribeFn*>(slots[13])(effect, &out, &scope, &prefix, 0, false);
+        CHECK(g_executed.size() == 2 && g_window_enters == 2);
+        g_plugins[chisel].suspended = false;
+        session(ANVIL_GAME_SESSION_ENDED, 0);
+
+        // Off the game's main thread anvil-game opens nothing: the effect still runs, and nothing is closed.
+        g_window_main_thread = false;
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        g_window_main_thread = true;
+        CHECK(g_executed.size() == 3 && g_executed[2].window == 0 && g_window_depth == 0 && g_window_enters == 2);
+    });
+
     run("script plugin: the description slot frees the prefix through the base and builds the game's string", [&] {
         FakeScope scope{295, "RUS"};
         GameString prefix{};
@@ -886,6 +947,8 @@ int main(int argc, char** argv) {
         CHECK(lines == 1);
         CHECK(contains(log, "anvil-script: chisel_set_terrain: the plugin's describe threw a C++ exception; the game "
                             "goes on without it (logged once)"));
+        // A callback that throws leaves the world window closed behind it.
+        CHECK(g_window_depth == 0);
         // The effect still works once the plugin stops throwing.
         reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
         CHECK(g_executed.size() == 3);
@@ -921,7 +984,7 @@ int main(int argc, char** argv) {
     static std::vector<DayCalled> called;
     const auto record = [](void* context, const AnvilScriptDay* d) {
         CHECK(d->size == sizeof(AnvilScriptDay));
-        called.push_back({static_cast<const char*>(context), d->year, d->month, d->day, d->flags});
+        called.push_back({static_cast<const char*>(context), d->year, d->month, d->day, d->flags, g_window_depth});
         if (g_throw && std::string(static_cast<const char*>(context)) == "chisel") throw std::runtime_error("day");
     };
     static char chisel_name[] = "chisel", late_name[] = "late", chisel2_name[] = "chisel2";
@@ -956,6 +1019,8 @@ int main(int argc, char** argv) {
         CHECK(called[0].who == "chisel" && called[1].who == "late" && called[2].who == "chisel2");
         CHECK(called[0].year == 1445 && called[0].month == 1 && called[0].day == 1 &&
               called[0].flags == (ANVIL_SCRIPT_DAY_NEW_MONTH | ANVIL_SCRIPT_DAY_NEW_YEAR));
+        // The world window is open for the subscribers and closed after them.
+        CHECK(called[0].window == 1 && called[1].window == 1 && called[2].window == 1 && g_window_depth == 0);
     });
 
     run("day end: an ordinary day, a month's first day, a suspended owner skipped", [&] {

@@ -627,6 +627,12 @@ typedef struct AnvilGamePlayer {
 
 #define ANVIL_GAME_WORLD_SERVICE "anvil-game.world"
 #define ANVIL_GAME_WORLD_SERVICE_VERSION 1
+/* Version 2 (anvil-game 1.29.0) is the same table, and its calls answer in one
+ * more place: inside anvil-script's callbacks ("Inside the game's update",
+ * below). A plugin that reads the world there asks for version 2, which an
+ * older anvil-game answers with NULL. One that reads after a frame keeps
+ * asking for version 1 and so still finds the world on an older Anvil. */
+#define ANVIL_GAME_WORLD_SERVICE_VERSION_2 2
 
 /* The world of the running session, read straight from the game. NULL from
  * get_service with an older anvil-game, or on a game build whose symbols for
@@ -639,6 +645,24 @@ typedef struct AnvilGamePlayer {
  * frame drawn inside its update. A save loaded during a frame (by a plugin's
  * handler or work calling the game's loader) closes the world for the rest of
  * that frame: the next frame reports the new session.
+ *
+ * Inside the game's update (version 2, anvil-game 1.29.0). The calls also
+ * answer on the main thread inside the callbacks anvil-script makes from the
+ * game's update: a Day end, an effect's execute and an effect's describe
+ * (anvil_script.h). The game runs those where it reads and writes the world
+ * itself, on the main thread and with no parallel pass of the day in flight
+ * (docs/adr/0017-world-window.md). What a call reads there is the world of
+ * that moment: at a Day end the finished day, in execute and describe a
+ * command or a day that is still running. A save that loads keeps the world
+ * closed there too.
+ *   - Five calls describe one client's screen and stay with the frame: there
+ *     selected_units, province_view, selected_province, province_at and
+ *     unit_at answer ANVIL_ERROR_WRONG_PHASE, as anvil-game.camera and
+ *     anvil-game.commands do.
+ *   - In multiplayer every client runs those callbacks and must end with the
+ *     same state. What a plugin writes there must not depend on what differs
+ *     between clients: player, player_tags and pending_events(NULL) answer
+ *     for the local player.
  *
  * Results. ANVIL_ERROR_NOT_FOUND for an unknown province ID or tag,
  * ANVIL_ERROR_INVALID_ARGUMENT for a bad argument or a tag that is not three
