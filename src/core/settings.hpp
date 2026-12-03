@@ -227,17 +227,25 @@ struct PlayerSettings {
     std::vector<std::string> warnings;
 };
 
-// Reads the player's values. Unknown names (a setting the plugin dropped) and
-// invalid values are warnings; the rest is used.
+// Reads the player's values. Unknown names (a setting the plugin dropped, or
+// one a newer copy added) and invalid values are warnings; the rest is used.
 PlayerSettings parse_player_settings(const SettingsFile& schema, std::string_view text);
-// A missing file is no values and no warnings.
+// The warning of a player's file that exists but cannot be read.
+inline constexpr const char* kUnreadablePlayerFile =
+    "the file cannot be read; every setting has its default, and Anvil does not rewrite the file";
+// A missing file is no values and no warnings; one that exists but cannot be
+// read (locked, no access, larger than 16 MB) is the defaults with
+// kUnreadablePlayerFile as its warning.
 PlayerSettings load_player_settings(const SettingsFile& schema, const std::filesystem::path& file);
 
 // The file for `values` (by id): only those that differ from the default, in
 // declaration order.
 std::string player_settings_text(const SettingsFile& schema, const std::vector<SettingValue>& values);
 // Writes it through a temporary file, creating the folder. With only default
-// values the file is removed. False with `error` on failure.
+// values the file is removed. A file that exists but cannot be read, or does
+// not parse, is left as it is (false with `error`). Names of the old file the
+// schema does not know (and are not retired) are kept, after the values.
+// False with `error` on failure.
 bool write_player_settings(const SettingsFile& schema, const std::vector<SettingValue>& values,
                            const std::filesystem::path& file, std::string& error);
 

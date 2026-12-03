@@ -784,7 +784,7 @@ void settings_tests() {
         CHECK(p.warnings.size() == 3);
         if (p.warnings.size() == 3) {
             CHECK(p.warnings[0] == "line 1: budget_mb: 99999 is above the maximum 8192; the default 1024 applies");
-            CHECK(p.warnings[1] == "line 4: 'colour' is not a setting of this plugin; ignored");
+            CHECK(p.warnings[1] == "line 4: 'colour' is not a setting of this plugin; ignored and kept in the file");
             CHECK(p.warnings[2] == "line 5: enabled must be true or false; the default true applies");
         }
         const PlayerSettings broken = parse_player_settings(f, "budget_mb = \n");
@@ -828,6 +828,64 @@ void settings_tests() {
         error.clear();
         CHECK(write_player_settings(f, values, file, error) && error.empty() &&
               load_player_settings(f, file).values[1]->integer == 4096);
+    });
+
+    run("settings: an unreadable player's file is not the defaults to save, and unknown names stay", [] {
+        const SettingsFile f = schema();
+        if (f.settings.size() != 6) return;
+        std::vector<SettingValue> values;
+        for (const auto& s : f.settings) values.push_back(s.default_value);
+        values[1].integer = 4096;
+        const auto dir = scratch("player-unreadable");
+        const auto file = dir / "settings.toml";
+        std::string error;
+
+        // Locked by another program: the defaults apply with a warning, and a
+        // change neither replaces nor removes the file.
+        write(file, "budget_mb = 2048\n");
+        {
+            const HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            CHECK(lock != INVALID_HANDLE_VALUE);
+            const PlayerSettings locked = load_player_settings(f, file);
+            CHECK(!locked.values[1] && locked.warnings == std::vector<std::string>{kUnreadablePlayerFile});
+            CHECK(!write_player_settings(f, values, file, error) &&
+                  error == "settings.toml cannot be read; not rewritten, so the values in it are kept");
+            std::vector<SettingValue> defaults;
+            for (const auto& s : f.settings) defaults.push_back(s.default_value);
+            error.clear();
+            CHECK(!write_player_settings(f, defaults, file, error) && !error.empty());
+            CloseHandle(lock);
+        }
+        CHECK(read(file) == "budget_mb = 2048\n" && load_player_settings(f, file).values[1]->integer == 2048);
+        // A folder in its place cannot be read either.
+        const auto folder = dir / "folder.toml";
+        std::filesystem::create_directories(folder);
+        CHECK(load_player_settings(f, folder).warnings.size() == 1);
+        error.clear();
+        CHECK(!write_player_settings(f, values, folder, error) && std::filesystem::is_directory(folder));
+
+        // Names this copy of the plugin does not know (a newer copy saved
+        // them) stay, after the values, also a table; a retired one is not
+        // kept twice.
+        write(file, "budget_mb = 2048\nnew_mode = \"fast\"\nlimits = [1, 2]\n\n[new_table]\nx = 1\n");
+        error.clear();
+        CHECK(write_player_settings(f, values, file, error) && error.empty());
+        const std::string kept = read(file);
+        CHECK(kept.find("budget_mb = 4096\n") != std::string::npos);
+        CHECK(kept.find("new_mode = ") != std::string::npos && kept.find("fast") != std::string::npos &&
+              kept.find("limits = [") != std::string::npos);
+        CHECK(kept.find("[new_table]") > kept.find("budget_mb") && kept.find("[new_table]") != std::string::npos);
+        const PlayerSettings again = parse_player_settings(f, kept);
+        CHECK(again.values[1]->integer == 4096 && again.warnings.size() == 3);
+        // Back to the defaults: the unknown names keep the file.
+        std::vector<SettingValue> defaults;
+        for (const auto& s : f.settings) defaults.push_back(s.default_value);
+        CHECK(write_player_settings(f, defaults, file, error) && std::filesystem::exists(file));
+        const std::string only = read(file);
+        CHECK(only.find("budget_mb") == std::string::npos && only.find("new_mode = ") != std::string::npos);
+        // A missing file is still the defaults, with no warning.
+        std::filesystem::remove(file);
+        CHECK(load_player_settings(f, file).warnings.empty());
     });
 
     run("settings: the store starts from defaults, the player's file and the environment", [] {
