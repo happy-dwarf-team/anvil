@@ -118,6 +118,12 @@ public:
     Change set(AnvilSetting id, const SettingValue& value);
     Change set_text(AnvilSetting id, std::string_view text);  // as parse_setting_text reads it
     Change reset(AnvilSetting id);                              // to the default
+    // The checks of set and set_text alone, which change nothing: `result`
+    // NOT_DECLARED or INVALID_ARGUMENT with `error`, or ANVIL_OK when set
+    // would take the value. A caller that writes something before the change
+    // (anvil.control leaving a profile, ADR 0015 point 11) asks first.
+    Change check(AnvilSetting id, const SettingValue& value) const;
+    Change check_text(AnvilSetting id, std::string_view text) const;
     // Switches to Custom from the profile saved for the next start (point 11):
     // its values become the custom set, and the selector `custom`. Nothing
     // the plugin reads now changes. Without a selector, or under Custom

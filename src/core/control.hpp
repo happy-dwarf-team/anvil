@@ -164,7 +164,8 @@ public:
     bool profile(std::string_view plugin_id, AnvilControlProfile& out) const;
     AnvilResult profile_to_custom(std::string_view plugin_id, std::string& error);
     // A change of `setting` would leave the profile the player's file chose
-    // (any setting but the selector, under a profile).
+    // (any declared setting but the selector, under a profile). Whether the
+    // value fits is the caller's to check first (PluginSettings::check).
     bool leaves_profile(std::string_view plugin_id, AnvilSetting setting) const;
 
 private:

@@ -148,8 +148,13 @@ int svc_setting_value(const char* plugin_id, AnvilSetting setting, uint32_t whic
     return 1;
 }
 
-// ADR 0015, point 11: a change a profile would override switches to Custom first.
-AnvilResult leave_profile(const char* plugin_id, AnvilSetting setting, AnvilControlResult* out) {
+// ADR 0015, point 11: a change a profile would override switches to Custom
+// first, and only a change the settings take: `check` is theirs (an unknown
+// setting, a value that does not fit), made before anything is written, so a
+// refused change leaves the profile, anvil.toml and the player's file alone.
+AnvilResult leave_profile(const char* plugin_id, AnvilSetting setting, const PluginSettings::Change& check,
+                          AnvilControlResult* out) {
+    if (check.result != ANVIL_OK) return finish_change(check, out);
     if (!g_control->leaves_profile(plugin_id, setting)) return ANVIL_OK;
     std::string error;
     const AnvilResult r = g_control->profile_to_custom(plugin_id, error);
@@ -199,7 +204,7 @@ AnvilResult svc_setting_set(const char* plugin_id, AnvilSetting setting, const A
     v.real = value->real;
     if (value->text != nullptr) v.text = value->text;
     if (starts_custom(plugin_id, setting, is_custom_index(*s, setting, v.integer))) return custom_from_profile(plugin_id, out);
-    if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
+    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check(setting, v), out); r != ANVIL_OK) return r;
     return finish_change(s->set(setting, v), out);
 }
 
@@ -214,7 +219,7 @@ AnvilResult svc_setting_set_text(const char* plugin_id, AnvilSetting setting, co
     if (text == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     if (g_control->setting_locked(plugin_id, setting)) return locked(out);
     if (starts_custom(plugin_id, setting, std::string_view(text) == kProfileCustom)) return custom_from_profile(plugin_id, out);
-    if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
+    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check_text(setting, text), out); r != ANVIL_OK) return r;
     return finish_change(s->set_text(setting, text), out);
 }
 
@@ -226,7 +231,9 @@ AnvilResult svc_setting_reset(const char* plugin_id, AnvilSetting setting, Anvil
         return ANVIL_ERROR_NOT_FOUND;
     }
     if (g_control->setting_locked(plugin_id, setting)) return locked(out);
-    if (const AnvilResult r = leave_profile(plugin_id, setting, out); r != ANVIL_OK) return r;
+    const Setting* d = s->schema().get(setting);
+    const PluginSettings::Change check = s->check(setting, d != nullptr ? d->default_value : SettingValue{});
+    if (const AnvilResult r = leave_profile(plugin_id, setting, check, out); r != ANVIL_OK) return r;
     return finish_change(s->reset(setting), out);
 }
 
@@ -1196,7 +1203,7 @@ std::optional<std::vector<bool>> Control::profile_modules(const PluginRecord& pl
 
 bool Control::leaves_profile(std::string_view plugin_id, AnvilSetting setting) const {
     const PluginRecord* p = declared(plugin_id);
-    if (p == nullptr) return false;
+    if (p == nullptr || p->settings().schema().get(setting) == nullptr) return false;
     const Setting* selector = p->settings().schema().selector();
     if (selector == nullptr || selector->id == setting) return false;
     return p->settings().next_profile().has_value();

@@ -1163,6 +1163,22 @@ default = false
         CHECK(svc.setting_set_text("lode", 0, "auto", &result) == ANVIL_OK);
         CHECK(saved(1) == "5" && state("lode.b").next_start == 1);
         CHECK(contains_text(read_file(player), "x = 5"));
+        // A change the settings refuse leaves the profile and both files as
+        // they were: a value out of range, text that does not parse, a setting
+        // the plugin does not declare.
+        const std::string toml_before = read_file(toml);
+        const std::string player_before = read_file(player);
+        AnvilControlValue big{};
+        big.integer = 99;
+        CHECK(svc.setting_set("lode", 1, &big, &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+              contains_text(result.error, "above the maximum"));
+        CHECK(svc.setting_set_text("lode", 1, "seven", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(svc.setting_set("lode", 42, &big, &result) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK(svc.setting_set_text("lode", 42, "1", &result) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK(svc.setting_reset("lode", 42, &result) == ANVIL_ERROR_NOT_DECLARED && result.saved == 0);
+        CHECK(saved(0) == "auto" && saved(1) == "5" && state("lode.b").next_start == 1);
+        CHECK(read_file(toml) == toml_before && read_file(player) == player_before);
+        CHECK(control.leaves_profile("lode", 1) && !control.leaves_profile("lode", 42));
         // A setting changed under it switches to Custom and writes the profile's modules.
         CHECK(svc.setting_set_text("lode", 1, "7", &result) == ANVIL_OK);
         CHECK(saved(0) == "custom" && saved(1) == "7" && state("lode.b").next_start == 1);
