@@ -712,7 +712,10 @@ int main(int argc, char** argv) {
         CHECK(contains(json, "\"mod\": \"Mod A\", \"held\": {\"why\": \"blocked\", \"since\": \"2026-12-07T18:05:11Z\"}}"));
         CHECK(contains(json, "\"held\": {\"why\": \"withdrawn\", \"since\": \"2026-12-07T18:05:11Z\", \"overruled\": "
                              "\"2026-12-08T09:12:40Z\"}}"));
-        CHECK(contains(format_game_report(r, Format::Text), "the Anvil team's list marks this version as harmful (held since 2026-12-07)"));
+        const std::string text = format_game_report(r, Format::Text);
+        CHECK(contains(text, "the Anvil team's list marks this version as harmful (held since 2026-12-07)"));
+        // The summary counts as the exit code does: the holds and l-needs are no problem.
+        CHECK(!contains(text, "problem(s)"));
     });
 
     run("the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)", [&] {

@@ -159,6 +159,10 @@ bool turned_off(const GameReport& report, const GamePlugin& plugin);
 // that wait for the player (pending, a conflict) or cannot be approved,
 // which the mods' section lists with their state.
 std::vector<const PlannedPlugin*> listed_skipped(const GameReport& report);
+// A skipped plugin that a hold keeps out, or that needs one a hold keeps out:
+// the team's list at work, not a fault in the folder, so it is no problem
+// (ADR 0016 A3).
+bool held_by_list(const GameReport& report, const PlannedPlugin& skipped);
 
 std::string format_game_report(const GameReport& report, Format format);
 
