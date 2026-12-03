@@ -425,6 +425,7 @@ int main() {
 
     run("prompt chips: changes the game, modules and hooks, counted", [] {
         anvil::ui::PluginPrompt prompt;
+        prompt.origin.level = anvil::ui::SourceLevel::Verified;  // on the team's list
         prompt.changes_game = true;
         prompt.modules = 3;
         prompt.hooks = 1;
@@ -441,6 +442,50 @@ int main() {
         CHECK(anvil::ui::prompt_byline("", "Hello") == "from the mod Hello");
         CHECK(anvil::ui::mod_detail("Hello", "3290499798") == "Hello (Workshop 3290499798)");
         CHECK(anvil::ui::mod_detail("Hello", "") == "Hello (local mod)");
+    });
+
+    run("prompt chips: a declaration is the team's statement only on its list or from Anvil", [] {
+        using anvil::ui::OriginFacts;
+        const auto chip = [](const OriginFacts& origin, bool changes_game) {
+            anvil::ui::PluginPrompt prompt;
+            prompt.origin = origin;
+            prompt.changes_game = changes_game;
+            return anvil::ui::prompt_chips(prompt).at(0);
+        };
+        OriginFacts listed;
+        listed.level = anvil::ui::SourceLevel::Verified;
+        OriginFacts baseline = listed;
+        baseline.basis = anvil::ui::ListBasis::Baseline;
+        OriginFacts standard;
+        standard.standard = true;
+        for (const OriginFacts& backed : {listed, baseline, standard}) {
+            CHECK(anvil::ui::team_backs_claims(backed));
+            CHECK(chip(backed, false).text == "Doesn't change the game" && chip(backed, false).tip.empty());
+            CHECK(chip(backed, true).text == "Changes the game" && chip(backed, true).warn);
+        }
+        // Nobody stands behind it: an unlisted version, a declared or no source, an
+        // update not listed yet, a version the team withdrew (kept or not) and a
+        // hash it knows to be harmful.
+        OriginFacts declared = anvil::ui::declared_origin("https://github.com/example/hello");
+        OriginFacts none;
+        OriginFacts update = declared;
+        update.update_not_listed = "2.2.0";
+        update.keeps_running = "2.1.0";
+        OriginFacts withdrawn = listed;
+        withdrawn.withdrawn = anvil::ui::Withdrawal{};
+        OriginFacts kept = withdrawn;
+        kept.withdrawn->kept = true;
+        OriginFacts blocked;
+        blocked.blocked = anvil::ui::Blocked{"2026-12-07", "Uploads saves."};
+        for (const OriginFacts& own : {declared, none, update, withdrawn, kept, blocked}) {
+            CHECK(!anvil::ui::team_backs_claims(own));
+            const anvil::ui::FactChip calm = chip(own, false);
+            CHECK(calm.text == "Its own claim: doesn't change the game" && !calm.warn);
+            CHECK(calm.tip == "Nobody has checked this. Anvil doesn't keep it out of ironman and multiplayer.");
+            const anvil::ui::FactChip changes = chip(own, true);
+            CHECK(changes.text == "Its own claim: changes the game" && changes.warn);
+            CHECK(changes.tip == "Kept out of ironman and multiplayer unless you allow it there.");
+        }
     });
 
     run("needs a look: a pill selects its plugin", [] {

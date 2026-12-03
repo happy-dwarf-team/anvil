@@ -76,7 +76,9 @@ struct PluginPrompt {
 std::string prompt_byline(const std::string& authors, const std::string& mod);
 // The Details fold's mod: "Hello (Workshop 3290499798)" or "Hello (local mod)".
 std::string mod_detail(const std::string& mod, const std::string& workshop_id);
-// The chips of a prompt: whether it changes the game, its modules and game hooks.
+// The chips of a prompt: whether it changes the game, as a fact where the team
+// stands behind it (team_backs_claims) and as "its own claim" elsewhere, its
+// modules and game hooks.
 std::vector<FactChip> prompt_chips(const PluginPrompt& prompt);
 
 // Its top: the name and version, the byline and the origin card. A banner that

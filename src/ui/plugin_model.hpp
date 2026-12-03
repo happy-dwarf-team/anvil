@@ -157,6 +157,12 @@ OriginCase origin_case(const OriginFacts& origin);
 // The team advises against approving or installing it (withdrawn, or known to
 // be harmful): Cancel is the dialog's primary and the action a danger "… anyway".
 bool advises_against(const OriginFacts& origin);
+// The team stands behind what the plugin declares about itself (plugin.toml's
+// `affects_gameplay` and modules): a version on its list that is not withdrawn,
+// which the review checked (ADR 0016 point 11, "declared truthfully"), or a
+// plugin that comes with Anvil. Anywhere else a declaration is the plugin's own
+// claim, and the player reads it as one (ui-forge-2.md §7, "its own claim").
+bool team_backs_claims(const OriginFacts& origin);
 // "owner/repo" of a GitHub address; the address without its scheme for another host.
 std::string repository_name(std::string_view repository);
 // The first 7 characters of a commit, as GitHub shows it.
