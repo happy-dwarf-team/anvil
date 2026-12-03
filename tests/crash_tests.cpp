@@ -506,7 +506,8 @@ int child(const std::string& mode, const fs::path& dir) {
     if (WaitForSingleObject(g_handed_over, 60000) != WAIT_OBJECT_0) return 14;
     if (kept_dumps(dir / "crashes") == 1) std::ofstream(dir / "dump-while-running.txt") << "yes";
     journal.stage(StartStage::in_game);
-    if (journal.active()) journal.end(crash::crashed() ? StartEnd::crash : StartEnd::clean);
+    // As runtime.cpp's shutdown: after a crash report the end stays for the next start.
+    if (journal.active() && !crash::reported()) journal.end(crash::crashed() ? StartEnd::crash : StartEnd::clean);
     ExitProcess(0x5AFE);
 }
 
@@ -1521,7 +1522,8 @@ int main(int argc, char** argv) {
         // start leaves crasher out.
         CHECK(contains(r.json, "\"stage\": \"loading\""));
         CHECK(contains(r.text, "Stage: after the main menu, before a game was running (a save or a new game loading)\r\n"));
-        CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"), " stage in_game end crash safe none\n"));
+        // The end was left for the next start, which finds the report by the start's id.
+        CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"), " stage in_game end running safe none\n"));
         const StartRecord next = read_start_record(dir);
         CHECK(next.unfinished == 2 && next.plugins_off && !next.safe_mode);
         CHECK(next.crashes.size() == 1 && contains(r.json, "\"start\": \"" + next.crashes[0].start + "\""));

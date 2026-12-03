@@ -486,16 +486,16 @@ void startup_impl(const std::filesystem::path& game_dir) {
     // crash, and the earlier ones decide whether it is a safe start.
     const std::string this_start = current_start_id();
     const StartRecord record = g_runtime->journal.begin(g_runtime->anvil_dir, this_start);
-    const std::string failed = "the last " + std::to_string(record.unfinished) +
-                               " starts failed (a crash before a game was running, or an end before the main menu "
-                               "that nothing saw)";
+    const std::string failed_starts = "the last " + std::to_string(record.unfinished) +
+                                      " starts failed (a crash before a game was running, or an end before the "
+                                      "main menu that nothing saw)";
     if (record.safe_mode) {
-        log_warning("safe mode: " + failed + "; only Anvil's standard plugins load on this start, the next one "
+        log_warning("safe mode: " + failed_starts + "; only Anvil's standard plugins load on this start, the next one "
                     "loads every plugin again (reports: anvil/crashes; data/anvil/start-journal.txt)");
     } else if (record.plugins_off) {
         std::string ids;
         for (const std::string& id : crash_plugins(record.crashes)) ids += (ids.empty() ? "" : ", ") + id;
-        log_warning("safe start: " + failed + ", and their crashes were in " + ids +
+        log_warning("safe start: " + failed_starts + ", and their crashes were in " + ids +
                     ": left out of this start, the next one loads them again (reports: anvil/crashes)");
     } else if (record.unfinished > 0) {
         log_warning(std::to_string(record.unfinished) + " previous start(s) failed; a safe start after " +
@@ -914,9 +914,12 @@ void shutdown() {
     if (done.exchange(true)) return;
     try {
         if (g_runtime != nullptr && g_runtime->changes && g_runtime->profile) write_call_counts();
-        // How this start ended, in the start journal: a crash report or a
-        // fatal-looking exception right before the exit makes it a crash.
-        if (g_runtime != nullptr && g_runtime->journal.active()) {
+        // How this start ended, in the start journal: a fatal-looking
+        // exception right before the exit makes it a crash. After a crash
+        // report nothing is written here: the crash may have left the process
+        // heap locked, which the write needs, and the next start finds the
+        // report by this start's id.
+        if (g_runtime != nullptr && g_runtime->journal.active() && !crash::reported()) {
             g_runtime->journal.end(crash::crashed() ? StartEnd::crash : StartEnd::clean);
         }
     } catch (...) {
