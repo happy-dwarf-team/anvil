@@ -177,7 +177,11 @@ function(anvil_add_plugin target)
         target_compile_options(${target} PRIVATE /W4 /utf-8 /permissive-)
     endif()
     # plugin.toml, symbols.toml and settings.toml next to the DLL, and the
-    # plugin translations, translations/<code>.toml (design §5.4).
+    # plugin translations, translations/<code>.toml (design §5.4). A step of
+    # its own that runs when one of those files changes, not after the link:
+    # an edit that leaves the generated headers as they were (bytes or a
+    # digest in symbols.toml, a field of plugin.toml, a translation) relinks
+    # nothing, and Ninja and Makefiles run a POST_BUILD step only after a link.
     file(GLOB translations CONFIGURE_DEPENDS "${plugin_dir}/translations/*.toml")
     set(copy_translations)
     if(translations)
@@ -185,12 +189,19 @@ function(anvil_add_plugin target)
             COMMAND ${CMAKE_COMMAND} -E make_directory "${out_dir}/translations"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${translations} "${out_dir}/translations")
     endif()
-    add_custom_command(TARGET ${target} POST_BUILD
+    set(folder_stamp "${gen_dir}/plugin-folder.stamp")
+    add_custom_command(
+        OUTPUT "${folder_stamp}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${out_dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${copied} "${out_dir}"
+        # A translation the plugin no longer has leaves the folder too.
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${out_dir}/translations"
         ${copy_translations}
+        COMMAND ${CMAKE_COMMAND} -E touch "${folder_stamp}"
+        DEPENDS ${copied} ${translations}
         COMMENT "plugin folder ${out_dir}"
         VERBATIM)
+    target_sources(${target} PRIVATE "${folder_stamp}")
 
     # `anvil check`: the schemas and symbols.lock, or with EU4_EXE the symbols
     # against that eu4.exe (which rewrites symbols.lock).

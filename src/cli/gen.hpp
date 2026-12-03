@@ -55,8 +55,10 @@ GeneratedHeaders generate_headers(const SymbolFile& file, const std::string& sou
 // cfg::Types::<name> holds setting_name, restart, default_value, the limits,
 // and for an enum the options of its enum class cfg::Types::<name>_value.
 // settings.gen.rs (Rust): `pub const <NAME>: u32` ids (anvil_sys::AnvilSetting),
-// `<NAME>_<OPTION>: i64` indices of enum options and KEY_* modifier flags.
+// `<NAME>_<OPTION>: i64` indices of enum options and KEY_* modifier flags;
+// with `rust_sdk` also `cfg::typed::<NAME>: anvil::Setting<T>` of the
+// anvil-sdk crate.
 GeneratedHeaders generate_settings_headers(const SettingsFile& file, const std::string& source, bool c, bool cpp,
-                                           bool rust = false);
+                                           bool rust = false, bool rust_sdk = false);
 
 }  // namespace anvil::cli

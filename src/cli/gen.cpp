@@ -725,8 +725,21 @@ std::string generate_rust(const SymbolFile& file, const std::string& source, std
 
     std::string types;
     std::string typed;  // --lang rust-sdk: sym::typed
+    // A symbol of `kind` (anvil::SiteSymbol, …) in sym::typed.
+    const auto typed_as = [&](const Symbol& s, const char* kind) {
+        typed += "    /// `super::" + upper(s.name) + "` as a [`::anvil::" + kind + "`].\n";
+        typed += "    pub const " + upper(s.name) + ": ::anvil::" + kind + " = ::anvil::" + kind + "::new(super::" +
+                 upper(s.name) + ");\n";
+    };
     for (const auto& s : file.symbols) {
-        if (s.kind != SymbolKind::Function) continue;
+        if (s.kind != SymbolKind::Function) {
+            if (sdk) {
+                typed_as(s, s.kind == SymbolKind::Site   ? "SiteSymbol"
+                            : s.kind == SymbolKind::Slot ? "SlotSymbol"
+                                                         : "DataSymbol");
+            }
+            continue;
+        }
         const size_t before = warnings.size();
         size_t count = 0;
         bool variadic = false;
@@ -743,7 +756,8 @@ std::string generate_rust(const SymbolFile& file, const std::string& source, std
                                  : count > kSdkMaxParameters ? std::string("more parameters than anvil::FnPtr covers (12)")
                                                              : std::string();
         if (!none.empty()) {
-            typed += "    // " + upper(s.name) + ": none, " + none + "; hook it with the unsafe host.hook.\n";
+            typed += "    // " + upper(s.name) + ": no anvil::FnSymbol, " + none + "; hook it with the unsafe host.hook.\n";
+            typed_as(s, "RawFnSymbol");
             continue;
         }
         typed += "    /// `super::" + upper(s.name) + "` as a [`super::" + type + "`].\n";
@@ -753,9 +767,11 @@ std::string generate_rust(const SymbolFile& file, const std::string& source, std
     }
     if (!types.empty()) out += "\n// Function types (signature).\n" + types;
     if (sdk) {
-        out += "\n// Function symbols with their types, for host.hook_symbol(&HOOK, sym::typed::NAME, detour)\n"
-               "// with a static HOOK: FunctionHook<sym::NameFn>. A detour of another type does not compile.\n";
-        out += "pub mod typed {\n" + (typed.empty() ? std::string("    // symbols.toml declares no function symbol.\n") : typed) + "}\n";
+        out += "\n// The symbols with their kinds, for the host calls of the anvil-sdk crate: a symbol of another\n"
+               "// kind than the call takes does not compile. A function with its type, for\n"
+               "// host.hook_symbol(&HOOK, sym::typed::NAME, detour) with a static HOOK: FunctionHook<sym::NameFn>:\n"
+               "// a detour of another type does not compile either.\n";
+        out += "pub mod typed {\n" + (typed.empty() ? std::string("    // symbols.toml declares no symbol.\n") : typed) + "}\n";
     }
 
     std::string values;
@@ -790,9 +806,10 @@ std::string generate_rust(const SymbolFile& file, const std::string& source, std
 
 // ---- settings.gen.rs ---------------------------------------------------------------
 
-std::string generate_settings_rust(const SettingsFile& file, const std::string& source) {
+std::string generate_settings_rust(const SettingsFile& file, const std::string& source, bool sdk) {
     std::string out = "// " + settings_comment(source) + "\n";
     out += "// Include it in a module: #[allow(dead_code)] mod cfg { include!(\"settings.gen.rs\"); }\n";
+    if (sdk) out += "// Written with --lang rust-sdk: cfg::typed needs the anvil-sdk crate (anvil::Setting).\n";
     if (file.settings.empty()) return out + "\n// settings.toml declares no settings.\n";
     // Ids, enum options and the key flags share the module's namespace.
     std::map<std::string, std::string> names;
@@ -830,18 +847,34 @@ std::string generate_settings_rust(const SettingsFile& file, const std::string& 
                "pub const KEY_SHIFT: i64 = 0x100;\npub const KEY_CTRL: i64 = 0x200;\npub const KEY_ALT: i64 = 0x400;\n"
                "pub const KEY_VK_MASK: i64 = 0xFF;\n";
     }
+    if (sdk) {
+        out += "\n// The settings with the types their values read as, for host.setting(cfg::typed::NAME) and the\n"
+               "// other calls of the anvil-sdk crate: a setting cannot stand where a symbol belongs. An enum\n"
+               "// reads as the index of its option.\npub mod typed {\n";
+        for (const auto& s : file.settings) {
+            const char* type = s.type == SettingType::Bool    ? "bool"
+                               : s.type == SettingType::Float ? "f64"
+                               : s.type == SettingType::String ? "String"
+                               : s.type == SettingType::Key    ? "::anvil::Key"
+                                                               : "i64";  // Int, Enum
+            out += "    /// `super::" + upper(s.name) + "` as a [`::anvil::Setting`] of `" + type + "`.\n";
+            out += "    pub const " + upper(s.name) + ": ::anvil::Setting<" + type + "> = ::anvil::Setting::new(super::" +
+                   upper(s.name) + ");\n";
+        }
+        out += "}\n";
+    }
     return out;
 }
 
 }  // namespace
 
 GeneratedHeaders generate_settings_headers(const SettingsFile& file, const std::string& source, bool c, bool cpp,
-                                           bool rust) {
+                                           bool rust, bool rust_sdk) {
     GeneratedHeaders out;
     try {
         if (c) out.c = generate_settings_c(file, source);
         if (cpp) out.cpp = generate_settings_cpp(file, source);
-        if (rust) out.rust = generate_settings_rust(file, source);
+        if (rust || rust_sdk) out.rust = generate_settings_rust(file, source, rust_sdk);
     } catch (const Fail& f) {
         out = {};
         out.error = "settings.toml: " + f.message;

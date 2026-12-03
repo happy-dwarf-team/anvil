@@ -95,12 +95,25 @@ std::size_t describe(void*, const AnvilMapMode*, std::int32_t province, char* te
 
 struct PlayerCores : anvil::Plugin {
     void load(anvil::Host& host) override {
-        g_world = host.service<AnvilGameWorldService>(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION);
-        g_map = host.service<AnvilMapModesService>(ANVIL_MAP_MODES_SERVICE, ANVIL_MAP_MODES_SERVICE_VERSION);
-        if (g_world == nullptr || g_map == nullptr) {
+        using World = AnvilGameWorldService;
+        using Map = AnvilMapModesService;
+        const auto world = host.service_table<World>(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION);
+        const auto map = host.service_table<Map>(ANVIL_MAP_MODES_SERVICE, ANVIL_MAP_MODES_SERVICE_VERSION);
+        if (!world || !map) {
             host.warn("anvil-game.world or anvil-map.modes is not available on this build; no map mode");
             return;
         }
+        // Every function this plugin calls, checked once: a provider older
+        // than these headers has a shorter table, and the callbacks below
+        // call through the tables without a check.
+        if (!world.has(&World::player) || !world.has(&World::province_limit) || !world.has(&World::province) ||
+            !world.has(&World::province_cores) || !map.has(&Map::register_mode) || !map.has(&Map::set_colors) ||
+            !map.has(&Map::shown) || !map.has(&Map::id)) {
+            host.warn("anvil-game.world or anvil-map.modes lacks a function this mode calls; no map mode");
+            return;
+        }
+        g_world = world.data();
+        g_map = map.data();
         AnvilMapModeInfo info{};
         info.size = sizeof(info);
         info.tab = ANVIL_MAP_TAB_DEFAULT;

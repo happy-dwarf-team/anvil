@@ -41,7 +41,8 @@ void print_usage(std::FILE* out) {
                "      settings.gen.h and settings.gen.hpp from settings.toml (--settings, a file named\n"
                "      *settings.toml or one with [setting.<name>] tables); both languages without --lang.\n"
                "      --lang rust writes symbols.gen.rs and settings.gen.rs only; --lang rust-sdk the same\n"
-               "      with sym::typed, the function symbols with their types for Host::hook_symbol (anvil-sdk).\n"
+               "      with sym::typed and cfg::typed: the symbols with their kinds (a function with its type,\n"
+               "      for Host::hook_symbol) and the settings with their types, for anvil-sdk.\n"
                "      --lang given more than once writes each language named.\n"
                "      A file whose content would not change is not rewritten.\n"
                "  check <plugin-dir> [--exe <eu4.exe> [--dump-bytes <file>]] [--format text|json|github]\n"
@@ -229,7 +230,7 @@ int run_gen(const std::vector<std::wstring>& args) {
         if (settings) {
             const anvil::SettingsFileResult parsed = anvil::load_settings(source);
             if (!parsed.file) return report(parsed.error, parsed.line);
-            out.headers = generate_settings_headers(*parsed.file, name, c, cpp, rust);
+            out.headers = generate_settings_headers(*parsed.file, name, c, cpp, rust, rust_sdk);
         } else {
             const anvil::SymbolFileResult parsed = anvil::load_symbols(source);
             if (!parsed.file) return report(parsed.error, parsed.line);

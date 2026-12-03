@@ -430,7 +430,7 @@ int main(int argc, char** argv) {
         CHECK(c.rust.empty() && c.warnings.empty());
     });
 
-    run("gen rust-sdk: the --lang rust file with typed function symbols for Host::hook_symbol", [] {
+    run("gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type", [] {
         const auto file = parse_symbols_text(kGoodSymbols);
         const GeneratedHeaders plain = generate_headers(*file.file, "symbols.toml", false, false, true);
         const GeneratedHeaders h = generate_headers(*file.file, "symbols.toml", false, false, false, true);
@@ -445,9 +445,13 @@ int main(int argc, char** argv) {
         CHECK(contains(h.rust, "    pub const SPEED_OBJECT: ::anvil::FnSymbol<super::SpeedObjectFn> =\n"
                                "        unsafe { ::anvil::FnSymbol::new(super::SPEED_OBJECT) };\n"));
         CHECK(contains(h.rust, "    pub const EXPORTED: ::anvil::FnSymbol<super::ExportedFn> ="));
-        CHECK(!contains(h.rust, "FnSymbol<super::TickSlotFn>") && !contains(h.rust, "pub const TICK_SLOT: ::anvil"));
+        // The other kinds: a mid hook takes a site, a pointer swap a slot, a byte patch anything but a slot.
+        CHECK(!contains(h.rust, "FnSymbol<super::TickSlotFn>"));
+        CHECK(contains(h.rust, "    pub const TICK_SLOT: ::anvil::SlotSymbol = ::anvil::SlotSymbol::new(super::TICK_SLOT);\n"));
+        CHECK(contains(h.rust, "    pub const ROOT_AND_DATE: ::anvil::SiteSymbol = ::anvil::SiteSymbol::new(super::ROOT_AND_DATE);\n"));
+        CHECK(contains(h.rust, "    pub const ROOT_DATA: ::anvil::DataSymbol = ::anvil::DataSymbol::new(super::ROOT_DATA);\n"));
 
-        // None where the Rust type is not exactly the signature.
+        // An untyped function where the Rust type is not exactly the signature.
         auto typed_of = [](const std::string& signature) {
             const auto parsed =
                 parse_symbols_text("build = \"b\"\n[symbol.f]\nexport = \"F\"\nsignature = \"" + signature + "\"\n");
@@ -458,17 +462,24 @@ int main(int argc, char** argv) {
             return g.rust.substr(at + 16, g.rust.find("\n}", at) - at - 16);
         };
         CHECK(contains(typed_of("int (int a)"), "pub const F: ::anvil::FnSymbol<super::FFn> ="));
+        const std::string raw = "\n    /// `super::F` as a [`::anvil::RawFnSymbol`].\n"
+                                "    pub const F: ::anvil::RawFnSymbol = ::anvil::RawFnSymbol::new(super::F);";
         CHECK(typed_of("int (const char* format, ...)") ==
-              "    // F: none, a variadic function cannot be a Rust detour; hook it with the unsafe host.hook.");
+              "    // F: no anvil::FnSymbol, a variadic function cannot be a Rust detour; hook it with the unsafe host.hook." +
+                  raw);
         CHECK(typed_of("Root (int a)") ==
-              "    // F: none, a type in it is a guess (the warning at FFn); hook it with the unsafe host.hook.");
+              "    // F: no anvil::FnSymbol, a type in it is a guess (the warning at FFn); hook it with the unsafe host.hook." +
+                  raw);
         CHECK(contains(typed_of("void (int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l)"),
                        "pub const F: ::anvil::FnSymbol<super::FFn>"));
         CHECK(contains(typed_of("void (int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l, int m)"),
-                       "F: none, more parameters than anvil::FnPtr covers (12)"));
-        const auto data = parse_symbols_text("build = \"b\"\n[symbol.d]\nrva = 0x10\nbytes = \"48\"\nmemory = \"code\"\n");
-        CHECK(data.file && contains(generate_headers(*data.file, "symbols.toml", false, false, false, true).rust,
-                                    "pub mod typed {\n    // symbols.toml declares no function symbol.\n}\n"));
+                       "F: no anvil::FnSymbol, more parameters than anvil::FnPtr covers (12)"));
+        const auto site = parse_symbols_text("build = \"b\"\n[symbol.d]\nrva = 0x10\nbytes = \"48\"\nmemory = \"code\"\n");
+        CHECK(site.file && contains(generate_headers(*site.file, "symbols.toml", false, false, false, true).rust,
+                                    "pub mod typed {\n    /// `super::D` as a [`::anvil::SiteSymbol`].\n"));
+        const auto none = parse_symbols_text("build = \"b\"\n");
+        CHECK(none.file && contains(generate_headers(*none.file, "symbols.toml", false, false, false, true).rust,
+                                    "pub mod typed {\n    // symbols.toml declares no symbol.\n}\n"));
     });
 
     run("check without symbols, and the files it needs", [&] {
@@ -696,6 +707,24 @@ int main(int argc, char** argv) {
         CHECK(contains(h.rust, "/// Fast one\npub const MODE_FAST: i64 = 0;"));
         CHECK(contains(h.rust, "pub const MODE_SLOW: i64 = 1;"));
         CHECK(contains(h.rust, "pub const KEY_CTRL: i64 = 0x200;"));
+        CHECK(!contains(h.rust, "pub mod typed") && !contains(h.rust, "anvil::Setting"));
+        // --lang rust-sdk: the same, and cfg::typed with each setting's value type.
+        const GeneratedHeaders sdk = generate_settings_headers(*file.file, "settings.toml", false, false, false, true);
+        CHECK(sdk.error.empty() && sdk.c.empty() && sdk.cpp.empty() && contains(sdk.rust, "pub const MODE_SLOW: i64 = 1;"));
+        CHECK(contains(sdk.rust, "cfg::typed needs the anvil-sdk crate"));
+        CHECK(contains(sdk.rust, "pub mod typed {\n"));
+        CHECK(contains(sdk.rust, "    pub const BUDGET: ::anvil::Setting<i64> = ::anvil::Setting::new(super::BUDGET);\n"));
+        CHECK(contains(sdk.rust, "    pub const MODE: ::anvil::Setting<i64> = ::anvil::Setting::new(super::MODE);\n"));
+        CHECK(contains(sdk.rust, "    pub const TOGGLE: ::anvil::Setting<::anvil::Key> = ::anvil::Setting::new(super::TOGGLE);\n"));
+        const auto kinds = parse_settings_text("[setting.a]\ntype = \"bool\"\ndefault = true\nlabel = \"A\"\n"
+                                               "[setting.f]\ntype = \"float\"\ndefault = 0.5\nlabel = \"F\"\n"
+                                               "[setting.s]\ntype = \"string\"\ndefault = \"x\"\nlabel = \"S\"\n");
+        CHECK(kinds.file.has_value());
+        if (kinds.file) {
+            const std::string typed = generate_settings_headers(*kinds.file, "settings.toml", false, false, false, true).rust;
+            CHECK(contains(typed, "pub const A: ::anvil::Setting<bool> =") && contains(typed, "pub const F: ::anvil::Setting<f64> =") &&
+                  contains(typed, "pub const S: ::anvil::Setting<String> ="));
+        }
         CHECK(!contains(generate_settings_headers(*parse_settings_text("[setting.a]\ntype = \"bool\"\ndefault = true\nlabel = \"A\"\n").file,
                                                   "settings.toml", false, false, true)
                             .rust,
@@ -1462,6 +1491,11 @@ int main(int argc, char** argv) {
                   .exit_code == 0);
         CHECK(contains(read(rust_set / "settings.gen.rs"), "pub const MODE_OFF: i64 = 0;") &&
               fs::exists(rust_set / "symbols.gen.rs") && !fs::exists(rust_set / "settings.gen.h"));
+        CHECK(!contains(read(rust_set / "settings.gen.rs"), "pub mod typed"));
+        const Run sdk_set = run_anvil(anvil, "gen --lang rust-sdk " + quoted(good / "symbols.toml") + " " +
+                                                 quoted(fx.root / "set" / "settings.toml") + " " + quoted(rust_set));
+        CHECK(sdk_set.exit_code == 0 && contains(sdk_set.out, "settings.gen.rs: written"));
+        CHECK(contains(read(rust_set / "settings.gen.rs"), "pub const MODE: ::anvil::Setting<i64> = ::anvil::Setting::new(super::MODE);"));
         const fs::path by_content = fx.root / "gen-options";
         CHECK(run_anvil(anvil, "gen --lang cpp " + quoted(fx.root / "set" / "options.toml") + " " + quoted(by_content)).exit_code == 0);
         CHECK(fs::exists(by_content / "settings.gen.hpp") && !fs::exists(by_content / "settings.gen.h"));

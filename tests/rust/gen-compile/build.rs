@@ -1,5 +1,5 @@
 //! Writes symbols.gen.rs (and settings.gen.rs, when there is a settings.toml)
-//! into OUT_DIR with `anvil gen --lang rust`, and symbols.gen.rs of
+//! into OUT_DIR with `anvil gen --lang rust`, and both files of
 //! `--lang rust-sdk` into OUT_DIR/sdk.
 //! `ANVIL` names the anvil executable (default: `anvil` on the PATH).
 use std::env;
@@ -23,8 +23,12 @@ fn main() {
     assert!(status.success(), "anvil gen failed: {status}");
 
     let sdk = out.join("sdk");
-    let status = Command::new(&anvil)
-        .args(["gen", "--lang", "rust-sdk", "symbols.toml"])
+    let mut command = Command::new(&anvil);
+    command.args(["gen", "--lang", "rust-sdk", "symbols.toml"]);
+    if Path::new("settings.toml").exists() {
+        command.args(["--settings", "settings.toml"]);
+    }
+    let status = command
         .arg(&sdk)
         .status()
         .unwrap_or_else(|error| panic!("cannot run {anvil:?}: {error}"));

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anvil::{Change, FunctionHook, Host, Plugin};
 
-/// Symbol ids, function types and typed function symbols from `symbols.toml`
+/// Symbol ids, function types and typed symbols from `symbols.toml`
 /// (`anvil gen --lang rust-sdk`, see build.rs).
 #[allow(dead_code)]
 mod sym {
@@ -62,7 +62,8 @@ impl Plugin for Hello {
         // returned here rolls back everything staged so far.
         host.hook_symbol(&SPEED_OBJECT, sym::typed::SPEED_OBJECT, on_speed_object)?;
         let log = *host;
-        let idle_exit = host.mid_hook(sym::IDLE_EXIT, move |cpu| {
+        // A site symbol: a slot or a setting in its place does not compile.
+        let idle_exit = host.mid_hook(sym::typed::IDLE_EXIT, move |cpu| {
             log.info(format_args!("returning to the menu (rcx={:#x})", cpu.rcx));
         })?;
         host.subscribe(anvil::PLUGINS_LOADED, move |_| {
@@ -92,5 +93,6 @@ mod tests {
         assert_eq!(sym::SPEED_OBJECT, 0);
         assert_eq!(sym::IDLE_EXIT, 1);
         assert_eq!(sym::typed::SPEED_OBJECT.id(), sym::SPEED_OBJECT);
+        assert_eq!(sym::typed::IDLE_EXIT.id(), sym::IDLE_EXIT);
     }
 }

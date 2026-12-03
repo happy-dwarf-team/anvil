@@ -54,8 +54,14 @@ What it gives over the C ABI:
   of the chain.
 - Typed symbols and settings from `anvil gen --lang rust` (`symbols.gen.rs`,
   `settings.gen.rs`, written by a build script). `--lang rust-sdk` adds
-  `sym::typed`, each function symbol with its type, for the safe
-  `Host::hook_symbol(&HOOK, sym::typed::NAME, detour)`.
+  `sym::typed`, each symbol with its kind and each function with its type,
+  for the safe `Host::hook_symbol(&HOOK, sym::typed::NAME, detour)`, and
+  `cfg::typed`, each setting with its value type, for
+  `host.setting(cfg::typed::NAME)`. A typed id fits only the calls of its
+  kind (a slot does not compile in `mid_hook`, a setting not in `address`);
+  the plain `u32` ids still fit every call.
+- `Host::current()` inside a callback that a module's host registered (ADR
+  0011) is that module's host, so code there acts under the module's flags.
 - Typed wrappers for the services Anvil ships: `anvil::game`
   (`anvil-game.game` and its events), `anvil::world` (`anvil-game.world`),
   `anvil::commands` (`anvil-game.commands`), `anvil::camera`

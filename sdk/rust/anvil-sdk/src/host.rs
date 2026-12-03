@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ffi::{c_char, c_void, CStr};
 use std::fmt::{self, Display, Write as _};
 use std::mem::{offset_of, size_of};
@@ -10,17 +11,56 @@ use crate::cpu::Cpu;
 use crate::error::{check, Result};
 use crate::event::{Event, Payload};
 use crate::fnptr::{FnPtr, FnSymbol};
+use crate::id::{
+    CodeId, FunctionId, PatchId, Setting, SettingId, SettingValue, SiteId, SlotId, SymbolId,
+};
 use crate::panic::{catch_raw, resume, run_callback};
 use crate::sys::{
     AnvilChange, AnvilCpuCallback, AnvilCpuContext, AnvilHost, AnvilLogLevel, AnvilPlugin,
-    AnvilResult, AnvilSetting, AnvilSymbol, ANVIL_LOG_DEBUG, ANVIL_LOG_ERROR, ANVIL_LOG_INFO,
-    ANVIL_LOG_WARNING,
+    AnvilResult, AnvilSetting, ANVIL_LOG_DEBUG, ANVIL_LOG_ERROR, ANVIL_LOG_INFO, ANVIL_LOG_WARNING,
 };
 use crate::table::Table;
 use crate::text::{c_string, owned_string, static_str};
 
 static TABLE: AtomicPtr<AnvilHost> = AtomicPtr::new(ptr::null_mut());
 static PLUGIN: AtomicPtr<AnvilPlugin> = AtomicPtr::new(ptr::null_mut());
+
+thread_local! {
+    /// The module whose callback this thread runs, or null: the plugin's
+    /// code. Set around a mid hook's, block replacement's, event handler's
+    /// or setting handler's callback that a module's host registered, so
+    /// that [`Host::current`] there is that module's.
+    static RUNNING: Cell<*mut AnvilPlugin> = const { Cell::new(ptr::null_mut()) };
+}
+
+/// The module whose callback this thread runs, or null.
+fn running_module() -> *mut AnvilPlugin {
+    RUNNING.try_with(Cell::get).unwrap_or(ptr::null_mut())
+}
+
+/// For one callback: the thread runs `owner`'s code (null: the plugin's).
+/// Written only when it changes, so a plugin's callback outside any
+/// module's reads the thread's slot once.
+struct RunningAs {
+    saved: *mut AnvilPlugin,
+    changed: bool,
+}
+
+impl RunningAs {
+    fn new(owner: *mut AnvilPlugin) -> Self {
+        let saved = running_module();
+        let changed = saved != owner && RUNNING.try_with(|running| running.set(owner)).is_ok();
+        Self { saved, changed }
+    }
+}
+
+impl Drop for RunningAs {
+    fn drop(&mut self) {
+        if self.changed {
+            let _ = RUNNING.try_with(|running| running.set(self.saved));
+        }
+    }
+}
 
 /// Whether the table has every function of API 2.0 (up to `publish`).
 pub(crate) fn covers_api_2_0(table: Table<AnvilHost>) -> bool {
@@ -118,6 +158,10 @@ impl Key {
 pub struct Host {
     table: Table<AnvilHost>,
     plugin: *mut AnvilPlugin,
+    /// The handle [`module`](Host::module) asks with: the plugin's for its
+    /// own host and for [`Host::current`], a module's for that module's host
+    /// (a module has no modules).
+    asks_modules: *mut AnvilPlugin,
 }
 
 // SAFETY: Anvil's host functions may be called from any thread; the handle is an id.
@@ -134,10 +178,13 @@ impl fmt::Debug for Host {
 }
 
 /// The adapter of a mid hook or block replacement; never freed (a game
-/// thread may still run it after the change is removed).
+/// thread may still run it after the change is removed). `owner`, as in
+/// every adapter: the module whose host registered it, null for the
+/// plugin's.
 struct CpuAdapter<F> {
     callback: F,
     what: String,
+    owner: *mut AnvilPlugin,
     panicked: AtomicBool,
 }
 
@@ -151,6 +198,7 @@ unsafe extern "C" fn cpu_adapter<F: Fn(&mut Cpu) + Send + Sync + 'static>(
     let Some(cpu) = (unsafe { Cpu::from_raw(cpu) }) else {
         return;
     };
+    let _running = RunningAs::new(adapter.owner);
     run_callback(&adapter.what, &adapter.panicked, (), || {
         (adapter.callback)(cpu)
     });
@@ -159,6 +207,7 @@ unsafe extern "C" fn cpu_adapter<F: Fn(&mut Cpu) + Send + Sync + 'static>(
 struct EventAdapter<P, F> {
     handler: F,
     what: String,
+    owner: *mut AnvilPlugin,
     panicked: AtomicBool,
     _payload: std::marker::PhantomData<fn() -> P>,
 }
@@ -170,6 +219,7 @@ unsafe extern "C" fn event_adapter<P: Payload, F: Fn(&P) + Send + Sync + 'static
 ) {
     // SAFETY: `context` is the adapter this crate subscribed with.
     let adapter = unsafe { &*context.cast::<EventAdapter<P, F>>() };
+    let _running = RunningAs::new(adapter.owner);
     run_callback(&adapter.what, &adapter.panicked, (), || {
         // SAFETY: the Event<P> promises that P reads this event's payloads.
         if let Some(payload) = unsafe { P::read(payload) } {
@@ -181,6 +231,7 @@ unsafe extern "C" fn event_adapter<P: Payload, F: Fn(&P) + Send + Sync + 'static
 struct RawEventAdapter<F> {
     handler: F,
     what: String,
+    owner: *mut AnvilPlugin,
     panicked: AtomicBool,
 }
 
@@ -191,6 +242,7 @@ unsafe extern "C" fn raw_event_adapter<F: Fn(&str, *const c_void) + Send + Sync 
 ) {
     // SAFETY: `context` is the adapter this crate subscribed with.
     let adapter = unsafe { &*context.cast::<RawEventAdapter<F>>() };
+    let _running = RunningAs::new(adapter.owner);
     run_callback(&adapter.what, &adapter.panicked, (), || {
         // SAFETY: the event name Anvil passes, valid during the call.
         let name = unsafe { owned_string(event) };
@@ -201,6 +253,7 @@ unsafe extern "C" fn raw_event_adapter<F: Fn(&str, *const c_void) + Send + Sync 
 struct SettingAdapter<F> {
     handler: F,
     what: String,
+    owner: *mut AnvilPlugin,
     panicked: AtomicBool,
 }
 
@@ -210,6 +263,7 @@ unsafe extern "C" fn setting_adapter<F: Fn() + Send + Sync + 'static>(
 ) {
     // SAFETY: `context` is the adapter this crate subscribed with.
     let adapter = unsafe { &*context.cast::<SettingAdapter<F>>() };
+    let _running = RunningAs::new(adapter.owner);
     run_callback(&adapter.what, &adapter.panicked, (), || (adapter.handler)());
 }
 
@@ -257,15 +311,40 @@ pub(crate) fn wide_path(text: *const u16) -> PathBuf {
 
 impl Host {
     pub(crate) fn from_parts(table: Table<AnvilHost>, plugin: *mut AnvilPlugin) -> Self {
-        Self { table, plugin }
+        Self {
+            table,
+            plugin,
+            asks_modules: plugin,
+        }
     }
 
-    /// The host of this plugin; `None` before Anvil called `anvil_plugin_load`.
+    /// The host of the code this thread runs: inside a callback that a
+    /// module's host registered (a mid hook, block replacement, event or
+    /// setting handler), that module's, as the host that registered it;
+    /// everywhere else (`load`, function-hook detours and the other plain
+    /// functions the game calls, the plugin's threads) the plugin's, so a
+    /// module's code there keeps a copy of its module's `Host`. `None` before
+    /// Anvil called `anvil_plugin_load`.
     pub fn current() -> Option<Self> {
         let table = TABLE.load(Ordering::Acquire);
         let plugin = PLUGIN.load(Ordering::Acquire);
+        let module = running_module();
         // SAFETY: install() stored Anvil's table, which lives for the process.
-        unsafe { Table::from_raw(table) }.map(|table| Self { table, plugin })
+        unsafe { Table::from_raw(table) }.map(|table| Self {
+            table,
+            plugin: if module.is_null() { plugin } else { module },
+            asks_modules: plugin,
+        })
+    }
+
+    /// Whose code a callback this host registers is: the module's for a
+    /// module's host, null for the plugin's.
+    fn callback_owner(&self) -> *mut AnvilPlugin {
+        if self.plugin == PLUGIN.load(Ordering::Acquire) {
+            ptr::null_mut()
+        } else {
+            self.plugin
+        }
     }
 
     /// Anvil's C table, for what this crate does not wrap.
@@ -273,7 +352,8 @@ impl Host {
         self.table
     }
 
-    /// This plugin's handle, the `self` of every C host call.
+    /// The handle of every C host call: the plugin's, or a module's for a
+    /// module's host.
     pub fn raw_plugin(&self) -> *mut AnvilPlugin {
         self.plugin
     }
@@ -289,7 +369,9 @@ impl Host {
     /// [`ErrorCode::Disabled`](crate::ErrorCode::Disabled) when the player
     /// turned the module off (its code should not run then),
     /// [`ErrorCode::NotDeclared`](crate::ErrorCode::NotDeclared) for a name
-    /// `plugin.toml` does not declare or when `self` is a module already, and
+    /// `plugin.toml` does not declare or when `self` is a module's host
+    /// already ([`Host::current`] asks as the plugin, also inside a module's
+    /// callback), and
     /// [`ErrorCode::Unsupported`](crate::ErrorCode::Unsupported) from an Anvil
     /// without modules.
     pub fn module(&self, name: &str) -> Result<Host> {
@@ -298,11 +380,12 @@ impl Host {
         let mut out: *mut AnvilPlugin = ptr::null_mut();
         // SAFETY: the host's function with this plugin, a NUL-terminated name
         // and a place for the handle; the table is long enough (checked above).
-        let result = unsafe { module(self.plugin, text.as_ptr(), &mut out) };
+        let result = unsafe { module(self.asks_modules, text.as_ptr(), &mut out) };
         check(result, || format!("module {name}"))?;
         Ok(Self {
             table: self.table,
             plugin: out,
+            asks_modules: out,
         })
     }
 
@@ -421,9 +504,10 @@ impl Host {
     pub unsafe fn hook<F: FnPtr>(
         &self,
         hook: &'static FunctionHook<F>,
-        symbol: AnvilSymbol,
+        symbol: impl FunctionId,
         detour: F,
     ) -> Result<()> {
+        let symbol = symbol.symbol_id();
         let _gate = crate::change::request_gate();
         let claim = hook.claim("hook_function")?;
         let call = function!(self.table, AnvilHost, hook_function)?;
@@ -473,9 +557,10 @@ impl Host {
     pub unsafe fn hook_innermost<F: FnPtr>(
         &self,
         hook: &'static FunctionHook<F>,
-        symbol: AnvilSymbol,
+        symbol: impl FunctionId,
         detour: F,
     ) -> Result<()> {
+        let symbol = symbol.symbol_id();
         let _gate = crate::change::request_gate();
         let call = function!(self.table, AnvilHost, hook_function_innermost)?;
         let claim = hook.claim("hook_function_innermost")?;
@@ -507,10 +592,11 @@ impl Host {
     /// or site symbol with at least 5 declared bytes), before the code there.
     /// It may run on several game threads at once. A panic in it is logged
     /// once and the game carries on.
-    pub fn mid_hook<F>(&self, site: AnvilSymbol, callback: F) -> Result<Change>
+    pub fn mid_hook<F>(&self, site: impl CodeId, callback: F) -> Result<Change>
     where
         F: Fn(&mut Cpu) + Send + Sync + 'static,
     {
+        let site = site.symbol_id();
         let call = function!(self.table, AnvilHost, mid_hook)?;
         let what = format!("mid_hook symbol {site}");
         self.cpu_change(what, callback, |function, user, out| {
@@ -522,10 +608,11 @@ impl Host {
     /// A block replacement: the symbol's declared bytes never run; `callback`
     /// runs instead and the game resumes at the block's `resume` or end
     /// (unless the callback writes `rip` with [`Cpu::regs_mut`]).
-    pub fn replace_block<F>(&self, block: AnvilSymbol, callback: F) -> Result<Change>
+    pub fn replace_block<F>(&self, block: impl CodeId, callback: F) -> Result<Change>
     where
         F: Fn(&mut Cpu) + Send + Sync + 'static,
     {
+        let block = block.symbol_id();
         let call = function!(self.table, AnvilHost, replace_block)?;
         let what = format!("replace_block symbol {block}");
         self.cpu_change(what, callback, |function, user, out| {
@@ -543,9 +630,10 @@ impl Host {
     pub unsafe fn redirect_call<F: FnPtr>(
         &self,
         hook: &'static FunctionHook<F>,
-        call_site: AnvilSymbol,
+        call_site: impl SiteId,
         target: F,
     ) -> Result<()> {
+        let call_site = call_site.symbol_id();
         let _gate = crate::change::request_gate();
         let claim = hook.claim("redirect_call")?;
         let call = function!(self.table, AnvilHost, redirect_call)?;
@@ -564,7 +652,8 @@ impl Host {
     /// # Safety
     /// The bytes become the game's code or data at the site: they must be
     /// what the game can run or read there.
-    pub unsafe fn patch_bytes(&self, site: AnvilSymbol, bytes: &[u8]) -> Result<Change> {
+    pub unsafe fn patch_bytes(&self, site: impl PatchId, bytes: &[u8]) -> Result<Change> {
+        let site = site.symbol_id();
         let call = function!(self.table, AnvilHost, patch_bytes)?;
         let mut change: *mut AnvilChange = ptr::null_mut();
         // SAFETY: Anvil copies the bytes during the call; the caller vouches for them.
@@ -591,9 +680,10 @@ impl Host {
     pub unsafe fn swap_pointer(
         &self,
         swap: &'static PointerSwap,
-        slot: AnvilSymbol,
+        slot: impl SlotId,
         value: *mut c_void,
     ) -> Result<()> {
+        let slot = slot.symbol_id();
         let _gate = crate::change::request_gate();
         let claim = swap.claim()?;
         let call = function!(self.table, AnvilHost, swap_pointer)?;
@@ -777,6 +867,7 @@ impl Host {
         let adapter: &'static CpuAdapter<F> = Box::leak(Box::new(CpuAdapter {
             callback,
             what,
+            owner: self.callback_owner(),
             panicked: AtomicBool::new(false),
         }));
         let mut change: *mut AnvilChange = ptr::null_mut();
@@ -793,7 +884,8 @@ impl Host {
 
     /// The verified address of a symbol; `None` for an unknown one, or one
     /// symbols.toml declares `absent` on the running game build.
-    pub fn address(&self, symbol: AnvilSymbol) -> Option<NonNull<c_void>> {
+    pub fn address(&self, symbol: impl SymbolId) -> Option<NonNull<c_void>> {
+        let symbol = symbol.symbol_id();
         // SAFETY: the host's function with this plugin.
         field!(self.table, AnvilHost, address_of)
             .flatten()
@@ -802,7 +894,8 @@ impl Host {
 
     /// Whether the symbol is there on the running game build: check it before
     /// using a symbol symbols.toml may declare `absent`.
-    pub fn present(&self, symbol: AnvilSymbol) -> bool {
+    pub fn present(&self, symbol: impl SymbolId) -> bool {
+        let symbol = symbol.symbol_id();
         self.address(symbol).is_some()
     }
 
@@ -810,7 +903,8 @@ impl Host {
     ///
     /// # Safety
     /// `F` is the symbol's generated type (`sym::<Name>Fn`).
-    pub unsafe fn function<F: FnPtr>(&self, symbol: AnvilSymbol) -> Option<F> {
+    pub unsafe fn function<F: FnPtr>(&self, symbol: impl FunctionId) -> Option<F> {
+        let symbol = symbol.symbol_id();
         // SAFETY: a verified function of the caller's type.
         self.address(symbol)
             .map(|address| unsafe { F::from_raw(address.as_ptr()) })
@@ -822,14 +916,16 @@ impl Host {
     /// The symbol's memory holds a `T`, and nothing writes it while the
     /// reference is used (data the game never changes, or read only on the
     /// thread that writes it).
-    pub unsafe fn data<T>(&self, symbol: AnvilSymbol) -> Option<&'static T> {
+    pub unsafe fn data<T>(&self, symbol: impl SymbolId) -> Option<&'static T> {
+        let symbol = symbol.symbol_id();
         // SAFETY: the caller's contract.
         self.address(symbol)
             .map(|address| unsafe { address.cast::<T>().as_ref() })
     }
 
     /// A value of symbols.toml `values` (a `rip_relative` value is an RVA).
-    pub fn value(&self, symbol: AnvilSymbol, name: &str) -> Result<u64> {
+    pub fn value(&self, symbol: impl SymbolId, name: &str) -> Result<u64> {
+        let symbol = symbol.symbol_id();
         let call = function!(self.table, AnvilHost, symbol_value)?;
         let name_c = c_string(name);
         let mut out = 0u64;
@@ -841,8 +937,15 @@ impl Host {
 
     // --- settings (settings.gen.rs) -----------------------------------------------------
 
+    /// A setting of `cfg::typed` (`anvil gen --lang rust-sdk`), read as its
+    /// own type.
+    pub fn setting<T: SettingValue>(&self, setting: Setting<T>) -> T {
+        T::read(self, setting.id())
+    }
+
     /// A bool setting (false for an unknown one or one of another type).
-    pub fn setting_bool(&self, setting: AnvilSetting) -> bool {
+    pub fn setting_bool(&self, setting: impl SettingId) -> bool {
+        let setting = setting.setting_id();
         // SAFETY: the host's function with this plugin.
         field!(self.table, AnvilHost, setting_bool)
             .flatten()
@@ -850,7 +953,8 @@ impl Host {
     }
 
     /// An int, bool, enum index (`<NAME>_<OPTION>`) or key code.
-    pub fn setting_int(&self, setting: AnvilSetting) -> i64 {
+    pub fn setting_int(&self, setting: impl SettingId) -> i64 {
+        let setting = setting.setting_id();
         // SAFETY: as above.
         field!(self.table, AnvilHost, setting_int)
             .flatten()
@@ -858,7 +962,8 @@ impl Host {
     }
 
     /// A float or int setting.
-    pub fn setting_float(&self, setting: AnvilSetting) -> f64 {
+    pub fn setting_float(&self, setting: impl SettingId) -> f64 {
+        let setting = setting.setting_id();
         // SAFETY: as above.
         field!(self.table, AnvilHost, setting_float)
             .flatten()
@@ -866,7 +971,8 @@ impl Host {
     }
 
     /// A string, an enum option's name or a key ("Ctrl+F12").
-    pub fn setting_string(&self, setting: AnvilSetting) -> String {
+    pub fn setting_string(&self, setting: impl SettingId) -> String {
+        let setting = setting.setting_id();
         // SAFETY: valid until the next change of the setting; copied at once.
         field!(self.table, AnvilHost, setting_string)
             .flatten()
@@ -876,21 +982,24 @@ impl Host {
     }
 
     /// A key setting.
-    pub fn setting_key(&self, setting: AnvilSetting) -> Key {
+    pub fn setting_key(&self, setting: impl SettingId) -> Key {
+        let setting = setting.setting_id();
         Key(self.setting_int(setting))
     }
 
     /// `handler` runs after a `restart = false` setting changes (in the
     /// overlay), on the thread that changed it; kept for the process.
-    pub fn subscribe_setting<F>(&self, setting: AnvilSetting, handler: F) -> Result<()>
+    pub fn subscribe_setting<F>(&self, setting: impl SettingId, handler: F) -> Result<()>
     where
         F: Fn() + Send + Sync + 'static,
     {
+        let setting = setting.setting_id();
         let call = function!(self.table, AnvilHost, subscribe_setting)?;
         let what = format!("setting {setting} handler");
         let adapter: &'static SettingAdapter<F> = Box::leak(Box::new(SettingAdapter {
             handler,
             what,
+            owner: self.callback_owner(),
             panicked: AtomicBool::new(false),
         }));
         // SAFETY: the adapter is never freed and never unwinds.
@@ -920,6 +1029,7 @@ impl Host {
         let adapter: &'static EventAdapter<P, F> = Box::leak(Box::new(EventAdapter {
             handler,
             what,
+            owner: self.callback_owner(),
             panicked: AtomicBool::new(false),
             _payload: std::marker::PhantomData,
         }));
@@ -947,6 +1057,7 @@ impl Host {
         let adapter: &'static RawEventAdapter<F> = Box::leak(Box::new(RawEventAdapter {
             handler,
             what,
+            owner: self.callback_owner(),
             panicked: AtomicBool::new(false),
         }));
         // SAFETY: as in subscribe.
