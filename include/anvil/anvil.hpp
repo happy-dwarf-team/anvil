@@ -11,7 +11,10 @@
 //     adapter catches what it throws, logs the first exception per change and
 //     lets the game continue: Anvil's stubs have no unwind information.
 //   - anvil::Host is a stateless value: anvil::Host{} works on any thread once
-//     the plugin is loading, also inside hooks and in threads it starts.
+//     the plugin is loading, also inside hooks and in threads it starts; in a
+//     callback a module's host registered it acts for that module.
+//   - anvil::Table<T> reads and calls a service's table only as far as its
+//     provider's `size` goes (Host::service_table).
 //   - anvil::Change is a move-only handle: destroying it removes the change.
 //   - Typed settings from the header `anvil gen` writes (settings.gen.hpp):
 //     cfg::<name>.get(), and Host::subscribe_setting for restart = false
@@ -112,8 +115,39 @@ inline const AnvilHost& host() {
 
 inline AnvilPlugin* self() noexcept { return g_self.load(std::memory_order_acquire); }
 
+// The module whose callback this thread is running, or null: the plugin's
+// code. Set around a mid hook's, block replacement's, event handler's or
+// setting handler's callable that a module's host registered, so that
+// anvil::Host{} there acts for that module.
+inline thread_local AnvilPlugin* t_running = nullptr;
+
+// The handle anvil::Host{} acts with on this thread.
+inline AnvilPlugin* running() noexcept {
+    AnvilPlugin* const module = t_running;
+    return module != nullptr ? module : self();
+}
+
+// For one callback: the thread runs `owner`'s code (null: the plugin's).
+// Written only when it changes, so a plugin's callback outside any module's
+// costs one read of the thread's slot.
+class RunningAs {
+public:
+    explicit RunningAs(AnvilPlugin* owner) noexcept : saved_(t_running), changed_(saved_ != owner) {
+        if (changed_) t_running = owner;
+    }
+    RunningAs(const RunningAs&) = delete;
+    RunningAs& operator=(const RunningAs&) = delete;
+    ~RunningAs() {
+        if (changed_) t_running = saved_;
+    }
+
+private:
+    AnvilPlugin* saved_;
+    bool changed_;
+};
+
 inline void log(AnvilLogLevel level, const char* text) noexcept {
-    if (const AnvilHost* h = g_host.load(std::memory_order_acquire)) h->log(self(), level, text);
+    if (const AnvilHost* h = g_host.load(std::memory_order_acquire)) h->log(running(), level, text);
 }
 
 template <class S> constexpr const char* name_of() noexcept {
@@ -157,15 +191,18 @@ inline void report(std::atomic<bool>& reported, const char* kind, const std::str
 }
 
 // A mid hook's or block replacement's callable. Never freed: a game thread
-// may still be inside it after the change is removed.
+// may still be inside it after the change is removed. `owner`: the module
+// whose host registered it, null for the plugin's (as in every adapter).
 template <class F> struct CpuCallback {
     F fn;
     const char* kind;
     std::string where;
+    AnvilPlugin* owner = nullptr;
     std::atomic<bool> reported{false};
 
     static void invoke(AnvilCpuContext* cpu, void* user) noexcept {
         auto* self = static_cast<CpuCallback*>(user);
+        const RunningAs running(self->owner);
         try {
             if constexpr (std::invocable<F&, Cpu&>) {
                 self->fn(*cpu);
@@ -183,10 +220,12 @@ template <class F> struct CpuCallback {
 template <class F> struct EventCallback {
     F fn;
     std::string event;
+    AnvilPlugin* owner = nullptr;
     std::atomic<bool> reported{false};
 
     static void invoke(const char* event, const void* payload, void* context) noexcept {
         auto* self = static_cast<EventCallback*>(context);
+        const RunningAs running(self->owner);
         try {
             if constexpr (std::invocable<F&, std::string_view, const void*>) {
                 self->fn(std::string_view(event), payload);
@@ -208,10 +247,12 @@ template <class F> struct EventCallback {
 template <class S, class F> struct SettingCallback {
     F fn;
     S setting;
+    AnvilPlugin* owner = nullptr;
     std::atomic<bool> reported{false};
 
     static void invoke(AnvilSetting, void* context) noexcept {
         auto* self = static_cast<SettingCallback*>(context);
+        const RunningAs running(self->owner);
         try {
             if constexpr (std::invocable<F&, typename S::Value>) {
                 self->fn(self->setting.get());
@@ -585,28 +626,119 @@ private:
     void* context_ = nullptr;
 };
 
-// The host, as a value: copy it, capture it, or write anvil::Host{} (the
-// plugin's own handle) anywhere once the plugin is loading; module() gives the
-// host of one of its modules. Every change call throws anvil::Error when Anvil
-// refuses it; logging never throws.
+// A C table whose first field is `uint32_t size`: a service's, as
+// Host::service_table gives it, or any other. Its provider may be older than
+// the header this plugin was built with, so its table may end before a field
+// the header declares, and reading that field reads past the provider's
+// table. A Table reads or calls a field only when the provider's size covers
+// it, as the ANVIL_*_HAS macros of the C headers do for one table each:
+//
+//     auto world = host.service_table<AnvilGameWorldService>(ANVIL_GAME_WORLD_SERVICE,
+//                                                            ANVIL_GAME_WORLD_SERVICE_VERSION);
+//     if (!world.has(&AnvilGameWorldService::province_cores)) { /* an older anvil-game */ }
+//     world.call(&AnvilGameWorldService::province_cores, province, cores, 64, &count);
+//
+// The table itself lives for the process; a Table is its address, its size
+// and a name for errors.
+template <class T>
+concept SizedTable = std::is_standard_layout_v<T> && std::is_trivially_copyable_v<T> &&
+                     requires { requires std::is_same_v<decltype(T::size), std::uint32_t>; } &&
+                     (offsetof(T, size) == 0);
+
+template <class T> class Table {
+    static_assert(SizedTable<T>, "anvil::Table<T>: T must be a C table whose first field is uint32_t size");
+
+public:
+    Table() = default;
+    // The table at `table` (null: none); only its size is read here. `name`
+    // names it in call()'s errors.
+    explicit Table(const T* table, std::string_view name = {})
+        : table_(table), size_(table != nullptr ? table->size : 0), name_(name) {}
+
+    explicit operator bool() const noexcept { return table_ != nullptr; }
+    // The provider's size: how many bytes of T its table has.
+    std::uint32_t size() const noexcept { return size_; }
+    // The table's address, whatever its size: read it only as far as size().
+    const T* data() const noexcept { return table_; }
+    // The whole table, when the provider's is at least as long as T; null for
+    // none and for an older provider's shorter table.
+    const T* get() const noexcept { return size_ >= sizeof(T) ? table_ : nullptr; }
+
+    // Whether the provider's table has `field` and, for a function pointer,
+    // gives a function there.
+    template <class M> bool has(M T::*field) const noexcept {
+        const std::optional<M> value = read(field);
+        if constexpr (std::is_pointer_v<M>) {
+            return value.has_value() && *value != nullptr;
+        } else {
+            return value.has_value();
+        }
+    }
+    // The value of `field`; std::nullopt when the provider's table ends
+    // before it.
+    template <class M> std::optional<M> read(M T::*field) const noexcept {
+        if (table_ == nullptr || size_ < end_of(field)) return std::nullopt;
+        return table_->*field;
+    }
+    // Calls the function in `field` with `args`. anvil::Error
+    // (ANVIL_ERROR_UNSUPPORTED) when the provider's table ends before it (an
+    // older provider) or gives no function there.
+    template <class R, class... P, class... A> R call(R (*T::*field)(P...), A&&... args) const {
+        R (*const function)(P...) = read(field).value_or(nullptr);
+        if (function == nullptr) throw Error(ANVIL_ERROR_UNSUPPORTED, missing(end_of(field) - sizeof(function)));
+        return function(std::forward<A>(args)...);
+    }
+
+private:
+    const T* table_ = nullptr;
+    std::uint32_t size_ = 0;
+    std::string name_;
+
+    // Where `field` ends in a table of T: T is standard-layout, so the same
+    // in every table of T.
+    template <class M> static std::size_t end_of(M T::*field) noexcept {
+        static constexpr T probe{};
+        const auto* const base = reinterpret_cast<const char*>(&probe);
+        return static_cast<std::size_t>(reinterpret_cast<const char*>(&(probe.*field)) - base) + sizeof(M);
+    }
+    std::string missing(std::size_t offset) const {
+        const std::string what = name_.empty() ? std::string("the table") : name_;
+        if (table_ == nullptr) return what + ": not available";
+        return std::format("{}: its table ({} bytes) has no function at offset {}; its provider is older than "
+                           "this plugin's header",
+                           what, size_, offset);
+    }
+};
+
+// The host, as a value: copy it, capture it, or write anvil::Host{} anywhere
+// once the plugin is loading; module() gives the host of one of its modules.
+// anvil::Host{} acts for the plugin, except inside a callback that a module's
+// host registered (a mid hook, block replacement, event or setting handler):
+// there it acts for that module, as the host that registered it does.
+// Function-hook detours, redirect targets and import replacements are plain
+// functions the game calls, and the plugin's threads are its own, so there
+// anvil::Host{} is the plugin's: a module's code there keeps a copy of the
+// module's Host. Every change call throws anvil::Error when Anvil refuses it;
+// logging never throws.
 class Host {
 public:
     const AnvilHost& c_api() const { return detail::host(); }
-    AnvilPlugin* self() const noexcept { return handle_ != nullptr ? handle_ : detail::self(); }
+    AnvilPlugin* self() const noexcept { return handle_ != nullptr ? handle_ : detail::running(); }
 
     // The host of module `id`, which plugin.toml declares in [[modules]]
     // (Anvil 1.22.0; ADR 0011): every call on it acts for the
     // module, which Anvil suspends by its own affects_gameplay and opt-ins.
     // std::nullopt when the player turned the module off (its code should not
     // run then); anvil::Error for an undeclared module or an Anvil without
-    // modules (ANVIL_ERROR_UNSUPPORTED).
+    // modules (ANVIL_ERROR_UNSUPPORTED). anvil::Host{} asks as the plugin,
+    // also inside a module's callback; a module's own host has no modules.
     std::optional<Host> module(const char* id) const {
         const AnvilHost& h = c_api();
         if (!ANVIL_HOST_HAS(&h, module) || h.module == nullptr) {
             throw Error(ANVIL_ERROR_UNSUPPORTED, "module: this Anvil has no modules (1.22.0 or newer needed)");
         }
         AnvilPlugin* out = nullptr;
-        const AnvilResult r = h.module(self(), id, &out);
+        const AnvilResult r = h.module(handle_ != nullptr ? handle_ : detail::self(), id, &out);
         if (r == ANVIL_ERROR_DISABLED) return std::nullopt;
         detail::check(r, "module", id);
         Host module_host;
@@ -970,8 +1102,18 @@ public:
     template <class T> void register_service(const char* name, std::uint32_t version, const T& service) const {
         detail::check(c_api().register_service(self(), name, version, &service), "register_service", name);
     }
+    // The provider's table as it registered it, or null. Its provider may be
+    // older than this plugin's header, so read a field only after checking
+    // the table's size (the header's ANVIL_*_HAS macro), or use
+    // service_table.
     template <class T> const T* service(const char* name, std::uint32_t version) const {
         return static_cast<const T*>(c_api().get_service(self(), name, version));
+    }
+    // The same as a Table, which reads and calls only the fields the
+    // provider's table has; an empty Table when no plugin registered `name`
+    // in a version `version` reads.
+    template <class T> Table<T> service_table(const char* name, std::uint32_t version) const {
+        return Table<T>(service<T>(name, version), name);
     }
 
     // `handler(std::string_view event, const void* payload)`, `handler(payload)`
@@ -983,7 +1125,7 @@ public:
                       "(const void*) or ()");
         if constexpr (detail::EventCallable<std::decay_t<F>>) {
             using Callback = detail::EventCallback<std::decay_t<F>>;
-            auto* callback = new Callback{std::forward<F>(handler), event};
+            auto* callback = new Callback{std::forward<F>(handler), event, callback_owner()};
             detail::check(c_api().subscribe(self(), event, &Callback::invoke, callback), "subscribe", event);
             return Subscription(self(), callback->event.c_str(), &Callback::invoke, callback);
         } else {
@@ -1007,7 +1149,7 @@ public:
                       "anvil::Host::subscribe_setting: the handler must be callable as (value) or ()");
         if constexpr (!S::restart) {
             using Callback = detail::SettingCallback<S, std::decay_t<F>>;
-            auto* callback = new Callback{std::forward<F>(handler), setting};
+            auto* callback = new Callback{std::forward<F>(handler), setting, callback_owner()};
             detail::check(c_api().subscribe_setting(self(), setting.id, &Callback::invoke, callback),
                           "subscribe_setting", S::setting_name);
         }
@@ -1016,6 +1158,11 @@ public:
 private:
     // A module's handle (module()); null: the plugin's own.
     AnvilPlugin* handle_ = nullptr;
+
+    // Whose code a callback this host registers is: the module's for a
+    // module's host and for anvil::Host{} inside a module's callback, null
+    // for the plugin's.
+    AnvilPlugin* callback_owner() const noexcept { return handle_ != nullptr ? handle_ : detail::t_running; }
 
     // The log under this host's handle: a module's lines carry its key.
     void emit(AnvilLogLevel level, const char* text) const noexcept {
@@ -1047,7 +1194,7 @@ private:
     Change cpu_change(const char* call, std::string where, Callable&& callable, Request&& request) const {
         using Callback = detail::CpuCallback<F>;
         // Never freed: a game thread may still run it after the change is removed.
-        auto* callback = new Callback{std::forward<Callable>(callable), call, where};
+        auto* callback = new Callback{std::forward<Callable>(callable), call, where, callback_owner()};
         AnvilChange* handle = nullptr;
         detail::check(request(&Callback::invoke, callback, &handle), call, where);
         return Change(handle);

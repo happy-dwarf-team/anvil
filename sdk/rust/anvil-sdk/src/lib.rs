@@ -39,6 +39,12 @@
 //! shorter table, and the crate reads a function only when the table's `size`
 //! covers it, never through a reference to the whole table.
 //!
+//! Ids: host calls take `sym::<NAME>` and `cfg::<NAME>` (plain `u32`s) or the
+//! typed ids `anvil gen --lang rust-sdk` writes in `sym::typed` and
+//! `cfg::typed` ([`SiteSymbol`], [`SlotSymbol`], [`Setting`], …), with which
+//! a symbol of the wrong kind, or a setting where a symbol belongs, does not
+//! compile ([`SymbolId`], [`SettingId`]).
+//!
 //! # A plugin
 //!
 //! ```no_run
@@ -106,6 +112,7 @@ mod error;
 mod event;
 mod fnptr;
 mod host;
+mod id;
 mod panic;
 pub(crate) mod table;
 mod text;
@@ -131,6 +138,10 @@ pub use error::{Error, ErrorCode, Result};
 pub use event::{Event, Payload, PLUGINS_LOADED, RESUMED, SUSPENDED};
 pub use fnptr::{FnPtr, FnSymbol};
 pub use host::{GameInfo, Host, Key, LogLevel};
+pub use id::{
+    CodeId, DataSymbol, FunctionId, PatchId, RawFnSymbol, Setting, SettingId, SettingValue, SiteId,
+    SiteSymbol, SlotId, SlotSymbol, SymbolId,
+};
 pub use panic::catch_panic;
 pub use table::Table;
 pub use text::Tag;

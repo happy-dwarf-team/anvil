@@ -3190,6 +3190,102 @@ fn a_module_is_a_host_of_its_own_handle() {
 }
 
 #[test]
+fn host_current_inside_a_module_callback_is_the_module() {
+    static SEEN: Mutex<Vec<(usize, Option<usize>)>> = Mutex::new(Vec::new());
+    fn seen() {
+        let current = Host::current().unwrap();
+        // module() asks as the plugin, also from a module's callback.
+        let module = current
+            .module("drill_all")
+            .ok()
+            .map(|m| m.raw_plugin() as usize);
+        SEEN.lock()
+            .unwrap()
+            .push((current.raw_plugin() as usize, module));
+    }
+    let (_guard, table) = fake_host();
+    let mut with_modules = *table;
+    with_modules.module = Some(fake_module);
+    let table: &'static AnvilHost = Box::leak(Box::new(with_modules));
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    SEEN.lock().unwrap().clear();
+    let host = Host::current().unwrap();
+    let drill = host.module("drill_all").unwrap();
+    drill.mid_hook(5, |_| seen()).unwrap().keep();
+    host.mid_hook(6, |_| seen()).unwrap().keep();
+    let mut cpu: AnvilCpuContext = unsafe { std::mem::zeroed() };
+    for index in [0, 1, 0] {
+        let (callback, user) = with(|r| r.mid_hooks[index]);
+        let callback: unsafe extern "C" fn(*mut AnvilCpuContext, *mut c_void) =
+            unsafe { std::mem::transmute(callback) };
+        unsafe { callback(&mut cpu, user as *mut c_void) };
+    }
+    // Outside the callbacks the plugin again.
+    assert_eq!(Host::current().unwrap().raw_plugin(), SELF);
+    let module = 0x40D_usize;
+    assert_eq!(
+        *SEEN.lock().unwrap(),
+        [
+            (module, Some(module)),
+            (SELF as usize, Some(module)),
+            (module, Some(module))
+        ]
+    );
+}
+
+unsafe extern "C" fn fake_setting_int(_: *mut AnvilPlugin, setting: AnvilSetting) -> i64 {
+    0x200 + i64::from(setting)
+}
+
+unsafe extern "C" fn fake_setting_bool(_: *mut AnvilPlugin, setting: AnvilSetting) -> i32 {
+    i32::from(setting == 1)
+}
+
+#[test]
+fn a_typed_setting_reads_with_its_type_and_a_plain_id_still_fits() {
+    let (_guard, table) = fake_host();
+    let mut with_settings = *table;
+    with_settings.setting_int = Some(fake_setting_int);
+    with_settings.setting_bool = Some(fake_setting_bool);
+    let host = Host::from_parts(leak_table(with_settings), SELF);
+    const ON: crate::Setting<bool> = crate::Setting::new(1);
+    const BUDGET: crate::Setting<i64> = crate::Setting::new(2);
+    const TOGGLE: crate::Setting<crate::Key> = crate::Setting::new(0x41);
+    assert!(host.setting(ON));
+    assert_eq!(host.setting(BUDGET), 0x202);
+    assert_eq!(host.setting(TOGGLE), crate::Key(0x241));
+    // The plain ids of settings.gen.rs, and a typed one in a call of its own.
+    assert_eq!(host.setting_int(2), 0x202);
+    assert_eq!(host.setting_int(BUDGET), 0x202);
+    assert!(!host.setting_bool(2));
+    assert_eq!(BUDGET.id(), 2);
+}
+
+#[test]
+fn typed_symbols_carry_their_ids() {
+    use crate::{CodeId, PatchId, SiteId, SlotId};
+    fn code(id: impl CodeId) -> u32 {
+        id.symbol_id()
+    }
+    fn site(id: impl SiteId) -> u32 {
+        id.symbol_id()
+    }
+    fn slot(id: impl SlotId) -> u32 {
+        id.symbol_id()
+    }
+    fn patch(id: impl PatchId) -> u32 {
+        id.symbol_id()
+    }
+    let s = crate::SiteSymbol::new(3);
+    assert_eq!((code(s), site(s), patch(s)), (3, 3, 3));
+    assert_eq!(slot(crate::SlotSymbol::new(4)), 4);
+    assert_eq!(patch(crate::DataSymbol::new(5)), 5);
+    assert_eq!(code(crate::RawFnSymbol::new(6)), 6);
+    // A plain id fits every kind; Anvil checks it when the call runs.
+    assert_eq!((code(7), site(7), slot(7), patch(7)), (7, 7, 7, 7));
+}
+
+#[test]
 fn game_reads_the_speed_and_the_pause() {
     let (_guard, table) = fake_host();
     WITH_GAME.store(true, Ordering::Relaxed);

@@ -1,6 +1,7 @@
 //! Writes symbols.gen.rs (and settings.gen.rs, when there is a settings.toml)
 //! into OUT_DIR with `anvil gen --lang rust-sdk`: `--lang rust` and the
-//! typed function symbols of `sym::typed`, which need the anvil-sdk crate.
+//! typed symbols of `sym::typed` (and `cfg::typed`), which need the
+//! anvil-sdk crate.
 //! `ANVIL` names the anvil executable (default: `anvil` on the PATH).
 use std::env;
 use std::path::{Path, PathBuf};

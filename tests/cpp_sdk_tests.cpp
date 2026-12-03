@@ -1,14 +1,19 @@
 // The C++ SDK's hook and swap objects (include/anvil/anvil.hpp) against a fake
 // host table: what a failed request leaves in a reused object, and that one
-// request at a time holds an object.
+// request at a time holds an object. Also anvil::Table, and whom
+// anvil::Host{} acts for inside a module's callbacks.
 #include <anvil/anvil.hpp>
 
 #include "test_support.hpp"
 
+#include <cstddef>
 #include <cstdio>
 #include <functional>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -69,7 +74,38 @@ AnvilResult fake_remove(AnvilPlugin*, AnvilChange*) {
     return ANVIL_OK;
 }
 
-void fake_log(AnvilPlugin*, AnvilLogLevel, const char*) {}
+// The last line logged and the handle it was logged with.
+AnvilPlugin* g_logged_by = nullptr;
+std::string g_logged;
+void fake_log(AnvilPlugin* self, AnvilLogLevel, const char* text) {
+    g_logged_by = self;
+    g_logged = text;
+}
+
+// Callbacks the SDK's adapters registered, with the handle of the call.
+struct Registered {
+    AnvilPlugin* by;
+    AnvilEventCallback event;
+    AnvilCpuCallback cpu;
+    void* context;
+};
+std::vector<Registered> g_registered;
+AnvilResult fake_mid_hook_at(AnvilPlugin* self, void*, const void*, size_t, AnvilCpuCallback callback, void* user,
+                             AnvilChange** out) {
+    g_registered.push_back({self, nullptr, callback, user});
+    *out = handle_of(++g_fake.handles);
+    return ANVIL_OK;
+}
+void run_registered(size_t i) {
+    const Registered& r = g_registered.at(i);
+    if (r.event != nullptr) {
+        r.event("test.event", nullptr, r.context);
+    } else {
+        AnvilCpuContext cpu{};
+        r.cpu(&cpu, r.context);
+    }
+}
+
 AnvilResult fake_begin(AnvilPlugin*) { return ANVIL_OK; }
 AnvilResult fake_commit(AnvilPlugin* owner) {
     if (g_fake.fail_commit_of != nullptr) return owner == g_fake.fail_commit_of ? g_fake.commit : ANVIL_OK;
@@ -77,10 +113,22 @@ AnvilResult fake_commit(AnvilPlugin* owner) {
 }
 
 AnvilPlugin* const kModule = reinterpret_cast<AnvilPlugin*>(static_cast<uintptr_t>(0x40D));
-AnvilResult fake_module(AnvilPlugin*, const char*, AnvilPlugin** out) {
+AnvilPlugin* g_module_asked_by = nullptr;
+AnvilResult fake_module(AnvilPlugin* self, const char*, AnvilPlugin** out) {
+    g_module_asked_by = self;
     *out = kModule;
     return ANVIL_OK;
 }
+
+// A service table as a newer header declares it; an older provider's ends
+// after `first`.
+struct TestService {
+    uint32_t size;
+    int (*first)(int);
+    int (*second)(int, int);
+};
+int service_first(int x) { return x * 2; }
+int service_second(int x, int y) { return x + y; }
 void fake_abort(AnvilPlugin*) { ++g_fake.aborts; }
 
 // The last subscription, and the one an unsubscribe named.
@@ -93,6 +141,7 @@ struct FakeSubscription {
 FakeSubscription g_subscribed, g_unsubscribed;
 AnvilResult fake_subscribe(AnvilPlugin* self, const char* event, AnvilEventCallback callback, void* context) {
     g_subscribed = {self, event, callback, context};
+    g_registered.push_back({self, callback, nullptr, context});
     return ANVIL_OK;
 }
 AnvilResult fake_unsubscribe(AnvilPlugin* self, const char* event, AnvilEventCallback callback, void* context) {
@@ -117,6 +166,7 @@ AnvilHost make_host() {
     h.module = &fake_module;
     h.subscribe = &fake_subscribe;
     h.unsubscribe = &fake_unsubscribe;
+    h.mid_hook_at = &fake_mid_hook_at;
     return h;
 }
 
@@ -465,6 +515,71 @@ int main() {
         const anvil::Subscription kept = h.subscribe("x.g", [] {});
         CHECK(kept.end() == ANVIL_ERROR_UNSUPPORTED && g_unsubscribed.callback == nullptr);
         anvil::detail::g_host.store(&host);
+    });
+
+    run("Table: reads and calls only what the provider's table has", [&] {
+        const auto unsupported = [](auto&& body) {
+            try {
+                body();
+            } catch (const anvil::Error& e) {
+                return e.result() == ANVIL_ERROR_UNSUPPORTED && std::string(e.what()).starts_with("test.service");
+            }
+            return false;
+        };
+        // An older provider: its table ends after `first`.
+        const TestService older{static_cast<uint32_t>(offsetof(TestService, second)), &service_first, nullptr};
+        const anvil::Table<TestService> t(&older, "test.service");
+        CHECK(t && t.size() == offsetof(TestService, second) && t.get() == nullptr && t.data() == &older);
+        CHECK(t.has(&TestService::first) && !t.has(&TestService::second));
+        CHECK(t.read(&TestService::size) == older.size && !t.read(&TestService::second).has_value());
+        CHECK(t.call(&TestService::first, 21) == 42);
+        CHECK(unsupported([&] { t.call(&TestService::second, 1, 2); }));
+        // A table as long as the header's, with a hole.
+        const TestService whole{sizeof(TestService), nullptr, &service_second};
+        const anvil::Table<TestService> w(&whole, "test.service");
+        CHECK(w.get() == &whole && !w.has(&TestService::first) && w.has(&TestService::second));
+        CHECK(w.call(&TestService::second, 40, 2) == 42 && unsupported([&] { w.call(&TestService::first, 1); }));
+        // No table.
+        const anvil::Table<TestService> none(nullptr, "test.service");
+        CHECK(!none && none.size() == 0 && !none.has(&TestService::first));
+        CHECK(unsupported([&] { none.call(&TestService::first, 1); }));
+    });
+
+    run("Host{}: inside a callback a module's host registered it acts for the module", [&] {
+        g_fake = {};
+        g_registered.clear();
+        AnvilPlugin* const plugin = anvil::detail::self();
+        const std::optional<anvil::Host> m = h.module("drill_all");
+        AnvilPlugin* in_module = nullptr;
+        AnvilPlugin* in_plugin = nullptr;
+        AnvilPlugin* after_nested = nullptr;
+        AnvilPlugin* later = nullptr;
+        AnvilPlugin* in_mid_hook = nullptr;
+        m->subscribe("test.module", [&] {  // [0]
+            in_module = anvil::Host{}.self();
+            anvil::Host{}.subscribe("test.later", [&] { later = anvil::Host{}.self(); });  // [3], the module's
+            (void)anvil::Host{}.module("drill_all");  // asked as the plugin: a module has no modules
+            run_registered(1);  // the plugin's handler, run inside the module's
+            after_nested = anvil::Host{}.self();
+            throw std::runtime_error("the module's handler failed");
+        });
+        h.subscribe("test.plugin", [&] { in_plugin = anvil::Host{}.self(); });  // [1]
+        const anvil::Change mid = m->mid_hook_at(address, [&] { in_mid_hook = anvil::Host{}.self(); });  // [2]
+        g_logged_by = nullptr;
+        run_registered(0);
+        CHECK(in_module == kModule && in_plugin == plugin && after_nested == kModule);
+        CHECK(g_module_asked_by == plugin);
+        // The adapter logged the exception as the module's.
+        CHECK(g_logged_by == kModule && g_logged.find("the module's handler failed") != std::string::npos);
+        // Registered from the module's code: the module's call and the module's callback.
+        CHECK(g_registered.size() == 4 && g_registered[2].by == kModule && g_registered[3].by == kModule);
+        run_registered(2);
+        run_registered(3);
+        CHECK(in_mid_hook == kModule && later == kModule);
+        // Outside any callback, and in the plugin's own: the plugin.
+        CHECK(anvil::Host{}.self() == plugin);
+        run_registered(1);
+        CHECK(in_plugin == plugin);
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

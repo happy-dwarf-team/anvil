@@ -93,8 +93,10 @@ wraps the services Anvil ships (`anvil::game`, `anvil::world`, `anvil::panel`,
 [`anvil-sys`](https://crates.io/crates/anvil-sys). `bin/anvil.exe gen --lang rust
 symbols.toml <out-dir>` writes `symbols.gen.rs`: symbol ids, a function type per
 `signature`, the values and the symbols fingerprint's export (include the file once
-per crate); `--lang rust-sdk` adds `sym::typed` for anvil-sdk's
-safe `Host::hook_symbol`. `examples/hello-rust` (hooks on declared symbols, with
+per crate); `--lang rust-sdk` adds `sym::typed` (each symbol with its kind, a
+function with its type for anvil-sdk's safe `Host::hook_symbol`) and, for a
+`settings.toml`, `cfg::typed` (each setting with its value type, for
+`Host::setting`). `examples/hello-rust` (hooks on declared symbols, with
 a `build.rs`) and `examples/panel-rust` (the world service and an overlay panel,
 no game addresses) are in the repository and in the release package, under
 `anvil/docs/examples`; link the C runtime statically
