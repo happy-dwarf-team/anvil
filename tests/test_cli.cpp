@@ -3,6 +3,7 @@
 // instruction boundaries, symbols.lock, the output formats and exit codes.
 // Usage: anvil_cli_tests <path of anvil.exe>
 #include "cli/check.hpp"
+#include "cli/fill.hpp"
 #include "cli/gen.hpp"
 #include "core/game_build.hpp"
 #include "core/manifest.hpp"
@@ -943,6 +944,112 @@ int main(int argc, char** argv) {
                        "nothing written to --dump-bytes: the plugin has no symbols.toml"));
     });
 
+    run("check --fill writes the digest form from bytes, and from eu4.exe for rva and size", [&] {
+        std::string error;
+        const auto reader = FileImageReader::load(fx.exe, error);
+        CHECK(reader.has_value());
+        if (!reader) return;
+        const FillGame game{&*reader, "test-build", "eu4.exe"};
+        const auto digest = [](std::vector<uint8_t> bytes) { return sha256_bytes(bytes.data(), bytes.size()); };
+        const std::string speed = digest({0x48, 0x8B, 0x00, 0x18, 0x04, 0x00, 0x00, 0xC3});  // +2 is `any`
+        const std::string root = digest({0x48, 0x8B, 0x05, 0xF1, 0x1F, 0x00, 0x00, 0x8B, 0x98, 0xD0, 0x1D, 0x00, 0x00});
+
+        // Every bytes becomes sha256, size and any; each value gets `is`; the rest stays.
+        const FillResult good = fill_symbols(kGoodSymbols, "symbols.toml", &game);
+        CHECK(good.changed && good.problems.empty());
+        CHECK(contains(good.text, "[symbol.speed_object]\nrva = 0x1000\nsha256 = \"" + speed + "\"\nsize = 8\nany = [2]\n"
+                                  "memory = \"code\"\n"));
+        CHECK(contains(good.text, "rva = 0x1010\nsha256 = \"" + root + "\"\nsize = 13\nmemory = \"code\"\n"
+                                  "values.root        = { at = 3, rip_relative = 7, type = \"Root\", is = 0x3008 }\n"
+                                  "values.date_offset = { at = 9, size = 4, is = 0x1DD0 }\n"));
+        CHECK(contains(good.text, "export = \"Exported_fn\"\nsha256 = \"" + digest({0x53, 0x55, 0x48, 0x83, 0xEC, 0x20}) +
+                                  "\"\nsize = 6\nsignature"));
+        CHECK(contains(good.text, "values.frame = { at = 5, size = 1, is = 0x20 }"));
+        CHECK(contains(good.text, "note = \"returns the */ speed object\"\n") && !contains(good.text, "bytes"));
+        CHECK(good.notes.size() == 8 && good.notes[0].line == 5 && contains(good.notes[0].message, "symbol speed_object: bytes written as sha256, size and any"));
+        // Without the game the bytes give the same file.
+        CHECK(fill_symbols(kGoodSymbols, "symbols.toml", nullptr).text == good.text);
+        // The written file verifies, and a second fill finds nothing to do.
+        const fs::path dir = fx.plugin("fill-good", kGoodSymbols);
+        CheckOptions options;
+        options.plugin_dir = dir;
+        options.exe = fx.exe;
+        options.fill = true;
+        const std::string sha = fx.exe_sha256;
+        options.build_of = [sha](std::string_view actual) -> const char* { return actual == sha ? "test-build" : nullptr; };
+        const CheckReport filled = check_plugin(options);
+        print_problems(filled);
+        CHECK(filled.exit_code == kExitOk && filled.lock == "written" && read(dir / "symbols.toml") == good.text);
+        CHECK(std::any_of(filled.notes.begin(), filled.notes.end(), [](const Problem& n) { return contains(n.message, "bytes written as sha256"); }));
+        const CheckReport again = check_plugin(options);
+        CHECK(again.exit_code == kExitOk && read(dir / "symbols.toml") == good.text);
+        CHECK(std::any_of(again.notes.begin(), again.notes.end(), [](const Problem& n) { return n.message == "--fill: nothing to fill"; }));
+
+        // rva and size only: the sha256 of eu4.exe's bytes, before size; a value's `is` from them too. CRLF stays.
+        const std::string sized = "build = \"test-build\"\r\n\r\n[symbol.s]  # site\r\nrva = 0x1010\r\nsize = 13  # mov, mov\r\n"
+                                  "memory = \"code\"\r\nvalues.date_offset = { at = 9, size = 4 }\r\n";
+        const FillResult from_game = fill_symbols(sized, "symbols.toml", &game);
+        CHECK(from_game.problems.empty() && from_game.text == "build = \"test-build\"\r\n\r\n[symbol.s]  # site\r\nrva = 0x1010\r\n"
+                                                              "sha256 = \"" + root + "\"\r\nsize = 13  # mov, mov\r\nmemory = \"code\"\r\n"
+                                                              "values.date_offset = { at = 9, size = 4, is = 0x1DD0 }\r\n");
+        CHECK(from_game.notes.size() == 2 && from_game.notes[0].line == 5 &&
+              from_game.notes[0].message == "symbol s: sha256 of 13 bytes at rva 0x1010 read from eu4.exe");
+        CHECK(parse_symbols_text(from_game.text).file.has_value());
+        // Without the game it stays, with a note.
+        const FillResult no_game = fill_symbols(sized, "symbols.toml", nullptr);
+        CHECK(!no_game.changed && no_game.notes.size() == 1 && contains(no_game.notes[0].message, "size without sha256 stays"));
+
+        // Bytes that differ from eu4.exe: nothing is written.
+        const std::string wrong = std::string(kGoodSymbols) + "\n[symbol.wrong]\nrva = 0x1060\nbytes = \"E3 11\"\nmemory = \"code\"\n";
+        const FillResult refused = fill_symbols(wrong, "symbols.toml", &game);
+        CHECK(!refused.changed && refused.text == wrong && refused.notes.empty() && refused.problems.size() == 1 &&
+              refused.problems[0].line == 45 &&
+              refused.problems[0].message == "symbol wrong: bytes differ from eu4.exe at rva 0x1060 +0x1, so they stay as they are; fix the bytes or the rva");
+        const fs::path wrong_dir = fx.plugin("fill-wrong", wrong);
+        options.plugin_dir = wrong_dir;
+        const CheckReport wrong_report = check_plugin(options);
+        CHECK(wrong_report.exit_code == kExitProblems && read(wrong_dir / "symbols.toml") == wrong);
+
+        // Several builds: inline, header and dotted build tables, a multi-line bytes, an `is` only when every build gives it.
+        const std::string builds =
+            "builds = [\"test-build\", \"other-build\"]\n"
+            "[symbol.a]\nmemory = \"code\"\nvalues.target = { at = 3, rip_relative = 7 }\nvalues.low = { at = 3, size = 1 }\n"
+            "build.\"test-build\" = { rva = 0x1010, bytes = \"48 8B 05 F1 1F 00 00\" }\n"
+            "build.\"other-build\" = { rva = 0x1020, bytes = \"48 8B 05 E1 1F 00 00\" }  # the same target\n"
+            "[symbol.b]\nmemory = \"code\"\n"
+            "[symbol.b.build.\"test-build\"]\nrva = 0x1000\nbytes = \"\"\"\n48 8B ?? 18\n04 00 00 C3\"\"\"  # two lines\n"
+            "[symbol.b.build.\"other-build\"]\nrva = 0x1100\nsha256 = \"" + std::string(64, 'A') + "\"\nsize = 8\n"
+            "[symbol.c]\nmemory = \"code\"\nsize = 6\nbuild.\"test-build\".rva = 0x1040\n"
+            "build.\"other-build\".rva = 0x1040\nbuild.\"other-build\".sha256 = \"" + std::string(64, 'B') + "\"\n"
+            "[symbol.d]\nmemory = \"code\"\nbuild.\"test-build\".bytes = \"53 55\"\nbuild.\"test-build\".rva = 0x1040\n"
+            "absent = [\"other-build\"]\n";
+        const FillResult several = fill_symbols(builds, "symbols.toml", &game);
+        CHECK(several.problems.empty());
+        CHECK(contains(several.text, "values.target = { at = 3, rip_relative = 7, is = 0x3008 }\nvalues.low = { at = 3, size = 1 }\n"));
+        CHECK(contains(several.text, "build.\"test-build\" = { rva = 0x1010, sha256 = \"" +
+                                         digest({0x48, 0x8B, 0x05, 0xF1, 0x1F, 0x00, 0x00}) + "\", size = 7 }\n"));
+        CHECK(contains(several.text, "build.\"other-build\" = { rva = 0x1020, sha256 = \"" +
+                                         digest({0x48, 0x8B, 0x05, 0xE1, 0x1F, 0x00, 0x00}) + "\", size = 7 }  # the same target\n"));
+        CHECK(contains(several.text, "[symbol.b.build.\"test-build\"]\nrva = 0x1000\nsha256 = \"" + speed + "\"  # two lines\nsize = 8\nany = [2]\n["));
+        CHECK(contains(several.text, "build.\"test-build\".rva = 0x1040\nbuild.\"test-build\".sha256 = \"" +
+                                         digest({0x53, 0x55, 0x48, 0x83, 0xEC, 0x20}) + "\"\n"));
+        CHECK(contains(several.text, "build.\"test-build\".sha256 = \"" + digest({0x53, 0x55}) + "\"\nbuild.\"test-build\".size = 2\n"));
+        const auto parsed = parse_symbols_text(several.text);
+        CHECK(parsed.file.has_value());
+        if (!parsed.file) std::printf("  %s (line %u)\n%s\n", parsed.error.c_str(), parsed.line, several.text.c_str());
+        // A size for every build cannot take one build's sha256.
+        const std::string shared = "builds = [\"test-build\", \"other-build\"]\n[symbol.s]\nrva = 0x1000\nsize = 8\nmemory = \"code\"\n";
+        const FillResult no_place = fill_symbols(shared, "symbols.toml", &game);
+        CHECK(!no_place.changed && no_place.problems.size() == 1 && no_place.problems[0].line == 4 &&
+              contains(no_place.problems[0].message, "symbol s (build test-build): size is given for every build"));
+        // An exe of a build the file does not declare is not read.
+        const FillGame other{&*reader, "other-build", "eu4.exe"};
+        const FillResult undeclared = fill_symbols(sized, "symbols.toml", &other);
+        CHECK(!undeclared.changed && contains(undeclared.notes[0].message, "declares no build other-build"));
+        // A file that does not parse is left to the check.
+        CHECK(!fill_symbols("build = [", "symbols.toml", &game).changed);
+    });
+
     run("gen with several builds: a value is a constant only when every build has it", [] {
         const auto file = parse_symbols_text("builds = [\"a\", \"b\"]\n[symbol.s]\nmemory = \"code\"\n"
                                              "values.same = { at = 0, size = 1 }\nvalues.differs = { at = 3, size = 4 }\n"
@@ -1066,6 +1173,13 @@ int main(int argc, char** argv) {
         CHECK(run_anvil(anvil, "check " + quoted(good) + " --format xml").exit_code == 2);
         CHECK(run_anvil(anvil, "check " + quoted(good) + " --exe").exit_code == 2);
         CHECK(run_anvil(anvil, "check " + quoted(good) + " --game " + quoted(fx.root)).exit_code == 2);
+        // --fill: not with --game; with an exe anvil.exe does not know, only bytes are rewritten.
+        CHECK(run_anvil(anvil, "check --game " + quoted(fx.root) + " --fill").exit_code == 2);
+        const fs::path to_fill = fx.plugin("cli-fill", kGoodSymbols);
+        const Run fill = run_anvil(anvil, "check " + quoted(to_fill) + " --fill --exe " + quoted(fx.exe));
+        CHECK(fill.exit_code == 1 && contains(fill.out, "note: --fill: Anvil does not know the build of eu4.exe") &&
+              contains(fill.out, "symbols.toml:5: note: symbol speed_object: bytes written as sha256, size and any"));
+        CHECK(read(to_fill / "symbols.toml") == fill_symbols(kGoodSymbols, "symbols.toml", nullptr).text);
         // --dump-bytes goes with --exe, not with --game, and never into the plugin folder.
         CHECK(run_anvil(anvil, "check " + quoted(good) + " --dump-bytes " + quoted(fx.root / "d.toml")).exit_code == 2);
         CHECK(run_anvil(anvil, "check --game " + quoted(fx.root) + " --dump-bytes " + quoted(fx.root / "d.toml")).exit_code == 2);

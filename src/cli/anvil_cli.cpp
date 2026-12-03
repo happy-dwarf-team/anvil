@@ -43,7 +43,7 @@ void print_usage(std::FILE* out) {
                "      --lang given more than once writes each language named.\n"
                "      A file whose content would not change is not rewritten.\n"
                "  check <plugin-dir> [--exe <eu4.exe> [--dump-bytes <file>]] [--format text|json|github]\n"
-               "       [--complete-translations]\n"
+               "       [--complete-translations] [--fill]\n"
                "      check plugin.toml, symbols.toml, settings.toml and translations/<code>.toml against\n"
                "      their schemas. With\n"
                "      --exe, also the game build, every symbol (bytes, memory, pointers, exports, values) and\n"
@@ -54,6 +54,10 @@ void print_usage(std::FILE* out) {
                "      to <file>, as `bytes` lines for your own copy (porting, writing a symbol); never inside\n"
                "      the plugin folder, and over an existing file only an earlier dump. The file holds the\n"
                "      game's code: keep it out of Git and out of releases.\n"
+               "      --fill first writes symbols.toml in the digest form: every `bytes` becomes sha256,\n"
+               "      size and any; with --exe, a symbol of its build that gives rva and size only gets the\n"
+               "      sha256 of those bytes, and a value its `is` when every build gives the same. Comments\n"
+               "      and layout stay; nothing is written when bytes differ from eu4.exe.\n"
                "  check --game <EU4 folder> [--format text|json|github] [--user-dir <folder>]\n"
                "       [--host-version <x.y.z>]\n"
                "      check every plugin in <folder>/anvil/plugins against <folder>/eu4.exe (nothing is\n"
@@ -280,6 +284,8 @@ int run_check(const std::vector<std::wstring>& args) {
             options.dump_bytes = *file;
         } else if (args[i] == L"--complete-translations") {
             options.complete_translations = true;
+        } else if (args[i] == L"--fill") {
+            options.fill = true;
         } else if (args[i].starts_with(L"--")) {
             return usage_error("check: unknown option " + utf8(args[i]));
         } else {
@@ -289,8 +295,9 @@ int run_check(const std::vector<std::wstring>& args) {
     if (user_dir && !game) return usage_error("check: --user-dir goes with --game");
     if (host_version && !game) return usage_error("check: --host-version goes with --game");
     if (game) {
-        if (!positional.empty() || !options.exe.empty() || options.complete_translations || !options.dump_bytes.empty()) {
-            return usage_error("check: --game takes the EU4 folder only (not a <plugin-dir>, --exe or --dump-bytes)");
+        if (!positional.empty() || !options.exe.empty() || options.complete_translations || !options.dump_bytes.empty() ||
+            options.fill) {
+            return usage_error("check: --game takes the EU4 folder only (not a <plugin-dir>, --exe, --dump-bytes or --fill)");
         }
         GameOptions game_options;
         game_options.game_dir = *game;

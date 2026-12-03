@@ -53,6 +53,12 @@ struct CheckOptions {
     // own copy (porting, a local `bytes` form). Refused inside the plugin folder
     // and over a file an earlier dump did not write; empty: nothing is written.
     std::filesystem::path dump_bytes;
+    // --fill (ADR 0003): before the check, rewrite symbols.toml in the digest
+    // form (fill_symbols): every `bytes` as sha256, size and any, and with an
+    // exe of a build it declares, the sha256 of each placement that gives rva
+    // and size only, and a value's `is`. Nothing is written when the fill has
+    // a problem; each key written is a note.
+    bool fill = false;
 };
 
 // A verified `memory = "code"` symbol with declared bytes: [rva, rva + size).
