@@ -22,6 +22,7 @@
 #include "net/release_check.hpp"
 #include "start_menu.hpp"
 #include "team_list.hpp"
+#include "write_gate.hpp"
 #include "core/log_line.hpp"
 #include "core/trusted_list.hpp"
 #include "test_image.hpp"
@@ -2203,6 +2204,37 @@ int main(int argc, char** argv) {
         CHECK(!read_step_request(step_dir, write_step_request(step_dir, approve, nullptr, error), error));
         keep.plugin_hash = "short";
         CHECK(!read_step_request(step_dir, write_step_request(step_dir, keep, nullptr, error), error));
+    });
+
+    run("write gate: one reason per state, and the game looked for again at the click", [] {
+        FolderActivity a;
+        CHECK(write_block(a) == WriteBlock::None);
+        a.reading = true;
+        CHECK(write_block(a) == WriteBlock::Reading);
+        CHECK(contains(write_block_reason(WriteBlock::Reading), "still reading"));  // not "Install Anvil first"
+        a.elevating = true;
+        CHECK(write_block(a) == WriteBlock::Elevating);
+        a.game_running = true;
+        CHECK(write_block(a) == WriteBlock::GameRunning);
+        a.series = true;  // a series runs the game itself: never "close it"
+        CHECK(write_block(a) == WriteBlock::Series);
+        FolderActivity none;
+        none.anvil_read = false;
+        CHECK(write_block(none) == WriteBlock::NoAnvil);
+
+        // The game started after the last poll: the click finds it (ADR 0013 point 6).
+        int probes = 0;
+        const auto running = [&probes] { ++probes; return true; };
+        WriteCheck c = check_write_now(FolderActivity{}, running);
+        CHECK(c.block == WriteBlock::GameRunning && c.game_seen_now && probes == 1);
+        c = check_write_now(FolderActivity{}, [] { return false; });
+        CHECK(c.block == WriteBlock::None && !c.game_seen_now);
+        // Already known: no probe.
+        FolderActivity series;
+        series.series = true;
+        c = check_write_now(series, running);
+        CHECK(c.block == WriteBlock::Series && probes == 1);
+        CHECK(write_block_reason(WriteBlock::None).empty());
     });
 
     manager_benchmark_tests();
