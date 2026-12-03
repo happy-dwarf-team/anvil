@@ -218,6 +218,10 @@ _Avoid_: daily tick hook, after tick, end of tick
 The span of a callback `anvil-script` makes from the game's update (a Day end, an effect's execution or description) in which `anvil-game.world` answers, though no frame has ended. Only `anvil-script` opens it.
 _Avoid_: world lock, snapshot, mid-tick reads
 
+**Scripted effect run**:
+One execution of a mod's scripted effect that a gameplay plugin asks for through `anvil-script.scripted_effects`, with arguments, on a province or a country, inside the plugin's own Day end callback or its own effect's execution. It is how a plugin changes the world: the game's effects make the change.
+_Avoid_: write, command, script call
+
 ### The script profiler
 
 **Script block**:

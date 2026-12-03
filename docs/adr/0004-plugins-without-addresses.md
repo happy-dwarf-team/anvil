@@ -185,6 +185,8 @@ An outline, no API. Changing the game is possible today for a plugin that declar
 
 So the first useful step, when it comes, is a small service that posts a short list of existing commands, for plugins with `affects_gameplay = true`. Everything else stays what it is today, a hook at the author's own risk.
 
+Amended 2026-12-03 (Anvil 1.29, [ADR 0018](0018-scripted-effect-runs.md)). That service is `anvil-game.commands` (1.17, anvil#256), and it stays the path for what a player does. Point 1 no longer covers every change: inside the update, at the two points of point 2 that `anvil-script` gives a gameplay plugin (the Day end and the execution of its own effect), the plugin may run a mod's scripted effect through `anvil-script.scripted_effects`, and the game's own effects make the change there. As point 1 says of anything that is not a command, it needs the same plugin, version and timing on every machine, and the same mod. ADR 0018 goes through points 3 to 8 for it; it was not tried in multiplayer.
+
 ## What each stage gives
 
 | | 1a. Reads, date, player | 1b. War | 2. Panel | 3. Changes |

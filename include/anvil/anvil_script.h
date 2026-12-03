@@ -242,7 +242,9 @@ typedef struct AnvilScriptScriptedEffectsService {
      *   INVALID_ARGUMENT  a name or a value that is not as above, the same
      *                     argument twice, or not exactly one of province and
      *                     country
-     *   UNSUPPORTED       a province, without anvil-game.world to check it
+     *   UNSUPPORTED       a province, without anvil-game.world to check it:
+     *                     no anvil-game 1.29, or a save that loads (an
+     *                     on_startup effect), when the world is closed
      *   NOT_FOUND         no scripted effect of that name, no country with
      *                     that tag, or no province with that ID
      *   OUT_OF_MEMORY */

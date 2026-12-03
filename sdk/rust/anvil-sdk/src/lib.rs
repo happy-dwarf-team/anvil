@@ -16,7 +16,8 @@
 //!   [`world`] (`anvil-game.world`), [`camera`] (`anvil-game.camera`),
 //!   [`panel`] (`anvil-overlay.panel`),
 //!   [`benchmark`] (`anvil.benchmark`), [`map`] (`anvil-map.modes`),
-//!   [`script`] (`anvil-script.effects`, `anvil-script.day_end`),
+//!   [`script`] (`anvil-script.effects`, `anvil-script.day_end`,
+//!   `anvil-script.scripted_effects`),
 //!   [`log_throttle`] (`anvil-log-throttle.messages`) and [`modset`]
 //!   (`anvil.modset`).
 //!

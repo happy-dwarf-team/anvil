@@ -63,7 +63,8 @@ What it gives over the C ABI:
   `anvil::panel` (`anvil-overlay.panel`), `anvil::input`
   (`anvil-overlay.input`), `anvil::benchmark`
   (`anvil.benchmark`), `anvil::map` (`anvil-map.modes` and its events) and
-  `anvil::script` (`anvil-script.effects` and `anvil-script.day_end`). A
+  `anvil::script` (`anvil-script.effects`, `anvil-script.day_end` and
+  `anvil-script.scripted_effects`). A
   function a running service is too old to have answers
   `ErrorCode::Unsupported`.
 
