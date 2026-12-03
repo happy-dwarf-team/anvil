@@ -1,8 +1,8 @@
 # The catalog files are signed with an offline key, and the download mirror is checked against GitHub
 
-Status: **proposed** (2026-12-03), for the maintainer to accept or reject. Nothing of it is built. Generating the keys and changing hosting, DNS or repository secrets are the maintainer's own steps, listed in "The maintainer's steps"; none of them was done.
+Status: **accepted** (2026-12-03) by the maintainer (anvil#731), who chose to sign `plugins.json` too, to keep the sequence floor per game folder and to keep the primary key on a hardware token. Not built yet: it is built for 1.29.0 in changes of its own. Generating the keys and changing hosting, DNS or repository secrets are the maintainer's own steps, listed in "The maintainer's steps"; none of them was done.
 
-The team's list (`catalog/trusted.json`, [ADR 0016](0016-team-reviewed-plugin-list.md)) decides what Anvil approves for every player who turned on **Approve from the team's list**, and the catalog (`catalog/plugins.json`, [ADR 0002](0002-manager-plugin-catalog.md)) decides which zip the Manager installs into `anvil/plugins`, where a plugin loads without an approval. Both are read from `main` over HTTPS, and nothing but the repository's own rules stands between a commit on `main` and what players run. The download mirror `dl.happydwarf.dev` serves `AnvilManager.exe` to players who reach GitHub badly, and after the upload nothing checks it. This ADR proposes a signature on the two catalog files that a merge alone cannot produce, and checks of the mirror that do not trust the mirror.
+The team's list (`catalog/trusted.json`, [ADR 0016](0016-team-reviewed-plugin-list.md)) decides what Anvil approves for every player who turned on **Approve from the team's list**, and the catalog (`catalog/plugins.json`, [ADR 0002](0002-manager-plugin-catalog.md)) decides which zip the Manager installs into `anvil/plugins`, where a plugin loads without an approval. Both are read from `main` over HTTPS, and nothing but the repository's own rules stands between a commit on `main` and what players run. The download mirror `dl.happydwarf.dev` serves `AnvilManager.exe` to players who reach GitHub badly, and after the upload nothing checks it. This ADR decides a signature on the two catalog files that a merge alone cannot produce, and checks of the mirror that do not trust the mirror.
 
 How to read the evidence. **[code]**: read in this repository on `main` at e669235. **[docs]**: read in a provider's documentation. **[hypothesis]**: not checked.
 
@@ -16,7 +16,7 @@ How to read the evidence. **[code]**: read in this repository on `main` at e6692
 | `plugins.json` and `trusted.json` themselves | Their schema; HTTPS to `raw.githubusercontent.com` with WinHTTP's default certificate checks (`src/net/https.cpp`, no pinning) [code] | At every fetch; the built-in copies are part of the release's bytes | Anyone who can put a commit on `main` changes them: an owner's token, a session or a workflow working with it, a compromised account, a merge by mistake. CODEOWNERS and ADR 0016 point 8 are rules, not checks, and the list's CI accepts a well-formed entry for any attested release. Also anything that can answer for the host: a TLS-intercepting proxy whose root the player installed |
 | What loads | `trust.toml`'s folder hashes against the mod folder and the approved copy [code] | At every start, by the loader | The loader never reads the list or the catalog (ADR 0016 point 17) |
 
-## Decision (proposed)
+## Decision
 
 1. **Both catalog files get a signed envelope next to them.** `catalog/trusted.signed.json` and `catalog/plugins.signed.json` carry the file's exact bytes and the signatures over them:
 
@@ -86,6 +86,8 @@ None of these was done; each needs the maintainer's own accounts and devices.
 2. A release whose Manager and overlay fetch and verify the envelopes, and whose `release.yml` refuses unsigned built-in copies.
 3. The mirror's weekly check and the lock rules (independent of 1 and 2).
 4. The install page's hash line and versioned link, in anvil-website, with the safety page there that describes the mirror.
+
+Until `catalog/keys.json` holds the maintainer's keys, step 1's CI check does not require envelopes, and a build whose `keys.json` holds no key reads the plain files as 1.29's readers do and says so in `anvil.log`. `release.yml` refuses to build a release whose `keys.json` lacks a primary and a recovery key or whose envelopes do not verify, so no release ships that way: the release that brings step 2 waits for the maintainer's steps 1 to 4.
 
 ## Compatibility
 
