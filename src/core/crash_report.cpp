@@ -871,7 +871,13 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
     }
 
     if (in.seen_count > 0) {
-        t.put("\r\nFatal-looking exceptions seen first (vectored handler; some may have been handled):\r\n");
+        if (in.seen_total > in.seen_count) {
+            t.putf("\r\nFatal-looking exceptions seen first (vectored handler; the last %zu of %zu, oldest first; some "
+                   "may have been handled):\r\n",
+                   in.seen_count, in.seen_total);
+        } else {
+            t.put("\r\nFatal-looking exceptions seen first (vectored handler; some may have been handled):\r\n");
+        }
         for (size_t i = 0; i < in.seen_count; ++i) {
             const SeenException& e = in.seen[i];
             Located at;
@@ -1008,7 +1014,9 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
         }
         j.put("}");
     }
-    j.put(loadable == 0 ? "],\n  \"earlier_exceptions\": [" : "\n  ],\n  \"earlier_exceptions\": [");
+    j.put(loadable == 0 ? "],\n" : "\n  ],\n");
+    j.putf("  \"earlier_exceptions_total\": %zu,\n  \"earlier_exceptions\": [",
+           in.seen_total > in.seen_count ? in.seen_total : in.seen_count);
     for (size_t i = 0; i < in.seen_count; ++i) {
         const SeenException& e = in.seen[i];
         Located at;

@@ -14,7 +14,7 @@ namespace anvil::crash {
 // Crash capture (design §12). Installed once per process at the entry point:
 //
 //  - A vectored handler records fatal-looking exceptions (first chance) in
-//    memory: no IO, no allocation, at most 8. On a stack overflow it also
+//    memory: no IO, no allocation, the last 8. On a stack overflow it also
 //    hands the exception to the helper thread (below), because the crashed
 //    thread may have no stack left for the filter.
 //  - An unhandled-exception filter ahead of EU4's: Anvil sets it before the
@@ -29,7 +29,9 @@ namespace anvil::crash {
 //    loaded and a minidump file already open, writes every report while the
 //    crashed thread waits, so a crash with little stack or a broken heap is
 //    still written. After the report it adds a small minidump and names it
-//    in the report.
+//    in the report. A later crash gets a report of its own, up to 4 a
+//    process; a crash while a report is written waits for it and gets none,
+//    and a crash once the process exits gets none.
 //
 // Reports go to <crash_dir>/<time>.json, .txt and .dmp; the last 10 are kept.
 // While the process runs, the minidump file waits as pending-<pid>.dmp, which
