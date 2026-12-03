@@ -86,7 +86,7 @@ ADR 0018 chose a mod's scripted effect by name over script text from the plugin,
 
 ## Consequences
 
-- `include/anvil/anvil_script.h` gains the service, `AnvilScriptTrigger` (opaque) and `AnvilScriptScope`; `anvil-sdk` gets its Rust wrapper and `anvil.hpp` a C++ one (CONTRIBUTING, Rust parity). `docs/spec/script-triggers-v1.md` specifies it.
+- `include/anvil/anvil_script.h` gains the service, `AnvilScriptTrigger` (opaque) and `AnvilScriptTriggerScope` (the effects' `AnvilScriptScope` has neither a size nor ROOT, and stays as it is); `anvil-sdk` gets its Rust wrapper (CONTRIBUTING, Rust parity), and C++ takes the table through `Host::service_table`, as for every service. `docs/spec/script-triggers-v1.md` specifies it.
 - `anvil-script` declares the symbols above per build; a build without them has no `anvil-script.triggers`, and the other services and `has_dlc` still load.
 - `anvil-game` does not change: `anvil-script` asks `anvil-game.game` and `anvil-game.world` through their public tables, and without them `compile` and `evaluate` answer `ANVIL_ERROR_UNSUPPORTED`.
 - `docs/spec/map-mode-files-v1.md` gains `trigger`; its scope sentence "no scripted triggers" changes; `examples/player-cores` gets a map mode file that says its rule in five lines, and the compiled plugin stays as the example of `anvil-map.modes` for plugin authors.
