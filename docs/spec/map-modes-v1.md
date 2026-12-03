@@ -116,8 +116,9 @@ One `symbols.toml`, the builds `anvil-game` knows (Steam 1.37.5, GOG 1.37.5.2 an
 | `set_map_mode_dirty` | the in-game session's function that marks a map mode for repainting: `(this, int mode)`; its bytes give the current mode's offset in the session (`+0x2C`, GOG `+0x24`) | `0x6EA0B0` | `0x6E9A90` | called; value from bytes |
 | `session_of_root` | the root object and its session (`root+0x1E00`), as `anvil-game` reads them | as `anvil-game` | as `anvil-game` | value from bytes |
 | `province_own_id` | the province's own ID in the province object (`+0x20`), as `anvil-game` reads it | as `anvil-game` | as `anvil-game` | value from bytes |
+| `label_mode_switch`, `color_mode_switch` | inside `map_mode_label` and `map_color`: the switch over the map mode enum, `cmp` with `0x54` (85 modes) and `ja` to the default case | `0x8225E0`, `0x12F0CED` | `0x821940`, `0x12EAE4D` | value from bytes (1.29): the pool below is debug modes of an enum of 85 values; on a build whose switch ends elsewhere the bytes differ and the core does not load anvil-map, with the symbol, its RVA and the first differing byte in `anvil.log` |
 
-That is 6 changes, 4 data symbols, 4 calls and 3 symbols that only give values, 17 per build. None of them is a byte patch or a write to `.rdata`; the only writes to the game's image are the trampolines of Anvil's hooks.
+That is 6 changes, 4 data symbols, 4 calls and 5 symbols that only give values, 19 per build. None of them is a byte patch or a write to `.rdata`; the only writes to the game's image are the trampolines of Anvil's hooks.
 
 The pool, with the console names that reach each number (lab run, both builds):
 

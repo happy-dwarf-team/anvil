@@ -19,7 +19,9 @@ namespace anvil_map {
 // The numbers of the game's map mode enum a plugin mode may borrow, in the
 // order they are lent (ADR 0007).
 inline constexpr std::array<std::int32_t, 13> kPool = {80, 81, 82, 83, 50, 57, 58, 59, 60, 66, 68, 71, 84};
-// The game's enum has 85 values (its switches compare with 0x54).
+// The game's enum has 85 values (its switches compare with 0x54): the
+// symbols label_mode_switch and color_mode_switch hold that bound, so a build
+// with another enum fails their bytes and anvil-map does not load there.
 inline constexpr std::int32_t kModeLimit = 85;
 inline constexpr std::uint32_t kTabs = 4;
 inline constexpr std::size_t kLabelMax = 64;

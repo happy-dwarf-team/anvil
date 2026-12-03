@@ -48,6 +48,12 @@ namespace {
 
 using anvil_map::Registry;
 
+// The numbers lent are of the enum the hooked switches know (symbols.toml).
+static_assert(sym::label_mode_switch.last + 1 == anvil_map::kModeLimit &&
+              sym::color_mode_switch.last + 1 == anvil_map::kModeLimit);
+static_assert(std::all_of(anvil_map::kPool.begin(), anvil_map::kPool.end(),
+                          [](std::int32_t n) { return n > 0 && n < anvil_map::kModeLimit; }));
+
 // The political map mode, whose colours a province without one keeps.
 constexpr std::int32_t kPolitical = 1;
 // The sprite of a plugin mode that names none, and the one settings.txt skips.
