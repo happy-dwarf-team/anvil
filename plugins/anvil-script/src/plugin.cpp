@@ -56,6 +56,7 @@ using namespace anvil_script;
 constexpr std::size_t kEffectSize = 0x38;  // the game's effect object
 constexpr std::size_t kSlots = 19;         // the effect vtable, 0x98 bytes
 constexpr std::size_t kSlotDeletingDtor = 0;
+constexpr std::size_t kSlotReadBlock = 3;  // the block reader: void (reader&)
 constexpr std::size_t kSlotReadMember = 4;
 constexpr std::size_t kSlotGetDesc = 13;   // the description: string (scope&, string, int, bool)
 constexpr std::size_t kSlotExecute = 15;   // the execute: void (scope&, int)
@@ -67,6 +68,16 @@ constexpr std::size_t kMaxLine = 511;
 // lexer's own token lookup answers 0xC, but that is not what reaches the member reader). The
 // game's keywords start at 0xB and its data words are dynamic ids above them.
 constexpr int kUnknownToken = 0xF;
+constexpr int kOpenBraceToken = 3;  // the lexer's id of '{'
+constexpr std::size_t kMaxMembers = 32;
+constexpr std::size_t kMaxMemberName = 63;
+
+// A block effect's members, kept for the effect's life. A member's name and
+// value are one allocation: the name, a zero, the value, a zero.
+struct Members {
+    std::uint32_t count;
+    AnvilScriptMember list[kMaxMembers];
+};
 
 // Our effect: the game's object, then what we keep.
 struct Effect {
@@ -74,6 +85,7 @@ struct Effect {
     std::uint32_t entry;
     std::uint32_t length;
     char value[kMaxValue + 1];
+    Members* members;  // a block's (key = { ... }); nullptr for key = value
 };
 
 struct Layout {
@@ -91,13 +103,25 @@ std::atomic<DWORD> g_day_thread{0};
 std::atomic<bool> g_day_thread_logged{false};
 const AnvilControlService* g_control = nullptr;
 void* g_vtable[kSlots];
+// A block effect's vtable: ours, with our member reader for the block's members.
+void* g_block_vtable[kSlots];
+bool g_blocks = false;  // the game's block reader is the one this plugin knows
 using GetDescFn = void* (*)(void* effect, void* out, void* scope, void* prefix, int indent, bool flag);
 GetDescFn g_base_get_desc = nullptr;
 
 std::atomic<std::uint64_t> g_calls{0};
 std::array<std::atomic<std::uint64_t>, kMaxEffects> g_parsed{};
 // The reasons already logged per key (one line per key and reason).
-enum Reason : std::uint32_t { kGameWord = 1, kBlock = 2, kLongValue = 4, kNoMemory = 8, kExecuteThrew = 16, kDescribeThrew = 32 };
+enum Reason : std::uint32_t {
+    kGameWord = 1,
+    kBlock = 2,
+    kLongValue = 4,
+    kNoMemory = 8,
+    kExecuteThrew = 16,
+    kDescribeThrew = 32,
+    kNestedBlock = 64,
+    kMemberLimit = 128,
+};
 std::array<std::atomic<std::uint32_t>, kMaxEffects> g_logged{};
 
 template <class T> T read_at(const void* base, std::size_t offset) {
@@ -111,6 +135,15 @@ void log_once(int index, Reason reason, const char* why) {
     const Entry& e = g_registry.entry(index);
     anvil::Host{}.warn("{}: {}; the game reads it as its own (an unknown effect is skipped with a line in error.log)",
                        e.key, why);
+}
+
+// A member of a block that the effect does not get. One line per key and reason.
+void log_member_once(int index, Reason reason, const char* why) noexcept {
+    if (g_logged[static_cast<std::size_t>(index)].fetch_or(reason) & reason) return;
+    try {
+        anvil::Host{}.warn("{}: {}; the member is left out (logged once per key)", g_registry.entry(index).key, why);
+    } catch (...) {
+    }
 }
 
 // A plugin's callback that broke its contract and threw: the game's call goes
@@ -205,12 +238,22 @@ AnvilScriptCall call_of(Effect* e, void* scope) {
     if (tag[7] != 0) {  // the country tag's valid byte
         for (int i = 0; i < 3 && tag[i] >= 0x20 && tag[i] < 0x7F; ++i) call.scope.country[i] = static_cast<char>(tag[i]);
     }
+    if (e->members != nullptr) {
+        call.members = e->members->list;
+        call.member_count = e->members->count;
+    }
     return call;
 }
 
 // --- the five slots of our vtable ---------------------------------------------
 
 void* deleting_dtor(void* self, unsigned flags) noexcept {
+    auto* e = static_cast<Effect*>(self);
+    if (Members* members = e->members) {
+        for (std::uint32_t i = 0; i < members->count; ++i) ::operator delete(const_cast<char*>(members->list[i].name));
+        ::operator delete(members);
+        e->members = nullptr;
+    }
     anvil::Host{}.call(sym::effect_dtor, self);
     if (flags & 1) ::operator delete(self);
     return self;
@@ -224,6 +267,42 @@ bool assign(void* self, const void* token) noexcept {
     e->value[n] = 0;
     e->length = static_cast<std::uint32_t>(n);
     return true;
+}
+
+// Slot 4 of a block effect: the game's block reader gives it each
+// `name = value` of the block, with the name and the value in the reader's
+// tokens, as it gives the game's own containers theirs.
+void block_member(void* self, void* reader, int) noexcept {
+    auto* e = static_cast<Effect*>(self);
+    const int index = static_cast<int>(e->entry);
+    const char* name = static_cast<const char*>(reader) + g_layout.lhs + kTokenText;
+    const auto* rhs = static_cast<const std::uint8_t*>(reader) + g_layout.rhs;
+    const char* value = reinterpret_cast<const char*>(rhs + kTokenText);
+    if (read_at<std::int32_t>(rhs, 0) == kOpenBraceToken) {
+        // name = { ... }: the game's reader takes the tokens up to its closing brace.
+        anvil::Host{}.call(sym::reader_skip_block, reader);
+        log_member_once(index, kNestedBlock, "a member whose value is a block (name = { ... }) is not read");
+        return;
+    }
+    Members* members = e->members;
+    const std::size_t n = strnlen(name, kMaxMemberName + 1);
+    const std::size_t v = strnlen(value, kMaxValue + 1);
+    if (members == nullptr || n == 0 || n > kMaxMemberName || v > kMaxValue || members->count == kMaxMembers) {
+        log_member_once(index, kMemberLimit,
+                        "a block takes 32 members, each a name of 1 to 63 bytes and a value of at most 255 bytes");
+        return;
+    }
+    char* text = static_cast<char*>(::operator new(n + v + 2, std::nothrow));
+    if (text == nullptr) {
+        log_member_once(index, kNoMemory, "out of memory");
+        return;
+    }
+    std::memcpy(text, name, n);
+    text[n] = 0;
+    std::memcpy(text + n + 1, value, v);
+    text[n + 1 + v] = 0;
+    members->list[members->count] = AnvilScriptMember{text, text + n + 1};
+    ++members->count;
 }
 
 void execute(void* self, void* scope, int) noexcept {
@@ -309,8 +388,13 @@ void detour_read_member(void* self, void* reader, int token) noexcept {
         log_once(index, kGameWord, "the key is a word of the game or of its data, so the plugin's effect is not used");
         return g_read_member.next(self, reader, token);
     }
-    if (value[0] == '{' && value[1] == 0) {
-        log_once(index, kBlock, "a block value (key = { ... }) is not an effect of version 1");
+    // A block: only for a key registered for one, and only when the value's
+    // token is the lexer's opening brace. Any other "{" (a key registered
+    // without the flag, a quoted "{") goes to the game, as in version 1.
+    const bool brace = value[0] == '{' && value[1] == 0;
+    const bool block = brace && g_registry.entry(index).block && read_at<std::int32_t>(rhs, 0) == kOpenBraceToken;
+    if (brace && !block) {
+        log_once(index, kBlock, "a block value (key = { ... }) on an effect that was not registered to take one");
         return g_read_member.next(self, reader, token);
     }
     if (strnlen(value, kMaxValue + 1) > kMaxValue) {
@@ -318,22 +402,36 @@ void detour_read_member(void* self, void* reader, int token) noexcept {
         return g_read_member.next(self, reader, token);
     }
     void* memory = ::operator new(sizeof(Effect), std::nothrow);
-    if (memory == nullptr) {
+    auto* members = block ? static_cast<Members*>(::operator new(sizeof(Members), std::nothrow)) : nullptr;
+    if (memory == nullptr || (block && members == nullptr)) {
+        ::operator delete(memory);
+        ::operator delete(members);
         log_once(index, kNoMemory, "out of memory");
         return g_read_member.next(self, reader, token);
     }
     std::memset(memory, 0, sizeof(Effect));
+    if (members != nullptr) std::memset(members, 0, sizeof(Members));
     anvil::Host host;
     host.call(sym::effect_ctor, memory);
     auto* e = static_cast<Effect*>(memory);
-    void** vptr = g_vtable;
+    void** vptr = block ? g_block_vtable : g_vtable;
     std::memcpy(e->base, &vptr, sizeof vptr);
     e->entry = static_cast<std::uint32_t>(index);
+    e->members = members;
     void* child = e;
     host.call(sym::array_append, static_cast<void*>(static_cast<std::uint8_t*>(self) + g_layout.children), &child);
-    using AssignFn = bool (*)(void*, const void*);
-    reinterpret_cast<AssignFn>(g_vtable[g_layout.assign_slot])(e, rhs);
-    std::memcpy(e->base + g_layout.token, &token, sizeof token);
+    if (block) {
+        // As the game reads a container of its own: the object is in its
+        // parent, then its block reader takes the members up to the closing
+        // brace and gives each to block_member.
+        std::memcpy(e->base + g_layout.token, &token, sizeof token);
+        using ReadBlockFn = void (*)(void*, void*);
+        reinterpret_cast<ReadBlockFn>(g_block_vtable[kSlotReadBlock])(e, reader);
+    } else {
+        using AssignFn = bool (*)(void*, const void*);
+        reinterpret_cast<AssignFn>(g_vtable[g_layout.assign_slot])(e, rhs);
+        std::memcpy(e->base + g_layout.token, &token, sizeof token);
+    }
     g_parsed[static_cast<std::size_t>(index)].fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -387,7 +485,7 @@ void detour_daily_tick(void* game_state) noexcept {
 
 // The services' bodies: their C entries below let no exception leave.
 AnvilResult subscribe_day_end(AnvilPlugin* self, AnvilScriptDayEnd callback, void* context);
-AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect);
+AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect, std::uint32_t allowed_flags);
 
 AnvilResult svc_subscribe_day_end(AnvilPlugin* self, AnvilScriptDayEnd callback, void* context) {
     try {
@@ -401,7 +499,18 @@ AnvilResult svc_subscribe_day_end(AnvilPlugin* self, AnvilScriptDayEnd callback,
 
 AnvilResult svc_register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect) {
     try {
-        return register_effect(self, effect);
+        return register_effect(self, effect, 0);
+    } catch (const std::bad_alloc&) {
+        return ANVIL_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+}
+
+// Version 2: an effect may take a block, where the game's block reader is known.
+AnvilResult svc_register_effect_v2(AnvilPlugin* self, const AnvilScriptEffect* effect) {
+    try {
+        return register_effect(self, effect, g_blocks ? ANVIL_SCRIPT_EFFECT_BLOCK : 0u);
     } catch (const std::bad_alloc&) {
         return ANVIL_ERROR_OUT_OF_MEMORY;
     } catch (...) {
@@ -428,7 +537,7 @@ const AnvilScriptDayEndService kDayEndService{sizeof(AnvilScriptDayEndService), 
 
 // --- the service ------------------------------------------------------------------
 
-AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect) {
+AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect, std::uint32_t allowed_flags) {
     AnvilControlPlugin info;
     Caller caller;
     if (caller_of(self, info)) {
@@ -438,7 +547,7 @@ AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect) 
         caller.early = info.early != 0;
     }
     std::string why;
-    const AnvilResult r = g_registry.add(caller, self, effect, why);
+    const AnvilResult r = g_registry.add(caller, self, effect, why, allowed_flags);
     const char* key = effect != nullptr && effect->key != nullptr ? effect->key : "(none)";
     const std::string owner = caller.known ? caller.id : std::string("an unknown plugin");
     if (r == ANVIL_OK) {
@@ -451,6 +560,7 @@ AnvilResult register_effect(AnvilPlugin* self, const AnvilScriptEffect* effect) 
 }
 
 const AnvilScriptEffectsService kService{sizeof(AnvilScriptEffectsService), svc_register_effect};
+const AnvilScriptEffectsService kServiceV2{sizeof(AnvilScriptEffectsService), svc_register_effect_v2};
 
 // --- a mod's scripted effects (docs/adr/0018-scripted-effect-runs.md) -----------------
 //
@@ -950,9 +1060,20 @@ struct AnvilScript : anvil::Plugin {
         g_vtable[g_layout.assign_slot] = reinterpret_cast<void*>(&assign);
         g_vtable[kSlotGetDesc] = reinterpret_cast<void*>(&get_desc);
         g_vtable[kSlotExecute] = reinterpret_cast<void*>(&execute);
+        // A block effect: the same, with our reader for the block's members.
+        // The block itself is read by the game's block reader, slot 3, which
+        // must be the function this plugin knows.
+        std::memcpy(g_block_vtable, g_vtable, sizeof g_block_vtable);
+        g_block_vtable[kSlotReadMember] = reinterpret_cast<void*>(&block_member);
+        g_blocks = host.present(sym::effect_read_block) && host.present(sym::reader_skip_block) &&
+                   game[kSlotReadBlock] == host.address(sym::effect_read_block);
+        if (!g_blocks) {
+            host.warn("the game's block reader is not the one this plugin knows: no effects that take a block");
+        }
 
         host.hook(g_read_member, sym::effect_read_member, &detour_read_member);
         host.register_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION, kService);
+        host.register_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2, kServiceV2);
         return true;
     }
 };

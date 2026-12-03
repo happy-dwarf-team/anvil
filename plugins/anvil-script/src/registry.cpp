@@ -23,7 +23,7 @@ bool valid_key(std::string_view owner_id, std::string_view key) {
 }
 
 AnvilResult Registry::add(const Caller& caller, const AnvilPlugin* self, const AnvilScriptEffect* effect,
-                          std::string& why) {
+                          std::string& why, std::uint32_t allowed_flags) {
     if (self == nullptr || effect == nullptr || !caller.known ||
         effect->size < offsetof(AnvilScriptEffect, execute) + sizeof(effect->execute) || effect->key == nullptr ||
         effect->execute == nullptr) {
@@ -55,8 +55,11 @@ AnvilResult Registry::add(const Caller& caller, const AnvilPlugin* self, const A
             return ANVIL_ERROR_ALREADY_EXISTS;
         }
     }
-    if (effect->flags != 0) {
-        why = "flags must be 0 in version 1";
+    if ((effect->flags & ~allowed_flags) != 0) {
+        why = allowed_flags == 0 && effect->flags == ANVIL_SCRIPT_EFFECT_BLOCK
+                  ? "an effect that takes a block needs version 2 of the service and a build of the game whose block "
+                    "reader anvil-script knows"
+                  : "a flag this version of the service does not take";
         return ANVIL_ERROR_UNSUPPORTED;
     }
     if (n == kMaxEffects) {
@@ -71,6 +74,7 @@ AnvilResult Registry::add(const Caller& caller, const AnvilPlugin* self, const A
     e.describe = effect->size >= offsetof(AnvilScriptEffect, describe) + sizeof(effect->describe) ? effect->describe : nullptr;
     e.context = effect->size >= offsetof(AnvilScriptEffect, context) + sizeof(effect->context) ? effect->context : nullptr;
     e.owner = self;
+    e.block = (effect->flags & ANVIL_SCRIPT_EFFECT_BLOCK) != 0;
     const unsigned char c = static_cast<unsigned char>(key[0]);
     first_[c >> 6].fetch_or(std::uint64_t{1} << (c & 63), std::memory_order_relaxed);
     count_.store(n + 1, std::memory_order_release);

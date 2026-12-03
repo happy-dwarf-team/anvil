@@ -653,6 +653,9 @@ if(ANVIL_BUILD_TESTS)
     # process of its own, since the DLL loads once.
     add_test(NAME anvil_script_unknown_vtable_tests
         COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-effect-vtable)
+    # And on one whose block reader it does not know.
+    add_test(NAME anvil_script_unknown_block_reader_tests
+        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-block-reader)
 
     # The symbols.lock of anvil-game and of every example matches its
     # symbols.toml (anvil check without --exe; the locks come from anvil check

@@ -16,6 +16,12 @@
 //! effect, so `execute` must be deterministic. While Anvil suspends the
 //! plugin, its effects do nothing.
 //!
+//! An effect may also take a block, `chisel_shape = { terrain = mountains
+//! height = 3 }` (anvil-script 1.29.0, [`Effects::version`] 2):
+//! [`Effects::register_block`] registers it, and its handlers get a
+//! [`BlockCall`] with the block's members, each a name and a value, in the
+//! file's order.
+//!
 //! **`anvil-script.day_end`** ([`DayEnd`], ADR 0009): a callback at the Day
 //! end, once a day after the game has finished the day (with its month and
 //! year), on the main thread, when no worker thread of the day runs, before
@@ -38,7 +44,8 @@
 //!
 //! Depend on anvil-script in plugin.toml (`[[dependencies]] id =
 //! "anvil-script"`, `version = "^1.16"` for the effects, `"^1.18"` for the Day
-//! end, `"^1.29"` for the scripted effects) and look the services up with
+//! end, `"^1.29"` for an effect with a block and for the scripted effects) and
+//! look the services up with
 //! [`Effects::get`], [`DayEnd::get`] and [`ScriptedEffects::get`].
 //!
 //! ```no_run
@@ -71,9 +78,10 @@ use crate::host::Host;
 use crate::panic::run_callback;
 use crate::sys::{
     AnvilGameTag, AnvilScriptArgument, AnvilScriptCall, AnvilScriptDay, AnvilScriptDayEndService,
-    AnvilScriptEffect, AnvilScriptEffectsService, AnvilScriptRun,
+    AnvilScriptEffect, AnvilScriptEffectsService, AnvilScriptMember, AnvilScriptRun,
     AnvilScriptScriptedEffectsService, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION,
     ANVIL_SCRIPT_DAY_NEW_MONTH, ANVIL_SCRIPT_DAY_NEW_YEAR, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION,
+    ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2, ANVIL_SCRIPT_EFFECT_BLOCK,
     ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION,
 };
 use crate::table::Table;
@@ -93,6 +101,9 @@ pub const SCRIPTED_EFFECTS_VERSION: u32 = ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_
 pub const EFFECTS_SERVICE: &CStr = c"anvil-script.effects";
 /// The effects service's major version.
 pub const EFFECTS_VERSION: u32 = ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION;
+/// The effects service's second version (anvil-script 1.29.0): the same
+/// table, and an effect may take a block.
+pub const EFFECTS_VERSION_2: u32 = ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2;
 
 // ---- the effects --------------------------------------------------------------
 
@@ -112,16 +123,11 @@ pub struct Call<'a> {
 }
 
 impl<'a> Call<'a> {
-    /// The call anvil-script passes, `None` for a NULL pointer or a key.
+    /// The call anvil-script passes, `None` for a NULL key.
     ///
     /// # Safety
-    /// `raw` is NULL or points to a call whose strings are NUL-terminated and
-    /// outlive `'a`.
-    unsafe fn from_raw(raw: *const AnvilScriptCall) -> Option<Self> {
-        // SAFETY: the caller's pointer, NULL or valid for the call, starts with
-        // the size anvil-script knows: a call of an older anvil-script is read
-        // only that far, the rest zero (no strings, no scope).
-        let raw = unsafe { read_sized::<AnvilScriptCall>(raw.cast()) }?;
+    /// The call's strings are NUL-terminated and outlive `'a`.
+    unsafe fn from_raw(raw: &AnvilScriptCall) -> Option<Self> {
         if raw.key.is_null() {
             return None;
         }
@@ -146,16 +152,90 @@ impl<'a> Call<'a> {
     }
 }
 
+/// One member of a block effect's block, `name = value`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member<'a> {
+    /// The left-hand side, as the file has it.
+    pub name: Cow<'a, str>,
+    /// The right-hand side, without quotes. Bytes that are not UTF-8 come as
+    /// U+FFFD, as in [`Call::value`].
+    pub value: Cow<'a, str>,
+}
+
+/// One execution or description of an effect registered with
+/// [`Effects::register_block`]: valid only during the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BlockCall<'a> {
+    /// The key and the scope. Its `value` is empty when the file gave a
+    /// block, and the plain value for `key = value`, which a block effect
+    /// still takes.
+    pub call: Call<'a>,
+    /// The block's members in the file's order; none for `key = value` and for
+    /// `key = { }`. anvil-script leaves out a member past its limits (32
+    /// members, a name of 1 to 63 bytes, a value of at most 255) and one whose
+    /// value is itself a block, and logs each once per key.
+    pub members: Vec<Member<'a>>,
+}
+
+impl<'a> BlockCall<'a> {
+    /// The value of the first member called `name` (the game's script keys
+    /// are case-sensitive, and so is this); `None` when the block has none.
+    pub fn member(&self, name: &str) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|member| member.name == name)
+            .map(|member| member.value.as_ref())
+    }
+
+    /// The call anvil-script passes, `None` for a NULL pointer or a key.
+    ///
+    /// # Safety
+    /// `raw` is NULL or points to a call whose strings and members are valid
+    /// and outlive `'a`.
+    unsafe fn from_raw(raw: *const AnvilScriptCall) -> Option<Self> {
+        // SAFETY: the caller's pointer, NULL or valid for the call, starts with
+        // the size anvil-script knows: a call of an older anvil-script is read
+        // only that far, the rest zero (no strings, no scope, no members).
+        let raw = unsafe { read_sized::<AnvilScriptCall>(raw.cast()) }?;
+        // SAFETY: the caller's strings.
+        let call = unsafe { Call::from_raw(&raw) }?;
+        let mut members = Vec::new();
+        if !raw.members.is_null() {
+            members.reserve_exact(raw.member_count as usize);
+            for index in 0..raw.member_count as usize {
+                // SAFETY: `member_count` members anvil-script keeps for the call.
+                let member: AnvilScriptMember = unsafe { raw.members.add(index).read() };
+                if member.name.is_null() {
+                    continue;
+                }
+                // SAFETY: NUL-terminated strings anvil-script keeps for the call.
+                let name = unsafe { CStr::from_ptr(member.name) }.to_string_lossy();
+                let value = if member.value.is_null() {
+                    Cow::Borrowed("")
+                } else {
+                    // SAFETY: as above.
+                    unsafe { CStr::from_ptr(member.value) }.to_string_lossy()
+                };
+                members.push(Member { name, value });
+            }
+        }
+        Some(Self { call, members })
+    }
+}
+
 /// The `anvil-script.effects` service.
 #[derive(Clone, Copy)]
 pub struct Effects {
     table: Table<AnvilScriptEffectsService>,
+    version: u32,
 }
 
 impl fmt::Debug for Effects {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Effects")
             .field("size", &self.table.size())
+            .field("version", &self.version)
             .finish()
     }
 }
@@ -169,13 +249,13 @@ struct EffectAdapter<E, D> {
 
 unsafe extern "C" fn execute_adapter<E, D>(context: *mut c_void, call: *const AnvilScriptCall)
 where
-    E: Fn(&Call<'_>) + Send + Sync + 'static,
-    D: Fn(&Call<'_>) -> Option<String> + Send + Sync + 'static,
+    E: Fn(&BlockCall<'_>) + Send + Sync + 'static,
+    D: Fn(&BlockCall<'_>) -> Option<String> + Send + Sync + 'static,
 {
     // SAFETY: the adapter register leaked, never freed.
     let adapter = unsafe { &*context.cast::<EffectAdapter<E, D>>() };
     // SAFETY: anvil-script's call, valid for this call.
-    let Some(call) = (unsafe { Call::from_raw(call) }) else {
+    let Some(call) = (unsafe { BlockCall::from_raw(call) }) else {
         return;
     };
     run_callback("script effect", &adapter.execute_panicked, (), || {
@@ -212,8 +292,8 @@ unsafe extern "C" fn describe_adapter<E, D>(
     capacity: u32,
 ) -> u32
 where
-    E: Fn(&Call<'_>) + Send + Sync + 'static,
-    D: Fn(&Call<'_>) -> Option<String> + Send + Sync + 'static,
+    E: Fn(&BlockCall<'_>) + Send + Sync + 'static,
+    D: Fn(&BlockCall<'_>) -> Option<String> + Send + Sync + 'static,
 {
     // SAFETY: the adapter register leaked, never freed.
     let adapter = unsafe { &*context.cast::<EffectAdapter<E, D>>() };
@@ -221,7 +301,7 @@ where
         return 0;
     };
     // SAFETY: anvil-script's call, valid for this call.
-    let Some(call) = (unsafe { Call::from_raw(call) }) else {
+    let Some(call) = (unsafe { BlockCall::from_raw(call) }) else {
         return 0;
     };
     run_callback(
@@ -238,17 +318,31 @@ where
     )
 }
 
-/// The type of the describe handler of an effect without a tooltip.
-type NoDescribe = fn(&Call<'_>) -> Option<String>;
+/// The type of the describe handler of an effect without a tooltip. The
+/// adapters take every effect's call as a [`BlockCall`]; a plain effect's
+/// handlers get its `call`.
+type NoDescribe = fn(&BlockCall<'_>) -> Option<String>;
 
 impl Effects {
-    /// The service; `None` without anvil-script or on an Anvil older than
-    /// 1.16.
+    /// The service, its newest version first; `None` without anvil-script or
+    /// on an Anvil older than 1.16.
     pub fn get(host: &Host) -> Option<Self> {
-        // SAFETY: the table type of anvil-script.effects version 1.
-        let table =
-            unsafe { host.service::<AnvilScriptEffectsService>(EFFECTS_SERVICE, EFFECTS_VERSION) }?;
-        Some(Self { table })
+        [EFFECTS_VERSION_2, EFFECTS_VERSION]
+            .into_iter()
+            .find_map(|version| {
+                // SAFETY: the table type of anvil-script.effects; version 2 is
+                // the same table.
+                let table =
+                    unsafe { host.service::<AnvilScriptEffectsService>(EFFECTS_SERVICE, version) }?;
+                Some(Self { table, version })
+            })
+    }
+
+    /// The service version found: with 2 (anvil-script 1.29.0) an effect may
+    /// take a block ([`register_block`](Self::register_block)); with 1 only
+    /// `key = value`.
+    pub fn version(&self) -> u32 {
+        self.version
     }
 
     /// The C table, for what this crate does not wrap.
@@ -268,7 +362,13 @@ impl Effects {
     where
         E: Fn(&Call<'_>) + Send + Sync + 'static,
     {
-        self.register_raw::<E, NoDescribe>(host, key, execute, None)
+        self.register_raw::<_, NoDescribe>(
+            host,
+            key,
+            0,
+            move |call: &BlockCall<'_>| execute(&call.call),
+            None,
+        )
     }
 
     /// Registers the effect `key` as [`register`](Self::register) does, with
@@ -286,19 +386,81 @@ impl Effects {
         E: Fn(&Call<'_>) + Send + Sync + 'static,
         D: Fn(&Call<'_>) -> Option<String> + Send + Sync + 'static,
     {
-        self.register_raw(host, key, execute, Some(describe))
+        self.register_raw(
+            host,
+            key,
+            0,
+            move |call: &BlockCall<'_>| execute(&call.call),
+            Some(move |call: &BlockCall<'_>| describe(&call.call)),
+        )
+    }
+
+    /// Registers the effect `key` as one that also takes a block, with no line
+    /// of its own in tooltips: a mod writes `key = { name = value ... }`, and
+    /// `execute` gets the members in [`BlockCall::members`]. `key = value`
+    /// still reaches it, with no members. Results as for
+    /// [`register`](Self::register), and `Unsupported` when the service is
+    /// version 1 (an anvil-script older than 1.29.0; nothing is registered) or
+    /// when anvil-script does not know the block reader of this build of the
+    /// game.
+    pub fn register_block<E>(&self, host: &Host, key: &str, execute: E) -> Result<()>
+    where
+        E: Fn(&BlockCall<'_>) + Send + Sync + 'static,
+    {
+        self.needs_blocks(key)?;
+        self.register_raw::<E, NoDescribe>(host, key, ANVIL_SCRIPT_EFFECT_BLOCK, execute, None)
+    }
+
+    /// Registers the effect `key` as [`register_block`](Self::register_block)
+    /// does, with a tooltip line as in
+    /// [`register_with_tooltip`](Self::register_with_tooltip); `describe` gets
+    /// the members too.
+    pub fn register_block_with_tooltip<E, D>(
+        &self,
+        host: &Host,
+        key: &str,
+        execute: E,
+        describe: D,
+    ) -> Result<()>
+    where
+        E: Fn(&BlockCall<'_>) + Send + Sync + 'static,
+        D: Fn(&BlockCall<'_>) -> Option<String> + Send + Sync + 'static,
+    {
+        self.needs_blocks(key)?;
+        self.register_raw(
+            host,
+            key,
+            ANVIL_SCRIPT_EFFECT_BLOCK,
+            execute,
+            Some(describe),
+        )
+    }
+
+    /// `Unsupported` when the service found is version 1, which takes no flag.
+    fn needs_blocks(&self, key: &str) -> Result<()> {
+        if self.version >= EFFECTS_VERSION_2 {
+            return Ok(());
+        }
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            format!(
+                "register effect {key:?}: an effect that takes a block needs version 2 of \
+                 anvil-script.effects (anvil-script 1.29.0)"
+            ),
+        ))
     }
 
     fn register_raw<E, D>(
         &self,
         host: &Host,
         key: &str,
+        flags: u32,
         execute: E,
         describe: Option<D>,
     ) -> Result<()>
     where
-        E: Fn(&Call<'_>) + Send + Sync + 'static,
-        D: Fn(&Call<'_>) -> Option<String> + Send + Sync + 'static,
+        E: Fn(&BlockCall<'_>) + Send + Sync + 'static,
+        D: Fn(&BlockCall<'_>) -> Option<String> + Send + Sync + 'static,
     {
         let f = function!(self.table, AnvilScriptEffectsService, register_effect)?;
         let c_key = CString::new(key).map_err(|_| {
@@ -318,7 +480,7 @@ impl Effects {
         }));
         let effect = AnvilScriptEffect {
             size: std::mem::size_of::<AnvilScriptEffect>() as u32,
-            flags: 0,
+            flags,
             key: c_key.as_ptr(),
             execute: Some(execute_adapter::<E, D>),
             describe: if has_describe {

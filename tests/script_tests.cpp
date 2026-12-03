@@ -101,6 +101,23 @@ void registry_tests() {
         CHECK(r.add(gameplay, self, &late, why) == ANVIL_ERROR_WRONG_PHASE && r.size() == 1);
     });
 
+    run("script registry: a block effect needs the flag the service version takes", [] {
+        anvil_script::Registry r;
+        const auto* self = reinterpret_cast<const AnvilPlugin*>(0x1000);
+        anvil_script::Caller gameplay{true, "chisel", true, true};
+        std::string why;
+        AnvilScriptEffect block{sizeof(block), ANVIL_SCRIPT_EFFECT_BLOCK, "chisel_shape", noop_execute, nullptr, nullptr};
+        // Version 1 takes no flag, and says what a block needs.
+        CHECK(r.add(gameplay, self, &block, why) == ANVIL_ERROR_UNSUPPORTED && why.find("version 2") != std::string::npos);
+        // Version 2 takes the flags it knows.
+        AnvilScriptEffect unknown = block;
+        unknown.flags = ANVIL_SCRIPT_EFFECT_BLOCK | 0x2u;
+        CHECK(r.add(gameplay, self, &unknown, why, ANVIL_SCRIPT_EFFECT_BLOCK) == ANVIL_ERROR_UNSUPPORTED && r.size() == 0);
+        CHECK(r.add(gameplay, self, &block, why, ANVIL_SCRIPT_EFFECT_BLOCK) == ANVIL_OK && r.entry(0).block);
+        AnvilScriptEffect plain{sizeof(plain), 0, "chisel_set_terrain", noop_execute, nullptr, nullptr};
+        CHECK(r.add(gameplay, self, &plain, why, ANVIL_SCRIPT_EFFECT_BLOCK) == ANVIL_OK && !r.entry(1).block);
+    });
+
     run("script registry: describe and context only when the size covers them", [] {
         anvil_script::Registry r;
         const auto* self = reinterpret_cast<const AnvilPlugin*>(0x1000);
@@ -551,6 +568,29 @@ void* fake_base_get_desc(void*, void* out, void*, void* prefix, int, bool) {
 }
 void fake_slot() {}
 
+// The game's block reader (the effect vtable's slot 3): it gives each
+// `name = value` of the block to the object's member reader (slot 4), with
+// the name and the value in the reader's tokens. A value "{" stands for a
+// nested block: its token is the lexer's opening brace.
+std::vector<std::pair<std::string, std::string>> g_block_script;
+int g_block_reads = 0, g_block_skips = 0;
+void fake_read_block(void* object, void* reader) {
+    ++g_block_reads;
+    auto* r = static_cast<Reader*>(reader);
+    for (const auto& [name, value] : g_block_script) {
+        std::snprintf(r->lhs.text, sizeof r->lhs.text, "%s", name.c_str());
+        std::snprintf(r->rhs.text, sizeof r->rhs.text, "%s", value.c_str());
+        r->rhs.id = value == "{" ? 3 : 0;
+        auto* const* slots = *static_cast<void* const* const*>(object);
+        reinterpret_cast<void (*)(void*, void*, int)>(slots[4])(object, reader, 0xF);
+    }
+}
+// The game's reader past a nested block.
+bool fake_skip_block(void*) {
+    ++g_block_skips;
+    return true;
+}
+
 // CGameState as far as the Day end reads it: the date at +0x1DD0.
 struct FakeGameState {
     std::uint8_t head[0x1DD0] = {};
@@ -701,13 +741,15 @@ struct FakeEu4 {
 
     // `known_effect_vtable` false: the effect vtable's member reader slot is
     // not the hooked function, as on a build whose vtable this plugin does not know.
-    explicit FakeEu4(bool known_effect_vtable = true) {
+    // `known_block_reader` false: its block reader slot is not the function the
+    // plugin knows.
+    explicit FakeEu4(bool known_effect_vtable = true, bool known_block_reader = true) {
         base = static_cast<uint8_t*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
         commit(0x0, PAGE_READWRITE);
         for (uint32_t page :
              {0xC9000u, 0x5DE000u, 0x5E0000u, 0x5E4000u, 0x5ED000u, 0x5EF000u, 0x623000u, 0x758000u, 0x1703000u,
               0xBB4000u, 0xCC5000u, 0x756000u, 0x94000u, 0x286000u, 0xACB000u, 0xACC000u, 0xB9D000u, 0xDD3000u,
-              0xDD4000u})
+              0xDD4000u, 0x1706000u, 0x170A000u})
             commit(page, PAGE_EXECUTE_READWRITE);
         commit(0x1C9E000, PAGE_READWRITE);
         commit(0x1D17000, PAGE_READWRITE);
@@ -727,6 +769,10 @@ struct FakeEu4 {
         jump(0x5ED200, &fake_slot);
         for (int i = 0; i < 19; ++i) put_pointer(kVtable + 8 * i, address(0x5ED200));
         if (known_effect_vtable) put_pointer(kVtable + 8 * 4, address(0x5DEC50));
+        // The game's block reader (slot 3) and its reader past a nested block.
+        jump(0x17068B0 + 81, &fake_read_block);
+        jump(0x170A4E0 + 22, &fake_skip_block);
+        if (known_block_reader) put_pointer(kVtable + 8 * 3, address(0x17068B0));
         put_pointer(kVtable + 8 * 13, address(0x5ED100));
         g_vtable_address = address(kVtable);
         jump(0xCC5BA0 + 28, &fake_has_dlc_assign);
@@ -937,6 +983,30 @@ uint32_t consumer_describe(void*, const AnvilScriptCall* call, char* utf8, uint3
     return static_cast<uint32_t>(g_line.size());
 }
 
+// A block effect's consumer: what it was called with, members included.
+using MemberList = std::vector<std::pair<std::string, std::string>>;
+struct BlockCalled {
+    std::string key, value;
+    bool has_members = false;  // call->members is not NULL
+    MemberList members;
+};
+std::vector<BlockCalled> g_block_calls;
+BlockCalled block_called(const AnvilScriptCall* call) {
+    BlockCalled c{call->key, call->value, call->members != nullptr, {}};
+    for (std::uint32_t i = 0; i < call->member_count; ++i) {
+        c.members.emplace_back(call->members[i].name, call->members[i].value);
+    }
+    return c;
+}
+void block_execute(void*, const AnvilScriptCall* call) {
+    CHECK(call->size == sizeof(AnvilScriptCall));
+    g_block_calls.push_back(block_called(call));
+}
+uint32_t block_describe(void*, const AnvilScriptCall* call, char* utf8, uint32_t capacity) {
+    g_block_calls.push_back(block_called(call));
+    return static_cast<uint32_t>(std::snprintf(utf8, capacity, "%u member(s)", call->member_count));
+}
+
 // A build whose effect vtable is not the one the plugin knows: the plugin still
 // loads, without anvil-script.effects, and the Day end and has_dlc work. A
 // process of its own, since the plugin's DLL loads once.
@@ -1015,16 +1085,80 @@ int unknown_effect_vtable_tests(const fs::path& plugins_dir) {
     return g_failures == 0 ? 0 : 1;
 }
 
+// A build whose block reader is not the one the plugin knows (the effect
+// vtable's slot 3 is another function): effects load as before, and version 2
+// of the service refuses an effect that takes a block. A process of its own.
+int unknown_block_reader_tests(const fs::path& plugins_dir) {
+    FakeEu4& image = *new FakeEu4(true, false);
+    TestStart& start = *new TestStart(image.address(0), FakeEu4::kSize, kBuild);
+    AnvilControlService& control = *new AnvilControlService{};
+    control.size = sizeof(control);
+    control.plugin_of = control_plugin_of;
+    control.status = control_status;
+    control.plugin = control_plugin;
+    CHECK(start.bus.register_service("anvil", ANVIL_CONTROL_SERVICE, ANVIL_CONTROL_VERSION, &control) == ANVIL_OK);
+
+    run("script plugin: a block reader it does not know costs only the effects that take a block", [&] {
+        const std::filesystem::path laid_out = synthetic::synthetic_plugin(
+            plugins_dir / "anvil-script", image.base, FakeEu4::kSize, kBuild,
+            {{"effect_vtable_site.vtable", FakeEu4::kVtable},
+             {"has_dlc_make.dlc_vtable", FakeEu4::kDlcVtable},
+             {"country_database_site.countries", FakeEu4::kCountries}});
+        CHECK(!laid_out.empty());
+        if (laid_out.empty()) return;
+        CHECK(start.add(laid_out) != nullptr);
+        start.add(plugin_toml("anvil-game"));
+        start.make();
+        AnvilPlugin* p = start.load("anvil-script");
+        CHECK(p != nullptr);
+        if (p == nullptr) return;
+        CHECK(start.changes.count(p->owner) == 4);
+        CHECK(contains(start.log, "anvil-script: the game's block reader is not the one this plugin knows: no effects "
+                                  "that take a block"));
+        const auto* v1 = static_cast<const AnvilScriptEffectsService*>(
+            start.bus.get_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION));
+        const auto* v2 = static_cast<const AnvilScriptEffectsService*>(
+            start.bus.get_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2));
+        CHECK(v1 != nullptr && v2 != nullptr);
+        if (v1 == nullptr || v2 == nullptr) return;
+        auto* chisel = reinterpret_cast<AnvilPlugin*>(0x10);
+        g_plugins[chisel] = {"chisel", true, true, false};
+        const AnvilScriptEffect shape{sizeof(AnvilScriptEffect), ANVIL_SCRIPT_EFFECT_BLOCK, "chisel_shape", block_execute,
+                                      nullptr, nullptr};
+        CHECK(v2->register_effect(chisel, &shape) == ANVIL_ERROR_UNSUPPORTED);
+        // Without the flag the same key registers, and a block on it is left to the game.
+        AnvilScriptEffect plain = shape;
+        plain.flags = 0;
+        CHECK(v2->register_effect(chisel, &plain) == ANVIL_OK);
+        Reader& reader = *new Reader;
+        std::snprintf(reader.lhs.text, sizeof reader.lhs.text, "%s", "chisel_shape");
+        std::snprintf(reader.rhs.text, sizeof reader.rhs.text, "%s", "{");
+        reader.rhs.id = 3;
+        Parent parent;
+        g_read_keys.clear();
+        g_block_reads = 0;
+        reinterpret_cast<ReadMemberFn*>(image.address(0x5DEC50))(&parent.effect, &reader, 0xF);
+        CHECK((g_read_keys == std::vector<std::string>{"chisel_shape"}) && parent.children() == 0 && g_block_reads == 0);
+    });
+
+    if (g_failures) {
+        for (const auto& l : start.log) std::printf("    log: %s\n", l.c_str());
+    }
+    std::printf("%d checks, %d failed\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: anvil_script_tests <plugins folder> [--unknown-effect-vtable]\n");
+        std::printf("usage: anvil_script_tests <plugins folder> [--unknown-effect-vtable | --unknown-block-reader]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash in the game's stand-ins keeps what came before
     const fs::path plugins_dir = fs::absolute(argv[1]);
     if (argc > 2 && std::string(argv[2]) == "--unknown-effect-vtable") return unknown_effect_vtable_tests(plugins_dir);
+    if (argc > 2 && std::string(argv[2]) == "--unknown-block-reader") return unknown_block_reader_tests(plugins_dir);
     registry_tests();
     day_end_tests();
     gate_tests();
@@ -1061,7 +1195,7 @@ int main(int argc, char** argv) {
         CHECK(!laid_out.empty());
         if (laid_out.empty()) return;
         anvil::ResolvedPlugin* resolved = start.add(laid_out);
-        CHECK(resolved != nullptr && resolved->symbols.size() == 27);
+        CHECK(resolved != nullptr && resolved->symbols.size() == 29);
         if (resolved == nullptr) return;
         // After it, a stand-in for anvil-game: never loaded, it publishes the
         // session events through its handle below.
@@ -1120,6 +1254,26 @@ int main(int argc, char** argv) {
                             "plugins add script effects"));
     });
 
+    const auto* service_v2 = static_cast<const AnvilScriptEffectsService*>(
+        bus.get_service(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2));
+    run("script plugin: version 2 of the service takes an effect with a block; version 1 and an unknown flag do not", [&] {
+        CHECK(service_v2 != nullptr && service_v2 != service && service_v2->size == sizeof(AnvilScriptEffectsService));
+        if (service_v2 == nullptr) return;
+        const AnvilScriptEffect shape{sizeof(AnvilScriptEffect), ANVIL_SCRIPT_EFFECT_BLOCK, "chisel_shape", block_execute,
+                                      block_describe, nullptr};
+        CHECK(service->register_effect(chisel, &shape) == ANVIL_ERROR_UNSUPPORTED);
+        CHECK(contains(log, "anvil-script: chisel: chisel_shape refused: an effect that takes a block needs version 2 of "
+                            "the service and a build of the game whose block reader anvil-script knows"));
+        AnvilScriptEffect unknown = shape;
+        unknown.flags = 0x2;
+        CHECK(service_v2->register_effect(chisel, &unknown) == ANVIL_ERROR_UNSUPPORTED);
+        CHECK(service_v2->register_effect(chisel, &shape) == ANVIL_OK);
+        // Without a flag, version 2 is version 1.
+        const AnvilScriptEffect plain{sizeof(AnvilScriptEffect), 0, "chisel_plain_v2", consumer_execute, nullptr,
+                                      &g_executed};
+        CHECK(service_v2->register_effect(chisel, &plain) == ANVIL_OK);
+    });
+
     Reader& reader = *new Reader;
     const auto member = [&](Parent& parent, const char* key, const char* value, int token = 0xF) {
         std::snprintf(reader.lhs.text, sizeof reader.lhs.text, "%s", key);
@@ -1172,6 +1326,125 @@ int main(int argc, char** argv) {
                             "with a line in error.log)"));
         member(other, "chisel_set_terrain", std::string(255, 'a').c_str());
         CHECK(other.children() == 1);
+    });
+
+    // key = { ... }: the value's token is the lexer's opening brace, and the
+    // game's block reader takes the members of `script` from there.
+    const auto block = [&](Parent& into, const char* key, MemberList script) {
+        g_block_script = std::move(script);
+        std::snprintf(reader.lhs.text, sizeof reader.lhs.text, "%s", key);
+        std::snprintf(reader.rhs.text, sizeof reader.rhs.text, "%s", "{");
+        reader.lhs.id = 0xF;
+        reader.rhs.id = 3;
+        read_member(&into.effect, &reader, 0xF);
+        reader.rhs.id = 0;
+    };
+    const auto slots_of = [](FakeEffect* e) { return static_cast<void* const*>(e->vtable); };
+    const auto execute_all = [&](Parent& of) {
+        FakeScope scope{295, "RUS"};
+        g_block_calls.clear();
+        for (std::size_t i = 0; i < of.children(); ++i) {
+            reinterpret_cast<ExecuteFn*>(slots_of(of.child(i))[15])(of.child(i), &scope, 0);
+        }
+    };
+
+    run("script plugin: a block effect's members come from the game's block reader, in the file's order", [&] {
+        Parent shapes;
+        g_read_keys.clear();
+        g_block_reads = 0;
+        const MemberList members{{"terrain", "mountains"}, {"province", "295"}, {"note", "the capital"}};
+        block(shapes, "Chisel_Shape", members);
+        CHECK(g_read_keys.empty() && g_block_reads == 1 && shapes.children() == 1);
+        if (shapes.children() != 1) return;
+        FakeEffect* e = shapes.child(0);
+        // The game's block reader in slot 3, the plugin's reader of the block's members in slot 4.
+        auto* const* game = reinterpret_cast<void* const*>(g_vtable_address);
+        CHECK(e->token == 0xF && slots_of(e)[3] == game[3] && slots_of(e)[4] != game[4]);
+        execute_all(shapes);
+        CHECK(g_block_calls.size() == 1);
+        if (g_block_calls.size() != 1) return;
+        CHECK(g_block_calls[0].key == "chisel_shape" && g_block_calls[0].value.empty() &&
+              g_block_calls[0].members == members);
+        // The description gets the same members.
+        FakeScope scope{295, "RUS"};
+        GameString prefix{}, out{};
+        g_strings.clear();
+        reinterpret_cast<DescribeFn*>(slots_of(e)[13])(e, &out, &scope, &prefix, 0, false);
+        CHECK(g_block_calls.size() == 2 && g_block_calls[1].members == members);
+        CHECK(!g_strings.empty() && g_strings.back() == "3 member(s)\n");
+        // The game deletes it through slot 0, members and all.
+        g_dtors = 0;
+        reinterpret_cast<DeletingDtorFn*>(slots_of(e)[0])(e, 1);
+        CHECK(g_dtors == 1);
+    });
+
+    run("script plugin: the same key with a plain value has no members, and an empty block has none", [&] {
+        Parent shapes;
+        g_read_keys.clear();
+        member(shapes, "chisel_shape", "flat");
+        block(shapes, "chisel_shape", {});
+        CHECK(g_read_keys.empty() && shapes.children() == 2);
+        if (shapes.children() != 2) return;
+        execute_all(shapes);
+        CHECK(g_block_calls.size() == 2);
+        if (g_block_calls.size() != 2) return;
+        CHECK(g_block_calls[0].value == "flat" && !g_block_calls[0].has_members && g_block_calls[0].members.empty());
+        CHECK(g_block_calls[1].value.empty() && g_block_calls[1].members.empty());
+        // A plain value's object keeps the game's member reader in slot 4.
+        auto* const* game = reinterpret_cast<void* const*>(g_vtable_address);
+        CHECK(slots_of(shapes.child(0))[4] == game[4] && slots_of(shapes.child(1))[4] != game[4]);
+    });
+
+    run("script plugin: a nested block is read past and a member past a limit is left out, each logged once", [&] {
+        Parent shapes;
+        g_block_skips = 0;
+        block(shapes, "chisel_shape", {{"before", "1"}, {"inner", "{"}, {"after", "2"}});
+        block(shapes, "chisel_shape", {{"inner", "{"}});
+        MemberList many;
+        for (int i = 0; i < 34; ++i) many.emplace_back("m" + std::to_string(i), std::to_string(i));
+        block(shapes, "chisel_shape", many);
+        block(shapes, "chisel_shape",
+              {{std::string(64, 'n'), "a long name"},
+               {std::string(63, 'n'), std::string(255, 'v')},
+               {"long_value", std::string(256, 'v')}});
+        CHECK(shapes.children() == 4 && g_block_skips == 2);
+        if (shapes.children() != 4) return;
+        execute_all(shapes);
+        CHECK(g_block_calls.size() == 4);
+        if (g_block_calls.size() != 4) return;
+        CHECK((g_block_calls[0].members == MemberList{{"before", "1"}, {"after", "2"}}) && g_block_calls[1].members.empty());
+        CHECK(g_block_calls[2].members.size() == 32 && g_block_calls[2].members.back().first == "m31");
+        CHECK(g_block_calls[3].members.size() == 1 && g_block_calls[3].members[0].first == std::string(63, 'n') &&
+              g_block_calls[3].members[0].second == std::string(255, 'v'));
+        const auto lines = [&](const char* start) {
+            return std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.rfind(start, 0) == 0; });
+        };
+        CHECK(lines("anvil-script: chisel_shape: a member whose value is a block (name = { ... }) is not read; the "
+                    "member is left out") == 1);
+        CHECK(lines("anvil-script: chisel_shape: a block takes 32 members, each a name of 1 to 63 bytes and a value of "
+                    "at most 255 bytes; the member is left out") == 1);
+    });
+
+    run("script plugin: a block on a key registered without the flag is left to the game", [&] {
+        Parent other;
+        g_read_keys.clear();
+        g_block_reads = 0;
+        block(other, "chisel_set_terrain", {{"terrain", "mountains"}});
+        CHECK((g_read_keys == std::vector<std::string>{"chisel_set_terrain"}) && g_block_reads == 0 &&
+              other.children() == 0);
+        const std::string line = "anvil-script: chisel_set_terrain: a block value (key = { ... }) on an effect that was "
+                                 "not registered to take one; the game reads it as its own";
+        CHECK(std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.rfind(line, 0) == 0; }) == 1);
+        // A quoted "{" on a block effect's key is no opening brace (another
+        // token id): it goes to the game too, and no block is read.
+        g_read_keys.clear();
+        std::snprintf(reader.lhs.text, sizeof reader.lhs.text, "%s", "chisel_shape");
+        std::snprintf(reader.rhs.text, sizeof reader.rhs.text, "%s", "{");
+        reader.lhs.id = 0xF;
+        reader.rhs.id = 0xF;
+        read_member(&other.effect, &reader, 0xF);
+        reader.rhs.id = 0;
+        CHECK((g_read_keys == std::vector<std::string>{"chisel_shape"}) && g_block_reads == 0 && other.children() == 0);
     });
 
     if (parent.children() != 1) return 1;
