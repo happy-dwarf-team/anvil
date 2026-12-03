@@ -821,9 +821,10 @@ AnvilResult camera_view(AnvilGameCameraView* out) {
     const int r = read_camera(read);
     if (r == 0) return ANVIL_ERROR_WRONG_PHASE;
     if (r < 0) return ANVIL_ERROR_INTERNAL;
-    const std::uint32_t size = out->size;
-    read.view.size = size;
-    std::memcpy(out, &read.view, std::min<std::size_t>(size, sizeof(AnvilGameCameraView)));
+    // As give() below: `size` comes back as what was written.
+    const auto written = static_cast<std::uint32_t>(std::min<std::size_t>(out->size, sizeof(AnvilGameCameraView)));
+    read.view.size = written;
+    std::memcpy(out, &read.view, written);
     return ANVIL_OK;
 }
 
@@ -917,13 +918,17 @@ AnvilResult window_claim(AnvilPlugin* self, const AnvilGameWorldWindow** out) {
 
 constexpr AnvilGameWorldWindowService kWorldWindowService = {sizeof(AnvilGameWorldWindowService), window_claim};
 
-// The caller's struct takes only what its `size` covers, and keeps that size.
+// The caller's struct takes only what its `size` covers, and its `size` then
+// says how much was written: the caller's own, or this struct's when the
+// caller's header is newer, so the caller can tell a field this anvil-game
+// does not have from one it filled.
 template <class T>
 AnvilResult give(T* out, T& value) {
     const std::uint32_t size = out->size;
     if (size < sizeof(value.size)) return ANVIL_ERROR_INVALID_ARGUMENT;
-    value.size = size;
-    std::memcpy(out, &value, std::min<std::size_t>(size, sizeof(T)));
+    const auto written = static_cast<std::uint32_t>(std::min<std::size_t>(size, sizeof(T)));
+    value.size = written;
+    std::memcpy(out, &value, written);
     return ANVIL_OK;
 }
 
