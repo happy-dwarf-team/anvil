@@ -100,11 +100,13 @@ endif()
 
 # anvil_ui_model: the view model of the Plugins tab that the Manager and
 # anvil-overlay share (ADR 0013, point 9): what loads, what waits, search,
-# filters, dependency chains and resets. No ImGui, no files.
-add_library(anvil_ui_model STATIC src/ui/plugin_model.cpp src/ui/list_origin.cpp)
+# filters, dependency chains and resets, and the one builder of its snapshot
+# from what an app knows of a plugin (plugin_facts.hpp). No ImGui, no files.
+add_library(anvil_ui_model STATIC src/ui/plugin_model.cpp src/ui/plugin_facts.cpp src/ui/list_origin.cpp)
 target_include_directories(anvil_ui_model PUBLIC src)
-# What the team's list says of a plugin, as the model's facts (list_origin.hpp).
-target_link_libraries(anvil_ui_model PUBLIC anvil_trusted anvil_semver)
+# What the team's list says of a plugin, as the model's facts (list_origin.hpp);
+# the builder words a profile's reason and a plan's verdict in the player's language.
+target_link_libraries(anvil_ui_model PUBLIC anvil_trusted anvil_semver anvil_i18n)
 if(MSVC)
     target_compile_options(anvil_ui_model PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
