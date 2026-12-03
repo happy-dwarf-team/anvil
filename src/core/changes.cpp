@@ -1,5 +1,7 @@
 #include "changes.hpp"
 
+#include "instructions.hpp"
+
 #include <Zydis/Zydis.h>
 #include <safetyhook.hpp>
 
@@ -586,73 +588,26 @@ size_t widening(const ZydisDecodedInstruction& instruction) {
     return 0;
 }
 
-// The bytes SafetyHook will steal at a function start (whole instructions
-// covering 5 bytes), refusing what it mis-relocates (§8.3): JRCXZ / LOOP*,
-// and a short branch to an instruction of the stolen bytes that does not keep
-// its distance in the trampoline. SafetyHook widens short branches and keeps
-// the old rel8 for a target inside the stolen bytes, which is right only for
-// a forward target with no other widened branch between: a loop head (dec
-// ecx; jnz back) would jump into the middle of an instruction there.
-ChangeStatus stolen_length(const uint8_t* code, size_t available, size_t& length, std::string& detail) {
-    ZydisDecoder decoder;
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64))) {
-        return ChangeStatus::Internal;
+// The bytes SafetyHook will steal at a site (whole instructions covering the
+// jump), refusing what the shared rules of stolen_bytes() refuse (§8.3).
+ChangeStatus stolen_length(const uint8_t* code, size_t available, size_t jump, size_t& length, std::string& detail) {
+    const StolenBytes stolen = stolen_bytes(code, available, jump);
+    switch (stolen.problem) {
+    case StolenBytes::Problem::None:
+        length = stolen.length;
+        return ChangeStatus::Ok;
+    case StolenBytes::Problem::Undecodable: detail = "no instruction decodes at +" + hex(stolen.at); break;
+    case StolenBytes::Problem::Unrelocatable: detail = "the stolen bytes hold JRCXZ/LOOP at +" + hex(stolen.at); break;
+    case StolenBytes::Problem::BranchInside:
+        detail = "the stolen bytes hold a short branch at +" + hex(stolen.at) + " to +" + hex(stolen.target) +
+                 " inside them";
+        break;
+    case StolenBytes::Problem::BranchNotLast:
+        detail = "the stolen bytes hold a short branch at +" + hex(stolen.at) +
+                 " that is not their last instruction; hook the code at or after it instead";
+        break;
     }
-    struct Short {
-        size_t at;
-        size_t end;
-        int64_t target;
-    };
-    std::vector<Short> shorts;
-    size_t at = 0;
-    while (at < 5) {
-        ZydisDecodedInstruction instruction;
-        if (!ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, code + at, available - at, &instruction))) {
-            detail = "no instruction decodes at +" + hex(at);
-            return ChangeStatus::UnsafeSite;
-        }
-        switch (instruction.mnemonic) {
-        case ZYDIS_MNEMONIC_JCXZ:
-        case ZYDIS_MNEMONIC_JECXZ:
-        case ZYDIS_MNEMONIC_JRCXZ:
-        case ZYDIS_MNEMONIC_LOOP:
-        case ZYDIS_MNEMONIC_LOOPE:
-        case ZYDIS_MNEMONIC_LOOPNE:
-            detail = "the stolen bytes hold JRCXZ/LOOP at +" + hex(at);
-            return ChangeStatus::UnsafeSite;
-        default: break;
-        }
-        if (widening(instruction) != 0) {
-            const int64_t end = static_cast<int64_t>(at + instruction.length);
-            shorts.push_back({at, at + instruction.length, end + static_cast<int64_t>(instruction.raw.imm[0].value.s)});
-        }
-        at += instruction.length;
-    }
-    for (const Short& s : shorts) {
-        if (s.target < 0 || s.target >= static_cast<int64_t>(at)) continue;  // relocated by its address
-        const bool backward = s.target <= static_cast<int64_t>(s.at);
-        const bool across = std::any_of(shorts.begin(), shorts.end(), [&](const Short& other) {
-            return other.at > s.at && static_cast<int64_t>(other.at) < s.target;
-        });
-        if (backward || across) {
-            detail = "the stolen bytes hold a short branch at +" + hex(s.at) + " to +" +
-                     hex(static_cast<uintptr_t>(s.target)) + " inside them";
-            return ChangeStatus::UnsafeSite;
-        }
-    }
-    // A thread that stands inside the stolen bytes when the jump goes in (a
-    // load during play, the resume after a gameplay suspension) goes on at
-    // the same offset of the trampoline; past a widened branch the copy runs
-    // longer, so such a thread would land inside an instruction (anvil#535).
-    for (const Short& s : shorts) {
-        if (s.end < at) {
-            detail = "the stolen bytes hold a short branch at +" + hex(s.at) +
-                     " that is not their last instruction; hook the code at or after it instead";
-            return ChangeStatus::UnsafeSite;
-        }
-    }
-    length = at;
-    return ChangeStatus::Ok;
+    return ChangeStatus::UnsafeSite;
 }
 
 // The offset in the stolen bytes `original` of offset `copied` in the E9
@@ -857,6 +812,7 @@ struct ChangeRegistry::Plan {
     struct Cell {  // a stub's target, or a pointer swap's `previous` in the plugin
         void* volatile* cell;
         void* value;
+        const Change* plugins;  // the swap whose cell in its plugin's own memory this is, or none
     };
     struct List {
         CpuStub* stub;
@@ -868,6 +824,7 @@ struct ChangeRegistry::Plan {
     std::vector<List> lists;
     std::vector<std::pair<Site*, bool>> installed;  // each `installed` as it was, the newest last
     std::vector<const Site*> kept;  // their bytes and slots stay as they are: only their stubs move
+    Failure refused = Failure::Memory;  // why relink() could not plan a site
 
     Plan() = default;
     Plan(const Plan&) = delete;
@@ -882,10 +839,11 @@ struct ChangeRegistry::Plan {
         cells.clear();
         lists.clear();
         installed.clear();
+        refused = Failure::Memory;
     }
     bool keeps(const Site& site) const { return std::find(kept.begin(), kept.end(), &site) != kept.end(); }
-    void cell(void* at, uintptr_t value) {
-        cells.push_back({static_cast<void* volatile*>(at), reinterpret_cast<void*>(value)});
+    void cell(void* at, uintptr_t value, const Change* plugins = nullptr) {
+        cells.push_back({static_cast<void* volatile*>(at), reinterpret_cast<void*>(value), plugins});
     }
     void stub(uint8_t* stub, uintptr_t target) { cell(stub + kStubTarget, target); }
     // A chained link's next stub, or the value in its previous cell.
@@ -893,7 +851,7 @@ struct ChangeRegistry::Plan {
         if (link.next != nullptr) {
             stub(link.next, target);
         } else if (link.previous != nullptr) {
-            cell(link.previous, target);
+            cell(link.previous, target, &link);
         }
     }
     Code& write(Site& site, size_t size, const uint8_t* lasting, Range::Inside inside, uintptr_t moved_to = 0) {
@@ -1421,7 +1379,22 @@ bool ChangeRegistry::plan_code_site(Plan& plan, Site& site, bool installed) {
     const size_t size = site.footprint;
     if (size > kMaxStolenBytes) return false;
     const auto& trampoline = site.hook->trampoline();
+    const Site* call = find_site(site.address, ChangeKind::CallRedirect);
     if (installed) {
+        // The trampoline holds a copy of what stood here when the site was
+        // made: the shipped bytes, or the call of a redirect at this address.
+        // Anvil lets no other change of its own touch them while the jump is
+        // out, so anything else there now came from outside Anvil, and the
+        // copy no longer says what the game runs: the jump stays out.
+        uint8_t now[kMaxStolenBytes];
+        plan.read(site.address, now, size);
+        uint8_t redirected[5] = {};
+        if (call != nullptr && size == 5) redirected_call(*call, redirected);
+        if (std::memcmp(now, site.original.data(), size) != 0 &&
+            (call == nullptr || size != 5 || std::memcmp(now, redirected, sizeof(redirected)) != 0)) {
+            plan.refused = Failure::Changed;
+            return false;
+        }
         Plan::Code& jump =
             plan.write(site, size, nullptr, Range::Inside::Moves, reinterpret_cast<uintptr_t>(trampoline.data()));
         if (code_site_jump(site.address, size, trampoline.data(), trampoline.size(),
@@ -1433,7 +1406,6 @@ bool ChangeRegistry::plan_code_site(Plan& plan, Site& site, bool installed) {
     }
     Plan::Code& back = plan.write(site, size, nullptr, Range::Inside::Stays);
     std::memcpy(back.own, site.original.data(), size);
-    const Site* call = find_site(site.address, ChangeKind::CallRedirect);
     if (call != nullptr && size == 5 &&
         std::any_of(call->links.begin(), call->links.end(), [](const Change* c) { return c->state == LinkState::Active; })) {
         redirected_call(*call, back.own);
@@ -1476,6 +1448,18 @@ ChangeRegistry::Site* ChangeRegistry::apply(Plan& plan, Failure& failure, bool s
               [](const Plan::Code& a, const Plan::Code& b) { return a.address == b.address && a.size == b.size; });
     keep_last(plan.cells, [](const Plan::Cell& a, const Plan::Cell& b) { return a.cell == b.cell; });
     keep_last(plan.slots, [](const Plan::Slot& a, const Plan::Slot& b) { return a.address == b.address; });
+    // A swap's `previous` is the plugin's own memory. It was writable when the
+    // swap was requested; a plugin that freed it since would make the store
+    // fault, inside the window with every thread stopped. Such a cell is left
+    // out: the plugin's `previous` stays what it was, and the request goes on.
+    std::erase_if(plan.cells, [&](const Plan::Cell& c) {
+        if (c.plugins == nullptr || plugin_cell_writable(reinterpret_cast<void**>(const_cast<void**>(c.cell)))) {
+            return false;
+        }
+        refuse(c.plugins->owner, ChangeStatus::Internal,
+               std::string(c.plugins->label()) + ": its previous cell cannot be written any more; left as it is");
+        return true;
+    });
     std::erase_if(plan.cells, [](const Plan::Cell& c) { return *c.cell == c.value; });
     std::erase_if(plan.slots, [](const Plan::Slot& s) {
         uintptr_t current = 0;
@@ -1621,6 +1605,7 @@ const char* ChangeRegistry::failure_text(Failure failure, bool restoring) {
     switch (failure) {
     case Failure::Inside: return "a thread of the game stays inside the bytes";
     case Failure::Threads: return "cannot stop the game's threads";
+    case Failure::Changed: return "the bytes there are no longer the ones the hook was made for";
     default: return restoring ? "cannot restore the game's memory" : "cannot write the game's memory";
     }
 }
@@ -1673,13 +1658,23 @@ ChangeStatus ChangeRegistry::add_link(OwnerId owner, Site& site, ChangeKind kind
         if (change->next == nullptr) return refuse(owner, ChangeStatus::OutOfMemory, label + ": no stub memory");
     }
     Change* link = change.get();
+    Owner& o = owners_[owner];
     // Innermost links after all others, then load order; the same owner's
     // later requests sit further in.
     const auto position = std::find_if(site.links.begin(), site.links.end(), [&](const Change* c) {
         return c->innermost != innermost ? c->innermost : c->owner > owner;
     });
-    site.links.insert(position, link);
+    // The registry's three records of the link, all or none: when one of them
+    // finds no memory, the site must not go on listing a link nobody owns.
     changes_.push_back(std::move(change));
+    try {
+        o.staged.push_back(link->id);
+        site.links.insert(position, link);
+    } catch (...) {
+        if (!o.staged.empty() && o.staged.back() == link->id) o.staged.pop_back();
+        changes_.pop_back();
+        throw;
+    }
     // The cell may be one an earlier, removed change of the plugin still
     // points (a swap's previous, or the next of a reused hook object, which
     // the SDKs pass as the cell): a thread inside that change's code reads
@@ -1692,8 +1687,6 @@ ChangeStatus ChangeRegistry::add_link(OwnerId owner, Site& site, ChangeKind kind
         InterlockedExchangePointer(reinterpret_cast<void* volatile*>(next), link->next);
     }
     if (out != nullptr) *out = link->id;
-    Owner& o = owners_[owner];
-    o.staged.push_back(link->id);
     if (o.group) return ChangeStatus::Ok;
     std::vector<ChangeId> single = std::move(o.staged);
     o.staged.clear();
@@ -1721,7 +1714,7 @@ ChangeStatus ChangeRegistry::enable(std::vector<ChangeId> ids) {
         failed = site;
         break;
     }
-    Failure failure = Failure::Memory;
+    Failure failure = plan.refused;
     if (failed == nullptr) failed = apply(plan, failure);
     if (failed == nullptr) return ChangeStatus::Ok;
     // Nothing was written: drop every change of the group again.
@@ -1803,7 +1796,8 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
         if (!read_original_locked(target.address, code, available)) return ChangeStatus::InvalidArgument;
         size_t length = 0;
         std::string detail;
-        if (const ChangeStatus s = stolen_length(code, available, length, detail); s != ChangeStatus::Ok) {
+        if (const ChangeStatus s = stolen_length(code, available, kHookJumpSize, length, detail);
+            s != ChangeStatus::Ok) {
             return refuse(owner, s, label + ": " + detail);
         }
         if (span != 0 && span < length) {
@@ -1828,7 +1822,11 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
         const size_t stolen = hook->original_bytes().size();
         if (stolen > length) {  // SafetyHook's 14-byte form: check the longer range
             ChangeStatus s = ChangeStatus::Ok;
-            if (span != 0 && span < stolen) {
+            size_t checked = 0;
+            if (stolen_length(code, available, stolen, checked, detail) != ChangeStatus::Ok || checked != stolen) {
+                if (detail.empty()) detail = "the hook's jump does not end at an instruction";
+                s = refuse(owner, ChangeStatus::UnsafeSite, label + ": " + detail);
+            } else if (span != 0 && span < stolen) {
                 s = refuse(owner, ChangeStatus::UnsafeSite,
                            label + ": the hook's jump (" + std::to_string(stolen) + " B) is longer than the block");
             } else if (partner != nullptr && live(*partner)) {
@@ -2329,7 +2327,7 @@ ChangeStatus ChangeRegistry::move_links(OwnerId owner, bool suspend) {
             failed = site;
             break;
         }
-        Failure failure = Failure::Memory;
+        Failure failure = plan.refused;
         if (failed == nullptr) failed = apply(plan, failure);
         if (failed == nullptr) break;
         undo(plan);

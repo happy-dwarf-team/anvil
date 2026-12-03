@@ -56,6 +56,7 @@ TestImage boundary_image() {
     image.put(0x1090, {0x67, 0xE3, 0x10, 0x90, 0x90, 0x90});              // jecxz; nop x3
     image.put(0x10A0, {0x74, 0x01, 0x90, 0x90, 0x90, 0x90, 0xC3});        // jz at +0, then nops: not the last stolen
     image.put(0x10B0, {0x90, 0x90, 0x90, 0x74, 0x01, 0x90, 0xC3});        // jz at +3: the last stolen instruction
+    image.put(0x10C0, {0xFF, 0xC9, 0x90, 0x75, 0xFB, 0xC3});              // dec ecx; nop; jnz back to +0
     return image;
 }
 
@@ -1321,6 +1322,10 @@ int main(int argc, char** argv) {
         CHECK(problem("rva = 0x10A0\nbytes = \"74 01 90 90 90 90 C3\"\nmemory = \"code\"\n",
                       "the short branch at +0x0 (rva 0x10A0) is not the last of the instructions in the first 5 bytes"));
         CHECK(check_one("rva = 0x10B0\nbytes = \"90 90 90 74 01 90 C3\"\nmemory = \"code\"\n").exit_code == kExitOk);
+        // The loader's other rule for the stolen bytes, which this check did not have: a short
+        // branch back into them (a loop head).
+        CHECK(problem("rva = 0x10C0\nbytes = \"FF C9 90 75 FB C3\"\nmemory = \"code\"\n",
+                      "the short branch at +0x3 (rva 0x10C3) goes to +0x0, inside the instructions in the first 5 bytes"));
         // The stolen bytes need a fixed byte, even when a later one is fixed (anvil#536).
         CHECK(problem("rva = 0x1000\nbytes = \"?? ?? ?? ?? ?? ?? ?? C3\"\nmemory = \"code\"\n",
                       "the 7 bytes a hook overwrites are all \"??\"; at least one of them must be a fixed byte"));

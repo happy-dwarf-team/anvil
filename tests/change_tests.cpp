@@ -478,6 +478,11 @@ void change_tests() {
         Fn next2 = nullptr;
         CHECK(reg.hook_function(a, in_image(s.at(0x1C0)), reinterpret_cast<void*>(&detour_a), slot(next2)) ==
               ChangeStatus::Ok);
+        // A short branch into itself is no instruction of the copy either: jmp to its own second byte.
+        s.put(0x240, {0x90, 0x90, 0x90, 0xEB, 0xFF, 0xC3});
+        CHECK(reg.hook_function(a, in_image(s.at(0x240)), reinterpret_cast<void*>(&detour_a), slot(next)) ==
+              ChangeStatus::UnsafeSite);
+        CHECK(refusals.back().find("short branch at +0x3 to +0x4 inside them") != std::string::npos);
         // The declared bytes a hook overwrites (anvil#536): they cover what SafetyHook
         // copies, and one of them is fixed. mov rax, [rcx+0x418] (7 bytes); ret.
         s.put(0x200, {0x4A, 0x8B, 0x81, 0x18, 0x04, 0x00, 0x00, 0xC3});
@@ -1451,6 +1456,70 @@ void change_tests() {
         CHECK(reg.resume(a) == ChangeStatus::Ok && reg.resume(c) == ChangeStatus::Ok);
         CHECK(now() == value(1) && g_prev_a == value(2) && g_prev_b == value(3) && g_prev_c == value(0));
         CHECK(reg.rollback(a) == 1 && reg.rollback(b) == 1 && reg.rollback(c) == 1 && now() == value(0));
+    });
+
+    run("suspend: a hook stays out when its bytes changed while it was out", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kAddOne);
+        s.put(0x80, kAddOne);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        const auto g = reinterpret_cast<Fn>(s.base + 0x80);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        std::vector<std::string> refusals;
+        reg.set_refusal_sink([&](OwnerId, const std::string& message) { refusals.push_back(message); });
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b");
+        CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a)) ==
+              ChangeStatus::Ok);
+        CHECK(reg.hook_function(a, in_image(s.at(0x80)), reinterpret_cast<void*>(&detour_b), slot(g_next_b)) ==
+              ChangeStatus::Ok);
+        CHECK(reg.suspend(a) == ChangeStatus::Ok);
+        // Something outside Anvil rewrites the first function while its hook
+        // is out: lea eax, [rcx+5]. The trampoline still holds [rcx+1].
+        s.put(0x40, {0x8D, 0x41, 0x05});
+        CHECK(reg.resume(a) == ChangeStatus::Internal);
+        CHECK(traced(f, 1) == 6 && g_trace.empty());  // the new bytes run, and no jump went over them
+        CHECK(traced(g, 1) == 4 && g_trace == "b");   // the owner's other site is back
+        CHECK(refusals.size() == 1 &&
+              refusals[0].find("the bytes there are no longer the ones the hook was made for; not resumed there") !=
+                  std::string::npos);
+        // Another plugin's hook there is refused for the same reason.
+        CHECK(reg.hook_function(b, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_d), slot(g_next_d)) ==
+              ChangeStatus::Internal);
+        CHECK(traced(f, 1) == 6 && g_trace.empty() && refusals.size() == 2 &&
+              refusals[1].find("no longer the ones the hook was made for; none enabled") != std::string::npos);
+        // With the bytes back the site takes a hook again; the link that
+        // stayed out keeps its place and is passed by.
+        s.put(0x40, kAddOne);
+        CHECK(reg.hook_function(b, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_d), slot(g_next_d)) ==
+              ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 6 && g_trace == "d");
+        CHECK(reg.rollback(b) == 1 && reg.rollback(a) == 2 && traced(f, 1) == 2 && traced(g, 1) == 2);
+    });
+
+    run("pointer swap: a previous cell the plugin freed is left alone by later requests", [] {
+        Scratch s(0x2000);
+        uint64_t* const slot_ptr = reinterpret_cast<uint64_t*>(s.base + 0x1000);
+        *slot_ptr = reinterpret_cast<uint64_t>(value(0));
+        const uintptr_t slot = s.at(0x1000);
+        const auto now = [&] { return reinterpret_cast<void*>(*slot_ptr); };
+        // The first plugin keeps its `previous` in memory it gives back later.
+        auto* const cell = static_cast<void**>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        CHECK(cell != nullptr);
+        ChangeRegistry reg(s.at(0), 0x2000);
+        std::vector<std::string> refusals;
+        reg.set_refusal_sink([&](OwnerId, const std::string& message) { refusals.push_back(message); });
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b");
+        CHECK(reg.swap_pointer(a, in_image(slot), 0, value(1), cell) == ChangeStatus::Ok);
+        CHECK(now() == value(1) && *cell == value(0));
+        VirtualFree(cell, 0, MEM_RELEASE);
+        // b's swap sits further in, so a's `previous` would be pointed at it.
+        g_prev_b = nullptr;
+        CHECK(reg.swap_pointer(b, in_image(slot), 0, value(2), &g_prev_b) == ChangeStatus::Ok);
+        CHECK(now() == value(1) && g_prev_b == value(0));
+        CHECK(refusals.size() == 1 &&
+              refusals[0].find("its previous cell cannot be written any more") != std::string::npos);
+        CHECK(reg.rollback(b) == 1 && reg.rollback(a) == 1 && now() == value(0));
+        g_prev_b = nullptr;
     });
 
     run("suspend: every kind of one owner leaves the game, a suspended block keeps its range", [] {
