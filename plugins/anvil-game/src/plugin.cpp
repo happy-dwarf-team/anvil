@@ -48,6 +48,7 @@
 #include "user_dir.hpp"
 #include "work_queue.hpp"
 #include "world.hpp"
+#include "world_window.h"
 
 #include <algorithm>
 #include <atomic>
@@ -766,7 +767,7 @@ AnvilResult service_restart(AnvilPlugin* self, std::uint32_t flags) {
     return ANVIL_OK;
 }
 
-bool world_open();
+bool frame_open();
 
 // The in-game idler's map camera; 0 when there is none to read. No objects
 // with destructors: the body runs under __try.
@@ -815,7 +816,7 @@ int read_camera(CameraRead& out) {
 
 AnvilResult camera_view(AnvilGameCameraView* out) {
     if (out == nullptr || out->size < offsetof(AnvilGameCameraView, look_at)) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
     CameraRead read;
     const int r = read_camera(read);
     if (r == 0) return ANVIL_ERROR_WRONG_PHASE;
@@ -838,7 +839,7 @@ bool call_camera_pan(std::uintptr_t camera, const float* pan, float frame_time) 
 
 AnvilResult camera_pan(float right, float up) {
     if (!std::isfinite(right) || !std::isfinite(up)) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
     CameraRead read;
     const int r = read_camera(read);
     if (r == 0) return ANVIL_ERROR_WRONG_PHASE;
@@ -872,11 +873,49 @@ constexpr AnvilGameService kService = {
 // session and date reported are still the old ones until the next frame.
 // g_in_session and g_frame_installs are written only on the main thread, which
 // this checks first.
-bool world_open() {
-    return GetCurrentThreadId() == g_main_thread.load(std::memory_order_acquire) &&
-           g_after_frame.load(std::memory_order_acquire) && g_tracker.active() && g_in_session &&
-           !session_replaced_in_frame();
+bool session_open() {
+    return GetCurrentThreadId() == g_main_thread.load(std::memory_order_acquire) && g_tracker.active() &&
+           g_in_session && !session_replaced_in_frame();
 }
+
+// After an outer frame. What one client's screen shows (the camera, the
+// selection, the province view, what is under a point) and the commands
+// answer only here.
+bool frame_open() { return session_open() && g_after_frame.load(std::memory_order_acquire); }
+
+// How many times anvil-script has the world window open (world_window.h): a
+// Day end, an effect's execute or its description is running, on the main
+// thread, which alone writes this.
+int g_world_window = 0;
+
+// The simulation's part of the world: after an outer frame, and inside the
+// window, where the game itself reads and writes the world on the main thread
+// between the parallel passes of its day (ADR 0017).
+bool world_open() {
+    return session_open() && (g_after_frame.load(std::memory_order_acquire) || g_world_window > 0);
+}
+
+std::uint32_t window_enter() noexcept {
+    if (GetCurrentThreadId() != g_main_thread.load(std::memory_order_acquire)) return 0;
+    ++g_world_window;
+    return 1;
+}
+
+void window_leave() noexcept {
+    if (GetCurrentThreadId() != g_main_thread.load(std::memory_order_acquire)) return;
+    if (g_world_window > 0) --g_world_window;
+}
+
+constexpr AnvilGameWorldWindow kWorldWindow = {sizeof(AnvilGameWorldWindow), window_enter, window_leave};
+
+AnvilResult window_claim(AnvilPlugin* self, const AnvilGameWorldWindow** out) {
+    if (self == nullptr || out == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    if (caller_id(self) != "anvil-script") return ANVIL_ERROR_WRONG_KIND;
+    *out = &kWorldWindow;
+    return ANVIL_OK;
+}
+
+constexpr AnvilGameWorldWindowService kWorldWindowService = {sizeof(AnvilGameWorldWindowService), window_claim};
 
 // The caller's struct takes only what its `size` covers, and keeps that size.
 template <class T>
@@ -1107,7 +1146,7 @@ AnvilResult world_unit_leader_name(const char* tag, std::uint64_t id, char* utf8
 
 AnvilResult world_selected_units(AnvilGameUnitRef* out, std::uint32_t capacity, std::uint32_t* count) {
     if (capacity != 0 && out == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
     try {
         std::vector<AnvilGameUnitRef> list;
         const AnvilResult r = anvil_game::read_selected_units(g_world, list);
@@ -1539,25 +1578,25 @@ AnvilResult world_country_key(const char* tag, std::uint32_t key, char* utf8, st
 
 AnvilResult world_province_view(std::int32_t* province) {
     if (province == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
     return anvil_game::read_province_view(g_world, *province);
 }
 
 AnvilResult world_selected_province(std::int32_t* province) {
     if (province == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
     return anvil_game::read_selected_province(g_world, *province);
 }
 
 AnvilResult world_province_at(std::int32_t x, std::int32_t y, std::int32_t* province) {
     if (province == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
     return anvil_game::pick_province(g_world, x, y, *province);
 }
 
 AnvilResult world_unit_at(std::int32_t x, std::int32_t y, AnvilGameUnitRef* out) {
     if (out == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
+    if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
     return anvil_game::pick_unit(g_world, x, y, *out);
 }
 
@@ -2156,8 +2195,14 @@ void load_world(anvil::Host& host) {
     g_note_provinces.pointer_shift = l.pointer_shift;
     g_note_provinces.province_array = l.province_array;
     g_note_provinces.province_size = l.province_size;
+    // Version 2 is the same table: its calls also answer inside anvil-script's
+    // callbacks (the window below), which is a change of documented behaviour
+    // and so a version of its own (ADR 0001, ADR 0017).
     host.register_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION, kWorldService);
-    host.info("service {} v{}; events {}, {}, {}, {}, {}{}{}", ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION,
+    host.register_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION_2, kWorldService);
+    host.register_service(ANVIL_GAME_WORLD_WINDOW_SERVICE, ANVIL_GAME_WORLD_WINDOW_SERVICE_VERSION, kWorldWindowService);
+    host.info("service {} v{} to v{}; events {}, {}, {}, {}, {}{}{}", ANVIL_GAME_WORLD_SERVICE,
+              ANVIL_GAME_WORLD_SERVICE_VERSION, ANVIL_GAME_WORLD_SERVICE_VERSION_2,
               ANVIL_GAME_EVENT_DAY, ANVIL_GAME_EVENT_MONTH, ANVIL_GAME_EVENT_YEAR, ANVIL_GAME_EVENT_PLAYER,
               ANVIL_GAME_EVENT_WAR, l.pending_list != 0 ? ", " : "", l.pending_list != 0 ? ANVIL_GAME_EVENT_PENDING : "");
 }
@@ -2448,7 +2493,7 @@ public:
         return false;
     }
     bool open() override {
-        session_ = world_open() ? command_session() : 0;
+        session_ = frame_open() ? command_session() : 0;
         return session_ != 0;
     }
     bool hot_join() override { return read_hotjoin(session_) != 0; }

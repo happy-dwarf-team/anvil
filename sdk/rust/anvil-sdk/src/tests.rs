@@ -162,6 +162,9 @@ unsafe extern "C" fn fake_get_service(
             ptr::from_ref(&*FAKE_WORLD_FULL).cast()
         }
         ("anvil-game.world", 1) => ptr::from_ref(&*FAKE_WORLD).cast(),
+        ("anvil-game.world", 2) if WORLD_V2.load(Ordering::Relaxed) => {
+            ptr::from_ref(&*FAKE_WORLD).cast()
+        }
         ("anvil-game.game", 1) if WITH_GAME.load(Ordering::Relaxed) => {
             ptr::from_ref(&*FAKE_GAME).cast()
         }
@@ -729,6 +732,8 @@ static FAKE_WORLD: Shared<AnvilGameWorldService> = Shared({
 // --- a fake world of anvil-game 1.20: a ruler, flags, variable names -----------
 
 static FULL_WORLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// anvil-game 1.29: the same table also as version 2.
+static WORLD_V2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // --- a fake anvil-game.game: speed 3, paused by the player ------------------------
 
@@ -1247,6 +1252,7 @@ static FAKE_WORLD_FULL: Shared<AnvilGameWorldService> = Shared({
 fn fake_host() -> (MutexGuard<'static, ()>, &'static AnvilHost) {
     let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     FULL_WORLD.store(false, Ordering::Relaxed);
+    WORLD_V2.store(false, Ordering::Relaxed);
     OLD_CORE.store(false, Ordering::Relaxed);
     *DURING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     WITH_GAME.store(false, Ordering::Relaxed);
@@ -1892,6 +1898,21 @@ fn panel_rows_reach_the_overlay_and_a_panicking_click_is_logged_once() {
         log[0].starts_with("panel click handler: the callback panicked (button 3 at "),
         "{log:?}"
     );
+}
+
+#[test]
+fn world_version_says_whether_it_answers_inside_the_update() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    // An anvil-game before 1.29 has version 1 only.
+    assert_eq!(world::World::get(&host).unwrap().version(), 1);
+    WORLD_V2.store(true, Ordering::Relaxed);
+    let w = world::World::get(&host).unwrap();
+    assert_eq!(w.version(), 2);
+    // The same table.
+    let rus = Tag::new("RUS").unwrap();
+    assert_eq!(w.country_provinces(rus).unwrap(), [295, 296, 310]);
 }
 
 #[test]

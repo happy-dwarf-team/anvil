@@ -9,6 +9,15 @@
 //! or from a panel click. Anywhere else, and outside a session, a call answers
 //! [`ErrorCode::WrongPhase`] and reads nothing.
 //!
+//! **Inside the game's update** (service version 2, anvil-game 1.29.0;
+//! [`World::version`]). The calls also answer on the main thread inside the
+//! handlers of [`script`](crate::script): a Day end, an effect's `execute`
+//! and its `describe`. There [`World::selected_units`],
+//! [`World::province_view`], [`World::selected_province`],
+//! [`World::province_at`] and [`World::unit_at`], which describe one client's
+//! screen, still answer `WrongPhase`. In multiplayer what a plugin writes
+//! there must not depend on what differs between clients (the local player).
+//!
 //! **Results.** [`ErrorCode::NotFound`] for an unknown province ID, tag, war
 //! or unit; [`ErrorCode::NotDeclared`] for a group of calls whose symbols a
 //! port declared absent; [`ErrorCode::Unsupported`] for a call the running
@@ -50,7 +59,7 @@ use crate::sys::{
     ANVIL_GAME_TIMED_RULER, ANVIL_GAME_UNIT_ARMY, ANVIL_GAME_UNIT_NAVY, ANVIL_GAME_VALUE_MANPOWER,
     ANVIL_GAME_VALUE_MONTHLY_INCOME, ANVIL_GAME_VALUE_PRESTIGE, ANVIL_GAME_VALUE_STABILITY,
     ANVIL_GAME_VALUE_TREASURY, ANVIL_GAME_WAR_ATTACKERS, ANVIL_GAME_WAR_DEFENDERS,
-    ANVIL_GAME_WORLD_SERVICE_VERSION,
+    ANVIL_GAME_WORLD_SERVICE_VERSION, ANVIL_GAME_WORLD_SERVICE_VERSION_2,
 };
 use crate::table::Table;
 use crate::text::{read_list, read_text, Tag};
@@ -520,6 +529,7 @@ pub struct DiplomacyStatus {
 #[derive(Clone, Copy)]
 pub struct World {
     table: Table<AnvilGameWorldService>,
+    version: u32,
 }
 
 impl fmt::Debug for World {
@@ -549,9 +559,20 @@ impl World {
     /// The service; `None` without anvil-game 1.11.0 or on a game build whose
     /// symbols for it are declared absent.
     pub fn get(host: &Host) -> Option<Self> {
-        // SAFETY: the table type of anvil-game.world version 1.
-        let table = unsafe { host.service::<AnvilGameWorldService>(SERVICE, VERSION) }?;
-        Some(Self { table })
+        [ANVIL_GAME_WORLD_SERVICE_VERSION_2, VERSION]
+            .into_iter()
+            .find_map(|version| {
+                // SAFETY: the table type of anvil-game.world; version 2 is the same table.
+                let table = unsafe { host.service::<AnvilGameWorldService>(SERVICE, version) }?;
+                Some(Self { table, version })
+            })
+    }
+
+    /// The service version found: with 2 (anvil-game 1.29.0) the calls also
+    /// answer inside anvil-script's handlers (the module's "Inside the game's
+    /// update"); with 1 they answer `WrongPhase` there.
+    pub fn version(&self) -> u32 {
+        self.version
     }
 
     /// The C table, for what this crate does not wrap.

@@ -18,9 +18,14 @@
  *   - Values: `key = value` only; a block (`key = { ... }`) is left to the
  *     game, which reports it as an unknown effect.
  *   - Threads: execute and describe run where the game runs its own effects
- *     and tooltips (the main thread, inside a command or the day). There
- *     anvil-game.world answers ANVIL_ERROR_WRONG_PHASE: the game is in the
- *     middle of a command. A callback must not throw.
+ *     and tooltips (the main thread, inside a command or the day). A callback
+ *     must not throw.
+ *   - The world: since Anvil 1.29 anvil-game.world (its version 2,
+ *     anvil_game.h) answers inside execute and describe: execute reads what
+ *     the game's effect in the same place would, after the effects before it
+ *     in the block. Until 1.28 it answered ANVIL_ERROR_WRONG_PHASE there.
+ *     describe only reads: a tooltip is built on one client and changes
+ *     nothing.
  *   - Suspension: while Anvil suspends the owner (ironman, multiplayer
  *     without the player's opt-in), its effects do nothing. Anvil suspends
  *     and resumes when a session starts or ends, and the service takes its
@@ -40,10 +45,12 @@
  *     anvil-script.
  *   - When: subscribe before the first Day end of the process, which means in
  *     anvil_plugin_load. Callbacks run in the order of subscription.
- *   - Threads: the main thread, inside the game's day command; there
- *     anvil-game.world answers ANVIL_ERROR_WRONG_PHASE. A callback must not
- *     throw. In multiplayer every client runs the same Day ends in the same
- *     order, so a callback must be deterministic.
+ *   - Threads: the main thread, inside the game's day command. A callback
+ *     must not throw. In multiplayer every client runs the same Day ends in
+ *     the same order, so a callback must be deterministic.
+ *   - The world: since Anvil 1.29 anvil-game.world (its version 2) answers
+ *     inside a callback and reads the finished day; until 1.28 it answered
+ *     ANVIL_ERROR_WRONG_PHASE there.
  *   - Suspension: while Anvil suspends the owner, its callback is not called.
  *   - None in the menu, on a pause, while a save loads, or in a session before
  *     its first day has passed.

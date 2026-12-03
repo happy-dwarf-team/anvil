@@ -214,6 +214,10 @@ _Avoid_: open event, pop-up
 The moment after the game has finished a day (with its month and year) on the main thread, before it compares checksums, when no worker thread runs. A gameplay plugin is called there through `anvil-script.day_end`.
 _Avoid_: daily tick hook, after tick, end of tick
 
+**World window**:
+The span of a callback `anvil-script` makes from the game's update (a Day end, an effect's execution or description) in which `anvil-game.world` answers, though no frame has ended. Only `anvil-script` opens it.
+_Avoid_: world lock, snapshot, mid-tick reads
+
 ### The script profiler
 
 **Script block**:

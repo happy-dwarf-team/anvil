@@ -339,7 +339,8 @@ struct VariableEntry {
     std::int32_t value = 0;
 };
 
-// Main thread only, after an outer frame, in a session: the service checks.
+// Main thread only, in a session, after an outer frame or in anvil-script's
+// world window (ADR 0017): the service checks.
 std::int32_t read_province_limit(const WorldLayout& l);
 AnvilResult read_province(const WorldLayout& l, std::int32_t id, AnvilGameProvince& out);
 // The province's map area (its map part at `map_part`, the area at `area` in it):
