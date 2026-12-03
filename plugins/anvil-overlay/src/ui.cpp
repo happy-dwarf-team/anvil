@@ -1782,6 +1782,8 @@ struct OverlayHost final : anvil::ui::ModsHost {
         const ModRow* m = row(i);
         return m != nullptr ? std::optional(mod_entry_of(*m)) : std::nullopt;
     }
+    // "id {0}, by {1}" once the core gives the authors (1.29); "id {0}" from an older core.
+    LocalFacts local_facts(size_t i) const override { return {true, source(i).authors}; }
     bool list_on() const override { return shared().control.trusted_list(); }
     bool has_list_switch() const override { return shared().control.has_opt_in_calls(); }
     // The approval prompt (design §15) in the overlay's confirmation.

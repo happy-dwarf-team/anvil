@@ -572,7 +572,9 @@ void control_tests() {
         const fs::path anvil = dir / "anvil";
         TestStart start;
         add_plugin(start, "anvil-overlay", true, "", anvil / "data", kOverlaySchema, "early");
-        add_plugin(start, "gameplay", true, "issues = \"https://example.org/g\"\n", anvil / "data").manifest.affects_gameplay = true;
+        add_plugin(start, "gameplay", true,
+                   "issues = \"https://example.org/g\"\ndescription = \"Moves armies.\"\nauthors = [\"A\", \"B\"]\n", anvil / "data")
+            .manifest.affects_gameplay = true;
         add_plugin(start, "broken", false, "", anvil / "data");
         start.skip({"off", "disabled in anvil.toml", anvil / "plugins" / "off", true});
         start.skip({"tongs", "safe mode", anvil / "plugins" / "tongs", false});
@@ -612,6 +614,16 @@ void control_tests() {
         CHECK(svc.plugin(0, &p) == 1 && std::string(p.id) == "anvil-overlay" && std::string(p.version) == "1.2.3");
         CHECK(std::string(p.state) == "loaded" && p.early == 1 && p.settings == 6 && p.disabled_next_start == 0);
         CHECK(svc.plugin(1, &p) == 1 && p.affects_gameplay == 1 && std::string(p.issues) == "https://example.org/g");
+        // A plugin's description and authors as plugin.toml has them (appended in 1.29); "" when it has
+        // none, or when plugin.toml is not known. A caller built before them gets only its part.
+        CHECK(std::string(p.description) == "Moves armies." && std::string(p.authors) == "A, B");
+        AnvilControlPlugin before{};
+        before.size = offsetof(AnvilControlPlugin, description);
+        CHECK(svc.plugin(1, &before) == 1 && before.description == nullptr && before.authors == nullptr &&
+              before.repository != nullptr && before.size == offsetof(AnvilControlPlugin, description));
+        CHECK(svc.plugin(0, &p) == 1 && std::string(p.description).empty() && std::string(p.authors).empty());
+        CHECK(svc.plugin(3, &p) == 1 && std::string(p.id) == "off" && std::string(p.description).empty() &&
+              std::string(p.authors).empty());
         CHECK(svc.plugin(2, &p) == 1 && std::string(p.state) == "failed" &&
               std::string(p.reason).starts_with("cannot load broken.dll (error "));
         CHECK(svc.plugin(3, &p) == 1 && std::string(p.id) == "off" && std::string(p.state) == "skipped" &&

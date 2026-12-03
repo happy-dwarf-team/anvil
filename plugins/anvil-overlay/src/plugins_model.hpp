@@ -32,6 +32,7 @@ struct OverlaySource {
     std::string refusal;             // the switch_state refusal of its own switch ("needed", ...)
     std::optional<size_t> mod;       // index into the mod rows it was built from
     std::optional<size_t> row;       // index into the plugin rows it was built from
+    std::string authors;             // a plugin of anvil/plugins: plugin.toml's authors, for its facts line
     std::vector<OverlaySetting> settings;  // one per model settings, same order
 };
 
