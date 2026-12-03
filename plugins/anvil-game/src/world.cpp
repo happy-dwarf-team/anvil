@@ -1367,8 +1367,10 @@ namespace {
 
 // No objects with destructors here: the bodies run under __try. Only an access
 // violation (a map torn down under the call) costs the answer; any other
-// exception in the game's code goes on to the crash handler, as in every call
-// into the game's code below.
+// exception in the game's code goes on to the crash handler. The two picks
+// only read: they write to their own stack and the caller's answer, allocate
+// nothing and take no lock, so a swallowed fault leaves nothing behind
+// (docs/design.md §13.1, "Faults").
 bool call_pick(std::int32_t (*pick)(void*, const float*), std::uintptr_t map, const float* point, std::int32_t* out) {
     __try {
         *out = pick(reinterpret_cast<void*>(map), point);
@@ -1460,30 +1462,11 @@ struct GameIntVector {
     std::int32_t* end = nullptr;
 };
 
-bool call_explore_regions(void (*regions)(const void*, const void*, void*, void*), std::uintptr_t country,
-                          std::uintptr_t navy, GameIntVector* coast, GameIntVector* sea) {
-    __try {
-        regions(reinterpret_cast<const void*>(country), reinterpret_cast<const void*>(navy), coast, sea);
-        return true;
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
-                                                                  : EXCEPTION_CONTINUE_SEARCH) {
-        return false;
-    }
-}
-
-bool call_delete(void (*game_delete)(void*, std::size_t), void* block, std::size_t size) {
-    __try {
-        game_delete(block, size);
-        return true;
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
-                                                                  : EXCEPTION_CONTINUE_SEARCH) {
-        return false;
-    }
-}
-
 // Frees a vector the game filled, as its own callers do: a large block starts
 // at the pointer stored before the data. A vector that does not look like one
-// is left alone (a leak, not a bad free).
+// is left alone (a leak, not a bad free). The game's operator delete runs
+// outside SEH: a fault in the heap leaves it broken, so it goes on to the
+// crash handler (docs/design.md §13.1, "Faults").
 void free_game_vector(const WorldLayout& l, GameIntVector& v) {
     if (v.first == nullptr) return;
     const auto first = reinterpret_cast<std::uintptr_t>(v.first);
@@ -1497,7 +1480,7 @@ void free_game_vector(const WorldLayout& l, GameIntVector& v) {
         block = reinterpret_cast<void*>(start);
         size += l.large_extra;
     }
-    call_delete(l.game_delete, block, size);
+    l.game_delete(block, size);
     v = GameIntVector{};
 }
 
@@ -1547,26 +1530,28 @@ AnvilResult read_exploration_regions(const WorldLayout& l, std::string_view tag,
     std::size_t count = 0;
     if (const AnvilResult r = region_range(l, begin, count); r != ANVIL_OK) return r;
 
+    // Not under SEH: the call appends to both vectors with the game's allocator,
+    // so a fault inside it could leave a block freed and still listed, which the
+    // frees below would free again. It goes to the crash handler (docs/design.md
+    // §13.1, "Faults").
     GameIntVector coast, sea;
-    const bool called = call_explore_regions(l.explore_regions, country, navy, &coast, &sea);
+    l.explore_regions(reinterpret_cast<const void*>(country), reinterpret_cast<const void*>(navy), &coast, &sea);
     const GameIntVector& kept = explore == ANVIL_GAME_EXPLORE_COAST ? coast : sea;
-    AnvilResult result = called ? ANVIL_OK : ANVIL_ERROR_INTERNAL;
-    if (called) {
-        const auto first = reinterpret_cast<std::uintptr_t>(kept.first);
-        const auto last = reinterpret_cast<std::uintptr_t>(kept.last);
-        const auto end = reinterpret_cast<std::uintptr_t>(kept.end);
-        if (last < first || end < last || (last - first) % 4 != 0 || (last - first) / 4 > count) {
-            result = ANVIL_ERROR_INTERNAL;
-        } else {
-            std::vector<std::int32_t> list((last - first) / 4);
-            if (!list.empty() && !read_raw(first, list.data(), list.size() * 4)) result = ANVIL_ERROR_INTERNAL;
-            for (const std::int32_t index : list) {
-                if (index < 0 || static_cast<std::size_t>(index) >= count) result = ANVIL_ERROR_INTERNAL;
-            }
-            if (result == ANVIL_OK) out = std::move(list);
+    AnvilResult result = ANVIL_OK;
+    const auto first = reinterpret_cast<std::uintptr_t>(kept.first);
+    const auto last = reinterpret_cast<std::uintptr_t>(kept.last);
+    const auto end = reinterpret_cast<std::uintptr_t>(kept.end);
+    if (last < first || end < last || (last - first) % 4 != 0 || (last - first) / 4 > count) {
+        result = ANVIL_ERROR_INTERNAL;
+    } else {
+        std::vector<std::int32_t> list((last - first) / 4);
+        if (!list.empty() && !read_raw(first, list.data(), list.size() * 4)) result = ANVIL_ERROR_INTERNAL;
+        for (const std::int32_t index : list) {
+            if (index < 0 || static_cast<std::size_t>(index) >= count) result = ANVIL_ERROR_INTERNAL;
         }
+        if (result == ANVIL_OK) out = std::move(list);
     }
-    // Freed whatever happened above, so a bad answer costs no game memory.
+    // Freed whatever the answer, so a bad one costs no game memory.
     free_game_vector(l, coast);
     free_game_vector(l, sea);
     return result;
