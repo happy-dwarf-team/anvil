@@ -1,5 +1,6 @@
 #include "anvil_toml_edit.hpp"
 
+#include "files.hpp"
 #include "log.hpp"
 
 #include <toml++/toml.hpp>
@@ -205,16 +206,16 @@ std::string without_item(std::string_view text, const ListItems& list, size_t in
     return std::string(text.substr(0, from)) + std::string(text.substr(to));
 }
 
-// A string value without its quotes, when it is a one-line string without
-// escapes (plugin ids need none).
-std::optional<std::string_view> plain_string(std::string_view value) {
-    if (value.size() < 2 || (value.front() != '"' && value.front() != '\'') || value.back() != value.front()) {
-        return std::nullopt;
+// A string value of a list as TOML reads it: escapes ("bellows") and
+// multi-line strings decoded, so a value the parser reads as the id is found.
+std::optional<std::string> plain_string(std::string_view value) {
+    if (value.empty() || (value.front() != '"' && value.front() != '\'')) return std::nullopt;
+    try {
+        const toml::table read = toml::parse("v = " + std::string(value));
+        if (const auto text = read["v"].value_exact<std::string>()) return *text;
+    } catch (const toml::parse_error&) {
     }
-    if (value.size() >= 6 && value.substr(0, 3) == std::string(3, value.front())) return std::nullopt;
-    const std::string_view inner = value.substr(1, value.size() - 2);
-    if (value.front() == '"' && inner.find('\\') != std::string_view::npos) return std::nullopt;
-    return inner;
+    return std::nullopt;
 }
 
 bool is_plugin_list(std::string_view key) {
@@ -361,9 +362,9 @@ bool set_module_switch(const std::filesystem::path& file, std::string_view key, 
 namespace {
 
 // Reads `file` (a missing file is an empty one), hands its text to `edit` and
-// writes the result through a temporary file in the same folder, replacing
-// the old one in one step. Unchanged text is not written, so a missing file
-// stays missing.
+// writes the result through write_file_atomic (a temporary file in the same
+// folder, replacing the old one in one step). Unchanged text is not written,
+// so a missing file stays missing.
 template <typename Edit>
 bool edit_file(const std::filesystem::path& file, const Edit& edit, std::string& error) {
     std::string text;
@@ -391,27 +392,8 @@ bool edit_file(const std::filesystem::path& file, const Edit& edit, std::string&
     if (!edited) return false;
     if (*edited == text) return true;  // nothing to change (a missing file stays missing)
 
-    std::error_code ignored;
-    std::filesystem::create_directories(file.parent_path(), ignored);
-    std::filesystem::path temporary = file;
-    temporary += L".tmp";
-    const HANDLE out =
-        CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (out == INVALID_HANDLE_VALUE) {
-        error = "cannot write " + narrow(temporary.wstring()) + " (error " + std::to_string(GetLastError()) + ")";
-        return false;
-    }
-    DWORD written = 0;
-    const bool wrote = WriteFile(out, edited->data(), static_cast<DWORD>(edited->size()), &written, nullptr) &&
-                       written == edited->size() && FlushFileBuffers(out);
-    CloseHandle(out);
-    if (!wrote ||
-        !MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        error = "cannot replace " + narrow(file.wstring()) + " (error " + std::to_string(GetLastError()) + ")";
-        DeleteFileW(temporary.c_str());
-        return false;
-    }
-    return true;
+    // A flushed temporary file in the same folder, then one replace.
+    return write_file_atomic(file, *edited, error);
 }
 
 }  // namespace

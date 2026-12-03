@@ -246,6 +246,12 @@ void control_tests() {
               "disabled_plugins = [\n  \"a\" # gone\n]\n");
         CHECK(unlisted("disabled_plugins = [\"x\", \"a\", \"x\"]\r\n", "x") == "disabled_plugins = [\"a\"]\r\n");
         CHECK(unlisted("\xEF\xBB\xBF" "disabled_plugins = [\"x\"]\n", "x") == "\xEF\xBB\xBF" "disabled_plugins = []\n");
+        // A value written with escapes or as a multi-line string is the id the
+        // loader reads, so it is found and removed too.
+        CHECK(unlisted("disabled_plugins = [\"\\u0062ellows\", \"a\"]\n", "bellows") == "disabled_plugins = [\"a\"]\n");
+        CHECK(unlisted("disabled_plugins = [\"a\", \"b\\u0065llows\", \"\"\"bellows\"\"\"]\n", "bellows") ==
+              "disabled_plugins = [\"a\"]\n");
+        CHECK(unlisted("disabled_plugins = ['''bellows''']\n", "bellows") == "disabled_plugins = []\n");
         // Nothing to remove: the text is unchanged, a missing key included.
         CHECK(unlisted("disabled_plugins = [\"a\"]\n", "x") == "disabled_plugins = [\"a\"]\n");
         CHECK(unlisted("enabled = true\n", "x") == "enabled = true\n");
@@ -269,8 +275,9 @@ void control_tests() {
         for (const char* bad : {"smithy.", ".drill", "smithy.Drill", "smithy.1x", "smithy.a-b", "smithy.a.b"}) {
             CHECK(!with_plugin_listed("", "disabled_modules", bad, true, error));
         }
-        // An id written with escapes is not found textually: refused, not mangled.
-        CHECK(!with_plugin_listed("disabled_plugins = [\"\\u0078\"]\n", "disabled_plugins", "x", false, error));
+        // An id written with escapes is the id it spells, as the loader reads it.
+        CHECK(with_plugin_listed("disabled_plugins = [\"\\u0078\"]\n", "disabled_plugins", "x", false, error) ==
+              std::optional<std::string>("disabled_plugins = []\n"));
 
         const fs::path dir = fresh_dir("anvil-control-toml-remove");
         const fs::path file = dir / "anvil.toml";
@@ -316,7 +323,7 @@ void control_tests() {
         CHECK(set_trusted_list(file, true, error) && read_file(file) == "trusted_list = true\n");
         CHECK(read_anvil_settings(file).trusted_list);
         CHECK(set_trusted_list(file, false, error) && read_file(file) == "trusted_list = false\n");
-        CHECK(!read_anvil_settings(file).trusted_list && !fs::exists(dir / "anvil" / "anvil.toml.tmp"));
+        CHECK(!read_anvil_settings(file).trusted_list && !fs::exists(dir / "anvil" / "anvil.toml.anvil-new"));
     });
 
     run("anvil.toml edit: the file is replaced in one step", [] {
@@ -328,7 +335,7 @@ void control_tests() {
         write_file(file, "# mine\nenabled = true\ndisabled_plugins = [\"a\"]  # player\nprofile = false\n");
         CHECK(add_disabled_plugin(file, "tongs", error));
         CHECK(read_file(file) == "# mine\nenabled = true\ndisabled_plugins = [\"a\", \"tongs\"]  # player\nprofile = false\n");
-        CHECK(!fs::exists(dir / "anvil" / "anvil.toml.tmp"));
+        CHECK(!fs::exists(dir / "anvil" / "anvil.toml.anvil-new"));
         const AnvilSettings read = read_anvil_settings(file);
         CHECK(read.error.empty() && read.disabled_plugins == std::vector<std::string>({"a", "tongs"}));
         CHECK(add_disabled_plugin(file, "tongs", error));  // already listed

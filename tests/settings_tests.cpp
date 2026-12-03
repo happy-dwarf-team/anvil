@@ -830,6 +830,45 @@ void settings_tests() {
               load_player_settings(f, file).values[1]->integer == 4096);
     });
 
+    run("settings: a save with the text that was read refuses a file saved since", [] {
+        const SettingsFile f = schema();
+        if (f.settings.size() != 6) return;
+        std::vector<SettingValue> values;
+        for (const auto& s : f.settings) values.push_back(s.default_value);
+        values[1].integer = 4096;
+        const auto dir = scratch("player-changed");
+        const auto file = dir / "settings.toml";
+        std::string error;
+
+        // Missing when read, missing now: written; the next save uses what this one left.
+        PlayerSettings read_then = load_player_settings(f, file);
+        CHECK(!read_then.file_text);
+        CHECK(write_player_settings(f, values, file, error, &read_then.file_text));
+        read_then = load_player_settings(f, file);
+        CHECK(read_then.file_text && read_then.values[1]->integer == 4096);
+
+        // Saved by another program since: refused, and its save stays.
+        write(file, "budget_mb = 1024\n");
+        values[1].integer = 8192;
+        CHECK(!write_player_settings(f, values, file, error, &read_then.file_text) &&
+              error.starts_with(kPlayerFileChanged));
+        CHECK(read(file) == "budget_mb = 1024\n");
+        // Read again, the save goes through.
+        read_then = load_player_settings(f, file);
+        CHECK(write_player_settings(f, values, file, error, &read_then.file_text) &&
+              load_player_settings(f, file).values[1]->integer == 8192);
+
+        // Created since a read that found no file, or removed since: refused too.
+        const std::optional<std::string> missing;
+        CHECK(!write_player_settings(f, values, file, error, &missing) && error.starts_with(kPlayerFileChanged));
+        read_then = load_player_settings(f, file);
+        std::filesystem::remove(file);
+        CHECK(!write_player_settings(f, values, file, error, &read_then.file_text) && !std::filesystem::exists(file));
+        // Without the text read, as before: the values are written.
+        CHECK(write_player_settings(f, values, file, error) && std::filesystem::exists(file));
+        std::filesystem::remove_all(dir);
+    });
+
     run("settings: an unreadable player's file is not the defaults to save, and unknown names stay", [] {
         const SettingsFile f = schema();
         if (f.settings.size() != 6) return;

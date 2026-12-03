@@ -270,7 +270,17 @@ ManifestResult parse_manifest(std::string_view text, const std::filesystem::path
         result.line = static_cast<uint32_t>(e.source().begin.line);
         return result;
     }
+    // An `anvil` range this Anvil is outside: then any later error is reported
+    // as that requirement, since a plugin written for a newer Anvil may use
+    // keys and values this one does not know yet.
+    std::optional<VersionRange> requirement;
     auto fail = [&](const std::string& message, uint32_t line) {
+        if (requirement) {
+            result.error = "plugin.toml: requires Anvil " + requirement->text() + ", this is Anvil " + ANVIL_VERSION;
+            result.line = line_of(table.get("anvil"));
+            result.anvil_requirement = requirement;
+            return result;
+        }
         result.error = "plugin.toml: " + message;
         result.line = line;
         return result;
@@ -290,6 +300,16 @@ ManifestResult parse_manifest(std::string_view text, const std::filesystem::path
         return fail("plugin API " + std::to_string(*api) + " is newer than this Anvil supports (API " +
                         std::to_string(kManifestApi) + "): update Anvil",
                     api_line);
+    }
+    // The Anvil requirement next, before the schema: an unknown key of a
+    // plugin for a newer Anvil should read "requires Anvil …", not "unknown key".
+    std::optional<VersionRange> anvil_range;
+    if (table.contains("anvil")) {
+        const auto rangeText = table["anvil"].value_exact<std::string>();
+        anvil_range = rangeText ? VersionRange::parse(*rangeText) : std::nullopt;
+        if (!anvil_range) return fail("anvil must be a SemVer range string, e.g. \">=1.0.0\"", line_of(table.get("anvil")));
+        static const std::optional<Version> self = Version::parse(ANVIL_VERSION);
+        if (self && !anvil_range->matches(*self)) requirement = anvil_range;
     }
     if (const Error unknown = unknown_key(table, kKnownKeys); !unknown.empty()) return fail(unknown.text, unknown.line);
 
@@ -312,6 +332,10 @@ ManifestResult parse_manifest(std::string_view text, const std::filesystem::path
                     "(con, prn, aux, nul, com0-9, lpt0-9)",
                     line_of(table.get("id")));
     }
+    if (is_reserved_plugin_id(m.id)) {
+        return fail("id '" + m.id + "' is reserved: anvil/data/anvil is Anvil's own data folder",
+                    line_of(table.get("id")));
+    }
     const auto version = Version::parse(versionText);
     if (!version) {
         return fail("version '" + versionText + "' is not SemVer (MAJOR.MINOR.PATCH)", line_of(table.get("version")));
@@ -323,12 +347,7 @@ ManifestResult parse_manifest(std::string_view text, const std::filesystem::path
     if (phase == "early") m.phase = Phase::Early;
     else if (phase == "main") m.phase = Phase::Main;
     else return fail("phase must be \"early\" or \"main\"", line_of(table.get("phase")));
-    if (table.contains("anvil")) {
-        const auto rangeText = table["anvil"].value_exact<std::string>();
-        const auto range = rangeText ? VersionRange::parse(*rangeText) : std::nullopt;
-        if (!range) return fail("anvil must be a SemVer range string, e.g. \">=1.0.0\"", line_of(table.get("anvil")));
-        m.anvil = *range;
-    }
+    m.anvil = anvil_range;
     // affects_gameplay has no default (design §13): the author must decide.
     if (!table.contains("affects_gameplay")) return fail("missing 'affects_gameplay' (true or false)", 0);
     if (!read_bool(table, "affects_gameplay", m.affects_gameplay, error) ||
