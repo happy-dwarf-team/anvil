@@ -424,6 +424,11 @@ void startup_impl(const std::filesystem::path& game_dir) {
                   "; no plugins loaded until it is fixed");
         return;
     }
+    // Before the level applies, so log_level = "error" cannot hide them; the
+    // overlay lists the start's warnings.
+    for (const AnvilSettings::Warning& w : settings.warnings) {
+        log_warning("anvil.toml line " + std::to_string(w.line) + ": " + w.text);
+    }
     Log::instance().set_min_level(settings.log_level);
     if (!settings.enabled) {
         log_info("disabled in anvil.toml: no plugins loaded");

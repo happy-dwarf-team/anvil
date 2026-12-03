@@ -1923,4 +1923,41 @@ void change_tests() {
         std::error_code ignored;
         std::filesystem::remove(file, ignored);
     });
+
+    run("anvil.toml: unknown keys and values not understood warn with the nearest name", [] {
+        const auto file = std::filesystem::temp_directory_path() /
+                          ("anvil_toml_warn_" + std::to_string(GetCurrentProcessId()) + ".toml");
+        const auto settings = [&](const char* text) {
+            std::ofstream(file, std::ios::binary) << text;
+            return read_anvil_settings(file);
+        };
+        const AnvilSettings typo = settings("enabled = true\ndisabled_plugin = [\"bellows\"]\nlog_level = \"warn\"\n"
+                                            "profile = \"yes\"\ntrusted_list = 1\n[extra]\nx = 1\n");
+        CHECK(typo.error.empty() && typo.disabled_plugins.empty());
+        CHECK(typo.log_level == ANVIL_LOG_INFO && !typo.profile && !typo.trusted_list);
+        CHECK(typo.warnings.size() == 5);
+        if (typo.warnings.size() == 5) {
+            CHECK(typo.warnings[0].line == 2 &&
+                  typo.warnings[0].text == "unknown key 'disabled_plugin' (did you mean 'disabled_plugins'?); ignored");
+            CHECK(typo.warnings[1].line == 3 &&
+                  typo.warnings[1].text ==
+                      "log_level is not \"debug\", \"info\", \"warning\" or \"error\" (did you mean \"warning\"?); "
+                      "\"info\" is used");
+            CHECK(typo.warnings[2].line == 4 && typo.warnings[2].text == "profile is not true or false; false is used");
+            CHECK(typo.warnings[3].line == 5 && typo.warnings[3].text == "trusted_list is not true or false; false is used");
+            CHECK(typo.warnings[4].line == 6 && typo.warnings[4].text == "unknown key 'extra'; ignored");
+        }
+        // The shipped keys and values give no warning.
+        const AnvilSettings shipped = settings(
+            "enabled = true\ndisabled_plugins = []\nlog_level = \"info\"\nprofile = false\nallow_ironman = []\n"
+            "allow_multiplayer = []\nenabled_modules = []\ndisabled_modules = []\ntrusted_list = true\n");
+        CHECK(shipped.error.empty() && shipped.warnings.empty() && shipped.trusted_list);
+        CHECK(settings("log_level = \"error\"\n").log_level == ANVIL_LOG_ERROR);
+        // K3 (#537) holds: a list of the wrong type is still the broken file,
+        // whose warnings are not kept.
+        const AnvilSettings broken = settings("disabled_plugins = \"bellows\"\nextra = 1\n");
+        CHECK(!broken.error.empty() && broken.line == 1 && broken.warnings.empty());
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+    });
 }

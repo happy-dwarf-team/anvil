@@ -348,6 +348,13 @@ void ManagerApp::draw_plugins_tab() {
         }
         end_banner(Tone::Bad);
     }
+    // anvil.toml's keys the loader ignores and values it reads as the default
+    // (they also go to anvil.log at each start, which the overlay lists).
+    if (const auto& warnings = report->choices.anvil_toml.warnings; !warnings.empty()) {
+        begin_banner("anvil-toml-warnings", Tone::Warn);
+        for (const auto& w : warnings) wrapped("anvil.toml:" + std::to_string(w.line) + ": " + w.text);
+        end_banner(Tone::Warn);
+    }
     if (!report->choices.anvil_toml.enabled) banner("disabled", Tone::Warn, tr("anvil.toml says enabled = false: no plugin loads."));
     // The next start as its plan says it (ADR 0014): safe mode, and what it writes first.
     if (report->next_start.safe_mode) banner("safe-mode", Tone::Warn, tr("The next start would be in safe mode"));

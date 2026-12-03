@@ -17,7 +17,11 @@ namespace anvil {
 // the wrong type, is read as a whole as broken: `error` says why (and on which
 // `line`) while the other fields keep their defaults, and no plugin loads at
 // that start (K3, #537): its lists are unknown, so a plugin the player turned
-// off must not load again.
+// off must not load again. A key the file does not have and a `log_level`,
+// `profile` or `trusted_list` it does not understand are read as the default
+// and kept in `warnings`, with the nearest known name: the loader logs them
+// (the overlay lists the start's warnings) and `anvil check --game` reports
+// them as problems of the file, so the Manager shows them too.
 struct AnvilSettings {
     bool enabled = true;
     std::vector<std::string> disabled_plugins;
@@ -36,6 +40,12 @@ struct AnvilSettings {
     bool trusted_list = false;
     std::string error;
     uint32_t line = 0;
+    // What was read as the default instead (empty with `error`).
+    struct Warning {
+        uint32_t line = 0;
+        std::string text;  // e.g. "unknown key 'disabled_plugin' (did you mean 'disabled_plugins'?); ignored"
+    };
+    std::vector<Warning> warnings;
 };
 
 AnvilSettings read_anvil_settings(const std::filesystem::path& file);
