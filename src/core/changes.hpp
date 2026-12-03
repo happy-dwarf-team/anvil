@@ -319,7 +319,7 @@ private:
     static const char* failure_text(Failure failure, bool restoring);
     bool relink(Site& site, Plan& plan);
     bool plan_code_site(Plan& plan, Site& site, bool installed);
-    Site* apply(Plan& plan, Failure& failure);
+    Site* apply(Plan& plan, Failure& failure, bool stop_threads = true);
     void undo(Plan& plan);
     void relink_all(const std::vector<Site*>& sites);
     static void redirected_call(const Site& call, uint8_t* out);

@@ -1684,6 +1684,32 @@ void change_tests() {
         CHECK(std::memcmp(s.base + 0x40, kSteps.data(), kSteps.size()) == 0 && f(0) == 15);
     });
 
+    run("transaction: a patch a rollback could not take out gives way to the next request there", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kSteps);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b");
+        const std::vector<uint8_t> six = {0x05, 0x06, 0x00, 0x00, 0x00, 0x90};    // add eax, 6; nop
+        const std::vector<uint8_t> seven = {0x05, 0x07, 0x00, 0x00, 0x00, 0x90};  // add eax, 7; nop
+        CHECK(reg.patch_bytes(a, in_image(s.at(0x43)), six.data(), six.size()) == ChangeStatus::Ok);
+        {
+            // A rollback cannot be refused: with a thread inside the patch the
+            // bytes stay, and the owner's change is gone all the same.
+            Parked parked;
+            CHECK(parked.stand_at(s.at(0x48)));
+            CHECK(reg.rollback(a) == 1 && reg.count(a) == 0);
+            CHECK(std::memcmp(s.base + 0x43, six.data(), six.size()) == 0);
+        }
+        // The next patch there is written over what was left, and taking it
+        // out brings back the game's bytes, not the first patch.
+        ChangeId h = 0;
+        CHECK(reg.patch_bytes(b, in_image(s.at(0x43)), seven.data(), seven.size(), &h) == ChangeStatus::Ok);
+        CHECK(std::memcmp(s.base + 0x43, seven.data(), seven.size()) == 0 && f(0) == 16);
+        CHECK(reg.remove(b, h) == ChangeStatus::Ok);
+        CHECK(std::memcmp(s.base + 0x40, kSteps.data(), kSteps.size()) == 0 && f(0) == 15);
+    });
+
     run("transaction: a thread that finds one change of a group finds them all", [] {
         // f and g are hooked in one group and unhooked together while threads
         // call f and then g. `epoch` is odd while a request runs: 1 mod 4 for

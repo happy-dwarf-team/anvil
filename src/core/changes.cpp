@@ -344,6 +344,7 @@ public:
         if (more_threads) threads_.resize(threads_.size() * 2);
         if (!snapshot_) return;
         listed_.clear();
+        listed_ok_ = false;
         const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
         if (snapshot == INVALID_HANDLE_VALUE) return;
         const DWORD process = GetCurrentProcessId();
@@ -353,6 +354,7 @@ public:
             if (entry.th32OwnerProcessID == process) listed_.push_back(entry.th32ThreadID);
         }
         CloseHandle(snapshot);
+        listed_ok_ = true;
         if (threads_.size() < listed_.size()) threads_.resize(listed_.size() + 16);
     }
 
@@ -420,6 +422,7 @@ private:
     };
     static constexpr ACCESS_MASK kAccess =
         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION;
+    static constexpr LONG kNoMoreEntries = static_cast<LONG>(0x8000001AL);  // STATUS_NO_MORE_ENTRIES
 
     // Stops `thread` (not this one). False when the room is used up. A thread
     // that cannot be stopped is ending and runs no more code; `kept` says
@@ -449,13 +452,18 @@ private:
     Outcome stop() {
         Outcome outcome = Outcome::Open;
         if (snapshot_) {
-            for (const DWORD id : listed_) {
-                const HANDLE thread = OpenThread(kAccess, FALSE, id);
+            if (!listed_ok_) return Outcome::Threads;  // no list: nobody would be stopped
+            // By index: an iterator of a debug build takes the runtime's lock.
+            const DWORD* const listed = listed_.data();
+            const size_t count = listed_.size();
+            const DWORD process = GetCurrentProcessId();
+            for (size_t i = 0; i < count && outcome == Outcome::Open; ++i) {
+                const HANDLE thread = OpenThread(kAccess, FALSE, listed[i]);
                 if (thread == nullptr) continue;  // it ended since the snapshot
                 bool kept = false;
-                if (!stop_one(thread, kept)) outcome = Outcome::NoRoom;
+                // The id may be another process's thread by now.
+                if (GetProcessIdOfThread(thread) == process && !stop_one(thread, kept)) outcome = Outcome::NoRoom;
                 if (!kept) CloseHandle(thread);
-                if (outcome != Outcome::Open) break;
             }
             if (outcome == Outcome::Open && !settle(0)) outcome = Outcome::Threads;
         } else {
@@ -469,7 +477,8 @@ private:
             for (bool more = true; more && outcome == Outcome::Open;) {
                 more = false;
                 HANDLE thread = nullptr;
-                while (next_(process, cursor, kAccess, 0, 0, &thread) >= 0) {
+                LONG status = 0;
+                while ((status = next_(process, cursor, kAccess, 0, 0, &thread)) >= 0) {
                     if (!cursor_kept) CloseHandle(cursor);
                     cursor = thread;
                     const size_t before = stopped_;
@@ -479,6 +488,8 @@ private:
                     }
                     more = more || stopped_ != before;
                 }
+                // Any other end of the walk may have left threads out.
+                if (outcome == Outcome::Open && cursor != nullptr && status != kNoMoreEntries) outcome = Outcome::Threads;
                 if (outcome == Outcome::Open && !settle(settled)) outcome = Outcome::Threads;
                 settled = stopped_;
             }
@@ -535,6 +546,7 @@ private:
     std::vector<Page> pages_;
     size_t protected_ = 0;
     std::vector<DWORD> listed_;
+    bool listed_ok_ = false;
 };
 
 // An aligned pointer in one atomic store, in any memory: the page is made
@@ -1364,9 +1376,17 @@ bool ChangeRegistry::relink(Site& site, Plan& plan) {
         if (memory && (want || site.installed)) plan.slots.push_back({&site, site.address, want ? chain : site.terminal});
         break;
     case ChangeKind::BytePatch:
-        if (memory && want != site.installed) {
-            plan.write(site, site.footprint, want ? active.front()->bytes.get() : site.original.data(),
-                       Range::Inside::Blocks);
+        // By the bytes, not by `installed`: a site an earlier request could
+        // not write (a rollback with a thread inside it) still holds a patch
+        // whose links are gone.
+        if (memory && (want || site.installed)) {
+            if (!readable(site.address, site.footprint)) return false;
+            const uint8_t* wanted = want ? active.front()->bytes.get() : site.original.data();
+            std::vector<uint8_t> planned(site.footprint);
+            plan.read(site.address, planned.data(), planned.size());
+            if (std::memcmp(planned.data(), wanted, planned.size()) != 0) {
+                plan.write(site, site.footprint, wanted, Range::Inside::Blocks);
+            }
         }
         break;
     }
@@ -1450,8 +1470,10 @@ constexpr int kWindowAttemptsAtOnce = 8;
 //
 // A failure gives the site whose write failed and why; the game's memory is
 // then as it was, and the caller puts the plan's records back (undo).
-ChangeRegistry::Site* ChangeRegistry::apply(Plan& plan, Failure& failure) {
+ChangeRegistry::Site* ChangeRegistry::apply(Plan& plan, Failure& failure, bool stop_threads) {
     failure = Failure::None;
+    keep_last(plan.code,
+              [](const Plan::Code& a, const Plan::Code& b) { return a.address == b.address && a.size == b.size; });
     keep_last(plan.cells, [](const Plan::Cell& a, const Plan::Cell& b) { return a.cell == b.cell; });
     keep_last(plan.slots, [](const Plan::Slot& a, const Plan::Slot& b) { return a.address == b.address; });
     std::erase_if(plan.cells, [](const Plan::Cell& c) { return *c.cell == c.value; });
@@ -1460,36 +1482,55 @@ ChangeRegistry::Site* ChangeRegistry::apply(Plan& plan, Failure& failure) {
         std::memcpy(&current, reinterpret_cast<const void*>(s.address), sizeof(current));
         return current == s.value;
     });
-    // Anvil's own cells and lists: stores that cannot fail.
-    const auto store = [&plan] {
-        for (const Plan::Cell& c : plan.cells) InterlockedExchangePointer(c.cell, c.value);
-        for (const Plan::List& l : plan.lists) l.stub->current.store(l.list, std::memory_order_release);
-        plan.lists.clear();  // published: theirs to keep
+    // The plan as plain arrays: inside the window nothing may take a lock, and
+    // a debug build's container iterators take the runtime's.
+    const Plan::Code* const code = plan.code.data();
+    const size_t n_code = plan.code.size();
+    const Plan::Slot* const slots = plan.slots.data();
+    const size_t n_slots = plan.slots.size();
+    const Plan::Cell* const cells = plan.cells.data();
+    const size_t n_cells = plan.cells.size();
+    const Plan::List* const lists = plan.lists.data();
+    const size_t n_lists = plan.lists.size();
+    // Anvil's own lists and cells: stores that cannot fail. A list before the
+    // stub that leads to it, for the requests made with the threads running.
+    const auto store = [=] {
+        for (size_t i = 0; i < n_lists; ++i) lists[i].stub->current.store(lists[i].list, std::memory_order_release);
+        for (size_t i = 0; i < n_cells; ++i) InterlockedExchangePointer(cells[i].cell, cells[i].value);
     };
-    const size_t stores = plan.cells.size() + plan.lists.size();
-    if (plan.code.empty() && plan.slots.size() + stores <= 1) {
-        if (plan.slots.empty()) {
+    if (n_code == 0 && n_slots + n_cells + n_lists <= 1) {
+        if (n_slots == 0) {
             store();
-        } else if (!store_pointer(plan.slots.front().address, plan.slots.front().value)) {
+            plan.lists.clear();  // published: the stub's to keep
+        } else if (!store_pointer(slots[0].address, slots[0].value)) {
             failure = Failure::Memory;
-            return plan.slots.front().site;
+            return slots[0].site;
         }
         return nullptr;
     }
-    std::vector<Range> ranges;
-    ranges.reserve(plan.code.size() + plan.slots.size());
-    size_t pages = 0;
-    for (const Plan::Code& c : plan.code) {
-        ranges.push_back({c.address, c.size, c.inside, c.moved_to});
-        pages += c.size / 0x1000 + 2;
+    if (!stop_threads) {
+        // The caller found that the threads cannot be stopped and planned only
+        // Anvil's own stores: each is whole by itself.
+        if (n_code + n_slots != 0) {
+            failure = Failure::Threads;
+            return n_code != 0 ? code[0].site : slots[0].site;
+        }
+        store();
+        plan.lists.clear();
+        return nullptr;
     }
-    for (const Plan::Slot& s : plan.slots) {
-        ranges.push_back({s.address, sizeof(uintptr_t), Range::Inside::Stays, 0});
+    std::vector<Range> ranges;
+    ranges.reserve(n_code + n_slots);
+    size_t pages = 0;
+    for (size_t i = 0; i < n_code; ++i) {
+        ranges.push_back({code[i].address, code[i].size, code[i].inside, code[i].moved_to});
+        pages += code[i].size / 0x1000 + 2;
+    }
+    for (size_t i = 0; i < n_slots; ++i) {
+        ranges.push_back({slots[i].address, sizeof(uintptr_t), Range::Inside::Stays, 0});
         ++pages;
     }
-    const auto site_of = [&plan](size_t range) {
-        return range < plan.code.size() ? plan.code[range].site : plan.slots[range - plan.code.size()].site;
-    };
+    const auto site_of = [=](size_t range) { return range < n_code ? code[range].site : slots[range - n_code].site; };
     bool more_threads = false;
     for (int attempt = 0;;) {
         window_->prepare(pages, more_threads);
@@ -1510,6 +1551,7 @@ ChangeRegistry::Site* ChangeRegistry::apply(Plan& plan, Failure& failure) {
                 // Only Anvil's own stores: each is whole by itself, so they are
                 // made with the threads running rather than not at all.
                 store();
+                plan.lists.clear();
                 return nullptr;
             }
             failure = outcome == ThreadWindow::Outcome::Blocked ? Failure::Inside : Failure::Threads;
@@ -1522,15 +1564,19 @@ ChangeRegistry::Site* ChangeRegistry::apply(Plan& plan, Failure& failure) {
         }
     }
     // The window is open: only writes to memory until it closes.
-    for (const Plan::Code& c : plan.code) std::memcpy(reinterpret_cast<void*>(c.address), c.bytes(), c.size);
-    for (const Plan::Slot& s : plan.slots) {
-        InterlockedExchangePointer(reinterpret_cast<void* volatile*>(s.address), reinterpret_cast<void*>(s.value));
+    for (size_t i = 0; i < n_code; ++i) {
+        std::memcpy(reinterpret_cast<void*>(code[i].address), code[i].bytes(), code[i].size);
+    }
+    for (size_t i = 0; i < n_slots; ++i) {
+        InterlockedExchangePointer(reinterpret_cast<void* volatile*>(slots[i].address),
+                                   reinterpret_cast<void*>(slots[i].value));
     }
     store();
-    for (const Plan::Code& c : plan.code) {
-        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(c.address), c.size);
+    for (size_t i = 0; i < n_code; ++i) {
+        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(code[i].address), code[i].size);
     }
     window_->close();
+    plan.lists.clear();  // published: the stubs' to keep
     return nullptr;
 }
 
@@ -1546,6 +1592,7 @@ void ChangeRegistry::undo(Plan& plan) {
 // past the links that left.
 void ChangeRegistry::relink_all(const std::vector<Site*>& sites) {
     Plan plan;
+    bool stop_threads = true;
     for (;;) {
         Site* failed = nullptr;
         for (Site* site : sites) {
@@ -1554,9 +1601,17 @@ void ChangeRegistry::relink_all(const std::vector<Site*>& sites) {
             break;
         }
         Failure failure = Failure::None;
-        if (failed == nullptr) failed = apply(plan, failure);
+        if (failed == nullptr) failed = apply(plan, failure, stop_threads);
         if (failed == nullptr) return;
         undo(plan);
+        if (failure == Failure::Threads) {
+            // No site can be written while the threads run: every one keeps
+            // its bytes, and the stubs are re-pointed without a window.
+            if (!stop_threads) return;
+            plan.kept.assign(sites.begin(), sites.end());
+            stop_threads = false;
+            continue;
+        }
         if (plan.keeps(*failed)) return;  // its stubs alone: nothing of it is left to fail
         plan.kept.push_back(failed);
     }
@@ -2073,8 +2128,10 @@ ChangeStatus ChangeRegistry::swap_pointer(OwnerId owner, const ChangeTarget& tar
         s != ChangeStatus::Ok) {
         return s;
     }
-    if (site != nullptr && site->links.empty()) {
-        // Unused since its last link left: take the pointer as it is now.
+    if (site != nullptr && site->links.empty() && !site->installed) {
+        // Unused since its last link left: take the pointer as it is now. (Still
+        // installed, the slot holds a link a request could not take out, and
+        // the pointer from before the chain is the one to pass on to.)
         std::memcpy(site->original.data(), reinterpret_cast<const void*>(target.address), sizeof(uintptr_t));
         std::memcpy(&site->terminal, site->original.data(), sizeof(uintptr_t));
     }
@@ -2277,6 +2334,12 @@ ChangeStatus ChangeRegistry::move_links(OwnerId owner, bool suspend) {
         if (failed == nullptr) break;
         undo(plan);
         for (Change* c : moved) c->state = from;
+        if (failure == Failure::Threads) {
+            // Not a matter of one site: none of them can be written.
+            status = refuse(owner, ChangeStatus::Internal,
+                            std::string(failure_text(failure, false)) + "; not " + (suspend ? "suspended" : "resumed"));
+            break;
+        }
         status = refuse(owner, ChangeStatus::Internal,
                         std::string(change_kind_name(failed->kind)) + " " + where(failed->address) + ": " +
                             failure_text(failure, false) + "; not " + (suspend ? "suspended" : "resumed") + " there");
