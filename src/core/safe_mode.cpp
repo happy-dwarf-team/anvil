@@ -1,5 +1,7 @@
 #include "safe_mode.hpp"
 
+#include "files.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -324,24 +326,6 @@ private:
     bool held_ = false;
 };
 
-// The whole journal, through a flushed temporary file.
-bool write_journal_file(const std::wstring& file, std::string_view text) {
-    const std::wstring temporary = file + L".anvil-new";
-    const HANDLE out =
-        CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (out == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    bool ok = text.size() < MAXDWORD && WriteFile(out, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
-              written == text.size();
-    ok = ok && FlushFileBuffers(out);
-    CloseHandle(out);
-    if (!ok || !MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temporary.c_str());
-        return false;
-    }
-    return true;
-}
-
 }  // namespace
 
 bool record_end(const fs::path& anvil_dir, const std::string& start, StartEnd end) {
@@ -356,7 +340,10 @@ bool record_end(const fs::path& anvil_dir, const std::string& start, StartEnd en
         if (e.end != StartEnd::running && e.end != StartEnd::unknown) return true;  // it wrote its own end
         e.end = end;
     }
-    return found && write_journal_file(journal_file(anvil_dir).wstring(), journal_text(journal));
+    // The whole journal, through a flushed temporary file (the crash helper
+    // process: allocating is fine there).
+    std::string error;
+    return found && write_file_atomic(journal_file(anvil_dir), journal_text(journal), error);
 }
 
 StartRecord StartJournal::begin(const fs::path& anvil_dir, const std::string& start) {
@@ -404,7 +391,8 @@ void StartJournal::end(StartEnd end) {
     ReleaseSRWLockExclusive(&lock_);
 }
 
-// Win32 only and no allocation: it runs at exit too.
+// Win32 only and no allocation: it runs at exit too, so it writes its two
+// buffers itself rather than through write_file_atomic, which allocates.
 void StartJournal::write() {
     char line[kLineMax];
     const size_t n = journal_line(entry_, line, sizeof(line));
