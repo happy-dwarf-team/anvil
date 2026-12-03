@@ -28,6 +28,8 @@ pub const ANVIL_GAME_CAN_EVENT_PLAYER: u32 = 9;
 pub const ANVIL_GAME_CAN_EVENT_WAR: u32 = 10;
 pub const ANVIL_GAME_CAN_EVENT_PENDING: u32 = 11;
 pub const ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER: u32 = 12;
+pub const ANVIL_GAME_CAN_EVENT_SAVE: u32 = 13;
+pub const ANVIL_GAME_CAN_EVENT_LOAD: u32 = 14;
 pub const ANVIL_GAME_KEYBOARD_TEXT: u32 = 1;
 pub const ANVIL_GAME_KEYBOARD_SHORTCUT: u32 = 2;
 pub const ANVIL_GAME_OOS_DETECTED: u32 = 1;
@@ -39,6 +41,13 @@ pub const ANVIL_GAME_EVENT_YEAR: &[u8; 16] = b"anvil-game.year\0";
 pub const ANVIL_GAME_EVENT_PLAYER: &[u8; 18] = b"anvil-game.player\0";
 pub const ANVIL_GAME_EVENT_WAR: &[u8; 15] = b"anvil-game.war\0";
 pub const ANVIL_GAME_EVENT_PROVINCE_OWNER: &[u8; 26] = b"anvil-game.province_owner\0";
+pub const ANVIL_GAME_EVENT_SAVE: &[u8; 16] = b"anvil-game.save\0";
+pub const ANVIL_GAME_SAVE_IRONMAN: u32 = 1;
+pub const ANVIL_GAME_SAVE_CLOUD: u32 = 2;
+pub const ANVIL_GAME_SAVE_AUTOSAVE: u32 = 4;
+pub const ANVIL_GAME_SAVE_COMPRESSED: u32 = 8;
+pub const ANVIL_GAME_SAVE_BINARY: u32 = 16;
+pub const ANVIL_GAME_EVENT_LOAD: &[u8; 16] = b"anvil-game.load\0";
 pub const ANVIL_GAME_PROVINCE_LAND: u32 = 1;
 pub const ANVIL_GAME_PROVINCE_WASTELAND: u32 = 2;
 pub const ANVIL_GAME_PROVINCE_HRE: u32 = 4;
@@ -1086,6 +1095,60 @@ const _: () = {
     [
         "Offset of field: AnvilGameProvinceOwnerChange::session",
     ][::core::mem::offset_of!(AnvilGameProvinceOwnerChange, session) - 16usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilGameSave {
+    pub size: u32,
+    pub status: u32,
+    pub flags: u32,
+    pub reserved: u32,
+    pub name: *const core::ffi::c_char,
+    pub date: AnvilGameDate,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AnvilGameSave"][::core::mem::size_of::<AnvilGameSave>() - 48usize];
+    ["Alignment of AnvilGameSave"][::core::mem::align_of::<AnvilGameSave>() - 8usize];
+    [
+        "Offset of field: AnvilGameSave::size",
+    ][::core::mem::offset_of!(AnvilGameSave, size) - 0usize];
+    [
+        "Offset of field: AnvilGameSave::status",
+    ][::core::mem::offset_of!(AnvilGameSave, status) - 4usize];
+    [
+        "Offset of field: AnvilGameSave::flags",
+    ][::core::mem::offset_of!(AnvilGameSave, flags) - 8usize];
+    [
+        "Offset of field: AnvilGameSave::reserved",
+    ][::core::mem::offset_of!(AnvilGameSave, reserved) - 12usize];
+    [
+        "Offset of field: AnvilGameSave::name",
+    ][::core::mem::offset_of!(AnvilGameSave, name) - 16usize];
+    [
+        "Offset of field: AnvilGameSave::date",
+    ][::core::mem::offset_of!(AnvilGameSave, date) - 24usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilGameLoad {
+    pub size: u32,
+    pub loaded: u32,
+    pub name: *const core::ffi::c_char,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AnvilGameLoad"][::core::mem::size_of::<AnvilGameLoad>() - 16usize];
+    ["Alignment of AnvilGameLoad"][::core::mem::align_of::<AnvilGameLoad>() - 8usize];
+    [
+        "Offset of field: AnvilGameLoad::size",
+    ][::core::mem::offset_of!(AnvilGameLoad, size) - 0usize];
+    [
+        "Offset of field: AnvilGameLoad::loaded",
+    ][::core::mem::offset_of!(AnvilGameLoad, loaded) - 4usize];
+    [
+        "Offset of field: AnvilGameLoad::name",
+    ][::core::mem::offset_of!(AnvilGameLoad, name) - 8usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
