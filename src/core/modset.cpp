@@ -1,5 +1,7 @@
 #include "modset.hpp"
 
+#include "log.hpp"
+
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -25,14 +27,23 @@ AnvilResult modset_profile(AnvilPlugin* self, AnvilModsetProfile* out) {
     return m != nullptr ? m->profile(self, out) : ANVIL_ERROR_INVALID_ARGUMENT;
 }
 
+AnvilResult modset_folder(uint32_t index, const char** out) {
+    const Modset* m = g_modset.load(std::memory_order_acquire);
+    return m != nullptr ? m->folder(index, out) : ANVIL_ERROR_INVALID_ARGUMENT;
+}
+
 }  // namespace
 
 Modset::Modset(const std::vector<PlaysetMod>& mods, ProfileOf profile_of) : profile_of_(std::move(profile_of)) {
-    for (const PlaysetMod& mod : mods) mods_.push_back({mod.descriptor, mod.name, mod.version, mod.workshop_id});
+    for (const PlaysetMod& mod : mods) {
+        mods_.push_back({mod.descriptor, mod.name, mod.version, mod.workshop_id,
+                         mod.folder.empty() ? std::string() : narrow(mod.folder.wstring()), mod.zipped});
+    }
     service_.size = sizeof(AnvilModsetService);
     service_.count = &modset_count;
     service_.get = &modset_get;
     service_.profile = &modset_profile;
+    service_.folder = &modset_folder;
     g_modset.store(this, std::memory_order_release);
 }
 
@@ -48,6 +59,16 @@ AnvilResult Modset::get(uint32_t index, AnvilMod* out) const {
     out->name = e.name.c_str();
     out->version = e.version.c_str();
     out->workshop_id = e.workshop_id.c_str();
+    return ANVIL_OK;
+}
+
+AnvilResult Modset::folder(uint32_t index, const char** out) const {
+    if (out == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    *out = nullptr;
+    if (index >= mods_.size()) return ANVIL_ERROR_INVALID_ARGUMENT;
+    const Entry& e = mods_[index];
+    if (e.folder.empty()) return e.zipped ? ANVIL_ERROR_UNSUPPORTED : ANVIL_ERROR_NOT_FOUND;
+    *out = e.folder.c_str();
     return ANVIL_OK;
 }
 

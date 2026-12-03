@@ -439,7 +439,7 @@ if(ANVIL_BUILD_TESTS)
     # Plugins in mods (design §14, #60): the playset, the folder hash,
     # trust.toml, the decisions and approved copies, on made-up playsets.
     add_executable(anvil_workshop_tests tests/workshop_tests.cpp)
-    target_link_libraries(anvil_workshop_tests PRIVATE anvil_core)
+    target_link_libraries(anvil_workshop_tests PRIVATE anvil_core anvil_loader)
     target_compile_definitions(anvil_workshop_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_workshop_tests COMMAND anvil_workshop_tests)
 
@@ -688,7 +688,7 @@ if(ANVIL_BUILD_TESTS)
     target_link_libraries(anvil_map_tests PRIVATE anvil_loader)
     add_test(NAME anvil_map_tests COMMAND anvil_map_tests)
     # Generated and mutated map mode files, .mod descriptors, dlc_load.json and
-    # anvil.toml list edits: anvil-map's readers against the loader's, and the
+    # anvil.toml list edits: the loader's readers against what was written, and the
     # editor's result read back (tests/parser_fuzz_tests.cpp). Fixed seed;
     # ANVIL_FUZZ_ITERATIONS and ANVIL_FUZZ_SEED widen a local run.
     add_executable(anvil_parser_fuzz tests/parser_fuzz_tests.cpp plugins/anvil-map/src/modes.cpp

@@ -12,7 +12,7 @@ A mode from a file changes nothing in the game's state, like any plugin mode: it
 
 ## 2. Where the files are
 
-`<mod>/anvil/map_modes/*.txt` of every mod enabled in the playset (the launcher's `dlc_load.json` in the game's user folder, `enabled_mods`, each `.mod` file's `path`). Both files are read as Anvil's loader reads them for plugins from mods, so a `dlc_load.json` that is not valid JSON gives no mods here either.
+`<mod>/anvil/map_modes/*.txt` of every mod enabled in the playset (the launcher's `dlc_load.json` in the game's user folder, `enabled_mods`, each `.mod` file's `path`). anvil-map takes the mods and their folders from the core's `anvil.modset` (its `folder`, Anvil 1.29), which read the playset once before any plugin loaded, as it does for plugins from mods: a `dlc_load.json` that is not valid JSON gives no mods here either, and a mod enabled while the game runs counts at the next start, as it does for the game. (Until 1.28 anvil-map read `dlc_load.json` and every `.mod` file itself, again each time it looked for edits.)
 
 - The folder is under `anvil/`, which the game does not read, so the files do not change the game's checksum. Anvil's discovery of plugins from mods (design §14) passes `anvil/map_modes/` by: it is not a plugin folder, and before 1.26.0 it showed as a plugin that cannot load (its name is not a plugin id).
 - Mods are read in the playset's load order and each mod's files by name. A file of the same name (case ignored) in a later mod replaces an earlier one, as the game's own files do.
@@ -20,7 +20,7 @@ A mode from a file changes nothing in the game's state, like any plugin mode: it
 - A zipped mod (a `.mod` file with `archive` and no `path`) is skipped with a line in the log.
 - A file larger than 1 MiB is not read.
 - The files are read at `anvil-game.ready`, and the modes they define are registered then.
-- **Editing a file while the game runs.** Each time a mode from the files becomes shown and at each `anvil-game.month` while one is shown, anvil-map looks at the playset's files again (their paths, sizes and write times; no file is read when none changed). After a change it reads them all again and gives each registered mode the rules and legend of its new definition, so a modder sees an edit by picking the mode again, from another mode, without a restart. `anvil.log` gets `map mode files changed: the rules of N mode(s) read again`. What the game registered at the start waits for a restart, with a line in the log: a mode's `label`, `description`, `tab` and `sprite` (its button), a new mode, and a mode no longer read (its file gone, or a fault in it now; it keeps the rules it had). A fault is logged as at the start.
+- **Editing a file while the game runs.** Each time a mode from the files becomes shown and at each `anvil-game.month` while one is shown, anvil-map looks at the mode files in the mods' `anvil/map_modes` folders again (their paths, sizes and write times; no file is read when none changed, and the playset is not read again). After a change it reads them all again and gives each registered mode the rules and legend of its new definition, so a modder sees an edit by picking the mode again, from another mode, without a restart. `anvil.log` gets `map mode files changed: the rules of N mode(s) read again`. What the game registered at the start waits for a restart, with a line in the log: a mode's `label`, `description`, `tab` and `sprite` (its button), a new mode, and a mode no longer read (its file gone, or a fault in it now; it keeps the rules it had). A fault is logged as at the start.
 
 ## 3. Syntax
 
@@ -127,8 +127,9 @@ faiths = {
 
 - A province takes the colour of the **first** rule it passes. A province that passes none keeps the political map mode's colour, so sea, wasteland and empty land look as players know them.
 - The colours are computed only while the mode is shown: when the player picks it (in the same step that publishes `anvil-map.shown`) and at each `anvil-game.month` while it stays shown. A mode nobody looks at costs nothing.
-- A pass over the map reads each province's flags, variable or modifier through `anvil-game.world`: about as much as one read per rule a province reaches. An owner's answers are read once per country and computation, however many provinces it owns.
-- A flag's name is looked up at each computation, so a flag that no effect had set when the mode was shown first counts from the next month on.
+- A pass over the map reads each province through `anvil-game.world`: its record (owner, controller, values and flags such as city or coastal), its flags and its cores once for all the rules it reaches, and a variable, a modifier or a script key per rule that reads one. An owner's answers are read once per country and computation, however many provinces it owns.
+- A flag's name and a modifier's key are looked up once (the game's ids hold while it runs), when the mode is first computed and again after its file changed. A flag that no effect had set yet has no id; its name is looked up again at each computation until it has one, so such a flag counts from the next month on.
+- `anvil.log` gives, when a session ends, how many passes the modes from files made in it and how long they took: `session N: P passes of modes from files, T ms in all, the longest L ms`.
 - A `modifier` key the game does not know is logged once (`the game has no modifier …; its rule never passes`), and its rule never passes.
 - The tooltip of a province gives the label of the rule it passes; for a `variable` or `value` rule and a rule with a scale also the value, as `Faith 5 or more (my_faith 7.5)`. A province that passes no rule has no line. An owner's value is the one the colours were computed from.
 

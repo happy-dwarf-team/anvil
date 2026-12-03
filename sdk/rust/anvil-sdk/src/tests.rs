@@ -455,11 +455,26 @@ unsafe extern "C" fn modset_profile(
     ANVIL_OK
 }
 
+// Mod A has a folder; Local is zipped.
+unsafe extern "C" fn modset_folder(index: u32, out: *mut *const c_char) -> AnvilResult {
+    if index >= 2 || out.is_null() {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    let out = unsafe { &mut *out };
+    if index == 0 {
+        *out = c"C:/Workshop/content/236850/2630437525".as_ptr();
+        return ANVIL_OK;
+    }
+    *out = ptr::null();
+    ANVIL_ERROR_UNSUPPORTED
+}
+
 static FAKE_MODSET: Shared<AnvilModsetService> = Shared(AnvilModsetService {
     size: std::mem::size_of::<AnvilModsetService>() as u32,
     count: Some(modset_count),
     get: Some(modset_get),
     profile: Some(modset_profile),
+    folder: Some(modset_folder),
 });
 
 // --- a fake camera service ------------------------------------------------------
@@ -3311,6 +3326,12 @@ fn modset_mods_and_the_settings_profile() {
         (mods[1].version.as_str(), mods[1].workshop_id.as_str()),
         ("", "")
     );
+    assert_eq!(
+        m.folder(0).unwrap().as_deref(),
+        Some("C:/Workshop/content/236850/2630437525")
+    );
+    assert_eq!(m.folder(1).unwrap(), None);
+    assert!(m.folder(2).is_err());
     MODSET_SELECTOR.store(true, Ordering::Relaxed);
     let p = m.profile(&host).unwrap().unwrap();
     assert_eq!(

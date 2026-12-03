@@ -3439,12 +3439,18 @@ pub struct AnvilModsetService {
             out: *mut AnvilModsetProfile,
         ) -> AnvilResult,
     >,
+    pub folder: ::core::option::Option<
+        unsafe extern "C" fn(
+            index: u32,
+            out: *mut *const core::ffi::c_char,
+        ) -> AnvilResult,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of AnvilModsetService",
-    ][::core::mem::size_of::<AnvilModsetService>() - 32usize];
+    ][::core::mem::size_of::<AnvilModsetService>() - 40usize];
     [
         "Alignment of AnvilModsetService",
     ][::core::mem::align_of::<AnvilModsetService>() - 8usize];
@@ -3460,4 +3466,7 @@ const _: () = {
     [
         "Offset of field: AnvilModsetService::profile",
     ][::core::mem::offset_of!(AnvilModsetService, profile) - 24usize];
+    [
+        "Offset of field: AnvilModsetService::folder",
+    ][::core::mem::offset_of!(AnvilModsetService, folder) - 32usize];
 };

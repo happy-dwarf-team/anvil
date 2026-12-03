@@ -11,6 +11,7 @@
 #include "core/list_declined.hpp"
 #include "core/log.hpp"
 #include "core/mod_plugins.hpp"
+#include "core/modset.hpp"
 #include "core/playset.hpp"
 #include "core/plugin_hash.hpp"
 #include "core/start_plan.hpp"
@@ -232,6 +233,23 @@ int main() {
         CHECK(p.mods[1].name == "item" && p.mods[1].workshop_id == "123456");
         CHECK(p.mods[2].name == "Uploaded" && p.mods[2].workshop_id.empty());  // remote_file_id alone is no Workshop item
         CHECK(p.mods[3].name == "missing.mod" && contains(p.mods[3].error, "cannot read the descriptor"));
+
+        // anvil.modset's folder (1.29): absolute and UTF-8, or why there is none.
+        write(g.user / "mod" / "zipped.mod", "name=\"Zipped\"\narchive=\"mod/zipped.zip\"\n");
+        g.enabled.push_back("mod/zipped.mod");
+        g.save();
+        Playset with_zip = read_playset(g.user);
+        CHECK(with_zip.mods.size() == 5 && with_zip.mods[4].zipped && !with_zip.mods[0].zipped);
+        Modset modset(with_zip.mods, nullptr);
+        const AnvilModsetService* svc = modset.service();
+        CHECK(svc->size == sizeof(AnvilModsetService) && ANVIL_MODSET_HAS(svc, folder));
+        const char* folder = "x";
+        CHECK(svc->folder(0, &folder) == ANVIL_OK && folder != nullptr &&
+              fs::path(std::u8string(reinterpret_cast<const char8_t*>(folder))) ==
+                  (g.user / "mod" / "local-a").lexically_normal());
+        CHECK(svc->folder(3, &folder) == ANVIL_ERROR_NOT_FOUND && folder == nullptr);
+        CHECK(svc->folder(4, &folder) == ANVIL_ERROR_UNSUPPORTED && folder == nullptr);
+        CHECK(svc->folder(5, &folder) == ANVIL_ERROR_INVALID_ARGUMENT && svc->folder(0, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
 
         write(g.user / "dlc_load.json", "{not json");
         const Playset broken = read_playset(g.user);

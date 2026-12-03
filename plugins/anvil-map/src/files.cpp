@@ -546,10 +546,6 @@ std::string read_file(const std::filesystem::path& path, bool& too_big) {
     return s.str();
 }
 
-std::filesystem::path utf8_path(std::string_view text) {
-    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
-}
-
 std::string path_utf8(const std::filesystem::path& path) {
     const std::u8string s = path.u8string();
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
@@ -647,6 +643,13 @@ Evaluator::Evaluator(const FileMode& mode, World& world) : mode_(mode), world_(w
         }
         ids_.push_back(id);
     }
+}
+
+void Evaluator::refresh() {
+    for (std::size_t i = 0; i < mode_.rules.size(); ++i) {
+        if (mode_.rules[i].test == Test::flag && !ids_[i]) ids_[i] = world_.flag_id(mode_.rules[i].name);
+    }
+    countries_.clear();
 }
 
 std::optional<std::int64_t> Evaluator::read_country(std::size_t i, const std::string& tag) {
@@ -848,266 +851,25 @@ std::vector<LegendItem> legend_of(const FileMode& mode) {
     return out;
 }
 
-namespace {
-
-// JSON as Anvil's loader reads dlc_load.json (parse_dlc_load in
-// src/core/playset.cpp, on src/core/json_scan.hpp): strings with their escapes
-// decoded, every other value only skipped.
-class Json {
-public:
-    explicit Json(std::string_view text) : text_(text) {}
-
-    bool eat(char c) {
-        space();
-        if (at_ < text_.size() && text_[at_] == c) {
-            ++at_;
-            return true;
-        }
-        return false;
-    }
-    bool at_end() {
-        space();
-        return at_ == text_.size();
-    }
-    std::optional<std::string> string() {
-        if (!eat('"')) return std::nullopt;
-        std::string out;
-        while (at_ < text_.size()) {
-            const char c = text_[at_++];
-            if (c == '"') return out;
-            if (static_cast<unsigned char>(c) < 0x20) return std::nullopt;
-            if (c != '\\') {
-                out += c;
-                continue;
-            }
-            if (at_ >= text_.size()) return std::nullopt;
-            switch (const char e = text_[at_++]) {
-                case '"': case '\\': case '/': out += e; break;
-                case 'b': out += '\b'; break;
-                case 'f': out += '\f'; break;
-                case 'n': out += '\n'; break;
-                case 'r': out += '\r'; break;
-                case 't': out += '\t'; break;
-                case 'u': {
-                    std::optional<std::uint32_t> code = hex4();
-                    if (!code || (*code >= 0xDC00 && *code <= 0xDFFF)) return std::nullopt;
-                    if (*code >= 0xD800 && *code <= 0xDBFF) {
-                        if (at_ + 2 > text_.size() || text_[at_] != '\\' || text_[at_ + 1] != 'u') return std::nullopt;
-                        at_ += 2;
-                        const std::optional<std::uint32_t> low = hex4();
-                        if (!low || *low < 0xDC00 || *low > 0xDFFF) return std::nullopt;
-                        *code = 0x10000 + ((*code - 0xD800) << 10) + (*low - 0xDC00);
-                    }
-                    utf8(out, *code);
-                    break;
-                }
-                default: return std::nullopt;
-            }
-        }
-        return std::nullopt;
-    }
-    bool skip_value(int depth = 0) {
-        space();
-        if (at_ >= text_.size() || depth > 64) return false;
-        const char c = text_[at_];
-        if (c == '"') return string().has_value();
-        if (c == '{' || c == '[') {
-            const char close = c == '{' ? '}' : ']';
-            ++at_;
-            if (eat(close)) return true;
-            do {
-                if (c == '{' && (!string() || !eat(':'))) return false;
-                if (!skip_value(depth + 1)) return false;
-            } while (eat(','));
-            return eat(close);
-        }
-        const std::size_t start = at_;
-        while (at_ < text_.size() && std::string_view(",}] \t\r\n").find(text_[at_]) == std::string_view::npos) ++at_;
-        return at_ > start;
-    }
-
-private:
-    void space() {
-        while (at_ < text_.size() && std::string_view(" \t\r\n").find(text_[at_]) != std::string_view::npos) ++at_;
-    }
-    std::optional<std::uint32_t> hex4() {
-        if (at_ + 4 > text_.size()) return std::nullopt;
-        std::uint32_t code = 0;
-        for (int i = 0; i < 4; ++i) {
-            const char h = text_[at_++];
-            code <<= 4;
-            if (h >= '0' && h <= '9') code |= static_cast<std::uint32_t>(h - '0');
-            else if (h >= 'a' && h <= 'f') code |= static_cast<std::uint32_t>(h - 'a' + 10);
-            else if (h >= 'A' && h <= 'F') code |= static_cast<std::uint32_t>(h - 'A' + 10);
-            else return std::nullopt;
-        }
-        return code;
-    }
-    static void utf8(std::string& out, std::uint32_t code) {
-        if (code < 0x80) {
-            out += static_cast<char>(code);
-        } else if (code < 0x800) {
-            out += static_cast<char>(0xC0 | (code >> 6));
-            out += static_cast<char>(0x80 | (code & 0x3F));
-        } else if (code < 0x10000) {
-            out += static_cast<char>(0xE0 | (code >> 12));
-            out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (code & 0x3F));
-        } else {
-            out += static_cast<char>(0xF0 | (code >> 18));
-            out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
-            out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (code & 0x3F));
-        }
-    }
-
-    std::string_view text_;
-    std::size_t at_ = 0;
-};
-
-}  // namespace
-
-std::vector<std::string> enabled_mods(std::string_view json) {
-    // The loader's answer: the last "enabled_mods" of the top-level object,
-    // and none at all when the file is not such an object, since then the
-    // loader reads no mod either.
-    if (json.starts_with("\xEF\xBB\xBF")) json.remove_prefix(3);
-    Json scan(json);
-    std::vector<std::string> mods;
-    if (!scan.eat('{')) return {};
-    if (!scan.eat('}')) {
-        do {
-            const std::optional<std::string> key = scan.string();
-            if (!key || !scan.eat(':')) return {};
-            if (*key != "enabled_mods") {
-                if (!scan.skip_value()) return {};
-                continue;
-            }
-            if (!scan.eat('[')) return {};
-            mods.clear();
-            if (!scan.eat(']')) {
-                do {
-                    std::optional<std::string> mod = scan.string();
-                    if (!mod) return {};
-                    mods.push_back(std::move(*mod));
-                } while (scan.eat(','));
-                if (!scan.eat(']')) return {};
-            }
-        } while (scan.eat(','));
-        if (!scan.eat('}')) return {};
-    }
-    if (!scan.at_end()) return {};
-    return mods;
-}
-
-std::string mod_value(std::string_view text, std::string_view key) {
-    // As Anvil's loader reads a descriptor (parse_mod_descriptor in
-    // src/core/playset.cpp), so that both agree on a mod's folder: tokens
-    // = { } "quoted" and bare words, # starts a comment outside a quoted text,
-    // \" and \\ are escapes in one, which may span lines; a key = value at the
-    // top level, the last one winning. Unlike the loader, a quoted text that
-    // does not close gives no value (the loader takes a folder that cannot exist).
-    struct Token {
-        std::string text;
-        bool quoted = false;
-        bool closed = true;
-    };
-    if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
-    std::vector<Token> list;
-    for (std::size_t at = 0;;) {
-        while (at < text.size()) {
-            if (std::string_view(" \t\r\n").find(text[at]) != std::string_view::npos) {
-                ++at;
-            } else if (text[at] == '#') {
-                while (at < text.size() && text[at] != '\n') ++at;
-            } else {
-                break;
-            }
-        }
-        if (at >= text.size()) break;
-        Token t;
-        const char c = text[at];
-        if (c == '=' || c == '{' || c == '}') {
-            t.text.assign(1, c);
-            ++at;
-        } else if (c == '"') {
-            t.quoted = true;
-            ++at;
-            while (at < text.size() && text[at] != '"') {
-                if (text[at] == '\\' && at + 1 < text.size() && (text[at + 1] == '"' || text[at + 1] == '\\')) ++at;
-                t.text += text[at++];
-            }
-            t.closed = at < text.size();
-            if (t.closed) ++at;
-        } else {
-            while (at < text.size() && std::string_view(" \t\r\n={}#\"").find(text[at]) == std::string_view::npos) {
-                t.text += text[at++];
-            }
-        }
-        list.push_back(std::move(t));
-    }
-    const auto is = [&](std::size_t i, const char* what) {
-        return i < list.size() && !list[i].quoted && list[i].text == what;
-    };
-    std::string value;
-    int depth = 0;
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        if (is(i, "{")) {
-            ++depth;
-        } else if (is(i, "}")) {
-            if (depth > 0) --depth;
-        } else if (depth == 0 && is(i + 1, "=") && i + 2 < list.size() && !is(i + 2, "{") && !is(i + 2, "}")) {
-            if (list[i].text == key) value = list[i + 2].closed ? list[i + 2].text : std::string();
-            i += 2;
-        }
-    }
-    return value;
-}
-
-std::vector<Found> playset_files(const std::filesystem::path& user, std::vector<std::string>& problems) {
-    bool too_big = false;
-    const std::string json = read_file(user / "dlc_load.json", too_big);
+std::vector<Found> playset_files(const std::vector<Mod>& mods) {
     // By lower-case file name: the mod that gives it last, and its place.
     std::map<std::string, std::pair<std::size_t, Found>> files;
     std::size_t index = 0;
-    for (const std::string& entry : enabled_mods(json)) {
+    for (const Mod& mod : mods) {
         ++index;
-        // A path that is not UTF-8 (a descriptor saved in ANSI by hand) would
-        // throw from std::filesystem::path and end the whole playset's files.
-        if (!valid_utf8(entry)) {
-            problems.push_back("dlc_load.json: mod " + std::to_string(index) +
-                               " is not a UTF-8 file name; its anvil/map_modes files are not read");
-            continue;
-        }
-        const std::string mod = read_file(user / utf8_path(entry), too_big);
-        std::string name = mod_value(mod, "name");
-        if (name.empty() || !valid_utf8(name)) name = entry;
-        const std::string path = mod_value(mod, "path");
-        if (path.empty()) {
-            if (!mod_value(mod, "archive").empty()) {
-                problems.push_back(name + ": a zipped mod; its anvil/map_modes files are not read");
-            }
-            continue;
-        }
-        if (!valid_utf8(path)) {
-            problems.push_back(name + ": its path is not UTF-8; its anvil/map_modes files are not read");
-            continue;
-        }
-        std::filesystem::path folder = utf8_path(path);
-        if (folder.is_relative()) folder = user / folder;
-        folder /= "anvil";
-        folder /= "map_modes";
+        if (mod.folder.empty()) continue;
+        const std::filesystem::path folder = mod.folder / "anvil" / "map_modes";
         std::error_code ec;
         if (!std::filesystem::is_directory(folder, ec)) continue;
         // increment(ec), not a range-for: its operator++ throws when the folder
         // changes under it (a Workshop update).
         for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
-            const std::filesystem::path& p = it->path();
+            const std::filesystem::path& path = it->path();
             try {
-                if (lower(path_utf8(p.extension())) != ".txt") continue;
-                const std::string file = path_utf8(p.filename());
-                files[lower(file)] = {index, Found{p, name + "/anvil/map_modes/" + file}};
+                if (lower(path_utf8(path.extension())) != ".txt") continue;
+                const std::string file = path_utf8(path.filename());
+                files[lower(file)] = {index, Found{path, mod.name + "/anvil/map_modes/" + file}};
             } catch (const std::system_error&) {
                 // A file name UTF-8 cannot hold (an unpaired surrogate): only that file is left out.
             }
