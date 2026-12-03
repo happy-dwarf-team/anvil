@@ -755,8 +755,12 @@ typedef struct AnvilGameWorldService {
      * province's variable by its name, case included, x 1000.
      * ANVIL_ERROR_NOT_FOUND when it has no such variable (the game's triggers
      * take that as 0) or for an unknown tag or province; ANVIL_ERROR_NOT_DECLARED
-     * for all four when a port declared the variable symbols absent. A lookup
-     * walks the scope's variables: a few hundred ns for a few dozen. */
+     * for all four when a port declared the variable symbols absent. Since
+     * anvil-game 1.29.0 a lookup finds the name in the bucket of its hash, as
+     * the game's getter does, whatever the scope's count; a name that is not
+     * there (none such, or Windows-1252 asked for in UTF-8) walks the scope's
+     * variables one name at a time. A name the game holds byte for byte wins
+     * over one that only converts to it. */
     AnvilResult (*country_variable)(const char *tag, const char *name, int32_t *value);
     AnvilResult (*province_variable)(int32_t province, const char *name, int32_t *value);
     /* The names of all its variables, in the game's order, each in UTF-8 and

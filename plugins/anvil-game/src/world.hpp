@@ -174,6 +174,11 @@ struct WorldLayout {
     std::uint32_t province_variables = 0;   // province: a variable set
     std::uint32_t variable_head = 0;        // variables: the list's sentinel node, the count after it
     std::uint32_t variable_value = 0;       // node: int32 fixed point, its name the std::string before it
+    // The hash map around that list, as the game's getter finds a name: `variable_map`
+    // 0 when absent on this build, and a lookup by name walks the list instead.
+    std::uint32_t variable_map = 0;         // variables: the map; its list at variable_head
+    std::uint32_t variable_buckets = 0;     // map: the bucket array's begin, then its last and its end
+    std::uint32_t variable_mask = 0;        // map: the bucket mask
 
     // Pending events: `pending_list` 0 when absent on this build. The list is a
     // array of pending event entries in the root: data, then the count.
@@ -387,6 +392,19 @@ AnvilResult read_global_flags(const WorldLayout& l, std::vector<FlagEntry>& out)
 
 AnvilResult read_country_variables(const WorldLayout& l, std::string_view tag, std::vector<VariableEntry>& out);
 AnvilResult read_province_variables(const WorldLayout& l, std::int32_t province, std::vector<VariableEntry>& out);
+// One variable by its name (UTF-8, or the game's own bytes), as the list's
+// game_text_is would find it, without reading the whole list: the bucket of
+// the name's hash first (the game's own lookup), then, when the name is not
+// there or the map has no buckets on this build, the list one name at a time.
+// A name the game holds byte for byte wins over one that only converts to it.
+// ANVIL_ERROR_NOT_FOUND when the scope has no such variable.
+AnvilResult find_country_variable(const WorldLayout& l, std::string_view tag, std::string_view name,
+                                  std::int32_t& value);
+AnvilResult find_province_variable(const WorldLayout& l, std::int32_t province, std::string_view name,
+                                   std::int32_t& value);
+// The game's hash of a variable's name (symbol variable_hash): 32-bit FNV-1
+// over the bytes up to the first NUL, each sign-extended.
+std::uint32_t variable_name_hash(std::string_view name);
 
 // The pending list now, in the game's order.
 AnvilResult read_pending_keys(const WorldLayout& l, std::vector<PendingKey>& out);
