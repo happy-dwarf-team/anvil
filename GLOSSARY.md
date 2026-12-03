@@ -23,8 +23,12 @@ A named set of functions with a major version that one plugin publishes under it
 _Avoid_: interface, API (for one plugin's offer), export
 
 **Service version**:
-The major version under which a service is published; within it the service only grows, and a breaking change is a new service version that may be offered next to the old one.
+The major version under which a service is published; within it the service only grows, and a breaking change, or a change of what it documents, is a new service version offered next to the old one. It never announces a new function or capability (ADR 0024).
 _Avoid_: service API version, interface version
+
+**Capability**:
+A value a service takes or gives within its functions (a command type, a flag, a row kind, an event) that its provider says it has, asked through the service's `supports` (ADR 0024).
+_Avoid_: feature (the player's word for what a module does), extension, service version (for a new value)
 
 **Gameplay plugin**:
 A plugin that declares it can change the simulation's state or results. Anvil takes its changes out of ironman and multiplayer games unless both the plugin's author and the player allow it there.
