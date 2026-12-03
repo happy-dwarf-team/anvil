@@ -160,10 +160,12 @@ struct HelloScript : anvil::Plugin {
         g_self = host.self();
         // The reads and the runs came with Anvil 1.29: optional here, so the
         // example still loads on an older Anvil and says what is missing.
-        g_world = host.service<AnvilGameWorldService>(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION);
+        // Version 2 of anvil-game.world is the one that answers inside an
+        // effect and at the Day end; version 1 answers WRONG_PHASE there.
+        g_world = host.service<AnvilGameWorldService>(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION_2);
         g_scripted = host.service<AnvilScriptScriptedEffectsService>(ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE,
                                                                      ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION);
-        if (g_world == nullptr) host.info("no anvil-game.world: the example reads nothing");
+        if (g_world == nullptr) host.info("no version 2 of anvil-game.world on this Anvil: the example reads nothing");
         if (g_scripted == nullptr) host.info("no anvil-script.scripted_effects on this Anvil or build: the example changes nothing");
 
         const auto* script =
@@ -178,19 +180,26 @@ struct HelloScript : anvil::Plugin {
             host.service<AnvilScriptEffectsService>(ANVIL_SCRIPT_EFFECTS_SERVICE, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2);
         static const AnvilScriptEffect develop_effect{sizeof(AnvilScriptEffect), ANVIL_SCRIPT_EFFECT_BLOCK,
                                                       "hello_script_develop", develop, describe_develop, nullptr};
+        bool develops = false;
         if (blocks == nullptr) {
             host.info("no version 2 of anvil-script.effects on this Anvil: no hello_script_develop");
         } else if (const AnvilResult r = blocks->register_effect(host.self(), &develop_effect); r != ANVIL_OK) {
             // UNSUPPORTED on a build of the game whose block reader anvil-script does not know.
             host.warn("hello_script_develop is not registered (result {})", static_cast<int>(r));
+        } else {
+            develops = true;
         }
-        host.info("hello_script_log and hello_script_develop are script effects now");
+        if (develops) {
+            host.info("hello_script_log and hello_script_develop are script effects now");
+        } else {
+            host.info("hello_script_log is a script effect now");
+        }
 
-        // anvil-script.day_end came after the effects (Anvil 1.18): optional here.
+        // The Day end's work is a read and a run: without either there is none.
         const auto* days =
             host.service<AnvilScriptDayEndService>(ANVIL_SCRIPT_DAY_END_SERVICE, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION);
-        if (days == nullptr) {
-            host.info("no anvil-script.day_end on this Anvil or build");
+        if (days == nullptr || g_world == nullptr || g_scripted == nullptr) {
+            host.info("nothing to do at the Day end on this Anvil or build");
         } else if (const AnvilResult d = days->subscribe(host.self(), day_end, nullptr); d != ANVIL_OK) {
             throw anvil::Error(d, "subscribe to the day end");
         }
