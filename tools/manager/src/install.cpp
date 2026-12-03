@@ -7,6 +7,7 @@
 #include "i18n/translate.hpp"
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cctype>
@@ -152,6 +153,55 @@ std::string joined(const std::vector<std::string>& items) {
     for (const std::string& item : items) out += (out.empty() ? "" : ", ") + item;
     return out;
 }
+
+// What waiting for the crash helper processes of a folder found.
+enum class HelperWait {
+    None,     // none ran from the folder
+    Ended,    // one or more ran, and all have ended
+    Running,  // one still runs after the wait
+};
+
+// Waits up to `wait_ms` for the crash helper processes running from
+// <game>/anvil/anvil-crash.exe (ADR 0022). One that cannot be opened is not
+// waited for.
+HelperWait wait_for_crash_helpers(const fs::path& game_dir, uint32_t wait_ms) {
+    const fs::path exe = game_dir / kCrashHelperExe;
+    std::vector<HANDLE> helpers;
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return HelperWait::None;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (_wcsicmp(entry.szExeFile, L"anvil-crash.exe") != 0) continue;
+        const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, entry.th32ProcessID);
+        if (process == nullptr) continue;
+        wchar_t path[MAX_PATH * 4] = {};
+        DWORD size = static_cast<DWORD>(std::size(path));
+        if (QueryFullProcessImageNameW(process, 0, path, &size) != 0 && same_file(path, exe)) {
+            helpers.push_back(process);
+        } else {
+            CloseHandle(process);
+        }
+    }
+    CloseHandle(snapshot);
+    if (helpers.empty()) return HelperWait::None;
+    const ULONGLONG until = GetTickCount64() + wait_ms;
+    bool running = false;
+    for (const HANDLE process : helpers) {
+        const ULONGLONG now = GetTickCount64();
+        const DWORD left = now < until ? static_cast<DWORD>(until - now) : 0;
+        running = running || WaitForSingleObject(process, left) != WAIT_OBJECT_0;
+        CloseHandle(process);
+    }
+    return running ? HelperWait::Running : HelperWait::Ended;
+}
+
+// Why a step failed; an empty `why` is a step done.
+struct StepFailure {
+    std::string why;
+    DWORD code = 0;       // the Windows error, 0 when `why` says it all
+    bool denied = false;  // Windows refused access (a file in use too)
+};
 
 }  // namespace
 
@@ -462,61 +512,49 @@ Plan plan_uninstall(const Package& package, const Installation& installation, bo
     return plan;
 }
 
-ApplyResult apply_plan(const Package& package, const Plan& plan, const fs::path& game_dir, const fs::path& manager_exe) {
+ApplyResult apply_plan(const Package& package, const Plan& plan, const fs::path& game_dir, const fs::path& manager_exe,
+                       uint32_t crash_helper_wait_ms) {
     ApplyResult result;
-    const auto fail = [&](const Step& step, std::string why, DWORD code) {
-        result.ok = false;
-        result.error = step.path + ": " + (code != 0 ? i18n::trf("{0} (error {1})", {why, std::to_string(code)}) : why);
-        result.access_denied = result.access_denied || code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION;
-        return result;
-    };
     if (!plan.refused.empty()) {
         result.ok = false;
         result.error = plan.refused;
         return result;
     }
-    for (const Step& step : plan.steps) {
-        if (!unsafe_path_reason(step.path).empty() || (step.kind == Step::Kind::Move && !unsafe_path_reason(step.to).empty())) {
-            return fail(step, i18n::tr("not a path below the game folder"), 0);
-        }
+    const auto run = [&](const Step& step) -> StepFailure {
         const fs::path target = below(game_dir, step.path);
         std::error_code ec;
         switch (step.kind) {
         case Step::Kind::Write: {
             const ZipEntry* entry = package.zip.find(step.path);
-            if (entry == nullptr) return fail(step, i18n::tr("not in the package"), 0);
+            if (entry == nullptr) return {i18n::tr("not in the package")};
             std::string error;
             const auto bytes = package.zip.read(*entry, error);
-            if (!bytes) return fail(step, error, 0);
+            if (!bytes) return {error};
             bool denied = false;
-            if (!write_file_atomic(target, *bytes, error, &denied)) {
-                result.access_denied = denied;
-                return fail(step, error, 0);
-            }
+            if (!write_file_atomic(target, *bytes, error, &denied)) return {error, 0, denied};
             break;
         }
-        case Step::Kind::CopyManager: {
+        case Step::Kind::CopyManager:
             if (!CopyFileW(manager_exe.c_str(), target.c_str(), FALSE)) {
-                return fail(step, i18n::tr("cannot copy the Manager"), GetLastError());
+                return {i18n::tr("cannot copy the Manager"), GetLastError()};
             }
             break;
-        }
         case Step::Kind::Remove:
         case Step::Kind::RemoveTree:
-            if (const DWORD code = remove_tree(target); code != 0) return fail(step, i18n::tr("cannot remove"), code);
+            if (const DWORD code = remove_tree(target); code != 0) return {i18n::tr("cannot remove"), code};
             break;
         case Step::Kind::RemoveIfEmpty:
             if (is_dir(target) && fs::is_empty(target, ec)) {
-                if (!RemoveDirectoryW(target.c_str())) return fail(step, i18n::tr("cannot remove"), GetLastError());
+                if (!RemoveDirectoryW(target.c_str())) return {i18n::tr("cannot remove"), GetLastError()};
             }
             break;
         case Step::Kind::Move: {
             // Never over something: a file that appeared there stops the plan.
             const fs::path to = below(game_dir, step.to);
-            if (present(to)) return fail(step, i18n::trf("{0} is already there", {step.to}), 0);
+            if (present(to)) return {i18n::trf("{0} is already there", {step.to})};
             fs::create_directories(to.parent_path(), ec);
             if (!MoveFileExW(target.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED)) {
-                return fail(step, i18n::trf("cannot move it to {0}", {step.to}), GetLastError());
+                return {i18n::trf("cannot move it to {0}", {step.to}), GetLastError()};
             }
             break;
         }
@@ -524,19 +562,53 @@ ApplyResult apply_plan(const Package& package, const Plan& plan, const fs::path&
             fs::create_directories(target.parent_path(), ec);
             std::string error;
             bool denied = false;
-            if (!write_file_atomic(target, std::string_view(), error, &denied)) {
-                result.access_denied = denied;
-                return fail(step, error, 0);
-            }
+            if (!write_file_atomic(target, std::string_view(), error, &denied)) return {error, 0, denied};
             break;
         }
         case Step::Kind::RemoveManager:
             if (!manager_exe.empty() && same_file(manager_exe, target)) {
                 result.manager_left = true;
             } else if (!DeleteFileW(target.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
-                return fail(step, i18n::tr("cannot remove"), GetLastError());
+                return {i18n::tr("cannot remove"), GetLastError()};
             }
             break;
+        }
+        return {};
+    };
+    for (const Step& step : plan.steps) {
+        StepFailure failure;
+        if (!unsafe_path_reason(step.path).empty() || (step.kind == Step::Kind::Move && !unsafe_path_reason(step.to).empty())) {
+            failure.why = i18n::tr("not a path below the game folder");
+        } else {
+            failure = run(step);
+        }
+        failure.denied = failure.denied || failure.code == ERROR_ACCESS_DENIED || failure.code == ERROR_SHARING_VIOLATION;
+        // A file in use: the crash helper process of a game that has just ended may still hold
+        // anvil-crash.exe (or a file it writes); once it has ended, the step runs again.
+        const bool repeatable = step.kind == Step::Kind::Write || step.kind == Step::Kind::Remove ||
+                                step.kind == Step::Kind::RemoveTree || step.kind == Step::Kind::RemoveIfEmpty;
+        if (!failure.why.empty() && failure.denied && repeatable) {
+            switch (wait_for_crash_helpers(game_dir, crash_helper_wait_ms)) {
+            case HelperWait::None:
+                break;
+            case HelperWait::Ended:
+                failure = run(step);
+                failure.denied = failure.denied || failure.code == ERROR_ACCESS_DENIED || failure.code == ERROR_SHARING_VIOLATION;
+                break;
+            case HelperWait::Running:
+                // Running as administrator would not help: the file is in use.
+                failure = {i18n::tr("in use by anvil-crash.exe, which records how the last game ended; try again in a moment")};
+                result.helper_running = true;
+                break;
+            }
+        }
+        if (!failure.why.empty()) {
+            result.ok = false;
+            result.error = step.path + ": " +
+                           (failure.code != 0 ? i18n::trf("{0} (error {1})", {failure.why, std::to_string(failure.code)})
+                                              : failure.why);
+            result.access_denied = failure.denied;
+            return result;
         }
         ++result.done;
     }
