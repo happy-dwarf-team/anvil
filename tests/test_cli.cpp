@@ -1118,6 +1118,14 @@ int main(int argc, char** argv) {
         write(bad / "lt-bad.dll", "not a DLL");
         const LoadTestReport failed = test(bad);
         CHECK(failed.exit_code == kExitProblems && failed.plugins.size() == 1 && failed.plugins[0].outcome == "failed");
+        // Starts of one process, also within one tick of the clock: each in a folder of its own.
+        const auto folder_of = [](const LoadTestReport& r) {
+            for (const std::string& note : r.notes) {
+                if (note.starts_with("the start's folder: ")) return note;
+            }
+            return std::string();
+        };
+        CHECK(!folder_of(skipped).empty() && folder_of(skipped) != folder_of(failed));
         CHECK(test(no_dll, "eu4-0.0.0-steam-win64").cannot_test == "--build: Anvil does not know the build eu4-0.0.0-steam-win64");
         // The copy's symbols.toml for a synthetic image: every symbol in its
         // place, an export in the export table, an absent symbol still absent,

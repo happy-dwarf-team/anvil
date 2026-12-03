@@ -25,6 +25,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -672,7 +673,17 @@ LoadTestReport load_test(const LoadTestOptions& options) {
     const std::string prefix = "anvil-load-test-";
     const std::filesystem::path temp = std::filesystem::temp_directory_path();
     remove_left_folders(temp, prefix);
-    const std::filesystem::path root = temp / (prefix + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    // A folder no other start shares: one process may run several (the tests
+    // do), within one tick of the clock.
+    static std::atomic<unsigned> serial{0};
+    std::filesystem::path root;
+    for (;;) {
+        root = temp / (prefix + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()) + "-" +
+                       std::to_string(++serial));
+        std::error_code ec;
+        if (std::filesystem::create_directory(root, ec)) break;
+        if (ec) return cannot("cannot create " + shown(root) + ": " + ec.message());
+    }
     const std::filesystem::path anvil_dir = root / "anvil";
     std::set<std::string> names;
     for (Tested& t : plugins) {
