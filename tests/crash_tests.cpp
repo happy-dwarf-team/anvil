@@ -757,6 +757,102 @@ int main(int argc, char** argv) {
         CHECK(out.view() == "no plugin involved");
     });
 
+    run("crash: a plugin only frames of the scan name is possibly on the stack, not involved", [] {
+        TestStart start;
+        for (const char* id : {"p0", "p1", "p2"}) add_plugin(start, id);
+        CrashSources sources;
+        sources.plugins = &start.make();
+        Frame frames[4];
+        frames[0].source = FrameSource::Context;
+        frames[1].source = FrameSource::Unwind;
+        frames[2].source = FrameSource::Scan;
+        frames[2].where.plugin = &start.plugin("p2");
+        frames[3].source = FrameSource::Scan;
+        frames[3].where.change.role = AddressRole::Stub;
+        frames[3].where.change.count = 1;
+        frames[3].where.change.changes[0].owner = start.handle("p1")->owner;
+        CrashVerdict v = assess(frames, 4, sources);
+        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0);
+        CHECK(v.scanned_count == 2 && v.scanned[0] == &start.plugin("p2") && v.scanned_frame[0] == 2 &&
+              v.scanned[1] == &start.plugin("p1") && v.scanned_frame[1] == 3);
+        char text[128];
+        TextBuffer out(text, sizeof(text));
+        describe_verdict(v, sources, out);
+        CHECK(out.view() == "no plugin involved");
+        out.clear();
+        describe_scanned(v, out);
+        CHECK(out.view() == "; possibly on the stack (scan): p2, p1");
+        // An unwound frame puts p2 on the stack; it is listed there only.
+        frames[1].where.plugin = &start.plugin("p2");
+        v = assess(frames, 4, sources);
+        CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("p2"));
+        CHECK(v.scanned_count == 1 && v.scanned[0] == &start.plugin("p1"));
+        out.clear();
+        describe_verdict(v, sources, out);
+        CHECK(out.view() == "plugin p2 on the stack");
+        // A crash in a plugin's code is that plugin's alone, whatever the scan finds.
+        frames[0].where.plugin = &start.plugin("p0");
+        v = assess(frames, 4, sources);
+        CHECK(v.level == CrashLevel::InCode && v.count == 1 && v.scanned_count == 0);
+        out.clear();
+        describe_scanned(v, out);
+        CHECK(out.view().empty());
+    });
+
+    run("crash: the report names a plugin the scan found as possibly on the stack", [] {
+        // The walk of a frame without a usable unwind (here: a frame pointer
+        // that is not on the stack) goes on with a scan of this thread's stack,
+        // which finds return addresses in this executable: plugin "scanned"'s DLL.
+        auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+        CHECK(page != nullptr);
+        if (page == nullptr) return;
+        const uint8_t code[] = {0x55, 0x48, 0x8B, 0xEC, 0x90, 0x90, 0x90, 0x90, 0x5D, 0xC3};
+        std::memcpy(page, code, sizeof(code));
+        const uint8_t info[] = {0x01, 0x04, 0x02, 0x05, 0x04, 0x03, 0x01, 0x50};
+        std::memcpy(page + 0x100, info, sizeof(info));
+        auto* function = reinterpret_cast<RUNTIME_FUNCTION*>(page + 0x200);
+        function->BeginAddress = 0;
+        function->EndAddress = sizeof(code);
+        function->UnwindData = 0x100;
+        CHECK(RtlAddFunctionTable(function, 1, reinterpret_cast<DWORD64>(page)));
+        TestStart start;
+        add_plugin(start, "scanned", "issues = \"https://example.org/scanned/issues\"\n", this_executable());
+        CrashSources sources;
+        sources.plugins = &start.make();
+        CHECK(start.load("scanned") != nullptr);
+        CONTEXT ctx{};
+        RtlCaptureContext(&ctx);
+        ctx.Rip = reinterpret_cast<DWORD64>(page + 5);
+        ctx.Rbp = 0x10;
+        const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+        EXCEPTION_RECORD record{};
+        record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+        record.ExceptionAddress = page + 5;
+        ReportInput in;
+        in.record = &record;
+        in.context = &ctx;
+        in.stack_low = reinterpret_cast<uintptr_t>(tib->StackLimit);
+        in.stack_high = reinterpret_cast<uintptr_t>(tib->StackBase);
+        in.sources = &sources;
+        static char json_data[256 * 1024], text_data[192 * 1024];
+        TextBuffer json(json_data, sizeof(json_data)), text(text_data, sizeof(text_data));
+        const CrashVerdict v = build_report(in, json, text);
+        const std::string j(json.view()), t(text.view());
+        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0);
+        CHECK(v.scanned_count == 1 && v.scanned[0] == &start.plugin("scanned"));
+        CHECK(Json::valid(j));
+        CHECK(contains(j, "\"level\": \"no_plugin\""));
+        CHECK(contains(j, "\"plugins_involved\": [],"));
+        CHECK(contains(j, "\"plugins_scanned\": [\"scanned\"],"));
+        CHECK(contains(j, "\"issues\": []"));
+        CHECK(contains(t, "Verdict: no plugin involved."));
+        CHECK(contains(t, "  Possibly on the stack: plugin scanned (frame #"));
+        CHECK(contains(t, ", found by the scan, may be left over from an earlier call).\r\n"));
+        CHECK(!contains(t, "Report it to scanned"));
+        RtlDeleteFunctionTable(function);
+        VirtualFree(page, 0, MEM_RELEASE);
+    });
+
     run("crash: a plugin whose detour only passed the call on to the game is not involved", [] {
         Scratch image(0x10000);
         image.put(0x100, kAddOne);
@@ -820,6 +916,20 @@ int main(int argc, char** argv) {
         v = assess(frames, 5, sources);
         CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("outer"));
         CHECK(v.passed_on_count == 0);
+
+        // A detour the scan found passes the call on too, marked so; a later
+        // scanned frame of the same plugin that does not pass it on makes the
+        // plugin possibly on the stack instead.
+        frames[2].source = FrameSource::Scan;
+        frames[3].source = FrameSource::Scan;
+        v = assess(frames, 4, sources);
+        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0 && v.scanned_count == 0);
+        CHECK(v.passed_on_count == 1 && v.passed_on[0] == outer && v.passed_on_scanned[0]);
+        frames[4].source = FrameSource::Scan;
+        v = assess(frames, 5, sources);
+        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0 && v.passed_on_count == 0);
+        CHECK(v.scanned_count == 1 && v.scanned[0] == outer && v.scanned_frame[0] == 4);
+        for (Frame& f : frames) f.source = FrameSource::Unwind;
 
         // The start of a function from the unwind data of this executable.
         CrashSources exe;
