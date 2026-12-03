@@ -163,7 +163,8 @@ jobs:
           exit "$failed"
 
   # The weekly check (ADR 0021 point 10): the mirror against GitHub, never
-  # against the mirror's own files.
+  # against the mirror's own files. A caller (release.yml) must grant every
+  # permission this job asks for, although the job never runs in a call.
   check:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04

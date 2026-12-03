@@ -169,11 +169,17 @@ jobs:
 
   # Copies AnvilManager.exe and SHA256SUMS.txt to dl.happydwarf.dev once the
   # release is public, and checks the copies against the release (mirror.yml).
+  # GitHub checks the permissions of every job in a called workflow when this
+  # workflow starts, also of jobs that will not run: mirror.yml's weekly check
+  # job (schedule only) asks for issues: write, so this call grants it, or the
+  # whole release workflow fails to start. The mirror job itself still gets
+  # contents: read only, as its own permissions say.
   mirror:
     needs: [release-please, publish]
     uses: ./.github/workflows/mirror.yml
     permissions:
       contents: read
+      issues: write
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
     secrets:
