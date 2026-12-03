@@ -107,6 +107,7 @@ add_executable(anvil_manager WIN32
     # The Plugins tab both apps draw; each compiles it with its own Dear ImGui.
     ${PROJECT_SOURCE_DIR}/src/ui/plugins_view.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/origin_view.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/setting_field.cpp
     app/platform.cpp
     app/AnvilManager.manifest
     ${CMAKE_CURRENT_BINARY_DIR}/manager.rc

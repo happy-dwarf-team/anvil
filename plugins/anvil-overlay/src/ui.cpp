@@ -16,6 +16,7 @@
 #include "ui/log_view.hpp"
 #include "ui/plugin_widgets.hpp"
 #include "ui/plugins_view.hpp"
+#include "ui/setting_field.hpp"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -141,8 +142,7 @@ struct Ui {
     std::string revoked_entry, revoked_name;  // the last revocation, its result shown where it was made
     anvil::ui::PluginsTab plugins_tab;
     // Settings being edited
-    std::map<std::string, std::string> text_edits;
-    std::map<std::string, double> number_edits;
+    anvil::ui::FieldEdits field_edits;  // what the player is typing into a setting's field
     std::string record_plugin;
     AnvilSetting record_setting = 0;
     std::string message;  // the result of the last action
@@ -1640,13 +1640,13 @@ void report(const std::string& error) {
 // A value as anvil.control writes it ("true", an option's name, "Ctrl+F12") as the player reads it.
 std::string shown_setting_value(const OverlaySetting& o, const std::string& value) {
     switch (o.info.type) {
-    case ANVIL_CONTROL_SETTING_BOOL: return value == "true" ? tr("on") : value == "false" ? tr("off") : value;
+    case ANVIL_CONTROL_SETTING_BOOL: return value == "true" || value == "false" ? anvil::ui::shown_flag(value == "true") : value;
     case ANVIL_CONTROL_SETTING_ENUM:
         for (const auto& [name, label] : o.options) {
-            if (name == value) return label.empty() ? name : label;
+            if (name == value) return anvil::ui::shown_option(label, name);
         }
         return value;
-    case ANVIL_CONTROL_SETTING_KEY: return value.empty() ? std::string(tr("no key")) : value;
+    case ANVIL_CONTROL_SETTING_KEY: return anvil::ui::shown_key(value);
     default: return value;
     }
 }
@@ -1675,7 +1675,7 @@ void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal
                 const AnvilSetting id = u.model->sources[i].settings[s].id;
                 error = e.value == plugins[i].settings[s].default_value ? control.reset(e.plugin, id)
                                                                         : control.set_text(e.plugin, id, e.value);
-                u.text_edits.erase(edit_key(e.plugin, id));
+                u.field_edits.erase(edit_key(e.plugin, id));
             }
         }
         return error;
@@ -1684,100 +1684,76 @@ void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal
     u.model_stale = true;
 }
 
-// A setting's control, labelled, as the panel's editor drew it before 1.23.
+// A setting's control, labelled: the shared fields (src/ui/setting_field.hpp)
+// over the values anvil.control gives, written back through it. The key is the
+// overlay's own: it records the next key press of the game.
 void setting_control(size_t i, size_t s) {
     Shared& sh = shared();
     Ui& u = ui();
     if (!u.model || i >= u.model->sources.size() || s >= u.model->sources[i].settings.size()) return;
     const ControlClient& control = sh.control;
     const OverlaySetting& o = u.model->sources[i].settings[s];
-    const std::string& plugin = u.model->model.plugins[i].id;
-    const std::string& saved = u.model->model.plugins[i].settings[s].saved;
-    const char* label = u.model->model.plugins[i].settings[s].label.c_str();
+    const anvil::ui::PluginSnap& snap = u.model->model.plugins[i];
+    const std::string& plugin = snap.id;
+    const std::string& saved = snap.settings[s].saved;
+    const std::string& label = snap.settings[s].label;
     const AnvilSetting id = o.id;
     const AnvilControlSetting& info = o.info;
     const std::string key = edit_key(plugin, id);
     const float width = ImGui::GetFontSize() * 12.0f;
     switch (info.type) {
     case ANVIL_CONTROL_SETTING_BOOL: {
-        // A yes/no setting acts at once, so it is a toggle, its label after it.
-        const bool value = saved == "true";
-        if (anvil::ui::toggle("##bool", value, nullptr, false, true)) {
-            AnvilControlValue v{value ? 0 : 1, 0.0, nullptr};
+        bool on = saved == "true";
+        if (anvil::ui::flag_field(label, on)) {
+            AnvilControlValue v{on ? 1 : 0, 0.0, nullptr};
             report(control.set(plugin, id, v));
         }
-        anvil::ui::setting_label(label);
         break;
     }
     case ANVIL_CONTROL_SETTING_INT:
     case ANVIL_CONTROL_SETTING_FLOAT: {
-        const bool is_int = info.type == ANVIL_CONTROL_SETTING_INT;
-        const auto it = u.number_edits.find(key);
-        double value = it != u.number_edits.end() ? it->second : std::strtod(saved.c_str(), nullptr);
+        anvil::ui::NumberField field;
+        field.integer = info.type == ANVIL_CONTROL_SETTING_INT;
+        field.has_min = info.has_min != 0;
+        field.has_max = info.has_max != 0;
+        field.min = {static_cast<int64_t>(info.min), info.min};
+        field.max = {static_cast<int64_t>(info.max), info.max};
+        field.slider = true;  // the panel's look: a slider between two limits, a plain field otherwise
+        anvil::ui::Number value{std::strtoll(saved.c_str(), nullptr, 10), std::strtod(saved.c_str(), nullptr)};
         ImGui::SetNextItemWidth(width);
-        bool changed = false;
-        if (is_int) {
-            long long n = static_cast<long long>(value);
-            const long long lo = static_cast<long long>(info.min), hi = static_cast<long long>(info.max);
-            changed = info.has_min && info.has_max
-                          ? ImGui::SliderScalar(label, ImGuiDataType_S64, &n, &lo, &hi, "%lld")
-                          : ImGui::InputScalar(label, ImGuiDataType_S64, &n, nullptr, nullptr, "%lld");
-            value = static_cast<double>(n);
-        } else {
-            changed = info.has_min && info.has_max
-                          ? ImGui::SliderScalar(label, ImGuiDataType_Double, &value, &info.min, &info.max, "%.3g")
-                          : ImGui::InputScalar(label, ImGuiDataType_Double, &value, nullptr, nullptr, "%.3g");
-        }
-        if (changed) u.number_edits[key] = value;
-        if (ImGui::IsItemDeactivatedAfterEdit()) {
-            AnvilControlValue v{static_cast<int64_t>(value), value, nullptr};
-            u.number_edits.erase(key);
+        if (anvil::ui::number_field(label, field, value, u.field_edits, key)) {
+            AnvilControlValue v{field.integer ? value.integer : static_cast<int64_t>(value.real),
+                                field.integer ? static_cast<double>(value.integer) : value.real, nullptr};
             report(control.set(plugin, id, v));
         }
         break;
     }
     case ANVIL_CONTROL_SETTING_ENUM: {
-        int selected = -1;
-        for (size_t k = 0; k < o.options.size(); ++k) {
-            if (o.options[k].first == saved) selected = static_cast<int>(k);
-        }
         // ADR 0015: the selector's options read "Automatic (<profile>)", the profiles' labels, "Custom".
-        const anvil::ui::PluginSnap& snap = u.model->model.plugins[i];
-        const bool selector = u.model->model.plugins[i].settings[s].selector;
-        const auto option = [&](size_t k) {
-            return selector ? anvil::ui::profile_option_label(snap, o.options[k].first, o.options[k].second) : o.options[k].second;
-        };
+        const bool selector = snap.settings[s].selector;
+        int selected = -1;
+        std::vector<std::string> options;
+        for (size_t k = 0; k < o.options.size(); ++k) {
+            const auto& [name, option_label] = o.options[k];
+            if (name == saved) selected = static_cast<int>(k);
+            options.push_back(selector ? anvil::ui::profile_option_label(snap, name, option_label)
+                                       : anvil::ui::shown_option(option_label, name));
+        }
         ImGui::SetNextItemWidth(width);
-        if (ImGui::BeginCombo(label, selected >= 0 ? option(static_cast<size_t>(selected)).c_str() : saved.c_str())) {
-            for (size_t k = 0; k < o.options.size(); ++k) {
-                if (ImGui::Selectable(option(k).c_str(), static_cast<int>(k) == selected)) {
-                    AnvilControlValue v{static_cast<int64_t>(k), 0.0, nullptr};
-                    report(control.set(plugin, id, v));
-                    u.model_stale = true;  // a profile changes the other values and the modules' switches
-                }
-            }
-            ImGui::EndCombo();
+        if (anvil::ui::choice_field(label, options, selected, saved)) {
+            AnvilControlValue v{static_cast<int64_t>(selected), 0.0, nullptr};
+            report(control.set(plugin, id, v));  // a profile changes the other values and the modules' switches too
         }
         break;
     }
     case ANVIL_CONTROL_SETTING_STRING: {
-        auto it = u.text_edits.find(key);
-        if (it == u.text_edits.end()) it = u.text_edits.emplace(key, saved).first;
-        std::string& text = it->second;
-        ImGui::SetNextItemWidth(width * 1.5f);
-        const bool enter = ImGui::InputText(label, &text, ImGuiInputTextFlags_EnterReturnsTrue);
-        if (enter || ImGui::IsItemDeactivatedAfterEdit()) {
-            const std::string value = text;
-            u.text_edits.erase(key);
-            if (value != saved) report(control.set_text(plugin, id, value));
-        } else if (!ImGui::IsItemActive()) {
-            text = saved;
-        }
+        std::string value = saved;
+        if (anvil::ui::text_field(label, value, u.field_edits, key, width * 1.5f)) report(control.set_text(plugin, id, value));
         break;
     }
     case ANVIL_CONTROL_SETTING_KEY: {
         const bool recording = sh.recording_key.load() && u.record_plugin == plugin && u.record_setting == id;
-        const std::string shown = recording ? tr("Press a key (Esc cancels)") : saved.empty() ? tr("no key") : saved;
+        const std::string shown = recording ? std::string(tr("Press a key (Esc cancels)")) : anvil::ui::shown_key(saved);
         if (ImGui::Button((shown + "##key").c_str(), ImVec2(width, 0.0f)) && !recording) {
             u.record_plugin = plugin;
             u.record_setting = id;
@@ -1785,7 +1761,7 @@ void setting_control(size_t i, size_t s) {
             sh.recording_key.store(true);
         }
         ImGui::SameLine();
-        ImGui::TextUnformatted(label);
+        ImGui::TextUnformatted(label.c_str());
         if (!saved.empty()) {
             ImGui::SameLine();
             if (anvil::ui::text_button(tr("Clear"))) {
@@ -1796,7 +1772,7 @@ void setting_control(size_t i, size_t s) {
         break;
     }
     default:
-        ImGui::Text("%s: %s", label, saved.c_str());
+        ImGui::Text("%s: %s", label.c_str(), saved.c_str());
         break;
     }
 }
