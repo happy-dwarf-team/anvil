@@ -5,6 +5,7 @@
 #include "cli/check.hpp"
 #include "cli/fill.hpp"
 #include "cli/gen.hpp"
+#include "cli/load_test.hpp"
 #include "core/game_build.hpp"
 #include "core/manifest.hpp"
 #include "core/settings.hpp"
@@ -1048,6 +1049,105 @@ int main(int argc, char** argv) {
         CHECK(!undeclared.changed && contains(undeclared.notes[0].message, "declares no build other-build"));
         // A file that does not parse is left to the check.
         CHECK(!fill_symbols("build = [", "symbols.toml", &game).changed);
+    });
+
+    run("check --exe: a fixed byte of an address the loader relocates is a problem; the dump writes ??", [&] {
+        // Two pointers in .rdata that the relocation table names: in memory
+        // they hold the load address, which differs from the file at every start.
+        TestImage image = boundary_image();
+        image.put_value<uint64_t>(0x2008, TestImage::kPreferredBase + 0x1040);
+        image.relocate({0x2000, 0x2008});
+        const fs::path exe = fx.root / "reloc" / "eu4.exe";
+        const auto bytes = image.file();
+        write(exe, std::string(bytes.begin(), bytes.end()));
+        const std::string sha = sha256_file(exe);
+        const auto check = [&](const std::string& text, const fs::path& dump) {
+            CheckOptions options;
+            options.plugin_dir = fx.plugin("reloc-plugin", text);
+            options.exe = exe;
+            options.dump_bytes = dump;
+            options.build_of = [sha](std::string_view actual) -> const char* { return actual == sha ? "test-build" : nullptr; };
+            return check_plugin(options);
+        };
+        // +0 to +7 are `??`; +8 is the first fixed byte of the second pointer.
+        // The dump, for a copy to write symbols from, has ?? at every relocated byte.
+        const fs::path dump = fx.root / "bytes" / "reloc.toml";
+        fs::create_directories(dump.parent_path());
+        const auto fixed = check(symbol("table", "rva = 0x2000\nbytes = \"?? ?? ?? ?? ?? ?? ?? ?? 40 10 00 40 01 00 00 00 00 00\"\n"
+                                                 "memory = \"read\"\n"),
+                                 dump);
+        CHECK(fixed.exit_code == kExitProblems && fixed.problems.size() == 1 &&
+              has_problem(fixed, 3, "symbol table (rva 0x2000): byte +0x8 is part of an address the game's loader "
+                                    "relocates (rva 0x2008") &&
+              has_problem(fixed, 3, "write ?? for those bytes, or list them in any"));
+        CHECK(fixed.dumped == 1 &&
+              contains(read(dump), "[symbol.table]\nrva = 0x2000\nbytes = \"?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 00 00\"\n"));
+        // A digest is of the bytes in the file: the same problem.
+        const uint8_t pointer[] = {0x00, 0x10, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00};
+        const auto digest = check(symbol("slot", "rva = 0x2000\nsha256 = \"" + sha256_bytes(pointer, sizeof pointer) +
+                                                     "\"\nsize = 8\nmemory = \"read\"\n"), {});
+        CHECK(digest.exit_code == kExitProblems && has_problem(digest, 3, "byte +0x0 is part of an address"));
+        // Relocated bytes written as ?? (or in `any`) and fixed bytes beside them are fine.
+        const auto masked = check(symbol("table", "rva = 0x2008\nbytes = \"?? ?? ?? ?? ?? ?? ?? ?? 00 00\"\nmemory = \"read\"\n"), {});
+        print_problems(masked);
+        CHECK(masked.exit_code == kExitOk);
+    });
+
+    run("load-test: what it cannot test, plugins that do not load, the formats", [&] {
+        const auto test = [](const fs::path& dir, const std::string& build = {}) {
+            LoadTestOptions options;
+            options.plugin_dir = dir;
+            options.build = build;
+            return load_test(options);
+        };
+        const LoadTestReport missing = test(fx.root / "no-such-plugin");
+        CHECK(missing.exit_code == kExitCannotCheck && contains(missing.cannot_test, "no plugin.toml in "));
+        CHECK(contains(format_load_test(missing, Format::Text), "anvil load-test: cannot test: no plugin.toml in "));
+        CHECK(contains(format_load_test(missing, Format::Json), "\"result\": \"cannot-test\""));
+        // The entry DLL is missing: the start skips the plugin at discovery.
+        const fs::path no_dll = fx.plugin("lt-no-dll", "");
+        const LoadTestReport skipped = test(no_dll);
+        CHECK(skipped.exit_code == kExitProblems && skipped.plugins.size() == 1 && skipped.plugins[0].outcome == "skipped" &&
+              !skipped.plugins[0].reason.empty() && skipped.image == "a synthetic image for eu4-1.37.5-steam-win64");
+        CHECK(contains(format_load_test(skipped, Format::Text), "lt-no-dll: skipped - "));
+        CHECK(contains(format_load_test(skipped, Format::Text), "0 of 1 plugin(s) loaded: problems"));
+        CHECK(contains(format_load_test(skipped, Format::Json), "\"outcome\": \"skipped\""));
+        CHECK(contains(format_load_test(skipped, Format::Github), "::error title=anvil load-test::lt-no-dll: skipped - "));
+        // A file that is no DLL: the plugin fails to load.
+        const fs::path bad = fx.plugin("lt-bad", "");
+        write(bad / "lt-bad.dll", "not a DLL");
+        const LoadTestReport failed = test(bad);
+        CHECK(failed.exit_code == kExitProblems && failed.plugins.size() == 1 && failed.plugins[0].outcome == "failed");
+        CHECK(test(no_dll, "eu4-0.0.0-steam-win64").cannot_test == "--build: Anvil does not know the build eu4-0.0.0-steam-win64");
+        // The copy's symbols.toml for a synthetic image: every symbol in its
+        // place, an export in the export table, an absent symbol still absent,
+        // and the addresses without a constant in one cell per value name.
+        const std::string zeros(64, '0');
+        const LoadTestReport laid_out = test(fx.plugin(
+            "lt-layout", "builds = [\"test-build\", \"other-build\"]\n"
+                         "\n[symbol.first]\nrva = 0x1000\nsha256 = \"" + zeros + "\"\nsize = 8\nmemory = \"code\"\n"
+                         "values.root = { at = 3, rip_relative = 7 }\n"
+                         "\n[symbol.exported]\nexport = \"Exported_fn\"\nbytes = \"53 55\"\nmemory = \"code\"\n"
+                         "\n[symbol.gone]\nabsent = [\"test-build\"]\nrva = 0x1100\nbytes = \"90 90\"\nmemory = \"code\"\n"
+                         "\n[symbol.second]\nrva = 0x1010\nsha256 = \"" + zeros + "\"\nsize = 7\nmemory = \"code\"\n"
+                         "values.root = { at = 3, rip_relative = 7 }\n"));
+        CHECK(laid_out.exit_code == kExitProblems && laid_out.image == "a synthetic image for test-build" &&
+              !laid_out.notes.empty() && contains(laid_out.notes.back(), "the start's folder: "));
+        const std::string folder = laid_out.notes.back().substr(std::string("the start's folder: ").size());
+        const std::string copy =
+            read(fs::path(std::u8string(folder.begin(), folder.end())) / "anvil" / "plugins" / "lt-layout" / "symbols.toml");
+        CHECK(contains(copy, "builds = [\"test-build\", \"anvil-load-test-other\"]\n"));
+        CHECK(contains(copy, "[symbol.exported]\nexport = \"Exported_fn\"\nsha256 = \""));
+        CHECK(contains(copy, "[symbol.gone]\nabsent = [\"test-build\"]\nrva = 0x1100\n"));
+        const auto parsed = parse_symbols_text(copy);
+        CHECK(parsed.file && parsed.file->symbols.size() == 4 && parsed.file->symbols[0].name == "first" &&
+              parsed.file->symbols[1].name == "exported" && parsed.file->symbols[2].name == "gone" &&
+              parsed.file->symbols[3].name == "second" && parsed.file->symbols[0].sha256 != zeros);
+        CHECK(contains(laid_out.notes.front(), "lt-layout symbol gone is absent in test-build"));
+        // What a synthetic image cannot lay out.
+        const LoadTestReport shared = test(fx.plugin("lt-page", symbol("a", "rva = 0x1000\nbytes = \"90\"\nmemory = \"code\"\n") +
+                                                                "\n[symbol.b]\nrva = 0x1010\nmemory = \"read\"\ntype = \"int\"\n"));
+        CHECK(shared.exit_code == kExitCannotCheck && contains(shared.cannot_test, "(read) shares a page with lt-page symbol a (code)"));
     });
 
     run("gen with several builds: a value is a constant only when every build has it", [] {

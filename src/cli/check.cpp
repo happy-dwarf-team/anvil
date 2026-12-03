@@ -125,10 +125,33 @@ void check_lock(const CheckOptions& options, const SymbolFile& file, const std::
     if (complete) report.lock = "matches";
 }
 
+// Which of the `size` bytes at `rva` belong to an address in `relocations`
+// (PeImage::relocations: 8 bytes each).
+std::vector<bool> relocated_offsets(const std::vector<uint32_t>& relocations, uint32_t rva, size_t size) {
+    std::vector<bool> out(size, false);
+    auto it = std::lower_bound(relocations.begin(), relocations.end(), rva >= 7 ? rva - 7 : 0u);
+    for (; it != relocations.end() && *it < static_cast<uint64_t>(rva) + size; ++it) {
+        for (uint64_t at = *it; at < static_cast<uint64_t>(*it) + 8; ++at) {
+            if (at >= rva && at < static_cast<uint64_t>(rva) + size) out[static_cast<size_t>(at - rva)] = true;
+        }
+    }
+    return out;
+}
+
+// The first byte of the symbol's pattern that is fixed and lies in a relocated address.
+std::optional<uint32_t> relocated_byte(const Symbol& s, uint32_t rva, const std::vector<uint32_t>& relocations) {
+    const std::vector<bool> relocated = relocated_offsets(relocations, rva, s.mask.size());
+    for (size_t i = 0; i < relocated.size(); ++i) {
+        if (relocated[i] && s.mask[i] != 0) return static_cast<uint32_t>(i);
+    }
+    return std::nullopt;
+}
+
 // What anvil check adds to the core's check of the symbols against an eu4.exe
-// (check_plugin_folder): the code ranges, the absent symbols and instruction
-// boundaries for authors, then symbols.lock. `file` is the core's, with the
-// exe's build selected when symbols.toml declares it, else its first.
+// (check_plugin_folder): the code ranges, the absent symbols, fixed bytes the
+// loader relocates and instruction boundaries for authors, then symbols.lock.
+// `file` is the core's, with the exe's build selected when symbols.toml
+// declares it, else its first.
 void exe_checks(const CheckOptions& options, const SymbolFile& file, const PluginCheck& check, const GameImage& game,
                 const std::string& symbols_path, CheckReport& report) {
     const SymbolVerification& verification = check.verification;
@@ -147,14 +170,28 @@ void exe_checks(const CheckOptions& options, const SymbolFile& file, const Plugi
     for (const auto& s : file.symbols) {
         if (s.absent) report.absent.push_back(s.name);
     }
+    // The addresses the Windows loader rewrites when eu4.exe starts at another base (ASLR, every start).
+    std::string reloc_error;
+    const std::vector<uint32_t> relocations = game.image->relocations(reloc_error).value_or(std::vector<uint32_t>{});
     // Instruction boundaries (design §16) of the symbols that verified.
     for (const auto& s : file.symbols) {
         if (failed.contains(s.id) || s.absent) continue;
         const uint32_t rva = verification.symbols[s.id].rva;
-        const Section* section = game.image->section_of(rva, 1);
-        if (section == nullptr) continue;
         const std::string where =
             (several ? "in build " + file.build + ": " : std::string()) + "symbol " + s.name + " (rva " + hex(rva) + "): ";
+        // The file holds these bytes as linked; the loader verifies them in
+        // memory, relocated: a fixed byte of a relocated address never matches there.
+        if (const auto at = relocated_byte(s, rva, relocations)) {
+            report.problems.push_back(
+                {symbols_path, line_in_build(s),
+                 where + "byte +" + hex(*at) + " is part of an address the game's loader relocates (rva " +
+                     hex(rva + *at) + ", eu4.exe starts at another base each time), so the loader finds other "
+                     "bytes there than eu4.exe has on disk and refuses the plugin; write ?? for those bytes, or "
+                     "list them in any"});
+            exe_ok = false;
+        }
+        const Section* section = game.image->section_of(rva, 1);
+        if (section == nullptr) continue;
         if (has_instruction_boundaries(s, section->kind)) {
             const std::string problem = check_instruction_boundaries(s, rva, *game.reader);
             if (!problem.empty()) {
@@ -397,17 +434,24 @@ std::string dump_bytes_text(const SymbolFile& file, const SymbolVerification& ve
                             const std::string& plugin, const std::string& exe_sha256, size_t& count) {
     count = 0;
     std::set<uint32_t> failed(verification.failed.begin(), verification.failed.end());
+    // An address the loader relocates is "??": in memory it differs at every start.
+    std::string error;
+    const std::optional<PeImage> image = PeImage::parse(reader, error);
+    const std::vector<uint32_t> relocations =
+        image ? image->relocations(error).value_or(std::vector<uint32_t>{}) : std::vector<uint32_t>{};
     std::string body;
     for (const Symbol& s : file.symbols) {
         if (s.absent || s.bytes.empty() || failed.contains(s.id) || s.id >= verification.symbols.size()) continue;
         const uint32_t rva = verification.symbols[s.id].rva;
         std::vector<uint8_t> bytes(s.bytes.size());
         if (!reader.read(rva, bytes.data(), bytes.size())) continue;
+        const std::vector<bool> relocated = relocated_offsets(relocations, rva, bytes.size());
         std::string pattern;
         char pair[4];
         for (size_t i = 0; i < bytes.size(); ++i) {
             std::snprintf(pair, sizeof(pair), "%02X", bytes[i]);
-            pattern += (i == 0 ? "" : " ") + std::string(i < s.mask.size() && s.mask[i] == 0 ? "??" : pair);
+            const bool any = (i < s.mask.size() && s.mask[i] == 0) || relocated[i];
+            pattern += (i == 0 ? "" : " ") + std::string(any ? "??" : pair);
         }
         body += "\n[symbol." + s.name + "]\n";
         if (!s.export_name.empty()) body += "# export " + s.export_name + "\n";

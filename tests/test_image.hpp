@@ -100,6 +100,22 @@ struct TestImage {
         put_text(0x21A0, "test.exe");
     }
 
+    // A relocation table at 0x21C0 in .rdata: an IMAGE_REL_BASED_DIR64 entry
+    // for each RVA, all in the page of the first.
+    void relocate(std::initializer_list<uint32_t> rvas) {
+        const uint32_t page = *rvas.begin() & ~0xFFFu;
+        uint32_t at = 0x21C8;
+        for (const uint32_t rva : rvas) {
+            put_value<uint16_t>(at, static_cast<uint16_t>((IMAGE_REL_BASED_DIR64 << 12) | (rva - page)));
+            at += 2;
+        }
+        if (at % 4 != 0) at += 2;  // IMAGE_REL_BASED_ABSOLUTE: padding
+        put_value<uint32_t>(0x21C0, page);
+        put_value<uint32_t>(0x21C4, at - 0x21C0);
+        auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(&mapped[0x80]);
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC] = {0x21C0, at - 0x21C0};
+    }
+
     std::vector<uint8_t> file() const {
         std::vector<uint8_t> out(0x800);
         std::memcpy(out.data(), mapped.data(), 0x200);

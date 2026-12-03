@@ -1,11 +1,13 @@
 // anvil.exe: the command-line tool for plugin authors (design §16). It links
 // anvil_core, so it applies the same manifest, symbols.toml and verification
-// rules as the loader in version.dll.
+// rules as the loader in version.dll; `load-test` links the loader itself
+// (anvil_loader) and runs its start without the game.
 //
 // Exit codes: 0 OK, 1 problems found, 2 cannot check (also usage errors).
 #include "cli/check.hpp"
 #include "cli/game.hpp"
 #include "cli/gen.hpp"
+#include "cli/load_test.hpp"
 #include "cli/port.hpp"
 #include "core/files.hpp"
 
@@ -77,6 +79,17 @@ void print_usage(std::FILE* out) {
                "      guesses: what has no certain place stays by hand, with the reason. Then run anvil check.\n"
                "      --build must be the id this Anvil has for --to; for a build it does not know yet,\n"
                "      --unknown-build takes an id of the form eu4-<version>-<store>-win64.\n"
+               "  load-test <plugin-dir> [--with <plugin-dir>]... [--exe <eu4.exe> | --build <id>]\n"
+               "       [--all-modules] [--strict] [--format text|json|github]\n"
+               "      load the plugin as the game's loader does, without the game: copy the folders into a\n"
+               "      temporary anvil/plugins, plan the start, verify symbols.toml and run each plugin's\n"
+               "      anvil_plugin_load with the real host table, then list what loaded, the changes each\n"
+               "      plugin holds and the lines it logged. With --exe, against eu4.exe mapped and relocated\n"
+               "      as Windows loads it (none of its code runs); without it, against a synthetic image\n"
+               "      laid out from the plugins' symbols.toml, for --build or the first build the plugin\n"
+               "      declares. --with adds a plugin it requires; --all-modules turns every module on;\n"
+               "      --strict fails on a warning too. Exit 1 when a plugin does not load or logs an error.\n"
+               "      The plugins' code runs in this process: test only plugins you would run in the game.\n"
                "\n"
                "Options:\n"
                "  -h, --help    show this help\n"
@@ -369,6 +382,49 @@ int run_port(const std::vector<std::wstring>& args) {
     return report.exit_code;
 }
 
+int run_load_test(const std::vector<std::wstring>& args) {
+    LoadTestOptions options;
+    Format format = Format::Text;
+    std::vector<std::wstring> positional;
+    for (size_t i = 2; i < args.size(); ++i) {
+        if (is_option(args[i], L"--with")) {
+            const auto value = option_value(args, i, L"--with");
+            if (!value || value->empty()) return usage_error("load-test: --with needs a plugin folder");
+            options.with.emplace_back(*value);
+        } else if (is_option(args[i], L"--exe")) {
+            const auto value = option_value(args, i, L"--exe");
+            if (!value || value->empty()) return usage_error("load-test: --exe needs the path of eu4.exe");
+            options.exe = *value;
+        } else if (is_option(args[i], L"--build")) {
+            const auto value = option_value(args, i, L"--build");
+            if (!value || value->empty()) return usage_error("load-test: --build needs a build id");
+            options.build = utf8(*value);
+        } else if (args[i] == L"--all-modules") {
+            options.all_modules = true;
+        } else if (args[i] == L"--strict") {
+            options.strict = true;
+        } else if (is_option(args[i], L"--format")) {
+            const auto text = option_value(args, i, L"--format");
+            const auto parsed = text ? parse_format(utf8(*text)) : std::nullopt;
+            if (!parsed) return usage_error("load-test: --format must be text, json or github");
+            format = *parsed;
+        } else if (args[i].starts_with(L"--")) {
+            return usage_error("load-test: unknown option " + utf8(args[i]));
+        } else {
+            positional.push_back(args[i]);
+        }
+    }
+    if (positional.size() != 1) return usage_error("load-test needs one <plugin-dir>");
+    if (!options.exe.empty() && !options.build.empty()) {
+        return usage_error("load-test: --build is for the synthetic image; with --exe the build is eu4.exe's");
+    }
+    options.plugin_dir = positional[0];
+    const LoadTestReport report = load_test(options);
+    const std::string text = format_load_test(report, format);
+    std::fputs(text.c_str(), format == Format::Text && report.exit_code == kExitCannotCheck ? stderr : stdout);
+    return report.exit_code;
+}
+
 // UTF-8 output, so paths and messages survive the console and pipes. The code
 // page belongs to the console, which outlives this process: restore it.
 class Utf8Console {
@@ -405,6 +461,7 @@ int run(const std::vector<std::wstring>& args) {
     if (command == L"gen") return run_gen(args);
     if (command == L"check") return run_check(args);
     if (command == L"port") return run_port(args);
+    if (command == L"load-test") return run_load_test(args);
     std::fprintf(stderr, "anvil: unknown command '%s'\n\n", utf8(command).c_str());
     print_usage(stderr);
     return kExitCannotCheck;

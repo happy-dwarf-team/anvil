@@ -10,7 +10,8 @@
 # and lays out
 #   <build>/plugin/<id>/{plugin.toml, symbols.toml, settings.toml?, <entry>.dll}
 # It adds the targets <target> (the DLL), <target>-check (`anvil check`, offline
-# unless EU4_EXE is set) and, when EU4_DIR is set, <target>-deploy.
+# unless EU4_EXE is set), <target>-load-test (`anvil load-test` of the built
+# folder, against EU4_EXE when set) and, when EU4_DIR is set, <target>-deploy.
 #
 # The Anvil source tree includes this file too, with ANVIL_SDK_INCLUDE_DIR and
 # ANVIL_SDK_TOOL set to its own headers and `anvil` target, so the examples
@@ -202,6 +203,13 @@ function(anvil_add_plugin target)
         COMMAND ${ANVIL_SDK_TOOL} check "${plugin_dir}" ${check_args}
         DEPENDS ${ANVIL_SDK_TOOL}
         COMMENT "anvil check ${id}"
+        VERBATIM)
+    # `anvil load-test`: the built plugin folder loaded as the game's loader
+    # loads it, against EU4_EXE or a synthetic image laid out from symbols.toml.
+    add_custom_target(${target}-load-test
+        COMMAND ${ANVIL_SDK_TOOL} load-test "${out_dir}" ${check_args}
+        DEPENDS ${target} ${ANVIL_SDK_TOOL}
+        COMMENT "anvil load-test ${id}"
         VERBATIM)
     if(DEFINED EU4_DIR AND NOT EU4_DIR STREQUAL "")
         add_custom_target(${target}-deploy
