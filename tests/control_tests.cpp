@@ -576,8 +576,8 @@ void control_tests() {
                    "issues = \"https://example.org/g\"\ndescription = \"Moves armies.\"\nauthors = [\"A\", \"B\"]\n", anvil / "data")
             .manifest.affects_gameplay = true;
         add_plugin(start, "broken", false, "", anvil / "data");
-        start.skip({"off", "disabled in anvil.toml", anvil / "plugins" / "off", true});
-        start.skip({"tongs", "safe mode", anvil / "plugins" / "tongs", false});
+        start.skip(skipped_for("off", "disabled in anvil.toml", anvil / "plugins" / "off", SkipKind::other, true));
+        start.skip(skipped_for("tongs", "safe mode", anvil / "plugins" / "tongs"));
         start.make();
         for (const char* id : {"anvil-overlay", "gameplay", "broken"}) start.load(id);
         ControlSources sources;
@@ -746,7 +746,7 @@ void control_tests() {
         add_plugin(start, "anvil-overlay", true, "", anvil / "data", kOverlaySchema, "early");
         add_plugin(start, "gameplay", true, "", anvil / "data").manifest.affects_gameplay = true;
         add_plugin(start, "broken", false, "", anvil / "data");
-        start.skip({"off", "disabled in anvil.toml", anvil / "plugins" / "off", true});
+        start.skip(skipped_for("off", "disabled in anvil.toml", anvil / "plugins" / "off", SkipKind::other, true));
         start.make();
         for (const char* id : {"anvil-overlay", "gameplay", "broken"}) start.load(id);
         write_file(anvil / "anvil.log", "[1] a\r\n[2] b\r\n");
@@ -1466,9 +1466,9 @@ restart = false
             const anvil::Outcome* o = start.plugin(id).outcome();
             CHECK(o != nullptr && o->kind == anvil::Outcome::Kind::failed && start.plugin(id).dll() == nullptr);
         }
-        CHECK(start.plugin("needs").outcome()->why.code == "dependency_failed" &&
-              start.plugin("copy").outcome()->reason.starts_with("its approved copy changed") &&
-              start.plugin("no-export").outcome()->reason == "the entry DLL does not export anvil_plugin_load");
+        CHECK(start.plugin("needs").outcome()->reason.why().code == "dependency_failed" &&
+              start.plugin("copy").outcome()->reason.english().starts_with("its approved copy changed") &&
+              start.plugin("no-export").outcome()->reason.english() == "the entry DLL does not export anvil_plugin_load");
         ControlSources sources;
         sources.anvil_dir = dir / "anvil";
         sources.plugins = &start.set();
@@ -1505,6 +1505,40 @@ restart = false
         fs::remove_all(dir);
     });
 
+    run("control: a plugin's reason reaches anvil.control as its outcome carries it", [] {
+        const fs::path dir = fresh_dir("anvil-control-reason");
+        TestStart start;
+        add_plugin(start, "missing", false, "", dir / "data");  // LoadLibrary fails
+        add_plugin(start, "needs", true, "[[dependencies]]\nid = \"missing\"\n", dir / "data");
+        start.skip(skipped_for("safe", i18n::Message("safe_mode", {}), dir / "plugins" / "safe", SkipKind::safe_mode));
+        Skipped off = skipped_for("off", i18n::Message("benchmark_without", {"off"}), dir / "plugins" / "off", SkipKind::other, true);
+        off.reason.benchmark_arm = true;
+        start.skip(off);
+        start.make();
+        for (const char* id : {"missing", "needs"}) start.load(id);
+        ControlSources sources;
+        sources.anvil_dir = dir / "anvil";
+        sources.plugins = &start.set();
+        Control control(sources);
+        const AnvilControlService& svc = *control.service();
+        control.loading_done();
+        AnvilControlPlugin p{};
+        p.size = sizeof(p);
+        for (uint32_t i = 0; i < start.set().size(); ++i) {
+            const anvil::Outcome* o = start.set().at(i).outcome();
+            CHECK(svc.plugin(i, &p) == 1 && o != nullptr && !o->reason.empty());
+            // The words of the outcome itself: made once, where the reason was decided.
+            CHECK(p.reason == o->reason.english().c_str() && p.reason_message == o->reason.message().c_str());
+            CHECK(i18n::parse(p.reason_message) == o->reason.why() && i18n::english(i18n::parse(p.reason_message)) == p.reason);
+        }
+        CHECK(svc.plugin(1, &p) == 1 && std::string(p.reason) == "requires plugin 'missing', which failed to load" &&
+              i18n::parse(p.reason_message).code == "dependency_failed");
+        CHECK(svc.plugin(2, &p) == 1 && std::string(p.state) == "skipped" && std::string(p.reason) == "safe mode" && p.disabled == 0);
+        CHECK(svc.plugin(3, &p) == 1 && p.disabled == 1 && i18n::parse(p.reason_message).code == "benchmark_without");
+        CHECK(start.plugin("off").outcome()->kind == anvil::Outcome::Kind::disabled && start.plugin("off").outcome()->reason.benchmark_arm);
+        fs::remove_all(dir);
+    });
+
     run("control: plugins in mods, approved and revoked for the next start", [] {
         const fs::path dir = fresh_dir("anvil-control-mods");
         const fs::path anvil = dir / "eu4" / "anvil";
@@ -1524,9 +1558,9 @@ restart = false
 
         ModDiscovery mods = discover_mod_plugins(anvil, user, {});
         TestStart start;
-        Skipped waiting{"probe", "from mod 'Probe Mod' (local mod): waiting", mods.plugins[0].folder};
+        Skipped waiting = skipped_for("probe", "from mod 'Probe Mod' (local mod): waiting", mods.plugins[0].folder);
         waiting.mod = "Probe Mod";
-        waiting.awaiting_approval = true;
+        waiting.reason.awaiting_approval = true;
         start.skip(waiting);
         ControlSources sources;
         sources.anvil_dir = anvil;

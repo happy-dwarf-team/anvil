@@ -1111,7 +1111,7 @@ int main() {
         CHECK(schema.file.has_value());
         overlay.settings = std::move(*schema.file);
         overlay.data_dir = dir / "anvil" / "data" / "anvil-overlay";
-        start.skip({"tongs", "safe mode", dir / "tongs", false});
+        start.skip(anvil::skipped_for("tongs", "safe mode", dir / "tongs"));
         start.skip(anvil::skipped_for("bellows", anvil::i18n::Message("requires_missing", {"tongs", "*"}), dir / "bellows"));
         anvil::ControlSources sources;
         sources.anvil_dir = dir / "anvil";

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "load_reason.hpp"
 #include "manifest.hpp"
 #include "profiles.hpp"
 #include "settings.hpp"
@@ -28,22 +29,11 @@ struct ResolveInput {
     std::vector<i18n::Message> check_failures;
 };
 
-// Why a plugin is skipped, in words the start-up benchmark's record may carry
-// (docs/spec/benchmark-v1.md §6); the reason text never leaves the computer.
-enum class SkipKind { other, safe_mode, conflict, dependency, verification, approval };
-
-const char* skip_kind_name(SkipKind kind);  // "other", "safe_mode", ...
-
 struct Skipped {
     std::string id;     // may be a folder name when the manifest is broken
-    std::string reason;  // the English words of `why`
+    LoadReason reason;  // why, as every layer after the resolver carries it
     std::filesystem::path folder;  // the plugin folder
-    bool disabled = false;         // disabled by the player in anvil.toml, or by the benchmark arm; not a fault
-    bool benchmark_arm = false;    // disabled by the arm of a benchmark start (ResolveInput::benchmark_without)
     std::string mod;               // the mod's name for a plugin from a mod (design §14)
-    bool awaiting_approval = false;  // a plugin from a mod that waits for the player's approval
-    SkipKind kind = SkipKind::other;   // not used while `disabled`
-    i18n::Message why;                 // the reason by code, for the player's language (#158)
     // A local plugin whose plugin.toml parses (ADR 0013): its manifest, with
     // the implied dependency, and its settings.toml when that parses and fits
     // plugin.toml, so anvil.control shows its modules and settings while it
@@ -55,7 +45,7 @@ struct Skipped {
     std::filesystem::path data_dir;
 };
 
-// A skipped plugin whose `reason` holds the English words of `why`.
+// A skipped plugin with its reason.
 Skipped skipped_for(std::string id, i18n::Message why, std::filesystem::path folder, SkipKind kind = SkipKind::other,
                     bool disabled = false);
 

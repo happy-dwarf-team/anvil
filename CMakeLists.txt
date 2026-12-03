@@ -141,6 +141,7 @@ add_library(anvil_core STATIC
     src/core/manifest.cpp
     src/core/list_approval.cpp
     src/core/list_declined.cpp
+    src/core/load_reason.cpp
     src/core/mod_plugins.cpp
     src/core/pe_image.cpp
     src/core/platform.cpp

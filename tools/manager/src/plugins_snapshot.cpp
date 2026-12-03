@@ -32,8 +32,7 @@ std::vector<mui::RequiredFacts> required(const Manifest& m) {
 
 // The plan's verdict on a plugin (ADR 0014), as the model takes it.
 mui::LoadState verdict(const PlannedPlugin& p) {
-    return mui::load_state(p.loads(), not_loading_name(p.not_loading), p.missing, p.through,
-                           p.why.empty() ? i18n::Message(p.reason) : p.why);
+    return mui::load_state(p.loads(), not_loading_name(p.not_loading), p.missing, p.through, p.reason.why());
 }
 
 // A hold in trust.toml on the copy the plan loads (ADR 0016 A2), as the model takes it.

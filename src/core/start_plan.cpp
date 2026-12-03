@@ -49,10 +49,7 @@ const PluginCheck* load_check(const PluginInventory& inventory, const ModPlugin&
 
 // A plugin that does not load, from what decides it.
 void set_skip(PlannedPlugin& p, i18n::Message why, SkipKind kind, bool disabled) {
-    p.reason = i18n::english(why);
-    p.why = std::move(why);
-    p.kind = kind;
-    p.disabled = disabled;
+    p.reason = LoadReason(std::move(why), kind, disabled);
     p.not_loading = disabled ? NotLoading::Off : NotLoading::CannotLoad;
 }
 
@@ -241,7 +238,7 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
             m.mod.workshop_id.empty() ? i18n::Message("local_mod", {}) : i18n::Message("workshop_item", {m.mod.workshop_id});
         const auto skip = [&](const i18n::Message& reason, SkipKind kind) {
             set_skip(p, i18n::Message("from_mod", {m.mod.name, source, reason}), kind, false);
-            p.awaiting_approval = !m.loads() && (m.state == ModPluginState::Pending || m.state == ModPluginState::Conflict);
+            p.reason.awaiting_approval = !m.loads() && (m.state == ModPluginState::Pending || m.state == ModPluginState::Conflict);
             plan.skipped.push_back(p);
         };
         // No check of the copy that would load: trust.toml changed after the
@@ -339,12 +336,8 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
                 p.id = s.id;
                 p.folder = s.folder;
             }
+            p.not_loading = s.reason.disabled ? NotLoading::Off : NotLoading::CannotLoad;
             p.reason = std::move(s.reason);
-            p.why = std::move(s.why);
-            p.kind = s.kind;
-            p.disabled = s.disabled;
-            p.benchmark_arm = s.benchmark_arm;
-            p.not_loading = s.disabled ? NotLoading::Off : NotLoading::CannotLoad;
             plan.skipped.push_back(std::move(p));
         }
     }
@@ -356,7 +349,7 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
     for (const PlannedPlugin& p : plan.load) loading.insert(p.id);
     std::function<void(PlannedPlugin&, std::vector<std::string>&)> classify = [&](PlannedPlugin& p,
                                                                                    std::vector<std::string>& visiting) {
-        if (p.why.code != "requires_missing" && p.why.code != "needs_anvil_game") return;
+        if (p.reason.why().code != "requires_missing" && p.reason.why().code != "needs_anvil_game") return;
         p.not_loading = NotLoading::CannotLoad;
         if (!p.manifest) return;
         visiting.push_back(p.id);
@@ -391,7 +384,7 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
         visiting.pop_back();
     };
     for (PlannedPlugin& p : plan.skipped) {
-        if (!p.disabled && p.not_loading == NotLoading::CannotLoad && p.missing.empty()) {
+        if (!p.reason.disabled && p.not_loading == NotLoading::CannotLoad && p.missing.empty()) {
             std::vector<std::string> visiting;
             classify(p, visiting);
         }
@@ -424,7 +417,7 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
         for (const InventoryPlugin& local : inventory.local) {
             // Not a second folder with the id of another: its data/<id> is the other's.
             const bool duplicate = std::any_of(plan.skipped.begin(), plan.skipped.end(), [&](const PlannedPlugin& s) {
-                return s.mod < 0 && s.folder == local.folder && s.why.code == "duplicate_id";
+                return s.mod < 0 && s.folder == local.folder && s.reason.why().code == "duplicate_id";
             });
             if (duplicate) continue;
             // Of an id that loads, only the folder that loads: a first folder that fails another

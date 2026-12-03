@@ -110,7 +110,10 @@ public:
     // A skipped plugin from a mod (design §14): the mod's name, and whether it
     // waits for the player's approval.
     const std::string& mod() const { return mod_; }
-    bool awaiting_approval() const { return awaiting_approval_; }
+    bool awaiting_approval() const {
+        const Outcome* o = outcome();
+        return o != nullptr && o->reason.awaiting_approval;
+    }
 
 private:
     friend class PluginSet;
@@ -128,7 +131,6 @@ private:
     i18n::Message cannot_load_;
     std::atomic<HMODULE> dll_{nullptr};
     std::string mod_;
-    bool awaiting_approval_ = false;
     bool declared_ = false;
     Outcome outcome_;  // written once, before has_outcome_
     std::atomic<bool> has_outcome_{false};

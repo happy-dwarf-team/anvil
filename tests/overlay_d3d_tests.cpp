@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
         anvil::ResolvedPlugin* overlay = start.add(dir);
         if (overlay == nullptr) return 1;
         overlay->data_dir = root / "anvil" / "data" / "anvil-overlay";
-        start.skip({"tongs", "requires plugin 'anvil-game', which is not loaded", root, false});
+        start.skip(anvil::skipped_for("tongs", "requires plugin 'anvil-game', which is not loaded", root));
         start.make();
     }
     ControlSources sources;

@@ -129,7 +129,7 @@ void start_plan_tests() {
         choices.anvil_toml.disabled_plugins = {"mei"};
         StartPlan plan = plan_start(inv, choices, {});
         CHECK(plan.enabled && !plan.safe_mode && loaded(plan) == "plain");
-        CHECK(entry(plan, "mei").not_loading == NotLoading::Off && entry(plan, "mei").disabled);
+        CHECK(entry(plan, "mei").not_loading == NotLoading::Off && entry(plan, "mei").reason.disabled);
         CHECK(entry(plan, "anvil-map").not_loading == NotLoading::NeedsPlugin && entry(plan, "anvil-map").missing == "mei");
         CHECK(entry(plan, "anvil-map").through.empty());
         // The path to the plugin that is off: Tongs needs Anvil Map, which needs Mei.
@@ -164,8 +164,8 @@ void start_plan_tests() {
         choices.anvil_toml.disabled_plugins = {"bad-off"};
         const StartPlan plan = plan_start(inv, choices, {});
         CHECK(loaded(plan).empty());
-        CHECK(entry(plan, "bad").not_loading == NotLoading::CannotLoad && entry(plan, "bad").reason == "bytes differ");
-        CHECK(entry(plan, "bad-off").not_loading == NotLoading::Off && entry(plan, "bad-off").reason == "disabled in anvil.toml");
+        CHECK(entry(plan, "bad").not_loading == NotLoading::CannotLoad && entry(plan, "bad").reason.english() == "bytes differ");
+        CHECK(entry(plan, "bad-off").not_loading == NotLoading::Off && entry(plan, "bad-off").reason.english() == "disabled in anvil.toml");
         CHECK(entry(plan, "needs-bad").not_loading == NotLoading::NeedsPlugin && entry(plan, "needs-bad").missing == "bad");
 
         // A plugin.toml that does not parse, and a missing entry DLL: skipped as discovered.
@@ -180,7 +180,7 @@ void start_plan_tests() {
         broken.local.back().check.entry_missing = i18n::Message("entry no-entry.dll not found");
         const StartPlan b = plan_start(broken, {}, {});
         CHECK(loaded(b) == "ok" && entry(b, "unparsed").not_loading == NotLoading::CannotLoad && !entry(b, "unparsed").manifest);
-        CHECK(entry(b, "no-entry").not_loading == NotLoading::CannotLoad && entry(b, "no-entry").reason == "entry no-entry.dll not found");
+        CHECK(entry(b, "no-entry").not_loading == NotLoading::CannotLoad && entry(b, "no-entry").reason.english() == "entry no-entry.dll not found");
     });
 
     run("start plan: off with enabled = false or ANVIL_DISABLE=1 marks every plugin off and writes nothing", [] {
@@ -196,7 +196,7 @@ void start_plan_tests() {
             const StartPlan plan = plan_start(inv, c, conditions);
             CHECK(!plan.enabled && plan.load.empty() && plan.skipped.size() == 2 && plan.writes.empty());
             CHECK(std::all_of(plan.skipped.begin(), plan.skipped.end(), [](const PlannedPlugin& p) {
-                return p.not_loading == NotLoading::Off && p.disabled && p.why.code == "all_disabled";
+                return p.not_loading == NotLoading::Off && p.reason.disabled && p.reason.why().code == "all_disabled";
             }));
         }
         // On, the same folder writes: the revoked copy goes, the retired setting moves.
@@ -210,14 +210,14 @@ void start_plan_tests() {
         conditions.safe_mode = true;
         StartPlan plan = plan_start(inv, {}, conditions);
         CHECK(plan.safe_mode && loaded(plan) == "anvil-game,anvil-overlay");
-        CHECK(entry(plan, "bellows").kind == SkipKind::safe_mode && entry(plan, "bellows").not_loading == NotLoading::CannotLoad);
+        CHECK(entry(plan, "bellows").reason.kind == SkipKind::safe_mode && entry(plan, "bellows").not_loading == NotLoading::CannotLoad);
         CrashSummary crash;
         crash.name = "2026-11-15_10-00-00";
         crash.level = "in_plugin_code";
         crash.plugins = {"anvil-overlay"};
         conditions.crashes = {crash};
         plan = plan_start(inv, {}, conditions);
-        CHECK(loaded(plan) == "anvil-game" && entry(plan, "anvil-overlay").kind == SkipKind::safe_mode);
+        CHECK(loaded(plan) == "anvil-game" && entry(plan, "anvil-overlay").reason.kind == SkipKind::safe_mode);
     });
 
     run("start plan: a safe start with plugins off leaves out only the plugins a crash was in", [] {
@@ -241,10 +241,10 @@ void start_plan_tests() {
         conditions.crashes = {crash, in_change, on_stack};
         const StartPlan plan = plan_start(inv, choices, conditions);
         CHECK(!plan.safe_mode && loaded(plan) == "anvil-game,anvil-overlay,m-ok,tongs");
-        CHECK(entry(plan, "bellows").kind == SkipKind::safe_mode && entry(plan, "bellows").why.code == "safe_mode_crash");
-        CHECK(anvil::i18n::english(entry(plan, "bellows").why) ==
+        CHECK(entry(plan, "bellows").reason.kind == SkipKind::safe_mode && entry(plan, "bellows").reason.why().code == "safe_mode_crash");
+        CHECK(anvil::i18n::english(entry(plan, "bellows").reason.why()) ==
               "safe mode; the crash before it was in plugin bellows's code (report 2026-12-03_10-00-00)");
-        CHECK(entry(plan, "m-crash").kind == SkipKind::safe_mode);
+        CHECK(entry(plan, "m-crash").reason.kind == SkipKind::safe_mode);
         // Without the condition the same reports leave nothing out.
         conditions.plugins_off = false;
         CHECK(loaded(plan_start(inv, choices, conditions)) == "anvil-game,anvil-overlay,bellows,m-crash,m-ok,tongs");
@@ -255,7 +255,7 @@ void start_plan_tests() {
         StartConditions without;
         without.benchmark = BenchmarkArm{false, "bellows"};
         StartPlan plan = plan_start(inv, {}, without);
-        CHECK(loaded(plan) == "anvil-game" && entry(plan, "bellows").benchmark_arm && entry(plan, "bellows").disabled);
+        CHECK(loaded(plan) == "anvil-game" && entry(plan, "bellows").reason.benchmark_arm && entry(plan, "bellows").reason.disabled);
         CHECK(entry(plan, "needs-bellows").not_loading == NotLoading::NeedsPlugin);
         StartConditions with;
         with.benchmark = BenchmarkArm{true, "bellows"};
@@ -281,7 +281,7 @@ void start_plan_tests() {
         CHECK(ok.mod == 0 && ok.mod_name == "One" && ok.makes_copy && ok.approved_hash == "h1");
         CHECK(ok.folder == approved_copy(kAnvil, "m-ok", "h1") && ok.manifest->folder == ok.folder);
         const PlannedPlugin& waits = entry(plan, "m-new");
-        CHECK(waits.not_loading == NotLoading::WaitsForApproval && waits.awaiting_approval && waits.why.code == "from_mod");
+        CHECK(waits.not_loading == NotLoading::WaitsForApproval && waits.reason.awaiting_approval && waits.reason.why().code == "from_mod");
         CHECK(plan.writes.copies.size() == 1 && plan.writes.copies[0].to == ok.folder && plan.writes.copies[0].from == inv.mods[0].found.folder);
         // The copy of an older hash and the copies of an id trust.toml no longer names go first.
         CHECK(plan.writes.remove.size() == 2 && plan.writes.remove[0] == old.folder && plan.writes.remove[1] == inv.copy_ids[1]);
@@ -300,7 +300,7 @@ void start_plan_tests() {
         // In safe mode a mod's plugin does not load; a trust.toml that does not parse approves nothing and prunes nothing.
         StartConditions safe;
         safe.safe_mode = true;
-        CHECK(entry(plan_start(inv, choices, safe), "m-ok").kind == SkipKind::safe_mode);
+        CHECK(entry(plan_start(inv, choices, safe), "m-ok").reason.kind == SkipKind::safe_mode);
         choices.trust = TrustFile{};  // read_trust approves nothing from a file that does not parse
         choices.trust.error = "line 1: broken";
         plan = plan_start(inv, choices, {});
@@ -314,8 +314,8 @@ void start_plan_tests() {
         StartPlan plan = plan_start(inv, choices, {});
         CHECK(plan.load.empty() && plan.skipped.size() == 2);
         for (const PlannedPlugin& p : plan.skipped) {
-            CHECK(p.kind == SkipKind::conflict && p.awaiting_approval && p.not_loading == NotLoading::CannotLoad);
-            CHECK(contains(i18n::english(p.why), "2 enabled mods have a plugin 'probe'"));
+            CHECK(p.reason.kind == SkipKind::conflict && p.reason.awaiting_approval && p.not_loading == NotLoading::CannotLoad);
+            CHECK(contains(i18n::english(p.reason.why()), "2 enabled mods have a plugin 'probe'"));
         }
         // Approved from Mod B: it loads, and Mod A's says why not.
         choices.trust.entries = {approval("Mod B", "probe", "hb")};
@@ -327,7 +327,7 @@ void start_plan_tests() {
         plan = plan_start(inv, choices, {});
         CHECK(loaded(plan) == "probe" && plan.load[0].mod == 1 && plan.load[0].folder == copy.folder);
         CHECK(plan.skipped.size() == 1 && plan.skipped[0].mod == 0 &&
-              contains(i18n::english(plan.skipped[0].why), "mod 'Mod B' has this plugin too"));
+              contains(i18n::english(plan.skipped[0].reason.why()), "mod 'Mod B' has this plugin too"));
     });
 
     run("start plan: a hold in trust.toml keeps the plugin with its hash from loading unless overruled (ADR 0016 A2, A4)", [] {
@@ -344,16 +344,16 @@ void start_plan_tests() {
         StartPlan plan = plan_start(inv, choices, {});
         CHECK(loaded(plan) == "l-other");
         const PlannedPlugin& held = entry(plan, "l-held");
-        CHECK(held.not_loading == NotLoading::Held && !held.disabled && held.why.code == "held" && held.hold &&
+        CHECK(held.not_loading == NotLoading::Held && !held.reason.disabled && held.reason.why().code == "held" && held.hold &&
               held.hold->why == "blocked" && std::string(not_loading_name(held.not_loading)) == "held");
-        CHECK(held.reason == "the Anvil team's list marks this version as harmful (held since 2026-12-07)");
+        CHECK(held.reason.english() == "the Anvil team's list marks this version as harmful (held since 2026-12-07)");
         // A plugin that needs it says so; a mod's plugin is held by its approved hash and makes no copy.
         const PlannedPlugin& needs = entry(plan, "l-needs");
         CHECK(needs.not_loading == NotLoading::NeedsPlugin && needs.missing == "l-held");
         const PlannedPlugin& mod = entry(plan, "m-held");
-        CHECK(mod.not_loading == NotLoading::Held && mod.why.code == "from_mod" && mod.why.args.size() == 3 &&
-              mod.why.args[2].code == "held" && mod.hold && mod.hold->why == "withdrawn");
-        CHECK(mod.reason == "from mod 'One' (local mod): the Anvil team's list marks this version as harmful (held since 2026-12-07)");
+        CHECK(mod.not_loading == NotLoading::Held && mod.reason.why().code == "from_mod" && mod.reason.why().args.size() == 3 &&
+              mod.reason.why().args[2].code == "held" && mod.hold && mod.hold->why == "withdrawn");
+        CHECK(mod.reason.english() == "from mod 'One' (local mod): the Anvil team's list marks this version as harmful (held since 2026-12-07)");
         CHECK(!mod.makes_copy && plan.writes.copies.empty() && plan.mods[0].copy_missing);
 
         // Overruled in the Manager: they load, and keep the hold for the log.
@@ -416,7 +416,7 @@ void start_plan_tests() {
         if (second.check.manifest.manifest) second.check.manifest.manifest->folder = second.folder;
         plan = plan_start(inventory({winner, second}), choices, {});
         CHECK(plan.writes.empty() && entry(plan, "lode").modules_on == std::vector<bool>{true});
-        CHECK(plan.skipped.size() == 1 && plan.skipped[0].why.code == "duplicate_id");
+        CHECK(plan.skipped.size() == 1 && plan.skipped[0].reason.why().code == "duplicate_id");
         // The first folder of the id fails another check and a later one loads: the first one's
         // retired rules leave the loaded one's data/<id> alone too.
         InventoryPlugin failing = lode();

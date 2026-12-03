@@ -182,13 +182,9 @@ PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> 
         p.manifest_.folder = s.folder;
         p.plugin_dir_ = s.folder.wstring();
         p.mod_ = std::move(s.mod);
-        p.awaiting_approval_ = s.awaiting_approval;
         Outcome o;
-        o.kind = s.disabled ? Outcome::Kind::disabled : Outcome::Kind::skipped;
-        o.why = std::move(s.why);
+        o.kind = s.reason.disabled ? Outcome::Kind::disabled : Outcome::Kind::skipped;
         o.reason = std::move(s.reason);
-        o.skip = s.kind;
-        o.by_benchmark_arm = s.benchmark_arm;
         set_outcome(p, std::move(o));
     }
     // The core's own changes: its owner comes after every plugin's, so each
@@ -223,8 +219,7 @@ void PluginSet::fail(PluginRecord& plugin, i18n::Message why) {
     each_handle(plugin, [&](AnvilPlugin& h) { deps_.policy->forget(h.owner); });
     Outcome o;
     o.kind = Outcome::Kind::failed;
-    o.reason = i18n::english(why);
-    o.why = std::move(why);
+    o.reason = LoadReason(std::move(why));
     set_outcome(plugin, std::move(o));
 }
 
@@ -284,7 +279,7 @@ void PluginSet::load(const PluginRecord& record) {
     // log (`line`, or "not loaded; <the reason>").
     const auto failed = [&](i18n::Message why, std::string line = {}) {
         fail(plugin, std::move(why));
-        log(ANVIL_LOG_ERROR, "anvil", label + (line.empty() ? ": not loaded; " + plugin.outcome()->reason : line));
+        log(ANVIL_LOG_ERROR, "anvil", label + (line.empty() ? ": not loaded; " + plugin.outcome()->reason.english() : line));
     };
     // Every required dependency loaded (they come earlier in the load order).
     for (const auto& d : manifest.dependencies) {
@@ -351,12 +346,12 @@ void PluginSet::load(const PluginRecord& record) {
     if (result.result != ANVIL_OK) {
         char code[32] = {};
         if (result.exception != 0) std::snprintf(code, sizeof(code), "0x%08lX", result.exception);
-        i18n::Message why = result.exception != 0 ? i18n::Message("load_exception", {code})
-                                                  : i18n::Message("load_returned", {result_name(result.result)});
-        const std::string reason = i18n::english(why);
+        fail(plugin, result.exception != 0 ? i18n::Message("load_exception", {code})
+                                           : i18n::Message("load_returned", {result_name(result.result)}));
         // The DLL is not unloaded: threads it may have started could still run.
-        return failed(std::move(why), ": " + reason + "; " + std::to_string(result.staged) +
-                                          " change(s) rolled back; plugin stays inactive");
+        log(ANVIL_LOG_ERROR, "anvil", label + ": " + plugin.outcome()->reason.english() + "; " +
+                                          std::to_string(result.staged) + " change(s) rolled back; plugin stays inactive");
+        return;
     }
     set_outcome(plugin, Outcome{});
     const AnvilPlugin& self = *plugin.handle();

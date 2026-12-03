@@ -22,7 +22,7 @@ using namespace anvil;
 
 std::string skip_reason(const ResolveResult& r, const std::string& id) {
     for (const auto& s : r.skipped) {
-        if (s.id == id) return s.reason;
+        if (s.id == id) return s.reason.english();
     }
     return {};
 }

@@ -1,7 +1,6 @@
 #pragma once
 
-#include "i18n/message.hpp"
-#include "resolver.hpp"
+#include "load_reason.hpp"
 
 #include <string>
 
@@ -13,10 +12,10 @@ namespace anvil {
 struct Outcome {
     enum class Kind { loaded, failed, skipped, disabled };
     Kind kind = Kind::loaded;
-    i18n::Message why;   // failed, skipped and disabled: the reason by code
-    std::string reason;  // its English words, for the log and anvil.control
-    SkipKind skip = SkipKind::other;  // skipped: the kind the benchmark record names
-    bool by_benchmark_arm = false;    // disabled: by the arm of a benchmark start, not by the player
+    // failed, skipped and disabled: why, as the resolver, the start plan or
+    // the plugin set's load decided it (skipped: its kind is the one the
+    // benchmark record names; disabled: by the benchmark arm or the player).
+    LoadReason reason;
 };
 
 // The words the log, the crash report and the benchmark record use:
