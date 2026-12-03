@@ -273,10 +273,17 @@ jobs:
           # AnvilManager.exe next to version.dll (design §3); it is also an asset of its own.
           cmake --install build --config Release --component manager --prefix dist/anvil-package
           cmake --install build --config Release --component manager --prefix dist/anvil-manager
-          # The examples, laid out as plugin folders (not installed: docs only).
+          # The examples, laid out as plugin folders (not installed: docs only), each
+          # with the mod it goes with, when it has one (hello-script's README uses it).
           New-Item -ItemType Directory -Force dist/anvil-package/anvil/docs/examples | Out-Null
           foreach ($example in 'hello-c', 'hello-cpp', 'hello-rust', 'panel-rust', 'player-cores', 'hello-script') {
             Copy-Item build/plugin/$example -Destination dist/anvil-package/anvil/docs/examples/$example -Recurse
+            if (Test-Path examples/$example/mod) {
+              Copy-Item examples/$example/mod -Destination dist/anvil-package/anvil/docs/examples/$example/mod -Recurse
+            }
+          }
+          if (-not (Test-Path dist/anvil-package/anvil/docs/examples/hello-script/mod/descriptor.mod)) {
+            throw 'the package lacks the hello-script example''s mod'
           }
           $files = Get-ChildItem dist/anvil-package -Recurse -File
           $files | ForEach-Object {
