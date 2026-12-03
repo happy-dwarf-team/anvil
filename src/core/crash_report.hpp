@@ -172,6 +172,9 @@ struct ReportNote {
     unsigned long code = 0;
 };
 
+inline constexpr const char* kByHelperProcess = "helper_process";
+inline constexpr const char* kByGameProcess = "game_process";
+
 struct ReportInput {
     const EXCEPTION_RECORD* record = nullptr;
     const CONTEXT* context = nullptr;
@@ -193,6 +196,9 @@ struct ReportInput {
     size_t seen_total = 0;  // how many it saw in the process; more than seen_count when the oldest were dropped
     std::string_view log_tail;
     const char* minidump = nullptr;  // file name next to the report, or null
+    // Who wrote it: kByHelperProcess (anvil-crash.exe, ADR 0022) or
+    // kByGameProcess (the helper thread, when the helper process cannot).
+    const char* minidump_by = nullptr;
     const char* no_minidump = nullptr;  // why none was written, when the helper knows
     const ReportNote* notes = nullptr;
     size_t note_count = 0;

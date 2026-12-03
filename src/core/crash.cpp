@@ -1,6 +1,7 @@
 #include "crash.hpp"
 
 #include "changes.hpp"
+#include "crash_channel.hpp"
 #include "control/anvil_control.h"
 #include "log.hpp"
 #include "plugin_set.hpp"
@@ -15,6 +16,8 @@
 #include <cstring>
 #include <cwchar>
 #include <iterator>
+#include <string>
+#include <vector>
 
 namespace anvil::crash {
 namespace {
@@ -130,6 +133,14 @@ using MiniDumpWriteDumpFn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, 
                                           PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
 MiniDumpWriteDumpFn g_write_dump = nullptr;
 HANDLE g_dump = INVALID_HANDLE_VALUE;  // pending-<pid>.dmp, deleted on close unless kept
+
+// ---- the helper process (anvil-crash.exe, ADR 0022) -------------------------
+// Set once by the helper thread as it starts; the vectored handler and
+// hand_over write to the channel from any thread.
+std::atomic<Channel*> g_channel{nullptr};
+HANDLE g_process = nullptr;       // the helper process
+HANDLE g_process_wake = nullptr;  // auto-reset: a dump request is ready
+HANDLE g_process_done = nullptr;  // manual reset: the helper process answered
 
 // The report's buffers and files (one report at a time).
 char g_json[256 * 1024];
@@ -379,6 +390,9 @@ struct Dump {
 
 void write_dump(void* argument) {
     auto& dump = *static_cast<Dump*>(argument);
+    // With the helper process this thread opened no file of its own at its
+    // start: NtCreateFile relative to the crash folder needs no heap.
+    if (g_dump == INVALID_HANDLE_VALUE) g_dump = open_pending();
     if (g_write_dump == nullptr || g_dump == INVALID_HANDLE_VALUE) return;
     // From the start: an earlier report's dump may have failed half-way.
     LARGE_INTEGER start{};
@@ -394,6 +408,108 @@ void write_dump(void* argument) {
     // The kept dump is closed; a later report gets a pending file of its own.
     CloseHandle(g_dump);
     g_dump = open_pending();
+}
+
+// The minidump from the helper process, which reads this process from
+// outside: nothing here allocates or takes a lock. False when there is no
+// helper process, it is not ready or has ended, or it gave no dump within
+// helper_dump_ms; the helper thread then writes the dump itself.
+bool dump_by_helper(const Request& request, Dump& dump) {
+    Channel* channel = g_channel.load(std::memory_order_acquire);
+    if (channel == nullptr || channel->ready == 0 || WaitForSingleObject(g_process, 0) != WAIT_TIMEOUT) return false;
+    ResetEvent(g_process_done);
+    channel->thread = request.thread;
+    channel->pointers = reinterpret_cast<uint64_t>(request.pointers);
+    size_t i = 0;
+    for (; i + 1 < std::size(channel->stem) && g_stem[i] != L'\0'; ++i) channel->stem[i] = g_stem[i];
+    channel->stem[i] = L'\0';
+    channel->error = ERROR_IO_PENDING;
+    const LONG number = InterlockedIncrement(&channel->requested);  // a full barrier: the request is complete
+    SetEvent(g_process_wake);
+    const HANDLE waits[2] = {g_process_done, g_process};
+    if (WaitForMultipleObjects(2, waits, FALSE, g_setup->helper_dump_ms) != WAIT_OBJECT_0) return false;
+    if (InterlockedCompareExchange(&channel->answered, 0, 0) != number || channel->error != 0) return false;
+    std::snprintf(dump.name, sizeof(dump.name), "%ls.dmp", g_stem);
+    return true;
+}
+
+// The command line's value for a path: no trailing backslash, which would
+// escape the closing quote.
+std::wstring quoted(std::wstring path) {
+    while (!path.empty() && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+    return L"\"" + path + L"\"";
+}
+
+// Starts anvil-crash.exe for this process, with the channel, the two events
+// and a handle to this process, inherited by it alone. On the helper thread
+// as it starts, before any crash: it allocates. False without a helper
+// process; the helper thread then keeps its own pending dump file.
+bool start_helper_process() {
+    const Setup& setup = *g_setup;
+    if (setup.helper.empty()) return false;
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Channel), nullptr);
+    if (mapping == nullptr) return false;
+    auto* channel = static_cast<Channel*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Channel)));
+    HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE game = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &game,
+                    PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, 0);
+    const auto close_all = [&] {
+        for (HANDLE h : {mapping, wake, done, game}) {
+            if (h != nullptr) CloseHandle(h);
+        }
+    };
+    if (channel == nullptr || wake == nullptr || done == nullptr || game == nullptr) {
+        if (channel != nullptr) UnmapViewOfFile(channel);
+        close_all();
+        return false;
+    }
+    channel->magic = Channel::kMagic;
+    channel->version = Channel::kVersion;
+    HANDLE inherited[4] = {game, mapping, wake, done};
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<unsigned char> buffer(size);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+    bool started = false;
+    PROCESS_INFORMATION pi{};
+    if (InitializeProcThreadAttributeList(attributes, 1, 0, &size)) {
+        if (UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited),
+                                      nullptr, nullptr)) {
+            const auto number = [](HANDLE h) { return std::to_wstring(reinterpret_cast<uintptr_t>(h)); };
+            std::wstring command = quoted(setup.helper.wstring()) + L" --game " + number(game) + L" --channel " +
+                                   number(mapping) + L" --wake " + number(wake) + L" --done " + number(done) +
+                                   L" --crashes " + quoted(setup.crash_dir.wstring()) + L" --anvil " +
+                                   quoted(setup.anvil_dir.wstring()) + L" --start " +
+                                   std::wstring(setup.start_id.begin(), setup.start_id.end());
+            // Inheritable only for this call; the attribute list names them.
+            for (HANDLE h : inherited) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            STARTUPINFOEXW si{};
+            si.StartupInfo.cb = sizeof(si);
+            si.lpAttributeList = attributes;
+            started = CreateProcessW(setup.helper.c_str(), command.data(), nullptr, nullptr, TRUE,
+                                     EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr,
+                                     &si.StartupInfo, &pi) != 0;
+            for (HANDLE h : inherited) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+        }
+        DeleteProcThreadAttributeList(attributes);
+    }
+    // The helper process has its own copies; the view stays mapped here.
+    CloseHandle(mapping);
+    CloseHandle(game);
+    if (!started) {
+        UnmapViewOfFile(channel);
+        CloseHandle(wake);
+        CloseHandle(done);
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    g_process = pi.hProcess;
+    g_process_wake = wake;
+    g_process_done = done;
+    g_channel.store(channel, std::memory_order_release);
+    return true;
 }
 
 // A plugin's note may run while its plugin is loaded or still loading; a
@@ -566,19 +682,29 @@ void write_report(void*) {
     };
     in.note_count = gather_notes(request);
     if (in.note_count > 0) write_again();
-    // The minidump writer, prune and the log allocate on the process heap. If
-    // its lock is held, they would wait for good, and the crashed thread with
-    // them for kWaitMs: the report says so and ends here.
-    if (!heap_available(250)) {
-        in.no_minidump = "the process heap was locked at the crash";
+    // The minidump: from the helper process, which needs nothing of this
+    // process's heap, or else from this thread. The minidump writer here,
+    // prune and the log allocate on the process heap. If its lock is held,
+    // they would wait for good, and the crashed thread with them for kWaitMs:
+    // the report says so and ends here.
+    Dump dump{&request, {}};
+    if (dump_by_helper(request, dump)) {
+        in.minidump = dump.name;
+        in.minidump_by = kByHelperProcess;
         write_again();
+    }
+    if (!heap_available(250)) {
+        if (in.minidump == nullptr) {
+            in.no_minidump = "the process heap was locked at the crash";
+            write_again();
+        }
         close_reports();
         return;
     }
-    Dump dump{&request, {}};
     unsigned long dump_fault = 0;
-    if (call_guarded(&write_dump, &dump, &dump_fault) && dump.name[0] != '\0') {
+    if (in.minidump == nullptr && call_guarded(&write_dump, &dump, &dump_fault) && dump.name[0] != '\0') {
         in.minidump = dump.name;
+        in.minidump_by = kByGameProcess;
         write_again();
     }
     close_reports();
@@ -616,12 +742,13 @@ void write_partial(unsigned long code) {
 DWORD WINAPI helper_main(void*) {
     // Prepared before any crash: the minidump writer, loaded as the game would
     // load it (its own folder first, so a later LoadLibrary("dbghelp.dll") of
-    // the game gets the same module), and an open file for the dump.
+    // the game gets the same module), and the helper process; without one,
+    // an open file for this thread's dumps.
     if (HMODULE dbghelp = LoadLibraryExW(L"dbghelp.dll", nullptr,
                                          LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         g_write_dump = reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump"));
     }
-    g_dump = open_pending();
+    if (!start_helper_process()) g_dump = open_pending();
     g_helper_ready.store(true, std::memory_order_release);
     for (;;) {
         WaitForSingleObject(g_wake, INFINITE);
@@ -678,6 +805,7 @@ void hand_over(EXCEPTION_POINTERS* pointers) {
     g_request.stack_high = reinterpret_cast<uintptr_t>(tib->StackBase);
     ResetEvent(g_done);
     g_reports.fetch_add(1, std::memory_order_release);
+    if (Channel* channel = g_channel.load(std::memory_order_acquire)) InterlockedIncrement(&channel->reports);
     SetEvent(g_wake);
     const HANDLE waits[2] = {g_done, g_helper_thread};
     // The claim is given back only when the report is done: a helper still
@@ -694,6 +822,9 @@ LONG CALLBACK vectored(EXCEPTION_POINTERS* pointers) {
     const DWORD thread = GetCurrentThreadId();
     if (thread == g_quiet_thread.load() || (g_helper != 0 && thread == g_helper)) return EXCEPTION_CONTINUE_SEARCH;
     InterlockedExchange64(&g_last_fatal, static_cast<LONG64>(GetTickCount64()));
+    if (Channel* channel = g_channel.load(std::memory_order_acquire)) {
+        InterlockedExchange64(&channel->last_fatal, static_cast<LONG64>(GetTickCount64()));
+    }
     const LONG64 number = g_seen_count.fetch_add(1, std::memory_order_acq_rel) + 1;
     SeenSlot& slot = g_seen[static_cast<size_t>(number - 1) % kSeenMax];
     slot.number.store(0, std::memory_order_release);
@@ -860,6 +991,18 @@ void set_stage(const StageText* stage) {
 bool reported() { return g_reports.load(std::memory_order_acquire) > 0; }
 
 bool helper_ready() { return g_helper_ready.load(std::memory_order_acquire); }
+
+void set_exit(bool journal_ended) {
+    Channel* channel = g_channel.load(std::memory_order_acquire);
+    if (channel == nullptr) return;
+    InterlockedExchange(&channel->journal_ended, journal_ended ? 1 : 0);
+    InterlockedExchange(&channel->exiting, 1);
+}
+
+DWORD helper_process_id() {
+    Channel* channel = g_channel.load(std::memory_order_acquire);
+    return channel != nullptr && channel->ready != 0 ? GetProcessId(g_process) : 0;
+}
 
 bool crashed() {
     // A crash the game's own handler caught ends the process soon after.

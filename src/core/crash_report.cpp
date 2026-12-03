@@ -889,7 +889,11 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
             t.putf(", thread %lu\r\n", e.thread);
         }
     }
-    if (in.minidump != nullptr) t.putf("\r\nMinidump: %s\r\n", in.minidump);
+    if (in.minidump != nullptr) {
+        const bool helper = in.minidump_by != nullptr && std::strcmp(in.minidump_by, kByHelperProcess) == 0;
+        t.putf("\r\nMinidump: %s, written %s\r\n", in.minidump,
+               helper ? "by Anvil's crash helper process" : "in the game's process");
+    }
     else if (in.no_minidump != nullptr) t.putf("\r\nMinidump: none, %s\r\n", in.no_minidump);
     if (!in.log_tail.empty()) {
         t.put("\r\nEnd of anvil.log:\r\n");
@@ -1040,6 +1044,8 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
     j.put("],\n  \"minidump\": ");
     if (in.minidump != nullptr) {
         j.json(in.minidump);
+        j.put(",\n  \"minidump_by\": ");
+        j.json(in.minidump_by != nullptr ? in.minidump_by : kByGameProcess);
     } else {
         j.put("null");
     }

@@ -152,6 +152,17 @@ i18n::Message safe_mode_exclusion(std::string_view id, const std::vector<CrashSu
 // The plugins `crashes` were in (crash_in_plugin), each once.
 std::vector<std::string> crash_plugins(const std::vector<CrashSummary>& crashes);
 
+// How a start ended, as its crash helper process (anvil-crash.exe, ADR 0022)
+// records it once the game has ended without writing its own end: the entry
+// of `start` gets `end` when it is still running or unknown. Read, changed and
+// written under the journal's lock (journal_lock), which StartJournal::begin
+// takes too. False when the journal has no such entry or cannot be written.
+bool record_end(const std::filesystem::path& anvil_dir, const std::string& start, StartEnd end);
+
+// The named mutex that orders the journal's whole-file changes between a
+// start's begin and an earlier start's helper process: one per anvil folder.
+std::wstring journal_lock_name(const std::filesystem::path& anvil_dir);
+
 // This start's entry in the journal. The stages and the end are written from
 // the runtime's threads and at exit (from the game's ExitProcess or from
 // DllMain): those writes take no allocation and no lock but their own.
