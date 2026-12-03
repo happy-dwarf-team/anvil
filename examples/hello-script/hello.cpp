@@ -22,7 +22,8 @@
 // 3. The Day end (ADR 0009): once a day, after the game's day, on the main
 //    thread. On the first day of each year the plugin reads who owns province 1
 //    (Stockholm in the base game) and runs the mod's scripted effect
-//    hello_script_new_year on that country.
+//    hello_script_new_year on that country: one prestige and a country flag,
+//    which a mod's trigger can test (had_country_flag).
 //
 // The plugin writes nothing to the game itself: every change is a scripted
 // effect of the mod in mod/, which the game runs and its checksum covers. The
@@ -65,6 +66,14 @@ int base_tax(int32_t province) {
     p.size = sizeof p;
     if (g_world == nullptr || g_world->province(province, &p) != ANVIL_OK) return -1;
     return p.base_tax / 1000;
+}
+
+// The country's prestige as the game shows it (-100 to 100); -1000 when it cannot be read.
+int prestige(const char* tag) {
+    AnvilGameCountry c{};
+    c.size = sizeof c;
+    if (g_world == nullptr || g_world->country(tag, &c) != ANVIL_OK) return -1000;
+    return c.prestige / 1000;
 }
 
 // Runs a scripted effect of the mod with AMOUNT = amount, on a province or on a country.
@@ -137,9 +146,11 @@ void day_end(void*, const AnvilScriptDay* day) noexcept {
             host.info("day end {}-01-01: province 1 has no owner to read", day->year);
             return;
         }
-        const AnvilResult result = run("hello_script_new_year", 1, 0, first.owner.text);
-        host.info("day end {}-01-01: {} owns province 1 and gets 1 prestige (result {})", day->year, first.owner.text,
-                  static_cast<int>(result));
+        const char* owner = first.owner.text;
+        const int before = prestige(owner);
+        const AnvilResult result = run("hello_script_new_year", 1, 0, owner);
+        host.info("day end {}-01-01: {} owns province 1: prestige {} -> {} (result {})", day->year, owner, before,
+                  prestige(owner), static_cast<int>(result));
     } catch (...) {
     }
 }
