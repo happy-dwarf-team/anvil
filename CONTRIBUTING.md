@@ -153,6 +153,31 @@ This covers code comments, `anvil.log` lines, test names, documents and pull
 request texts alike; [ADR 0003](docs/adr/0003-symbol-digests.md) has the
 digest form.
 
+## Adding a value read to anvil-game
+
+A value read is a number anvil-game takes from a country or a province with one 4-byte read of a fixed point
+(x 1000) at an offset that a getter's bytes give, such as `treasury` or `devastation`. They come from one table,
+`plugins/anvil-game/values.toml`. `tools/game-values.py` writes from it the bits and the struct fields of
+`include/anvil/anvil_game.h`, the Rust SDK's fields of `Country` and `Province` and the lines that fill them
+(`sdk/rust/anvil-sdk/src/world.rs`), and `plugins/anvil-game/src/values.inc`, which the plugin's layout, symbol
+mapping and readers expand when they are built. The CTest `anvil_game_values` fails when any of the three differs
+from the table. A new value takes:
+
+1. its getter in `plugins/anvil-game/symbols.toml`: `[symbol.<symbol>]` with
+   `values.<name> = { at = …, size = 4, is = <offset> }` (the offset the same in every build) and the getter's
+   `rva` and `size` for each build, then `anvil check --fill --exe <eu4.exe>` once per build ("Game code and
+   names" above);
+2. a row appended to `values.toml` with `name`, `bit`, `symbol`, `c_doc` and `rust_doc`. Append it, never insert
+   it: its place is its bit, and the structs only grow (API 2). The tool refuses a row that moved;
+3. `python -X utf8 -I tools/game-values.py --write`. It adds the bit, the C field and the Rust field with its
+   fill, and aligns the struct's comments again when the name is the longest;
+4. the Rust bindings of the new bit and field ("Rust bindings" above);
+5. a check of the value in the game, which the pull request reports as for any read of game memory. The tests
+   need nothing new: `anvil_game_plugin_tests` reads every row of `values.inc` at its offset in the fake world.
+
+A value with more to it than one read (local autonomy, kept within its bounds) has that part written by hand in
+`world.cpp`. Lists, texts and values read through another object stay written by hand.
+
 ## The plugin catalog
 
 `catalog/plugins.json` pins one release of each team plugin for the Manager's

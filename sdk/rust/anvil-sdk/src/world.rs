@@ -631,6 +631,7 @@ impl World {
         check(unsafe { f(id, &mut raw) }, || {
             format!("world province {id}")
         })?;
+        let v = raw.values;
         Ok(Province {
             id: raw.id,
             owner: Tag::from_raw(&raw.owner),
@@ -644,12 +645,13 @@ impl World {
             city: raw.flags & ANVIL_GAME_PROVINCE_CITY != 0,
             coastal: raw.flags & ANVIL_GAME_PROVINCE_COASTAL != 0,
             state: raw.flags & ANVIL_GAME_PROVINCE_STATE != 0,
-            local_autonomy: (raw.values & ANVIL_GAME_PROVINCE_VALUE_LOCAL_AUTONOMY != 0)
-                .then_some(Milli(raw.local_autonomy)),
-            devastation: (raw.values & ANVIL_GAME_PROVINCE_VALUE_DEVASTATION != 0)
-                .then_some(Milli(raw.devastation)),
-            trade_power: (raw.values & ANVIL_GAME_PROVINCE_VALUE_TRADE_POWER != 0)
-                .then_some(Milli(raw.trade_power)),
+            local_autonomy: known(
+                raw.local_autonomy,
+                v,
+                ANVIL_GAME_PROVINCE_VALUE_LOCAL_AUTONOMY,
+            ),
+            devastation: known(raw.devastation, v, ANVIL_GAME_PROVINCE_VALUE_DEVASTATION),
+            trade_power: known(raw.trade_power, v, ANVIL_GAME_PROVINCE_VALUE_TRADE_POWER),
         })
     }
 

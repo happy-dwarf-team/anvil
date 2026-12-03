@@ -425,6 +425,12 @@ if(ANVIL_BUILD_TESTS)
         add_test(NAME anvil_catalog_weekly_tests
                  COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/catalog_weekly_tests.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/catalog/weekly.py)
+        # tools/game-values.py: the header, world.rs and values.inc match plugins/anvil-game/values.toml.
+        add_test(NAME anvil_game_values
+                 COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/game-values.py)
+        add_test(NAME anvil_game_values_tests
+                 COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_values_tests.py
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/game-values.py)
         # tools/deps-check.py, the monthly check of the fetched dependencies' pins, without the network.
         add_test(NAME anvil_deps_check_tests
                  COMMAND Python3::Interpreter -X utf8 -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/deps_check_tests.py

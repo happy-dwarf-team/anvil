@@ -1888,13 +1888,14 @@ void load_world(anvil::Host& host) {
     l.coastal_flags = sym::province_coastal.coastal_flags;
     l.coastal_mask = sym::province_coastal.coastal_mask;
     l.country_state = sym::province_state.country_state;
+#define ANVIL_GAME_PROVINCE_VALUE(field, bit, symbol, offset) \
+    if (host.present(sym::symbol)) l.field = sym::symbol.field;
+#include "values.inc"
+#undef ANVIL_GAME_PROVINCE_VALUE
     if (host.present(sym::province_local_autonomy)) {
-        l.local_autonomy = sym::province_local_autonomy.local_autonomy;
         l.autonomy_minimum = sym::province_local_autonomy.minimum;
         l.autonomy_maximum = sym::province_local_autonomy.maximum;
     }
-    if (host.present(sym::province_devastation)) l.devastation = sym::province_devastation.devastation;
-    if (host.present(sym::province_trade_power)) l.trade_power = sym::province_trade_power.trade_power;
     l.country_index_shift = sym::province_base_tax.country_index_shift;
     l.tag_kind = sym::player_country.player_kind - sym::player_country.player;
     l.tag_valid = sym::player_country.observed_valid - sym::player_country.observed;
@@ -1916,11 +1917,10 @@ void load_world(anvil::Host& host) {
     l.owned_count = sym::country_provinces.owned_count;
     l.player = sym::player_country.player;
     l.observed = sym::player_country.observed;
-    if (host.present(sym::country_treasury)) l.treasury = sym::country_treasury.treasury;
-    if (host.present(sym::country_stability)) l.stability = sym::country_stability.stability;
-    if (host.present(sym::country_prestige)) l.prestige = sym::country_prestige.prestige;
-    if (host.present(sym::country_manpower)) l.manpower = sym::country_manpower.manpower;
-    if (host.present(sym::country_monthly_income)) l.monthly_income = sym::country_monthly_income.monthly_income;
+#define ANVIL_GAME_COUNTRY_VALUE(field, bit, symbol, offset) \
+    if (host.present(sym::symbol)) l.field = sym::symbol.field;
+#include "values.inc"
+#undef ANVIL_GAME_COUNTRY_VALUE
     if (host.present(sym::war_list) && host.present(sym::war_attacker) && host.present(sym::war_defender) &&
         host.present(sym::war_attackers) && host.present(sym::war_defenders)) {
         l.wars = sym::war_list.wars;
