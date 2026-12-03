@@ -286,6 +286,10 @@ int main(int argc, char** argv) {
     // 0x2C0 / 0x300: the three adds run natively, or a block replacement does them.
     for (size_t off : {0x2C0, 0x300}) s.put(off, kSteps);
     ok(reg.replace_block(owners[0], at(0x300 + kBlockAt), kBlockSize, 0, &add_fourteen, nullptr));
+    // 0x340: a caller of 0x380 with a mid hook at its call, which then goes through the site's call stub.
+    s.put(0x380, kAddOne);
+    s.put(0x340, caller(s.at(0x340), s.at(0x380)));
+    ok(reg.mid_hook(owners[0], at(0x340 + kCallAt), &empty_callback, nullptr));
     if (!setup) {
         std::fprintf(stderr, "anvil_bench: a change was refused\n");
         return 1;
@@ -312,6 +316,7 @@ int main(int argc, char** argv) {
         call_case("call_redirect_" + std::to_string(kLinks), "call redirect, N links", s.fn(0x140), 1),
         call_case("mid_hook_1", "mid hook, 1 link, empty callback", s.fn(0x240), 1),
         call_case("mid_hook_" + std::to_string(kLinks), "mid hook, N links, empty callbacks", s.fn(0x280), 1),
+        call_case("mid_hook_call_1", "mid hook, 1 link, at a call rel32 site (its call stub)", s.fn(0x340), 1),
         call_case("block_native", "the block's own instructions", s.fn(0x2C0), 15),
         call_case("block_replacement", "block replacement (callback does the block's work)", s.fn(0x300), 15),
         {"manifest_parse_set", "parse the 10 plugin.toml of a typical set",
