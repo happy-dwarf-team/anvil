@@ -20,8 +20,8 @@ namespace anvil {
 // off must not load again. A key the file does not have and a `log_level`,
 // `profile` or `trusted_list` it does not understand are read as the default
 // and kept in `warnings`, with the nearest known name: the loader logs them
-// (the overlay lists the start's warnings) and `anvil check --game` reports
-// them as problems of the file, so the Manager shows them too.
+// (the overlay lists the start's warnings), the Manager shows them above its
+// plugins, and `anvil check --game` reports them as warnings of the file.
 struct AnvilSettings {
     bool enabled = true;
     std::vector<std::string> disabled_plugins;
