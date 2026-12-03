@@ -355,6 +355,51 @@ int main() {
         // A standard plugin left out for the crash still shows as not loaded.
         facts.plugins.push_back(row("anvil-x", "skipped", "safe mode; the crash before it was in plugin anvil-x's code"));
         CHECK(find(start_notices(facts), "not-loaded") != nullptr);
+        CHECK(find(start_notices(facts), "safe-start") == nullptr);
+        CHECK(find(start_notices(facts), "safe-mode")->lines[0] ==
+              "The last 2 starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again.");
+    });
+
+    run("notices: a safe start with plugins off names only the plugins it left out", [] {
+        StartFacts facts;
+        facts.unfinished_starts = 2;
+        PluginRow tongs = row("tongs", "skipped", "safe mode; the crash before it was in plugin tongs's code (report 2026-12-03_01-00-00)");
+        tongs.why = anvil::i18n::Message("safe_mode_crash", {"in plugin tongs's code", "2026-12-03_01-00-00"});
+        // From a core before 1.7: no code, the English words.
+        PluginRow sieges = row("sieges", "skipped", "safe mode; the crash before it was in plugin sieges's code (report 2026-12-03_01-00-01)");
+        facts.plugins = {row("anvil-game", "loaded"), row("anvil-overlay", "loaded"), tongs, row("bellows", "loaded"), sieges,
+                         row("other", "skipped", "needs anvil-map, which is not installed")};
+        CHECK(left_out_after_crash(facts.plugins) == std::vector<std::string>({"tongs", "sieges"}));
+        auto notices = start_notices(facts);
+        const Notice* n = find(notices, "safe-start");
+        CHECK(n != nullptr && find(notices, "safe-mode") == nullptr);
+        if (n != nullptr) {
+            CHECK(n->kind == NoticeKind::Warning && n->title == "2 plugins left out after failed starts");
+            CHECK(n->lines.size() == 2 && n->lines[1] == "tongs, sieges");
+            CHECK(n->lines[0] == "The last 2 starts failed and a crash was in these plugins, so this start leaves out only them. "
+                                 "The other plugins load, and the next start loads every plugin again.");
+            CHECK(!n->actions.empty() && n->actions.back().type == NoticeAction::Type::OpenPanel);
+        }
+        // The plugins it left out are not listed again as not loaded; another skip still is.
+        const Notice* not_loaded = find(notices, "not-loaded");
+        CHECK(not_loaded != nullptr && not_loaded->lines.size() == 1 && not_loaded->lines[0].starts_with("other: "));
+        facts.plugins = {row("anvil-game", "loaded"), tongs};
+        CHECK(find(start_notices(facts), "safe-start")->title == "1 plugin left out after failed starts");
+        // The crash of the previous start is said in it too.
+        CrashInfo crash;
+        crash.level = "in_plugin_code";
+        crash.summary = "in plugin tongs's code";
+        crash.plugins = {"tongs"};
+        facts.crash = crash;
+        CHECK(find(start_notices(facts), "safe-start")->lines.back() == "The crash was in plugin tongs's code.");
+        // In German, from the catalog.
+        anvil::i18n::set_language(anvil::i18n::Language::German);
+        CHECK(find(start_notices(facts), "safe-start")->title == "1 Plugin nach fehlgeschlagenen Starts ausgelassen");
+        anvil::i18n::set_language(anvil::i18n::Language::English);
+        // No plugin left out: no notice.
+        facts.plugins = {row("anvil-game", "loaded"), row("tongs", "loaded")};
+        facts.crash.reset();
+        CHECK(find(start_notices(facts), "safe-start") == nullptr && left_out_after_crash(facts.plugins).empty());
     });
 
     run("notices: plugins from mods that wait for approval lead to the panel", [] {

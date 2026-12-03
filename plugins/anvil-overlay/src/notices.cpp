@@ -58,6 +58,14 @@ std::string id_list(const std::vector<const PluginRow*>& plugins) {
     return ids;
 }
 
+// Left out of this start because a crash of the failed starts before it was
+// in the plugin (the core's safe_mode_exclusion); by its English words from a
+// core before 1.7, which sends no code.
+bool left_out_for_crash(const PluginRow& p) {
+    return p.state == "skipped" &&
+           (p.why.code == "safe_mode_crash" || (p.why.empty() && p.reason.starts_with("safe mode; the crash before it was")));
+}
+
 // "and 3 more" under a list cut at kMaxListed.
 std::string and_more(size_t more) { return trf("and {0} more", {std::to_string(more)}); }
 
@@ -135,18 +143,44 @@ std::string waiting_for_build_text(size_t plugins) {
                {std::to_string(plugins)});
 }
 
+std::vector<std::string> left_out_after_crash(const std::vector<PluginRow>& plugins) {
+    std::vector<std::string> ids;
+    for (const PluginRow& p : plugins) {
+        if (left_out_for_crash(p)) ids.push_back(p.id);
+    }
+    return ids;
+}
+
 std::vector<Notice> known_notices(const StartFacts& facts) {
     std::vector<Notice> notices;
     const bool new_crash = facts.crash && facts.crash->is_new;
 
+    // A safe start (design §10): safe mode, or, when a crash of the failed
+    // starts was in plugins, only those plugins left out.
+    const std::vector<std::string> left_out = facts.safe_mode ? std::vector<std::string>{} : left_out_after_crash(facts.plugins);
     if (facts.safe_mode) {
         Notice n;
         n.id = "safe-mode";
         n.kind = NoticeKind::Error;
         n.title = tr("Anvil safe mode");
-        n.lines.push_back(trf("The last {0} starts ended before the game was ready, so this start loads only Anvil's "
-                              "standard plugins. The next start loads every plugin again.",
+        n.lines.push_back(trf("The last {0} starts failed, so this start loads only Anvil's standard plugins. "
+                              "The next start loads every plugin again.",
                               {std::to_string(facts.unfinished_starts)}));
+        if (facts.crash) n.lines.push_back(crash_sentence(*facts.crash));
+        n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Open the panel")});
+        notices.push_back(std::move(n));
+    } else if (!left_out.empty()) {
+        Notice n;
+        n.id = "safe-start";
+        n.kind = NoticeKind::Warning;
+        n.title = trn("{0} plugin left out after failed starts|{0} plugins left out after failed starts",
+                      static_cast<long long>(left_out.size()));
+        n.lines.push_back(trf("The last {0} starts failed and a crash was in these plugins, so this start leaves out "
+                              "only them. The other plugins load, and the next start loads every plugin again.",
+                              {std::to_string(facts.unfinished_starts)}));
+        std::string ids;
+        for (const std::string& id : left_out) ids += (ids.empty() ? "" : ", ") + id;
+        n.lines.push_back(ids);
         if (facts.crash) n.lines.push_back(crash_sentence(*facts.crash));
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Open the panel")});
         notices.push_back(std::move(n));
@@ -217,7 +251,7 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
         if (p.state == "failed") {
             lines.push_back(trf("{0}: failed: {1}", {p.id, p.reason_text()}));
         } else if (p.state == "skipped" && !p.disabled && !p.awaiting_approval &&
-                   !(facts.safe_mode && p.reason == "safe mode")) {
+                   !(facts.safe_mode && p.reason == "safe mode") && !(!left_out.empty() && left_out_for_crash(p))) {
             lines.push_back(p.id + ": " + p.reason_text());
         }
     }
