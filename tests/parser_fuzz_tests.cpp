@@ -126,7 +126,9 @@ std::string valid_rule(Gen& g) {
         "always = yes", "flag = my_flag", "variable = my_var at_least = 5", "hre = yes", "coastal = no",
         "value = development at_least = 10", "owned_by = RUS", "religion = orthodox owner = yes",
         "subject = yes owner = yes", "modifier = local_tax_modifier above = 0.1", "state = yes",
-        "area = moscow_area", "core = yes", "trade_goods = grain"};
+        "area = moscow_area", "core = yes", "trade_goods = grain",
+        "trigger = { is_core = ROOT NOT = { owned_by = ROOT } }", "trigger = { # a } in a comment\n has_province_flag = x }",
+        "trigger = { is_subject_of = ROOT } owner = yes"};
     std::string r = "rule = {" + g.gap() + g.pick(tests) + g.gap() + "color = { " + std::to_string(g.below(256)) +
                     " " + std::to_string(g.below(256)) + " " + std::to_string(g.below(256)) + " }" + g.gap() +
                     "label = " + label_value(g) + g.gap() + "}";
@@ -164,6 +166,8 @@ std::string faulty_mode(Gen& g, const GenMode& m) {
         "rule = { always = no color = { 0 0 0 } label = x }",
         "rule = { always = yes color = { 0 0 300 } label = x }",
         "= = =",
+        "rule = { trigger = { } color = { 0 0 0 } label = x }",
+        "rule = { trigger = { is_core = ROOT } at_least = 1 color = { 0 0 0 } label = x }",
     };
     const std::string& f = g.pick(faults);
     const std::size_t open = m.text.find('{');

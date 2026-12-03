@@ -9,10 +9,13 @@
 
 #include <anvil/anvil_map.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -504,6 +507,55 @@ public:
         const auto it = country_keys.find({tag, test});
         return it == country_keys.end() ? std::string() : it->second;
     }
+
+    // Triggers: the game compiles every text but one with "refused" in it, and
+    // answers the few texts the tests write (whitespace aside) with ROOT the
+    // player's country; any other text is false. `triggers` false: no
+    // anvil-script.triggers; `player` empty: no player's country.
+    bool triggers = true;
+    std::string player = "RUS";
+    std::vector<std::string> compiled, sources;  // by id; what each compile was named
+    int trigger_compiles = 0, trigger_evaluations = 0, country_trigger_evaluations = 0;
+
+    static std::string squeezed(const std::string& text) {
+        std::string out;
+        for (const char c : text) {
+            if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+                if (!out.empty() && out.back() != ' ') out += ' ';
+            } else {
+                out += c;
+            }
+        }
+        if (!out.empty() && out.back() == ' ') out.pop_back();
+        return out;
+    }
+    std::optional<std::int32_t> trigger_id(const std::string& text, const std::string& source) override {
+        if (!triggers) return std::nullopt;
+        ++trigger_compiles;
+        sources.push_back(source);
+        if (text.find("refused") != std::string::npos) return std::nullopt;
+        compiled.push_back(squeezed(text));
+        return static_cast<std::int32_t>(compiled.size() - 1);
+    }
+    std::optional<bool> trigger(std::int32_t id, std::int32_t province) override {
+        ++trigger_evaluations;
+        if (player.empty()) return std::nullopt;
+        const std::string& t = compiled.at(static_cast<std::size_t>(id));
+        const bool core = has_core(province, player);
+        const bool owned = owner(province) == player;
+        if (t == "is_core = ROOT owned_by = ROOT") return core && owned;
+        if (t == "is_core = ROOT") return core;
+        if (t == "is_core = ROOT NOT = { owned_by = ROOT }") return core && !owned;
+        return false;
+    }
+    std::optional<bool> country_trigger(std::int32_t id, const std::string& tag) override {
+        ++country_trigger_evaluations;
+        if (player.empty()) return std::nullopt;
+        const std::string& t = compiled.at(static_cast<std::size_t>(id));
+        const auto it = overlords.find(tag);
+        if (t == "is_subject_of = ROOT") return it != overlords.end() && it->second == player;
+        return false;
+    }
 };
 
 constexpr const char* kHolySites = R"(# The example of docs/spec/map-mode-files-v1.md
@@ -566,9 +618,9 @@ void file_tests() {
         CHECK(one("m={label=M label=N rule={always=yes color={0 0 0} label=x}}").ends_with("label is given twice"));
         CHECK(one("m={label=M sprite=\"GFX x\" rule={always=yes color={0 0 0} label=x}}").find("sprite") != std::string::npos);
         CHECK(one("m={label=M rule={color={0 0 0} label=x}}").ends_with("one of always, flag, variable, modifier, value, owned_by, controlled_by, core, occupied, subject, "
-                                                                                          "subject_of, religion, religion_group, culture, culture_group, trade_goods, area, region, superregion, continent, trade_node, capital, hre, city, coastal or state"));
+                                                                                          "subject_of, religion, religion_group, culture, culture_group, trade_goods, area, region, superregion, continent, trade_node, capital, hre, city, coastal, state or trigger"));
         CHECK(one("m={label=M rule={flag=a variable=b color={0 0 0} label=x}}").ends_with("one of always, flag, variable, modifier, value, owned_by, controlled_by, core, occupied, subject, "
-                                                                                          "subject_of, religion, religion_group, culture, culture_group, trade_goods, area, region, superregion, continent, trade_node, capital, hre, city, coastal or state"));
+                                                                                          "subject_of, religion, religion_group, culture, culture_group, trade_goods, area, region, superregion, continent, trade_node, capital, hre, city, coastal, state or trigger"));
         CHECK(one("m={label=M rule={always=yes label=x}}").ends_with("a rule needs color = { r g b }"));
         CHECK(one("m={label=M rule={always=yes color={0 0 0}}}").ends_with("a rule needs a label of 1 to 64 bytes"));
         CHECK(one("m={label=M rule={always=yes color={0 0 256} label=x}}").find("0 to 255") != std::string::npos);
@@ -1009,6 +1061,133 @@ void file_tests() {
         CHECK(parse_problems("m={label=M rule={state=yes owner=yes color={0 0 0} label=x}}")[0].ends_with(
             "state is the province's: leave out owner = yes"));
         CHECK(parse_problems("m={label=M rule={state=yes at_least=1 color={0 0 0} label=x}}").size() == 1);
+    });
+
+    run("map mode files: trigger = { } keeps the block's text for the game's reader (ADR 0020)", [] {
+        std::vector<files::FileMode> modes;
+        CHECK(parse_problems("m={label=M\n"
+                             " rule={trigger={ is_core = ROOT # held { or not }\n"
+                             "   NOT = { owned_by = ROOT } } color={1 0 0} label=\"Lost core\"}\n"
+                             " rule={trigger={is_subject_of=ROOT} owner=yes color={2 0 0} label=Subject}\n"
+                             " rule={trigger={ has_province_modifier = \"a } b\" # \xC3\xA9 in a comment\n"
+                             " } color={3 0 0} label=Quoted}}",
+                             &modes)
+                  .empty());
+        CHECK(modes.size() == 1 && modes[0].rules.size() == 3);
+        const files::Rule& lost = modes[0].rules[0];
+        CHECK(lost.test == files::Test::trigger && lost.line == 2 && !lost.owner);
+        CHECK(lost.trigger == " is_core = ROOT \n   NOT = { owned_by = ROOT } ");  // the comment left out
+        CHECK(modes[0].rules[1].trigger == "is_subject_of=ROOT" && modes[0].rules[1].owner &&
+              modes[0].rules[1].line == 4);
+        CHECK(modes[0].rules[2].trigger == " has_province_modifier = \"a } b\" \n " && modes[0].rules[2].line == 5);
+
+        // A trigger passes or not: no bounds, no scale; and one test per rule.
+        const auto fault = [](std::string_view text) {
+            const std::vector<std::string> p = parse_problems(text);
+            return p.size() == 1 ? p[0] : std::string("(") + std::to_string(p.size()) + ")";
+        };
+        CHECK(fault("m={label=M rule={trigger={is_core=ROOT} at_least=1 color={0 0 0} label=x}}")
+                  .ends_with("at_least, at_most, above and below go with a variable, a modifier or a value"));
+        CHECK(fault("m={label=M rule={trigger={is_core=ROOT} always=yes color={0 0 0} label=x}}")
+                  .find("a rule needs one of") != std::string::npos);
+        CHECK(fault("m={label=M rule={trigger={ # nothing\n } color={0 0 0} label=x}}")
+                  .ends_with(":1: trigger = { } is empty: write always = yes"));
+        CHECK(fault("m={label=M rule={trigger={culture=\"Krak\xF3w\"} color={0 0 0} label=x}}")
+                  .find("a trigger is ASCII outside its comments") != std::string::npos);
+        CHECK(fault("m={label=M rule={trigger=is_core color={0 0 0} label=x}}").ends_with("expected { after trigger ="));
+        const std::string longest(files::kTriggerMax - 12, ' ');
+        CHECK(parse_problems("m={label=M rule={trigger={is_core=ROOT" + longest + "} color={0 0 0} label=x}}").empty());
+        CHECK(fault("m={label=M rule={trigger={is_core=ROOT " + longest + "} color={0 0 0} label=x}}")
+                  .ends_with("a trigger's text is longer than 16384 bytes"));
+
+        // A block without its end, and a quoted text without one: the next mode is read.
+        CHECK(fault("m={label=M rule={trigger={ is_core = ROOT")
+                  .ends_with(":1: trigger = { has no }"));
+        CHECK(parse_problems("m={label=M rule={trigger={ name = \"open\n } color={0 0 0} label=x}}\n"
+                             "n={label=N rule={trigger={is_core=ROOT} color={0 0 0} label=x}}",
+                             &modes)
+                  .size() == 1);
+        CHECK(modes.size() == 1 && modes[0].name == "n");
+    });
+
+    run("map mode files: a trigger rule asks the game once compiled, with ROOT the player's country", [] {
+        std::vector<files::FileMode> modes;
+        CHECK(parse_problems("m={label=M\n"
+                             " rule={trigger={is_core = ROOT NOT = { owned_by = ROOT }} color={1 0 0} label=Lost}\n"
+                             " rule={trigger={is_core = ROOT} color={2 0 0} label=Held}\n"
+                             " rule={trigger={is_subject_of = ROOT} owner=yes color={3 0 0} label=Subject}}",
+                             &modes)
+                  .empty());
+        TableWorld world;
+        world.owners[4] = "POL";
+        world.owners[5] = "POL";
+        files::Evaluator e(modes[0], world);
+        CHECK(world.trigger_compiles == 3 && e.uncompiled().empty());
+        CHECK(world.sources == std::vector<std::string>({"mod/anvil/map_modes/t.txt:2", "mod/anvil/map_modes/t.txt:3",
+                                                          "mod/anvil/map_modes/t.txt:4"}));
+        std::vector<std::uint32_t> colors = e.colors();
+        CHECK(colors[1] == 0x020000);  // RUS's core, held
+        CHECK(colors[2] == ANVIL_MAP_NO_COLOR);  // RUS's, no core: RUS is no subject of RUS
+        CHECK(colors[3] == 0x010000);  // RUS's core, held by POL
+        CHECK(colors[4] == 0x030000 && colors[5] == 0x030000);  // POL, RUS's subject
+        // An owner's trigger once per country and pass: RUS (2) and POL (4, 5).
+        CHECK(world.country_trigger_evaluations == 2);
+        CHECK(e.match(4) == &modes[0].rules[2] && world.country_trigger_evaluations == 2);
+
+        // The next pass reads again and compiles nothing; ROOT follows the player's country.
+        world.player = "POL";
+        e.refresh();
+        colors = e.colors();
+        CHECK(world.trigger_compiles == 3);
+        CHECK(colors[1] == ANVIL_MAP_NO_COLOR && colors[3] == 0x020000);  // POL's core, held
+        // No player's country: no trigger rule passes.
+        world.player.clear();
+        e.refresh();
+        colors = e.colors();
+        CHECK(std::all_of(colors.begin(), colors.end(), [](std::uint32_t c) { return c == ANVIL_MAP_NO_COLOR; }));
+    });
+
+    run("map mode files: a trigger the game did not compile never passes", [] {
+        std::vector<files::FileMode> modes;
+        CHECK(parse_problems("m={label=M\n"
+                             " rule={trigger={refused = yes} color={1 0 0} label=R}\n"
+                             " rule={trigger={is_core = ROOT} color={2 0 0} label=Held}}",
+                             &modes)
+                  .empty());
+        TableWorld world;
+        files::Evaluator e(modes[0], world);
+        CHECK(e.uncompiled() == std::vector<int>({2}));
+        CHECK(e.colors()[1] == 0x020000 && e.match(3) == &modes[0].rules[1]);
+        // Without anvil-script.triggers: none compiles, and the rules pass no province.
+        world.triggers = false;
+        files::Evaluator none(modes[0], world);
+        CHECK(none.uncompiled() == std::vector<int>({2, 3}) && none.match(1) == nullptr);
+
+        // The source the game's error lines name: printable ASCII, its end kept.
+        files::FileMode m;
+        m.source = "Mod \xC3\xA9/anvil/map_modes/t.txt";
+        files::Rule r;
+        r.line = 12;
+        CHECK(files::trigger_source(m, r) == "Mod ??/anvil/map_modes/t.txt:12");
+        m.source = std::string(300, 'a') + "/t.txt";
+        const std::string cut = files::trigger_source(m, r);
+        CHECK(cut.size() == files::kTriggerSourceMax && cut.ends_with("aaa/t.txt:12"));
+    });
+
+    run("map mode files: examples/player-cores says its rule as a file", [] {
+        std::ifstream in(std::filesystem::path(ANVIL_SOURCE_DIR) / "examples" / "player-cores" / "mod" / "anvil" /
+                             "map_modes" / "player_cores.txt",
+                         std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<files::FileMode> modes;
+        CHECK(!text.empty() && parse_problems(text, &modes).empty() && modes.size() == 1);
+        CHECK(modes[0].rules.size() == 2 && modes[0].rules[0].test == files::Test::trigger);
+        // The compiled plugin's colours: green where the player holds a core, orange where another does.
+        TableWorld world;
+        files::Evaluator e(modes[0], world);
+        const std::vector<std::uint32_t> colors = e.colors();
+        CHECK(colors[1] == ANVIL_MAP_RGB(46, 160, 67) && colors[3] == ANVIL_MAP_RGB(230, 120, 30));
+        CHECK(colors[2] == ANVIL_MAP_NO_COLOR);
     });
 
     run("map mode files: local_autonomy, devastation and trade_power values", [] {

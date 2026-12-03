@@ -19,12 +19,16 @@ inline constexpr std::size_t kRulesMax = 64;
 inline constexpr std::size_t kFileMax = 1u << 20;
 // The most faults of one file given one line each; the rest are counted in one more line.
 inline constexpr std::size_t kFaultsShown = 20;
+// The longest text of a trigger rule, as anvil-script.triggers takes it.
+inline constexpr std::size_t kTriggerMax = 16384;
+// The longest source name anvil-script.triggers takes.
+inline constexpr std::size_t kTriggerSourceMax = 255;
 
 // What a rule reads of a province.
 enum class Test { always, flag, variable, modifier, value, owned_by, core, occupied, subject, controlled_by, core_of,
                   subject_of, religion, culture, trade_goods,
                   religion_group, culture_group, area, region, superregion, continent, capital,
-                  hre, city, trade_node, coastal, state };
+                  hre, city, trade_node, coastal, state, trigger };
 // Tests that pass or not, with no number: they take no bounds and no scale.
 bool is_yes_no(Test test);
 
@@ -49,6 +53,10 @@ struct Rule {
     std::optional<std::int64_t> low, high;
     std::uint32_t high_color = 0;
     std::string label;  // UTF-8
+    // Test::trigger: the block's text between its braces as the file writes
+    // it, comments left out (their line breaks kept); printable ASCII, tabs
+    // and line breaks.
+    std::string trigger;
     int line = 0;
 
     bool scaled() const { return low.has_value(); }
@@ -83,6 +91,11 @@ std::uint32_t color_at(const Rule& rule, std::int64_t value);
 
 // "7.5" for 7500.
 std::string decimal(std::int64_t value);
+
+// The name a trigger rule's text has in the game's error lines:
+// "<source>:<line>", each byte outside printable ASCII as '?', and its last
+// kTriggerSourceMax bytes when longer (the file and the line matter most).
+std::string trigger_source(const FileMode& mode, const Rule& rule);
 
 // The world as the rules read it; the plugin's answers come from
 // anvil-game.world, the tests' from a table.
@@ -123,6 +136,15 @@ public:
     // primary culture; empty for none.
     virtual std::string province_key(std::int32_t province, Test test) = 0;
     virtual std::string country_key(const std::string& tag, Test test) = 0;
+    // The game's trigger compiled from a trigger rule's text, by an id of the
+    // world's; nullopt when there is none (no anvil-script.triggers, a text
+    // the game refused). `source` names the text in the game's error lines.
+    virtual std::optional<std::int32_t> trigger_id(const std::string& text, const std::string& source) = 0;
+    // The trigger on the province, or on the country, with ROOT the local
+    // player's country; nullopt when the game does not answer (no player's
+    // country, an evaluation refused).
+    virtual std::optional<bool> trigger(std::int32_t id, std::int32_t province) = 0;
+    virtual std::optional<bool> country_trigger(std::int32_t id, const std::string& tag) = 0;
 };
 
 // A mode's rules with the game's ids for this computation. A country's
@@ -143,6 +165,9 @@ public:
     std::vector<std::uint32_t> colors();
     // Modifier keys the game does not know (each rule with one never passes).
     const std::vector<std::string>& unknown() const { return unknown_; }
+    // The lines of the trigger rules the world compiled no trigger for (each
+    // never passes). A trigger is compiled once, when the evaluator is made.
+    const std::vector<int>& uncompiled() const { return uncompiled_; }
 
 private:
     // A country's answers, per rule, read when a rule first needs them.
@@ -161,6 +186,7 @@ private:
     World& world_;
     std::vector<std::optional<std::int32_t>> ids_;  // per rule
     std::vector<std::string> unknown_;
+    std::vector<int> uncompiled_;
     std::map<std::string, CountryReads> countries_;  // by tag
 };
 

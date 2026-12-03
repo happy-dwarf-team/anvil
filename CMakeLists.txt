@@ -699,6 +699,7 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_map_tests tests/map_modes_tests.cpp plugins/anvil-map/src/modes.cpp
         plugins/anvil-map/src/text.cpp plugins/anvil-map/src/files.cpp)
     target_include_directories(anvil_map_tests PRIVATE include)
+    target_compile_definitions(anvil_map_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(anvil_map_tests PRIVATE anvil_loader)
     add_test(NAME anvil_map_tests COMMAND anvil_map_tests)
     # Generated and mutated map mode files, .mod descriptors, dlc_load.json and
