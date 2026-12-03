@@ -1,11 +1,13 @@
-"""Tests of catalog/update.py's checks of the trusted list, run by CTest (anvil_catalog_update_tests).
+"""Tests of catalog/update.py's checks of the trusted list and the catalog's signatures, run by CTest
+(anvil_catalog_update_tests).
 
 Usage: python -X utf8 -I tests/tools/catalog_update_tests.py <catalog/update.py>
 
-No network: the downloads and the gh calls are replaced. The valid list and catalog are the files in
+No network: the downloads and the gh calls are replaced. The signing keys are made with openssl for each run. The valid list and catalog are the files in
 tests/fixtures/catalog; every refusal is that list with one change. The plugin "demo" and its zips are
 invented here.
 """
+import base64
 import contextlib
 import copy
 import hashlib
@@ -795,6 +797,285 @@ class Commands(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises(SystemExit), \
                     contextlib.redirect_stderr(io.StringIO()):
                 self.run_tool(*argv)
+
+
+class Signatures(unittest.TestCase):
+    """The envelopes and keys.json (ADR 0021): --add-key, --sign and check_signatures, with keys openssl makes for
+    this run and openssl as the signer, as the maintainer's recovery key would sign."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.openssl = update.openssl_path()
+        cls.keys_folder = Path(tempfile.mkdtemp())
+        cls.primary = cls.make_key("primary")
+        cls.recovery = cls.make_key("recovery")
+        cls.stranger = cls.make_key("stranger")
+
+    @classmethod
+    def make_key(cls, name):
+        import subprocess
+        private = cls.keys_folder / f"{name}.pem"
+        public = cls.keys_folder / f"{name}.pub.pem"
+        subprocess.run([cls.openssl, "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-out", str(private)], check=True, capture_output=True)
+        subprocess.run([cls.openssl, "pkey", "-in", str(private), "-pubout", "-out", str(public)], check=True,
+                       capture_output=True)
+        point = update.point_of_pem(public.read_text(encoding="ascii"))
+        return {"private": private, "public": public, "point": point, "id": update.key_id(point)}
+
+    def signer(self, key):
+        return f'"{self.openssl}" dgst -sha256 -sign "{key["private"]}"'
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.trusted = self.folder / "trusted.json"
+        self.plugins = self.folder / "plugins.json"
+        self.keys = self.folder / "keys.json"
+        self.trusted.write_bytes((FIXTURES / "trusted.json").read_bytes())
+        self.plugins.write_bytes((FIXTURES / "plugins.json").read_bytes())
+        self.keys.write_text('{"keys": []}\n', encoding="utf-8")
+        self.base_sequence = 0
+
+    def args(self, **kwargs):
+        import argparse
+        values = {"keys": self.keys, "trusted": self.trusted, "catalog": self.plugins, "key": None, "pr_body":
+                  self.folder / "body.md", "add_key": None, "role": None}
+        values.update(kwargs)
+        return argparse.Namespace(**values)
+
+    def add(self, key, role):
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(update, "today", lambda: "2026-12-03"):
+            return update.add_key(self.args(add_key=key["public"], role=role))
+
+    def sign(self, signer_key, **kwargs):
+        out = io.StringIO()
+        with mock.patch.dict(update.os.environ, {update.SIGNER_VARIABLE: self.signer(signer_key)}), \
+                mock.patch.object(update, "origin_main_sequence", lambda: self.base_sequence), \
+                contextlib.redirect_stdout(out):
+            try:
+                code = update.sign(self.args(**kwargs))
+            except update.Problem as problem:  # as main() prints it
+                print(f"FAIL, nothing is written: {problem}")
+                code = 1
+        return code, out.getvalue()
+
+    def check(self, base=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = update.check_signatures({"trusted.json": self.trusted, "plugins.json": self.plugins}, self.keys,
+                                         base)
+        return ok, out.getvalue()
+
+    def envelope(self, file):
+        return json.loads((self.folder / update.envelope_name(file)).read_text(encoding="utf-8"))
+
+    def write_envelope(self, file, envelope):
+        update.write_json(self.folder / update.envelope_name(file), envelope)
+
+    def snapshot(self):
+        """The folder as a base commit would have it."""
+        base = Path(tempfile.mkdtemp())
+        for path in self.folder.iterdir():
+            if path.suffix == ".json":
+                (base / path.name).write_bytes(path.read_bytes())
+        return base
+
+    def test_the_message_and_the_signature_forms(self):
+        self.assertEqual(update.signed_message("trusted.json", 17, b"abc"),
+                         b"anvil-catalog-signature-v1\nfile trusted.json\nsequence 17\n"
+                         b"sha256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n")
+        self.assertEqual(update.envelope_name("plugins.json"), "plugins.signed.json")
+        raw = bytes(range(1, 33)) + bytes([0x80] + [0] * 31)
+        self.assertEqual(update.signature_from_der(update.signature_to_der(raw)), raw)
+        small = bytes(31) + b"\x05" + bytes(31) + b"\x07"
+        self.assertEqual(update.signature_to_der(small), bytes.fromhex("3006020105020107"))
+        for bad in ("3006020105020107ff", "3006020005020107", "300702020005020107", "3006020185020107",
+                    "3006020100020107", "3106020105020107", "30060201050201"):
+            with self.assertRaises(update.Problem, msg=bad):
+                update.signature_from_der(bytes.fromhex(bad))
+        order = update.P256_N.to_bytes(32, "big")
+        with self.assertRaises(update.Problem):
+            update.signature_from_der(update.signature_to_der(order + small[32:]))
+        self.assertEqual(update.b64decode("Zm9v"), b"foo")
+        for bad in ("Zm9", "Zm9v\n", "Zh==", "Zm-v", 5, "Zm9vÿ"):
+            self.assertIsNone(update.b64decode(bad))
+
+    def test_a_public_key_in_pem(self):
+        self.assertTrue(update.on_curve(self.primary["point"]))
+        self.assertEqual(len(self.primary["id"]), 16)
+        import subprocess
+        other = self.keys_folder / "ed25519.pem"
+        subprocess.run([self.openssl, "genpkey", "-algorithm", "ed25519", "-out", str(other)], check=True,
+                       capture_output=True)
+        public = subprocess.run([self.openssl, "pkey", "-in", str(other), "-pubout"], check=True,
+                                capture_output=True).stdout.decode()
+        with self.assertRaisesRegex(update.Problem, "not an uncompressed P-256"):
+            update.point_of_pem(public)
+        with self.assertRaisesRegex(update.Problem, "not a PEM public key"):
+            update.point_of_pem(self.primary["private"].read_text(encoding="ascii"))
+        off = b"\x04" + bytes(range(64))
+        self.assertFalse(update.on_curve(off))
+
+    def test_keys_json_is_checked(self):
+        good = {"id": self.primary["id"], "p256": self.primary["point"].hex(), "role": "primary",
+                "added": "2026-12-03"}
+        self.assertEqual(update.signing_keys_problems({"keys": [good]}), [])
+        self.assertEqual(update.signing_keys_problems({"keys": []}), [])
+        cases = {
+            "id is not the first 16": dict(good, id=self.recovery["id"]),
+            "role is not one of": dict(good, role="backup"),
+            "added is not a date": dict(good, added="today"),
+            "a point on the P-256 curve": dict(good, p256="04" + "11" * 64),
+            "unknown key 'note'": dict(good, note="x"),
+            "p256 is missing": {k: v for k, v in good.items() if k != "p256"},
+        }
+        for expected, key in cases.items():
+            problems = update.signing_keys_problems({"keys": [key]})
+            self.assertTrue(any(expected in p for p in problems), (expected, problems))
+        self.assertTrue(any("listed twice" in p for p in update.signing_keys_problems({"keys": [good, good]})))
+        self.assertTrue(update.signing_keys_problems({"keys": {}}))
+        self.assertTrue(update.signing_keys_problems([]))
+
+    def test_without_keys_no_envelope_is_required_and_none_is_allowed(self):
+        ok, out = self.check()
+        self.assertTrue(ok, out)
+        self.assertIn("keys.json holds no key yet", out)
+        (self.folder / "trusted.signed.json").write_text("{}", encoding="utf-8")
+        ok, out = self.check()
+        self.assertFalse(ok)
+        self.assertIn("an envelope, but keys.json holds no key", out)
+
+    def test_add_a_key_then_sign_and_check(self):
+        self.assertEqual(self.add(self.primary, "primary"), 0)
+        keys = json.loads(self.keys.read_text(encoding="utf-8"))["keys"]
+        self.assertEqual(keys, [{"id": self.primary["id"], "p256": self.primary["point"].hex(), "role": "primary",
+                                 "added": "2026-12-03"}])
+        self.assertIn("Only the maintainer merges", (self.folder / "body.md").read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(update.Problem, "is in keys.json already"):
+            update.add_key(self.args(add_key=self.primary["public"], role="primary"))
+        # A key, but no envelopes yet: CI fails until the files are signed.
+        ok, out = self.check()
+        self.assertFalse(ok)
+        self.assertIn("trusted.signed.json: missing", out)
+        self.base_sequence = 4
+        code, out = self.sign(self.primary)
+        self.assertEqual(code, 0, out)
+        for file, path in (("trusted.json", self.trusted), ("plugins.json", self.plugins)):
+            envelope = self.envelope(file)
+            self.assertEqual((envelope["schema"], envelope["file"], envelope["sequence"]), (1, file, 5))
+            self.assertEqual(base64.b64decode(envelope["payload"]), path.read_bytes())
+            self.assertEqual([s["key"] for s in envelope["signatures"]], [self.primary["id"]])
+        ok, out = self.check()
+        self.assertTrue(ok, out)
+        self.assertIn(f"trusted.signed.json: sequence 5, signed by {self.primary['id']}", out)
+
+    def test_a_signer_that_fails_or_signs_with_another_key_writes_nothing(self):
+        self.add(self.primary, "primary")
+        code, out = self.sign(self.stranger)
+        self.assertEqual(code, 1)
+        self.assertIn("verifies with no key in keys.json", out)
+        self.assertFalse((self.folder / "trusted.signed.json").exists())
+        self.add(self.recovery, "recovery")
+        code, out = self.sign(self.recovery, key=self.primary["id"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"(--key {self.primary['id']})", out)
+        failing = f'"{sys.executable}" -c "import sys; sys.stderr.write(\'PIN refused\\\\n\'); sys.exit(3)"'
+        with mock.patch.dict(update.os.environ, {update.SIGNER_VARIABLE: failing}), \
+                mock.patch.object(update, "origin_main_sequence", lambda: 0), \
+                self.assertRaisesRegex(update.Problem, r"the signer \(ANVIL_CATALOG_SIGNER\) failed with 3: PIN refused"):
+            update.sign(self.args())
+        # A signer that writes something other than a DER signature.
+        with mock.patch.dict(update.os.environ, {update.SIGNER_VARIABLE: f'"{sys.executable}" -c "print(42)"'}), \
+                mock.patch.object(update, "origin_main_sequence", lambda: 0), \
+                self.assertRaisesRegex(update.Problem, "not a DER ECDSA signature"):
+            update.sign(self.args())
+        self.assertFalse(any(p.name.endswith(".signed.json") for p in self.folder.iterdir()))
+        with mock.patch.dict(update.os.environ, {update.SIGNER_VARIABLE: ""}), self.assertRaises(SystemExit):
+            update.sign(self.args())
+
+    def test_two_keys_sign_one_envelope_during_a_rotation(self):
+        self.add(self.primary, "primary")
+        self.add(self.recovery, "recovery")
+        self.assertEqual(self.sign(self.primary)[0], 0)
+        self.assertEqual(self.sign(self.recovery)[0], 0)
+        signers = [s["key"] for s in self.envelope("trusted.json")["signatures"]]
+        self.assertEqual(signers, [self.primary["id"], self.recovery["id"]])
+        self.assertTrue(self.check()[0])
+        # Signing again after a change drops the signature that no longer covers the bytes.
+        self.trusted.write_bytes(self.trusted.read_bytes().replace(b"Crashes on load", b"Crashes at load"))
+        self.assertEqual(self.sign(self.primary)[0], 0)
+        self.assertEqual([s["key"] for s in self.envelope("trusted.json")["signatures"]], [self.primary["id"]])
+
+    def test_each_problem_of_an_envelope(self):
+        self.add(self.primary, "primary")
+        self.add(self.recovery, "recovery")
+        self.sign(self.primary)
+        good = self.envelope("trusted.json")
+
+        def refused(envelope, expected):
+            self.write_envelope("trusted.json", envelope)
+            ok, out = self.check()
+            self.assertFalse(ok, out)
+            self.assertIn(expected, out)
+
+        refused(dict(good, schema=2), "schema is not 1")
+        refused(dict(good, file="plugins.json"), "file is 'plugins.json'")
+        refused(dict(good, sequence=0), "sequence is not a positive whole number")
+        refused(dict(good, sequence=True), "sequence is not a positive whole number")
+        refused(dict(good, sequence=2), "does not verify")
+        refused(dict(good, payload="not base64"), "payload is not base64")
+        refused(dict(good, payload=base64.b64encode(b"{}").decode()), "the payload is not trusted.json's bytes")
+        refused(dict(good, signatures=[]), "a list of one or more")
+        refused(dict(good, extra=1), "unknown key 'extra'")
+        signature = good["signatures"][0]
+        refused(dict(good, signatures=[dict(signature, key=self.stranger["id"])]), "is not in keys.json")
+        refused(dict(good, signatures=[dict(signature, key=self.recovery["id"])]), "does not verify")
+        refused(dict(good, signatures=[signature, signature]), "signs twice")
+        refused(dict(good, signatures=[dict(signature, signature="AAAA")]), "not base64 of 64 bytes")
+        # A changed file without signing again.
+        self.write_envelope("trusted.json", good)
+        self.assertTrue(self.check()[0])
+        self.plugins.write_bytes(self.plugins.read_bytes() + b"\n")
+        ok, out = self.check()
+        self.assertFalse(ok)
+        self.assertIn("plugins.signed.json: the payload is not plugins.json's bytes", out)
+        # Two sequences.
+        self.sign(self.primary)
+        self.base_sequence = 7
+        self.sign(self.primary)
+        self.write_envelope("trusted.json", good)
+        ok, out = self.check()
+        self.assertFalse(ok)
+        self.assertIn("the envelopes carry different sequences", out)
+
+    def test_against_the_base(self):
+        self.add(self.primary, "primary")
+        self.add(self.recovery, "recovery")
+        self.base_sequence = 9
+        self.sign(self.primary)  # sequence 10
+        base = self.snapshot()
+        # Unchanged files: the base's envelopes stand.
+        ok, out = self.check(base)
+        self.assertTrue(ok, out)
+        # A changed list needs a new sequence, above the base's.
+        self.trusted.write_bytes(self.trusted.read_bytes().replace(b"Crashes on load", b"Crashes at load"))
+        self.base_sequence = 9  # an origin/main that was not fetched: the number is too low
+        self.sign(self.primary)
+        ok, out = self.check(base)
+        self.assertFalse(ok)
+        self.assertIn("the sequence must be above the base's 10", out)
+        self.base_sequence = 10
+        self.sign(self.primary)
+        ok, out = self.check(base)
+        self.assertTrue(ok, out)
+        # A key that signs the base's envelopes stays.
+        keys = json.loads(self.keys.read_text(encoding="utf-8"))
+        keys["keys"] = [k for k in keys["keys"] if k["id"] != self.primary["id"]]
+        update.write_json(self.keys, keys)
+        self.sign(self.recovery)
+        ok, out = self.check(base)
+        self.assertFalse(ok)
+        self.assertIn(f"the key {self.primary['id']} signs the base's envelopes and cannot be removed", out)
 
 
 class History(unittest.TestCase):

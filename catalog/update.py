@@ -12,6 +12,11 @@ catalog/trusted.json, the team's trusted list (ADR 0016, design §14.2).
         verify every pin and the trusted list against the base commit's, as CI does
     python catalog/update.py --check --all [--report F]
         download and verify every listed version and pin (the periodic check)
+    python catalog/update.py --sign [--key ID]
+        sign catalog/trusted.json and plugins.json into their envelopes with the maintainer's
+        signer (ANVIL_CATALOG_SIGNER), the last commit of a catalog pull request (ADR 0021)
+    python catalog/update.py --add-key <public key PEM> --role primary|recovery
+        add a public signing key to catalog/keys.json
 
 The commands that write print the pull request's title and write its body
 (`--pr-body`, or a file in the temporary folder). A pull request that changes
@@ -38,6 +43,13 @@ immutable release) and looks each
 plugin's repository up by its id; the rules that compare with the base need
 `--base`. CONTRIBUTING.md ("The plugin catalog") lists the checks.
 
+The signatures (ADR 0021): catalog/keys.json validates (each id is its point's, each point
+on P-256); once it holds a key, both envelopes exist, carry their file's exact bytes and one
+sequence, and every signature is by a key in keys.json and verifies (with openssl). With
+`--base-signed` (a folder with the base commit's copies): a change to either file needs a
+sequence above the base's, no envelope goes below it, and a key that signs the base's
+envelopes stays. While keys.json holds no key, envelopes are not required.
+
 They need the GitHub CLI (`gh`), signed in or with GH_TOKEN set, and Python
 3.11 or newer.
 """
@@ -45,6 +57,7 @@ They need the GitHub CLI (`gh`), signed in or with GH_TOKEN set, and Python
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import copy
 import dataclasses
@@ -55,11 +68,13 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import stat
 import string
 import subprocess
 import sys
 import tempfile
+import textwrap
 import tomllib
 import urllib.error
 import urllib.parse
@@ -1221,6 +1236,405 @@ def write_pr(args: argparse.Namespace, title: str, body: str) -> None:
     print(f"pull request body: {path}")
 
 
+# --- Signatures (ADR 0021) ------------------------------------------------------------------------------------------
+#
+# catalog/trusted.signed.json and catalog/plugins.signed.json carry the plain files' exact bytes and ECDSA P-256
+# signatures over a message that names the file, the sequence and the payload's SHA-256. The maintainer signs with
+# an offline key through a command of their own (ANVIL_CATALOG_SIGNER); this script never reads a key, a PIN or a
+# passphrase, and CI only verifies, with openssl. catalog/keys.json lists the public keys that readers know.
+
+KEYS = pathlib.Path(__file__).with_name("keys.json")
+ENVELOPE_SCHEMA = 1
+SIGNED_FILES = ("trusted.json", "plugins.json")
+SIGNER_VARIABLE = "ANVIL_CATALOG_SIGNER"
+ROLES = ("primary", "recovery")
+HEX16 = re.compile(r"[0-9a-f]{16}")
+POINT = re.compile(r"04[0-9a-f]{128}")
+# A P-256 public key's DER SubjectPublicKeyInfo up to its 65-byte point (id-ecPublicKey, prime256v1).
+P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+# The curve's prime, its b and the group's order (SEC 2, secp256r1).
+P256_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
+def envelope_name(file: str) -> str:
+    """trusted.json -> trusted.signed.json."""
+    return file.removesuffix(".json") + ".signed.json"
+
+
+def signed_message(file: str, sequence: int, payload: bytes) -> bytes:
+    return (f"anvil-catalog-signature-v1\nfile {file}\nsequence {sequence}\n"
+            f"sha256 {hashlib.sha256(payload).hexdigest()}\n").encode("ascii")
+
+
+def key_id(point: bytes) -> str:
+    return hashlib.sha256(point).hexdigest()[:16]
+
+
+def on_curve(point: bytes) -> bool:
+    """An uncompressed point on P-256: y^2 = x^3 - 3x + b (mod p), both coordinates below p."""
+    if len(point) != 65 or point[0] != 4:
+        return False
+    x, y = int.from_bytes(point[1:33], "big"), int.from_bytes(point[33:], "big")
+    return x < P256_P and y < P256_P and (y * y - (x * x * x - 3 * x + P256_B)) % P256_P == 0
+
+
+def b64decode(text: object) -> bytes | None:
+    """Base64 with padding and without line breaks, in its one encoding; None for anything else."""
+    if not isinstance(text, str) or not text.isascii():
+        return None
+    try:
+        data = base64.b64decode(text, validate=True)
+    except ValueError:
+        return None
+    return data if base64.b64encode(data).decode("ascii") == text else None
+
+
+def b64encode(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _der_integer(der: bytes, at: int) -> tuple[int, int]:
+    if at + 2 > len(der) or der[at] != 0x02:
+        raise Problem("not a DER ECDSA signature: an INTEGER is missing")
+    size = der[at + 1]
+    body = der[at + 2:at + 2 + size]
+    if size == 0 or size > 33 or len(body) != size or body[0] & 0x80 or (size > 1 and body[0] == 0
+                                                                          and not body[1] & 0x80):
+        raise Problem("not a DER ECDSA signature: an INTEGER is not minimal and positive")
+    return int.from_bytes(body, "big"), at + 2 + size
+
+
+def signature_from_der(der: bytes) -> bytes:
+    """A DER ECDSA signature, SEQUENCE { r, s }, as 64 bytes: r, then s."""
+    if len(der) < 8 or der[0] != 0x30 or der[1] != len(der) - 2:
+        raise Problem(f"not a DER ECDSA signature ({len(der)} bytes)")
+    r, at = _der_integer(der, 2)
+    s, at = _der_integer(der, at)
+    if at != len(der) or not (0 < r < P256_N and 0 < s < P256_N):
+        raise Problem("not a P-256 ECDSA signature")
+    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+def signature_to_der(raw: bytes) -> bytes:
+    def integer(value: int) -> bytes:
+        body = value.to_bytes(32, "big").lstrip(b"\0") or b"\0"
+        if body[0] & 0x80:
+            body = b"\0" + body  # a positive INTEGER
+        return bytes([2, len(body)]) + body
+    body = integer(int.from_bytes(raw[:32], "big")) + integer(int.from_bytes(raw[32:], "big"))
+    return bytes([0x30, len(body)]) + body
+
+
+def openssl_path() -> str:
+    """openssl from PATH, or the one Git for Windows carries; the checks verify with it (ADR 0021 point 8)."""
+    found = shutil.which("openssl")
+    if found:
+        return found
+    candidates = []
+    git = shutil.which("git")
+    if git:
+        root = pathlib.Path(git).resolve().parents[1]
+        candidates += [root / "usr" / "bin" / "openssl.exe", root / "mingw64" / "bin" / "openssl.exe"]
+    candidates.append(pathlib.Path(r"C:\Program Files\Git\usr\bin\openssl.exe"))
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    raise Problem("openssl is not on PATH, and Git for Windows' copy is not found: the signatures cannot be checked")
+
+
+def verify_signature(point: bytes, message: bytes, raw: bytes) -> bool:
+    """ECDSA P-256 with SHA-256, checked by openssl: `raw` is r then s."""
+    if len(raw) != 64 or not on_curve(point):
+        return False
+    r, s = int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")
+    if not (0 < r < P256_N and 0 < s < P256_N):
+        return False
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = pathlib.Path(temporary)
+        pem = "\n".join(textwrap.wrap(b64encode(P256_SPKI_PREFIX + point), 64))
+        (folder / "key.pem").write_text(f"-----BEGIN PUBLIC KEY-----\n{pem}\n-----END PUBLIC KEY-----\n",
+                                        encoding="ascii")
+        (folder / "signature.der").write_bytes(signature_to_der(raw))
+        (folder / "message").write_bytes(message)
+        result = subprocess.run([openssl_path(), "dgst", "-sha256", "-verify", str(folder / "key.pem"),
+                                 "-signature", str(folder / "signature.der"), str(folder / "message")],
+                                capture_output=True)
+    return result.returncode == 0
+
+
+def point_of_pem(text: str) -> bytes:
+    """The 65-byte point of a P-256 public key in PEM (`openssl pkey -pubout`, `ykman piv keys generate`)."""
+    match = re.search(r"-----BEGIN PUBLIC KEY-----(.*?)-----END PUBLIC KEY-----", text, re.S)
+    if not match:
+        raise Problem("not a PEM public key (-----BEGIN PUBLIC KEY-----)")
+    try:
+        der = base64.b64decode("".join(match.group(1).split()), validate=True)
+    except ValueError:
+        raise Problem("the PEM public key is not base64") from None
+    if not der.startswith(P256_SPKI_PREFIX) or len(der) != len(P256_SPKI_PREFIX) + 65:
+        raise Problem("not an uncompressed P-256 (prime256v1) public key")
+    point = der[len(P256_SPKI_PREFIX):]
+    if not on_curve(point):
+        raise Problem("the public key's point is not on the P-256 curve")
+    return point
+
+
+def signing_keys_problems(document: object) -> list[str]:
+    """catalog/keys.json: {"keys": [{"id", "p256", "role", "added"}]}, each id its point's, ids unique."""
+    problems = keys_problems(document, "keys.json", ("keys",))
+    if problems:
+        return problems
+    if not isinstance(document["keys"], list):
+        return ["keys.json: keys is not an array"]
+    seen = set()
+    for n, key in enumerate(document["keys"], 1):
+        where = f"keys.json: key {n}"
+        found = keys_problems(key, where, ("id", "p256", "role", "added"))
+        if found:
+            problems += found
+            continue
+        if not fullmatch(POINT, key["p256"]) or not on_curve(bytes.fromhex(key["p256"])):
+            problems.append(f"{where}: p256 is not 130 lower-case hex digits of a point on the P-256 curve")
+        elif key["id"] != key_id(bytes.fromhex(key["p256"])):
+            problems.append(f"{where}: id is not the first 16 hex digits of the point's SHA-256 "
+                            f"({key_id(bytes.fromhex(key['p256']))})")
+        if key["role"] not in ROLES:
+            problems.append(f"{where}: role is not one of {', '.join(ROLES)}")
+        if not valid_date(key["added"]):
+            problems.append(f"{where}: added is not a date (YYYY-MM-DD)")
+        if key["id"] in seen:
+            problems.append(f"{where}: the id {key['id']} is listed twice")
+        seen.add(key["id"])
+    return problems
+
+
+def known_keys(document: dict) -> dict[str, bytes]:
+    return {key["id"]: bytes.fromhex(key["p256"]) for key in document["keys"]}
+
+
+def envelope_problems(envelope: object, file: str, payload: bytes,
+                      keys: dict[str, bytes]) -> tuple[list[str], int | None, list[str]]:
+    """An envelope as CI requires it: schema 1, its file, a positive sequence, the file's exact bytes, and
+    every signature by a key in keys.json and verifying. (problems, sequence, the ids that signed)."""
+    where = envelope_name(file)
+    problems = keys_problems(envelope, where, ("schema", "file", "sequence", "payload", "signatures"))
+    if problems:
+        return problems, None, []
+    sequence = envelope["sequence"]
+    if type(envelope["schema"]) is not int or envelope["schema"] != ENVELOPE_SCHEMA:
+        problems.append(f"{where}: schema is not {ENVELOPE_SCHEMA}")
+    if envelope["file"] != file:
+        problems.append(f"{where}: file is {envelope['file']!r}, not {file!r}")
+    if type(sequence) is not int or sequence < 1:
+        problems.append(f"{where}: sequence is not a positive whole number")
+        sequence = None
+    signed = b64decode(envelope["payload"])
+    if signed is None:
+        problems.append(f"{where}: payload is not base64")
+    elif signed != payload:
+        problems.append(f"{where}: the payload is not {file}'s bytes; sign again with --sign")
+    signers: list[str] = []
+    if not isinstance(envelope["signatures"], list) or not envelope["signatures"]:
+        problems.append(f"{where}: signatures is not a list of one or more")
+        return problems, sequence, signers
+    for n, item in enumerate(envelope["signatures"], 1):
+        at = f"{where}: signature {n}"
+        found = keys_problems(item, at, ("key", "signature"))
+        if found:
+            problems += found
+            continue
+        raw = b64decode(item["signature"])
+        if item["key"] not in keys:
+            problems.append(f"{at}: the key {item['key']!r} is not in keys.json")
+        elif item["key"] in signers:
+            problems.append(f"{at}: the key {item['key']} signs twice")
+        elif raw is None or len(raw) != 64:
+            problems.append(f"{at}: the signature is not base64 of 64 bytes (r, then s)")
+        elif sequence is not None and signed is not None and not verify_signature(
+                keys[item["key"]], signed_message(file, sequence, signed), raw):
+            problems.append(f"{at}: the signature by {item['key']} does not verify")
+        else:
+            signers.append(item["key"])
+    return problems, sequence, signers
+
+
+def read_optional(folder: pathlib.Path | None, name: str) -> bytes | None:
+    if folder is None:
+        return None
+    path = folder / name
+    return path.read_bytes() if path.exists() else None
+
+
+def check_signatures(files: dict[str, pathlib.Path], keys_path: pathlib.Path, base: pathlib.Path | None) -> bool:
+    """The envelopes and keys.json (ADR 0021 point 8). `files` maps trusted.json and plugins.json to their paths;
+    each envelope sits next to its file. `base` is a folder with the base commit's copies of these files (those
+    it has); without it the rules that compare with the base are not checked."""
+    problems: list[str] = []
+    if not keys_path.exists():
+        print("keys.json: FAIL\n  it is missing; it lists the catalog's signing keys (ADR 0021)")
+        return False
+    document = load_json(keys_path, "keys.json")
+    problems += signing_keys_problems(document)
+    if problems:
+        print("signatures: FAIL")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    keys = known_keys(document)
+    envelopes = {file: path.with_name(envelope_name(file)) for file, path in files.items()}
+    base_sequence = 0
+    base_signers: set[str] = set()
+    base_changed = False
+    for file in SIGNED_FILES:
+        base_envelope = read_optional(base, envelope_name(file))
+        if base_envelope is not None:
+            try:
+                parsed = json.loads(base_envelope)
+                base_sequence = max(base_sequence, int(parsed.get("sequence", 0)))
+                base_signers |= {item.get("key") for item in parsed.get("signatures", []) if isinstance(item, dict)}
+            except (ValueError, TypeError, AttributeError):
+                problems.append(f"{envelope_name(file)}: the base's envelope does not parse")
+        if base is not None and files[file].exists() and read_optional(base, file) != files[file].read_bytes():
+            base_changed = True
+    for removed in sorted(base_signers - set(keys) - {None}):
+        problems.append(f"keys.json: the key {removed} signs the base's envelopes and cannot be removed here")
+    if not keys:
+        present = [envelope_name(file) for file, path in envelopes.items() if path.exists()]
+        if present:
+            problems.append(f"{', '.join(present)}: an envelope, but keys.json holds no key")
+        print(f"signatures: {'FAIL' if problems else 'ok'}")
+        if not problems:
+            print("  keys.json holds no key yet: the catalog files are not signed (ADR 0021, Order)")
+        for problem in problems:
+            print(f"  {problem}")
+        return not problems
+    sequences = {}
+    for file, path in files.items():
+        if not path.exists():
+            if envelopes[file].exists():
+                problems.append(f"{envelope_name(file)}: there is no {file} to sign")
+            continue
+        if not envelopes[file].exists():
+            problems.append(f"{envelope_name(file)}: missing; every change to {file} is signed (update.py --sign)")
+            continue
+        envelope = load_json(envelopes[file], envelope_name(file))
+        found, sequence, signers = envelope_problems(envelope, file, path.read_bytes(), keys)
+        problems += found
+        if sequence is not None:
+            sequences[file] = sequence
+        if not found:
+            print(f"{envelope_name(file)}: sequence {sequence}, signed by {', '.join(signers)}")
+    if len(set(sequences.values())) > 1:
+        problems.append("the envelopes carry different sequences; --sign writes both with one")
+    for file, sequence in sequences.items():
+        if base_changed and sequence <= base_sequence:
+            problems.append(f"{envelope_name(file)}: the catalog files changed, so the sequence must be above the "
+                            f"base's {base_sequence}; sign again with --sign")
+        elif sequence < base_sequence:
+            problems.append(f"{envelope_name(file)}: sequence {sequence} is below the base's {base_sequence}")
+    print(f"signatures: {'ok' if not problems else 'FAIL'}")
+    for problem in problems:
+        print(f"  {problem}")
+    return not problems
+
+
+def origin_main_sequence() -> int:
+    """The higher sequence of the two envelopes on origin/main, after fetching it; 0 when it has none."""
+    root = pathlib.Path(__file__).resolve().parent
+    subprocess.run(["git", "fetch", "--quiet", "origin", "main"], cwd=root, check=True)
+    highest = 0
+    for file in SIGNED_FILES:
+        shown = subprocess.run(["git", "show", f"origin/main:catalog/{envelope_name(file)}"], cwd=root,
+                               capture_output=True)
+        if shown.returncode == 0:
+            highest = max(highest, int(json.loads(shown.stdout)["sequence"]))
+    return highest
+
+
+def run_signer(command: str, message: bytes) -> bytes:
+    """The maintainer's signer: the message on standard input, a DER ECDSA signature on standard output."""
+    result = subprocess.run(command, shell=True, input=message, capture_output=True)
+    if result.returncode != 0:
+        error = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Problem(f"the signer ({SIGNER_VARIABLE}) failed with {result.returncode}"
+                      f"{': ' + error[-1] if error else ''}")
+    return result.stdout
+
+
+def sign(args: argparse.Namespace) -> int:
+    """--sign: both envelopes from the files as they are, with the next sequence (ADR 0021 point 7)."""
+    command = os.environ.get(SIGNER_VARIABLE, "").strip()
+    if not command:
+        raise SystemExit(f"--sign: set {SIGNER_VARIABLE} to the command that signs standard input and writes a DER "
+                         "ECDSA signature, for example `openssl dgst -sha256 -sign <key file>` for the recovery key")
+    document = load_json(args.keys, "keys.json")
+    if signing_keys_problems(document):
+        raise SystemExit("keys.json does not validate; run --check")
+    keys = known_keys(document)
+    if not keys:
+        raise SystemExit("keys.json holds no key yet: add the public keys with --add-key first")
+    if args.key and args.key not in keys:
+        raise SystemExit(f"--key: {args.key} is not in keys.json")
+    sequence = origin_main_sequence() + 1
+    files = {"trusted.json": args.trusted, "plugins.json": args.catalog}
+    written: dict[pathlib.Path, dict] = {}
+    signer_id = None
+    for file, path in files.items():
+        if not path.exists():
+            continue
+        payload = path.read_bytes()
+        message = signed_message(file, sequence, payload)
+        raw = signature_from_der(run_signer(command, message))
+        candidates = [args.key] if args.key else list(keys)
+        verified = [key for key in candidates if verify_signature(keys[key], message, raw)]
+        if not verified:
+            raise Problem(f"the signature over {file} verifies with no key in keys.json"
+                          f"{' (--key ' + args.key + ')' if args.key else ''}")
+        signer_id = verified[0]
+        # Another key's signature over this very message stays: rotation signs with two keys, one run each.
+        kept = []
+        envelope_path = path.with_name(envelope_name(file))
+        if envelope_path.exists():
+            old = load_json(envelope_path, envelope_name(file))
+            for item in old.get("signatures", []) if isinstance(old, dict) else []:
+                old_raw = b64decode(item.get("signature")) if isinstance(item, dict) else None
+                if (isinstance(item, dict) and item.get("key") in keys and item.get("key") != signer_id
+                        and old_raw is not None and verify_signature(keys[item["key"]], message, old_raw)):
+                    kept.append(item)
+        written[envelope_path] = {
+            "schema": ENVELOPE_SCHEMA, "file": file, "sequence": sequence, "payload": b64encode(payload),
+            "signatures": kept + [{"key": signer_id, "signature": b64encode(raw)}],
+        }
+    for envelope_path, envelope in written.items():
+        write_json(envelope_path, envelope)
+        print(f"{envelope_path.name}: sequence {sequence}, signed by "
+              f"{', '.join(item['key'] for item in envelope['signatures'])}")
+    print("Commit both envelopes as the last commit of the pull request; CI checks them.")
+    return 0
+
+
+def add_key(args: argparse.Namespace) -> int:
+    """--add-key: a public key (PEM) into keys.json, for a pull request the maintainer merges."""
+    point = point_of_pem(args.add_key.read_text(encoding="ascii", errors="replace"))
+    document = load_json(args.keys, "keys.json") if args.keys.exists() else {"keys": []}
+    if signing_keys_problems(document):
+        raise SystemExit("keys.json does not validate; run --check")
+    identifier = key_id(point)
+    if identifier in known_keys(document):
+        raise Problem(f"the key {identifier} is in keys.json already")
+    document["keys"].append({"id": identifier, "p256": point.hex(), "role": args.role, "added": today()})
+    write_json(args.keys, document)
+    print(f"keys.json: added the {args.role} key {identifier}")
+    write_pr(args, f"chore(catalog): add the {args.role} catalog signing key {identifier}",
+             f"Adds the {args.role} public key `{identifier}` to `catalog/keys.json` (ADR 0021 point 3). Readers "
+             "of the release that carries it accept catalog envelopes signed with it.\n\n"
+             f"The id is the first 16 hex digits of the SHA-256 of the key's 65-byte point; `update.py --check` "
+             "verifies it and that the point is on the P-256 curve.\n\n" + MERGE_RULE + "\n")
+    return 0
+
+
 # --- Running the checks ---------------------------------------------------------------------------------------------
 
 
@@ -1313,7 +1727,7 @@ def check_trusted(trusted_path: pathlib.Path, catalog: dict,
 
 
 def check(args: argparse.Namespace, catalog: dict) -> int:
-    """`--check`: the trusted list, then every pin of the catalog."""
+    """`--check`: the trusted list, then every pin of the catalog, then the signatures."""
     ok, trusted = check_trusted(args.trusted, catalog, args.base)
     refused = refused_hashes(trusted)
     for entry in catalog["plugins"]:
@@ -1322,6 +1736,12 @@ def check(args: argparse.Namespace, catalog: dict) -> int:
         for problem in problems:
             print(f"  {problem}")
         ok &= not problems
+    try:
+        ok &= check_signatures({"trusted.json": args.trusted, "plugins.json": args.catalog}, args.keys,
+                               args.base_signed)
+    except Problem as problem:
+        print(f"signatures: FAIL\n  {problem}")
+        ok = False
     return 0 if ok else 1
 
 
@@ -1355,14 +1775,29 @@ def main() -> int:
     parser.add_argument("--block", metavar="FOLDER", help="block the folder hash of a harmful plugin folder")
     parser.add_argument("--workshop", help="with --block: the Workshop item it came from")
     parser.add_argument("--reason", help="with --withdraw or --block: one line of English for players")
+    parser.add_argument("--base-signed", type=pathlib.Path,
+                        help="with --check: a folder with the base commit's keys.json, trusted.json, plugins.json "
+                             "and envelopes (those it has)")
+    parser.add_argument("--sign", action="store_true",
+                        help=f"sign both catalog files with the command in {SIGNER_VARIABLE} (ADR 0021)")
+    parser.add_argument("--key", help="with --sign: the id of the key the signer signs with")
+    parser.add_argument("--add-key", type=pathlib.Path, metavar="PEM", help="add a public signing key to keys.json")
+    parser.add_argument("--role", choices=ROLES, help="with --add-key: the key's role")
     parser.add_argument("--pr-body", type=pathlib.Path, help="where to write the pull request's body")
     parser.add_argument("--catalog", type=pathlib.Path, default=CATALOG, help=argparse.SUPPRESS)
     parser.add_argument("--trusted", type=pathlib.Path, default=TRUSTED, help=argparse.SUPPRESS)
+    parser.add_argument("--keys", type=pathlib.Path, default=KEYS, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if sum(map(bool, (args.id, args.check, args.withdraw, args.block))) != 1:
-        parser.error("give one of: a plugin id, --check, --withdraw, --block")
-    if (args.base or args.all or args.report) and not args.check:
-        parser.error("--base, --all and --report go with --check")
+    if sum(map(bool, (args.id, args.check, args.withdraw, args.block, args.sign, args.add_key))) != 1:
+        parser.error("give one of: a plugin id, --check, --withdraw, --block, --sign, --add-key")
+    if (args.base or args.all or args.report or args.base_signed) and not args.check:
+        parser.error("--base, --base-signed, --all and --report go with --check")
+    if args.base_signed and args.all:
+        parser.error("--all compares with no base; leave out --base-signed")
+    if args.key and not args.sign:
+        parser.error("--key goes with --sign")
+    if bool(args.role) != bool(args.add_key):
+        parser.error("--add-key needs --role, and --role goes with --add-key")
     if args.base and args.all:
         parser.error("--all verifies every version; leave out --base")
     if args.tag and not args.id:
@@ -1375,8 +1810,16 @@ def main() -> int:
         parser.error("--workshop goes with --block and is a Workshop item id")
     if args.reason and not valid_reason(args.reason):
         parser.error(f"--reason is one line of 1 to {MAX_REASON} characters")
-    if args.pr_body and args.check:
-        parser.error("--pr-body goes with a plugin id, --withdraw or --block")
+    if args.pr_body and (args.check or args.sign):
+        parser.error("--pr-body goes with a plugin id, --withdraw, --block or --add-key")
+    try:
+        if args.sign:
+            return sign(args)
+        if args.add_key:
+            return add_key(args)
+    except Problem as problem:
+        print(f"FAIL, nothing is written: {problem}")
+        return 1
     catalog = load_json(args.catalog, "catalog/plugins.json")
     if catalog.get("schema") != 1:
         raise SystemExit("catalog/plugins.json: schema is not 1")

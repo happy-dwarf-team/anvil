@@ -156,6 +156,7 @@ add_library(anvil_core STATIC
     src/core/symbol_fingerprint.cpp
     src/core/symbols.cpp
     src/core/trust.cpp
+    src/core/catalog_seen_write.cpp
     src/core/withdrawn_kept_write.cpp)
 target_include_directories(anvil_core PUBLIC include src)
 target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver anvil_trusted tomlplusplus::tomlplusplus Zydis bcrypt)
@@ -280,15 +281,20 @@ set(ANVIL_STANDARD_PLUGINS anvil-game anvil-overlay anvil-log-throttle anvil-map
 # of this build, which the Manager, anvil-overlay and anvil check read, and the
 # standard plugins above. Before the first list exists the build carries an
 # empty one (trusted::built_in_is_placeholder). The loader never refers to it, so
-# version.dll links none of it.
+# version.dll links none of it. With it the catalog's signing keys and the
+# signed envelopes of this build (ADR 0021), each left empty while its file
+# does not exist.
 set(ANVIL_TRUSTED_LIST ${PROJECT_SOURCE_DIR}/catalog/trusted.json)
 set(ANVIL_BUILT_IN_LIST_CPP ${CMAKE_CURRENT_BINARY_DIR}/generated/built_in_list.cpp)
 if(NOT EXISTS ${ANVIL_TRUSTED_LIST})
     message(STATUS "catalog/trusted.json does not exist yet: Anvil builds in an empty team's list")
 endif()
 string(REPLACE ";" "," _standard_ids "${ANVIL_STANDARD_PLUGINS}")
-set(_built_in_list_command ${CMAKE_COMMAND} -DLIST=${ANVIL_TRUSTED_LIST} -DSTANDARD=${_standard_ids}
-    -DOUT=${ANVIL_BUILT_IN_LIST_CPP} -P ${PROJECT_SOURCE_DIR}/cmake/built_in_list.cmake)
+set(_built_in_list_command ${CMAKE_COMMAND} -DLIST=${ANVIL_TRUSTED_LIST}
+    -DKEYS=${PROJECT_SOURCE_DIR}/catalog/keys.json
+    -DTRUSTED_ENVELOPE=${PROJECT_SOURCE_DIR}/catalog/trusted.signed.json
+    -DPLUGINS_ENVELOPE=${PROJECT_SOURCE_DIR}/catalog/plugins.signed.json
+    -DSTANDARD=${_standard_ids} -DOUT=${ANVIL_BUILT_IN_LIST_CPP} -P ${PROJECT_SOURCE_DIR}/cmake/built_in_list.cmake)
 # Written once now, so the source exists, and then at every build: the script
 # rewrites it only when the list changed (or appeared, or went away), so an
 # unchanged list compiles nothing again.
@@ -298,12 +304,15 @@ add_custom_target(anvil_built_in_list
     BYPRODUCTS ${ANVIL_BUILT_IN_LIST_CPP}
     COMMENT "Building the team's list into anvil_trusted"
     VERBATIM)
-# anvil_trusted: the list's reader, its built-in copy and withdrawn-kept.txt's
-# reader, part of anvil_core and on their own for anvil-overlay, which reads the
-# list without the rest of the core (design §14.2).
-add_library(anvil_trusted STATIC src/core/trusted_list.cpp src/core/json.cpp src/core/plugin_id.cpp
-    src/core/withdrawn_kept.cpp ${ANVIL_BUILT_IN_LIST_CPP})
+# anvil_trusted: the list's reader, its built-in copy, the catalog's signature
+# check (ADR 0021) and the readers of withdrawn-kept.txt and catalog-seen.toml,
+# part of anvil_core and on their own for anvil-overlay, which reads the list
+# without the rest of the core (design §14.2). The signatures are Windows' to
+# verify (bcrypt.dll).
+add_library(anvil_trusted STATIC src/core/trusted_list.cpp src/core/catalog_signature.cpp src/core/json.cpp
+    src/core/plugin_id.cpp src/core/withdrawn_kept.cpp ${ANVIL_BUILT_IN_LIST_CPP})
 target_include_directories(anvil_trusted PUBLIC src)
+target_link_libraries(anvil_trusted PUBLIC bcrypt)
 add_dependencies(anvil_trusted anvil_built_in_list)
 if(MSVC)
     target_compile_options(anvil_trusted PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
@@ -427,6 +436,14 @@ if(ANVIL_BUILD_TESTS)
     target_link_libraries(anvil_trusted_list_tests PRIVATE anvil_tool)
     target_compile_definitions(anvil_trusted_list_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_trusted_list_tests COMMAND anvil_trusted_list_tests)
+
+    # The catalog's signatures (ADR 0021): envelopes, keys, the sequence floor
+    # and catalog-seen.toml, with keys the test makes itself, and the envelopes
+    # built into this build against its keys.
+    add_executable(anvil_catalog_signature_tests tests/catalog_signature_tests.cpp)
+    target_link_libraries(anvil_catalog_signature_tests PRIVATE anvil_core)
+    target_compile_definitions(anvil_catalog_signature_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME anvil_catalog_signature_tests COMMAND anvil_catalog_signature_tests)
 
     # The loader's start-up with plugins in mods, in child processes of the
     # test (tests/startup_tests.cpp), with mod-probe: a plugin without symbols.

@@ -1,0 +1,3 @@
+# The catalog files keep LF on every checkout: an envelope signs their exact bytes (ADR 0021),
+# and CI compares its payload with the file byte for byte.
+catalog/*.json text eol=lf
