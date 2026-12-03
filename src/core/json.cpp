@@ -1,5 +1,7 @@
 #include "json.hpp"
 
+#include "json_scan.hpp"
+
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -130,89 +132,11 @@ private:
         }
     }
 
-    std::optional<uint32_t> hex4() {
-        if (at_ + 4 > text_.size()) return std::nullopt;
-        uint32_t code = 0;
-        for (int i = 0; i < 4; ++i) {
-            const char h = text_[at_++];
-            code <<= 4;
-            if (h >= '0' && h <= '9') code |= h - '0';
-            else if (h >= 'a' && h <= 'f') code |= h - 'a' + 10;
-            else if (h >= 'A' && h <= 'F') code |= h - 'A' + 10;
-            else return std::nullopt;
-        }
-        return code;
-    }
-
-    static void append_utf8(std::string& out, uint32_t code) {
-        if (code < 0x80) {
-            out += static_cast<char>(code);
-        } else if (code < 0x800) {
-            out += static_cast<char>(0xC0 | (code >> 6));
-            out += static_cast<char>(0x80 | (code & 0x3F));
-        } else if (code < 0x10000) {
-            out += static_cast<char>(0xE0 | (code >> 12));
-            out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (code & 0x3F));
-        } else {
-            out += static_cast<char>(0xF0 | (code >> 18));
-            out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
-            out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (code & 0x3F));
-        }
-    }
-
     std::optional<std::string> string() {
-        if (at_ >= text_.size() || text_[at_] != '"') {
-            fail("expected a string");
-            return std::nullopt;
-        }
-        ++at_;
-        std::string out;
-        while (at_ < text_.size()) {
-            const char c = text_[at_++];
-            if (c == '"') return out;
-            if (static_cast<unsigned char>(c) < 0x20) break;
-            if (c != '\\') {
-                out += c;
-                continue;
-            }
-            if (at_ >= text_.size()) break;
-            const char e = text_[at_++];
-            switch (e) {
-            case '"': case '\\': case '/': out += e; break;
-            case 'b': out += '\b'; break;
-            case 'f': out += '\f'; break;
-            case 'n': out += '\n'; break;
-            case 'r': out += '\r'; break;
-            case 't': out += '\t'; break;
-            case 'u': {
-                auto code = hex4();
-                if (!code || (*code >= 0xDC00 && *code <= 0xDFFF)) {
-                    fail("a bad \\u escape");
-                    return std::nullopt;
-                }
-                if (*code >= 0xD800 && *code <= 0xDBFF) {
-                    if (at_ + 2 > text_.size() || text_[at_] != '\\' || text_[at_ + 1] != 'u') {
-                        fail("a lone surrogate");
-                        return std::nullopt;
-                    }
-                    at_ += 2;
-                    const auto low = hex4();
-                    if (!low || *low < 0xDC00 || *low > 0xDFFF) {
-                        fail("a lone surrogate");
-                        return std::nullopt;
-                    }
-                    *code = 0x10000 + ((*code - 0xD800) << 10) + (*low - 0xDC00);
-                }
-                append_utf8(out, *code);
-                break;
-            }
-            default: fail("a bad escape"); return std::nullopt;
-            }
-        }
-        fail("a string that does not end");
-        return std::nullopt;
+        const char* why = "";
+        auto out = read_json_string(text_, at_, &why);
+        if (!out) fail(why);
+        return out;
     }
 
     std::optional<Json> number() {
