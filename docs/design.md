@@ -434,6 +434,7 @@ Every call that touches `eu4.exe` takes a declared symbol, never a raw RVA. Raw 
   - Suspending and resuming are idempotent. The plugin alone gets `anvil.suspended` after its changes are out of the game and `anvil.resumed` after they are back, once per change of state, so it can stop and restart its threads.
   - Removing a suspended change or rolling the plugin back works as for any other change.
 - All kinds are allowed in every phase; SafetyHook's page trapping covers threads.
+- SafetyHook builds a code site's trampoline, and Anvil writes the site's jump and takes it out itself, under SafetyHook's trap. SafetyHook keeps every trap for as long as the process runs, so Anvil sets none that moves a thread out of a trampoline: `InlineHook::disable()` set one, and after a hook was switched off and on (a gameplay suspension and its resume, a second profiling span) it sent threads from the trampoline back to the function's start, where they ran the chain again. A trampoline is never freed, so a thread in one stays there.
 
 ### 8.5 `AnvilCpuContext`
 

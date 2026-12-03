@@ -299,6 +299,8 @@ private:
     ChangeStatus enable(std::vector<ChangeId> ids);
     ChangeStatus move_links(OwnerId owner, bool suspend);
     bool relink(Site& site);
+    bool set_code_site(Site& site, bool installed);
+    static void redirected_call(const Site& call, uint8_t* out);
     void publish(Site& site, uintptr_t resume, const std::vector<Change*>& callbacks);
     static void point(const Change& link, uintptr_t target);
     uintptr_t successor(const Site& site, const Change& link) const;
@@ -334,5 +336,21 @@ private:
 // Writes to code/data pages with a temporary protection change and flushes the
 // instruction cache. Returns false when the protection cannot be changed.
 bool write_memory(void* address, const void* data, size_t size);
+
+// The most bytes a hook's jump takes from a code site: whole instructions
+// that cover SafetyHook's longer form, 14 bytes.
+inline constexpr size_t kMaxStolenBytes = 32;
+
+// The `stolen` bytes a code site holds at `target` while its hook is in: a
+// jump to the site's `entry` stub by way of the trampoline SafetyHook 0.7.0
+// built for it, NOPs after it. As InlineHook::enable() writes them, in either
+// of its forms, which the trampoline's last 8 bytes tell apart:
+//  - within rel32 reach it ends in `jmp qword [rip+0]; dq entry`, and the site
+//    gets `jmp rel32` to that jump;
+//  - out of reach it ends in the address after the stolen bytes, and the site
+//    gets `jmp qword [rip+0]; dq entry` itself (14 bytes).
+// False for a trampoline that is neither.
+bool code_site_jump(uintptr_t target, size_t stolen, const uint8_t* trampoline, size_t trampoline_size,
+                    uintptr_t entry, uint8_t* out);
 
 }  // namespace anvil
