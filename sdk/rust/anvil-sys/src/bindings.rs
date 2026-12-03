@@ -14,6 +14,8 @@ pub const ANVIL_GAME_EVENT_MAIN_MENU: &[u8; 21] = b"anvil-game.main_menu\0";
 pub const ANVIL_GAME_SERVICE: &[u8; 16] = b"anvil-game.game\0";
 pub const ANVIL_GAME_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_GAME_RESTART_CLOSE_CAMPAIGN: u32 = 1;
+pub const ANVIL_GAME_PAUSE_PLAYER: u32 = 1;
+pub const ANVIL_GAME_PAUSE_GAME: u32 = 2;
 pub const ANVIL_GAME_CAN_EVENT_READY: u32 = 1;
 pub const ANVIL_GAME_CAN_EVENT_FRAME: u32 = 2;
 pub const ANVIL_GAME_CAN_EVENT_SESSION: u32 = 3;
@@ -25,21 +27,6 @@ pub const ANVIL_GAME_CAN_EVENT_YEAR: u32 = 8;
 pub const ANVIL_GAME_CAN_EVENT_PLAYER: u32 = 9;
 pub const ANVIL_GAME_CAN_EVENT_WAR: u32 = 10;
 pub const ANVIL_GAME_CAN_EVENT_PENDING: u32 = 11;
-pub const ANVIL_GAME_WORLD_CAN_PROVINCE_HRE: u32 = 1;
-pub const ANVIL_GAME_WORLD_CAN_PROVINCE_CITY: u32 = 2;
-pub const ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL: u32 = 3;
-pub const ANVIL_GAME_WORLD_CAN_PROVINCE_STATE: u32 = 4;
-pub const ANVIL_GAME_COMMANDS_CAN_DRILL: u32 = 1;
-pub const ANVIL_GAME_COMMANDS_CAN_MERGE: u32 = 2;
-pub const ANVIL_GAME_COMMANDS_CAN_SPLIT: u32 = 3;
-pub const ANVIL_GAME_COMMANDS_CAN_EVENT_OPTION: u32 = 4;
-pub const ANVIL_GAME_COMMANDS_CAN_SPEED: u32 = 5;
-pub const ANVIL_GAME_COMMANDS_CAN_EXPLORE: u32 = 6;
-pub const ANVIL_GAME_COMMANDS_CAN_MOVE: u32 = 7;
-pub const ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA: u32 = 8;
-pub const ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA: u32 = 9;
-pub const ANVIL_GAME_PAUSE_PLAYER: u32 = 1;
-pub const ANVIL_GAME_PAUSE_GAME: u32 = 2;
 pub const ANVIL_GAME_KEYBOARD_TEXT: u32 = 1;
 pub const ANVIL_GAME_KEYBOARD_SHORTCUT: u32 = 2;
 pub const ANVIL_GAME_OOS_DETECTED: u32 = 1;
@@ -124,6 +111,10 @@ pub const ANVIL_GAME_PLAYER_OBSERVER: u32 = 1;
 pub const ANVIL_GAME_WORLD_SERVICE: &[u8; 17] = b"anvil-game.world\0";
 pub const ANVIL_GAME_WORLD_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_GAME_WORLD_SERVICE_VERSION_2: u32 = 2;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_HRE: u32 = 1;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_CITY: u32 = 2;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL: u32 = 3;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_STATE: u32 = 4;
 pub const ANVIL_GAME_COMMAND_DRILL: u32 = 1;
 pub const ANVIL_GAME_COMMAND_MERGE: u32 = 2;
 pub const ANVIL_GAME_COMMAND_SPLIT: u32 = 3;
@@ -144,6 +135,15 @@ pub const ANVIL_GAME_COMMAND_MAX_UNITS: u32 = 64;
 pub const ANVIL_GAME_COMMAND_MAX_PER_FRAME: u32 = 256;
 pub const ANVIL_GAME_COMMANDS_SERVICE: &[u8; 20] = b"anvil-game.commands\0";
 pub const ANVIL_GAME_COMMANDS_SERVICE_VERSION: u32 = 3;
+pub const ANVIL_GAME_COMMANDS_CAN_DRILL: u32 = 1;
+pub const ANVIL_GAME_COMMANDS_CAN_MERGE: u32 = 2;
+pub const ANVIL_GAME_COMMANDS_CAN_SPLIT: u32 = 3;
+pub const ANVIL_GAME_COMMANDS_CAN_EVENT_OPTION: u32 = 4;
+pub const ANVIL_GAME_COMMANDS_CAN_SPEED: u32 = 5;
+pub const ANVIL_GAME_COMMANDS_CAN_EXPLORE: u32 = 6;
+pub const ANVIL_GAME_COMMANDS_CAN_MOVE: u32 = 7;
+pub const ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA: u32 = 8;
+pub const ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA: u32 = 9;
 pub const ANVIL_GAME_CAMERA_LOCKED: u32 = 1;
 pub const ANVIL_GAME_CAMERA_SERVICE: &[u8; 18] = b"anvil-game.camera\0";
 pub const ANVIL_GAME_CAMERA_SERVICE_VERSION: u32 = 1;
@@ -891,6 +891,9 @@ const _: () = {
     [
         "Offset of field: AnvilGameService::user_dir",
     ][::core::mem::offset_of!(AnvilGameService, user_dir) - 104usize];
+    [
+        "Offset of field: AnvilGameService::supports",
+    ][::core::mem::offset_of!(AnvilGameService, supports) - 112usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -2151,6 +2154,9 @@ const _: () = {
     [
         "Offset of field: AnvilGameWorldService::country_key",
     ][::core::mem::offset_of!(AnvilGameWorldService, country_key) - 464usize];
+    [
+        "Offset of field: AnvilGameWorldService::supports",
+    ][::core::mem::offset_of!(AnvilGameWorldService, supports) - 472usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -2261,6 +2267,9 @@ const _: () = {
     [
         "Offset of field: AnvilGameCommandsService::post",
     ][::core::mem::offset_of!(AnvilGameCommandsService, post) - 8usize];
+    [
+        "Offset of field: AnvilGameCommandsService::supports",
+    ][::core::mem::offset_of!(AnvilGameCommandsService, supports) - 16usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
