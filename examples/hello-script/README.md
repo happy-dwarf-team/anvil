@@ -50,7 +50,7 @@ Without the plugin the game logs `Unknown effect type. Key: hello_script_develop
 
 ## What to copy into your own plugin
 
-- **Ask for the service versions that carry what you use.** A block effect needs version 2 of `anvil-script.effects`. A read inside a callback needs version 2 of `anvil-game.world`; version 1 answers `ANVIL_ERROR_WRONG_PHASE` there. The example treats each as optional and says what is missing; a plugin that cannot work without them declares `version = "^1.29"` for `anvil-script` instead.
+- **Ask for the service versions that carry what you use.** A block effect needs version 2 of `anvil-script.effects`. A plugin that reads the world inside a callback asks for version 2 of `anvil-game.world`; an Anvil before 1.29 has only version 1, whose reads answer `ANVIL_ERROR_WRONG_PHASE` there. The example treats each as optional and says what is missing; a plugin that cannot work without them declares `version = "^1.29"` for `anvil-script` instead.
 - **Read `size` before a newer field.** `member()` in `hello.cpp` reads the call's members only when the call's `size` covers them.
 - **Change the world with `run`, inside your own callback.** `anvil-script.scripted_effects` answers `ANVIL_ERROR_WRONG_PHASE` anywhere else: after a frame, in `describe`, in another plugin's callback. The scripted effect is the mod's, so a modder can read it and change it, and the game's checksum covers it.
 - **Keep `execute` and the Day end handler deterministic.** In multiplayer every machine runs them. Use what the call and the world give you: no clock, no file, no random number of your own, nothing a player's settings change. This example has `allow_multiplayer = false` and `allow_ironman = false`, so Anvil suspends it there; it was not tried in multiplayer.

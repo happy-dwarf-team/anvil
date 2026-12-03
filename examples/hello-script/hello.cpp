@@ -160,8 +160,9 @@ struct HelloScript : anvil::Plugin {
         g_self = host.self();
         // The reads and the runs came with Anvil 1.29: optional here, so the
         // example still loads on an older Anvil and says what is missing.
-        // Version 2 of anvil-game.world is the one that answers inside an
-        // effect and at the Day end; version 1 answers WRONG_PHASE there.
+        // A plugin that reads the world inside an effect or at the Day end asks
+        // for version 2 of anvil-game.world. An Anvil before 1.29 has only
+        // version 1, whose reads answer WRONG_PHASE there.
         g_world = host.service<AnvilGameWorldService>(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION_2);
         g_scripted = host.service<AnvilScriptScriptedEffectsService>(ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE,
                                                                      ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION);
