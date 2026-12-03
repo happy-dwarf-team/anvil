@@ -145,6 +145,7 @@ add_library(anvil_core STATIC
     src/core/mod_plugins.cpp
     src/core/pe_image.cpp
     src/core/platform.cpp
+    src/core/player_save.cpp
     src/core/player_state.cpp
     src/core/playset.cpp
     src/core/profiles.cpp

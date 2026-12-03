@@ -6,6 +6,8 @@
 // as, and against the path 1.28 takes for the same files (the retired move
 // into the lists, the lists, the profile's copy), which must give the same
 // values and switches.
+#include "core/last_start.hpp"
+#include "core/player_save.hpp"
 #include "core/player_state.hpp"
 #include "core/profiles.hpp"
 #include "core/retired_move.hpp"
@@ -444,7 +446,7 @@ void player_state_tests() {
     });
 
     run("player state: format 2 holds the player's own entries over the profile (points 1, 3 and 6)", [&] {
-        const std::string text = "# Bellows: your own choices.\n"
+        const std::string text = "# bellows: your own choices.\n"
                                  "anvil-format = 2\n"
                                  "interval_ms = 5\n"
                                  "budget_mb = 1024\n"
@@ -507,9 +509,12 @@ void player_state_tests() {
         CHECK(warns(r.file.warnings, "module-switch.fast must be true or false") && warns(r.file.warnings, "'older' is not a setting"));
         CHECK(warns(r.file.warnings, "'set-aside.later' is not known") && warns(r.file.warnings, "dropped-pins must be a list"));
         CHECK(r.file.warnings.size() == 7 && r.state.warnings == r.file.warnings);
+        // Each is kept for the next writer (the save tests write them back).
+        CHECK(r.state.own.kept_values.size() == 2 && r.state.own.kept_modules.size() == 2 && r.state.set_aside &&
+              r.state.set_aside->kept_values.size() == 1);
         // The reserved names of format 2 mean nothing in a file without the marker.
         const Read unmarked = read({"", &plain(), "module-switch.fast = false\n", {}, {}}, no_mods);
-        CHECK(unmarked.effective.modules_on[kFast] && warns(unmarked.file.warnings, "'module-switch' is not a setting"));
+        CHECK(unmarked.effective.modules_on[kFast] && warns(unmarked.file.warnings, "'module-switch' is read only in a file that says anvil-format = 2"));
     });
 
     run("player state: a file Anvil cannot use is left alone (points 7 and 12)", [&] {
@@ -558,5 +563,496 @@ void player_state_tests() {
         error.clear();
         CHECK(write_player_settings(plain(), values, file, error) && has(text_of(), "budget_mb = 512") && error.empty());
         fs::remove_all(dir);
+    });
+}
+
+// ---- writing: the file of format 2, the edits and the save (ADR 0023, points 6, 8, 9, 11 and 13) ----
+
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string file_text(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void write_text(const fs::path& file, const std::string& text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+
+// A game folder's anvil directory for one test.
+struct Folder {
+    fs::path anvil;
+    explicit Folder(const char* name)
+        : anvil(fs::temp_directory_path() / ("anvil_player_save_" + std::to_string(GetCurrentProcessId())) / name / "anvil") {
+        fs::remove_all(anvil.parent_path());
+        fs::create_directories(anvil);
+    }
+    ~Folder() {
+        std::error_code ec;
+        fs::remove_all(anvil.parent_path(), ec);
+    }
+    fs::path player() const { return anvil / "data" / "bellows" / "settings.toml"; }
+    fs::path toml() const { return anvil / "anvil.toml"; }
+    PlayerSaveTarget target() const { return {player(), toml(), nullptr, nullptr, {}}; }
+    // The state as a start reads it from the files.
+    PlayerState state(const SettingsFile& schema, const std::vector<PlaysetMod>& mods, bool earlier_start = false) const {
+        const AnvilSettings lists = read_anvil_settings(toml());
+        PlayerInputs inputs;
+        inputs.lists = &lists;
+        inputs.earlier_start = earlier_start;
+        inputs.mods = &mods;
+        return read_player_state(schema, plugin(), load_player_file(schema, plugin(), player()), inputs);
+    }
+    std::vector<fs::path> backups() const {
+        std::vector<fs::path> out;
+        std::error_code ec;
+        for (fs::directory_iterator it(anvil / "data" / "anvil" / "backup", ec), end; !ec && it != end; it.increment(ec)) out.push_back(it->path());
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+};
+
+// anvil.toml as a start applies it once `state` is written out: without the
+// entries that leave it, with the opt-ins retired values grant.
+AnvilSettings lists_after(const AnvilSettings& before, const PlayerState& state) {
+    AnvilSettings out = before;
+    for (const std::string& id : state.dropped_pins) {
+        std::erase(out.enabled_modules, "bellows." + id);
+        std::erase(out.disabled_modules, "bellows." + id);
+    }
+    for (const RetiredGrant& g : state.grants) {
+        if (g.ironman) out.allow_ironman.push_back("bellows." + g.module);
+    }
+    return out;
+}
+
+bool same_effect(const SettingsFile& schema, const EffectiveChoices& a, const EffectiveChoices& b) {
+    for (const Setting& s : schema.settings) {
+        if (!same_value(s, a.values[s.id], b.values[s.id])) return false;
+    }
+    const bool profiles = a.profile.has_value() == b.profile.has_value() &&
+                          (!a.profile || (a.profile->selected == b.profile->selected && a.profile->resolved == b.profile->resolved));
+    return profiles && a.modules_on == b.modules_on && a.own == b.own && a.differs == b.differs && a.underneath == b.underneath;
+}
+
+PlayerState edited(const SettingsFile& schema, PlayerState state, const PlayerEdit& edit) {
+    std::string error;
+    if (!apply_player_edit(schema, plugin(), state, edit, error)) throw std::runtime_error("edit refused: " + error);
+    return state;
+}
+
+SettingValue integer(int64_t value) {
+    SettingValue v;
+    v.integer = value;
+    return v;
+}
+
+}  // namespace
+
+void player_save_tests() {
+    const std::vector<PlaysetMod> no_mods;
+    const std::vector<PlaysetMod> with_mt3 = {mt3_mod()};
+
+    run("player save: every released shape is in effect as before once it is written as format 2 (point 12)", [&] {
+        for (const Case& c : released_shapes()) {
+            for (const std::vector<PlaysetMod>* mods : {&no_mods, &with_mt3}) {
+                const Read before = read(c, *mods);
+                // The first write names what leaves anvil.toml; until that write of anvil.toml the entries do not count.
+                const std::string committed = player_file_text(*c.schema, plugin(), before.state);
+                const Case half{c.name, c.schema, committed.empty() ? std::optional<std::string>() : committed, c.anvil_toml, {}};
+                const Read between = read(half, *mods, false);
+                CHECK(same_effect(*c.schema, before.effective, between.effective));
+                CHECK(between.state.own == before.state.own && between.state.set_aside == before.state.set_aside &&
+                      between.state.base == before.state.base && between.state.dropped_pins == before.state.dropped_pins);
+                // Then anvil.toml loses them and gets the opt-ins, and the file stops naming them.
+                PlayerState settled_state = before.state;
+                settled_state.dropped_pins.clear();
+                settled_state.on_disk = !committed.empty();
+                const std::string settled = player_file_text(*c.schema, plugin(), settled_state);
+                const Case done{c.name, c.schema, settled.empty() ? std::optional<std::string>() : settled,
+                                lists_after(c.anvil_toml, before.state), {}};
+                const Read after = read(done, *mods, false);
+                CHECK(same_effect(*c.schema, before.effective, after.effective));
+                CHECK(after.state.own == before.state.own && after.state.set_aside == before.state.set_aside &&
+                      after.state.base == before.state.base && after.state.pins == before.state.pins);
+                CHECK(!after.state.needs_write() && after.state.grants.empty() && after.file.retired.empty());
+                // Written once: the file of what was read back is the same file.
+                CHECK(player_file_text(*c.schema, plugin(), after.state) == settled);
+                if (!settled.empty()) CHECK(has(settled, "anvil-format = 2\n") && after.file.format == 2);
+                // No file where there was none and nothing to hold.
+                if (!c.text && !before.state.needs_write()) CHECK(committed.empty());
+            }
+        }
+    });
+
+    run("player save: the file of format 2, line by line (point 6)", [&] {
+        PlayerState s = read({"", &chooser(), std::nullopt, {}, {}}, no_mods, false).state;
+        s.base = "mt3";
+        s.own.values[chooser().find("interval_ms")->id] = integer(5);
+        s.own.values[chooser().find("budget_mb")->id] = integer(1024);  // the plugin's default, over the profile's 2048
+        s.own.modules[kFast] = true;
+        s.set_aside = s.own;
+        s.set_aside->values[chooser().find("interval_ms")->id].reset();
+        s.set_aside->modules[kBig] = false;
+        s.dropped_pins = {"fast", "calls"};
+        const std::string text = player_file_text(chooser(), plugin(), s);
+        CHECK(text == "# bellows: your own choices. Anvil Manager and the overlay write this file.\n"
+                      "anvil-format = 2\n"
+                      "profile = \"mt3\"\n"
+                      "budget_mb = 1024\n"
+                      "interval_ms = 5\n"
+                      "module-switch.fast = true\n"
+                      "set-aside.value.budget_mb = 1024\n"
+                      "set-aside.module-switch.fast = true\n"
+                      "set-aside.module-switch.big = false\n"
+                      "dropped-pins = [\"fast\", \"calls\"]\n");
+        const Read back = read({"", &chooser(), text, {}, {}}, no_mods, false);
+        CHECK(back.file.warnings.empty() && back.state.base == "mt3" && back.state.own == s.own && back.state.set_aside == s.set_aside &&
+              back.state.dropped_pins == s.dropped_pins && !back.state.migrates);
+        // Automatic has no line; a file that exists keeps its marker when nothing else is left.
+        PlayerState bare = read({"", &chooser(), "profile = \"custom\"\n", {}, {}}, no_mods).state;
+        CHECK(bare.on_disk && player_file_text(chooser(), plugin(), bare) ==
+                                  "# bellows: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n");
+        bare.on_disk = false;
+        CHECK(player_file_text(chooser(), plugin(), bare).empty());
+    });
+
+    run("player save: what this copy of the plugin cannot use is written back (point 7)", [&] {
+        const std::string text = "anvil-format = 2\n"
+                                 "newer = [ 1, 2 ]\n"
+                                 "budget_mb = 9\n"
+                                 "\"odd name\" = \"x\"\n"
+                                 "module-switch.gone = false\n"
+                                 "module-switch.fast = \"off\"\n"
+                                 "set-aside.value.older = { a = 1 }\n"
+                                 "set-aside.module-switch.gone = true\n"
+                                 "\n[table]\nx = 1\n";
+        const Read r = read({"", &plain(), text, {}, {}}, no_mods, false);
+        CHECK(r.state.own.count() == 0 && r.state.own.kept_values.size() == 4 && r.state.own.kept_modules.size() == 2);
+        CHECK(r.state.set_aside && r.state.set_aside->empty() && r.state.set_aside->kept_values.size() == 1 &&
+              r.state.set_aside->kept_modules.size() == 1);
+        const std::string written = player_file_text(plain(), plugin(), r.state);
+        const Read back = read({"", &plain(), written, {}, {}}, no_mods, false);
+        CHECK(back.file.read == PlayerFile::Read::Ok && back.state.own == r.state.own && back.state.set_aside == r.state.set_aside);
+        CHECK(has(written, "newer = [ 1, 2 ]\n") && has(written, "budget_mb = 9\n") && has(written, "\"odd name\" = \"x\"\n") &&
+              has(written, "table = { x = 1 }\n") && has(written, "module-switch.gone = false\n") &&
+              has(written, "module-switch.fast = \"off\"\n") && has(written, "set-aside.value.older = { a = 1 }\n") &&
+              has(written, "set-aside.module-switch.gone = true\n"));
+        CHECK(player_file_text(plain(), plugin(), back.state) == written);
+        // A value the player sets replaces the one that did not fit; so does a switch.
+        PlayerState s = edited(plain(), r.state, PlayerEdit::set_value(plain().find("budget_mb")->id, integer(4096)));
+        s = edited(plain(), s, PlayerEdit::switch_module(kFast, false));
+        const std::string replaced = player_file_text(plain(), plugin(), s);
+        CHECK(has(replaced, "budget_mb = 4096\n") && !has(replaced, "budget_mb = 9") && has(replaced, "module-switch.fast = false\n") &&
+              !has(replaced, "\"off\"") && has(replaced, "newer = [ 1, 2 ]\n"));
+        CHECK(read({"", &plain(), replaced, {}, {}}, no_mods, false).file.read == PlayerFile::Read::Ok);
+        // A reserved name with something else in it is not carried on, and the warning says so.
+        const Read damaged = read({"", &plain(), "anvil-format = 2\nmodule-switch = 3\nset-aside.later = 2\ndropped-pins = \"fast\"\n", {}, {}},
+                                  no_mods, false);
+        CHECK(damaged.file.warnings.size() == 3 && warns(damaged.file.warnings, "the next change of these choices removes it") &&
+              !warns(damaged.file.warnings, "kept in the file"));
+        CHECK(player_file_text(plain(), plugin(), damaged.state) ==
+              "# bellows: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n");
+        // A profile the plugin no longer declares stays in the file until the player chooses one.
+        const Read gone = read({"", &chooser(), "anvil-format = 2\nprofile = \"gone\"\n", {}, {}}, no_mods, false);
+        CHECK(gone.state.base == "auto" && has(player_file_text(chooser(), plugin(), gone.state), "profile = \"gone\"\n"));
+        const std::string chosen = player_file_text(chooser(), plugin(), edited(chooser(), gone.state, PlayerEdit::choose_profile("mt3")));
+        CHECK(has(chosen, "profile = \"mt3\"\n") && !has(chosen, "gone"));
+    });
+
+    run("player save: an edit writes one entry, and none for what is underneath (point 9)", [&] {
+        const uint32_t budget = chooser().find("budget_mb")->id;
+        const uint32_t interval = chooser().find("interval_ms")->id;
+        const Case none{"", &chooser(), std::nullopt, {}, {}};
+        // Under Automatic with the mod: the profile mt3 gives budget_mb = 2048, big on, fast off.
+        PlayerState s = read(none, with_mt3, false).state;
+        s = edited(chooser(), s, PlayerEdit::set_value(interval, integer(5)));
+        CHECK(s.own.count() == 1 && own_value(chooser(), s.own, "interval_ms") == 5 && s.base == "auto");
+        EffectiveChoices e = effective_choices(chooser(), plugin(), s);
+        CHECK(e.profile->selected == "custom" && e.underneath == "mt3" && e.own == 1 && value(chooser(), e, "budget_mb") == 2048);
+        // The profile's own value writes nothing; the plugin's default over the profile is an entry.
+        s = edited(chooser(), s, PlayerEdit::set_value(budget, integer(2048)));
+        CHECK(s.own.count() == 1);
+        s = edited(chooser(), s, PlayerEdit::set_value(budget, integer(1024)));
+        CHECK(s.own.count() == 2 && own_value(chooser(), s.own, "budget_mb") == 1024);
+        // Without the mod the same entries hold, over the other profile: nothing was copied.
+        PlayerState elsewhere = s;
+        elsewhere.automatic = read(none, no_mods, false).state.automatic;
+        e = effective_choices(chooser(), plugin(), elsewhere);
+        CHECK(e.underneath == "default" && e.own == 2 && e.differs == 1 && value(chooser(), e, "budget_mb") == 1024 && !e.modules_on[kBig]);
+        // Back to what is underneath, entry by entry: the last one to go leaves the profile.
+        s = edited(chooser(), s, PlayerEdit::reset_value(budget));
+        s = edited(chooser(), s, PlayerEdit::set_value(interval, integer(100)));
+        CHECK(s.own.empty() && effective_choices(chooser(), plugin(), s).profile->selected == "auto");
+        // A module: an own switch where it differs from the profile, none where it does not.
+        s = edited(chooser(), s, PlayerEdit::switch_module(kBig, false));
+        CHECK(s.own.modules[kBig] == std::optional<bool>(false) && s.dropped_pins.empty());
+        s = edited(chooser(), s, PlayerEdit::switch_module(kBig, true));
+        CHECK(s.own.empty());
+        s = edited(chooser(), s, PlayerEdit::switch_module(kFast, true));
+        s = edited(chooser(), s, PlayerEdit::reset_switch(kFast));
+        CHECK(s.own.empty() && s.dropped_pins.empty());
+        // The selector as a setting: its options are the choices of a profile.
+        const Setting& selector = *chooser().selector();
+        s = edited(chooser(), s, PlayerEdit::set_value(selector.id, integer(*selector_index(selector, "mt3"))));
+        CHECK(s.base == "mt3");
+        s = edited(chooser(), s, PlayerEdit::reset_value(selector.id));
+        CHECK(s.base == "auto");
+        // What cannot be done changes nothing.
+        const PlayerState kept = s;
+        std::string error;
+        CHECK(!apply_player_edit(chooser(), plugin(), s, PlayerEdit::set_value(budget, integer(9)), error) && has(error, "budget_mb"));
+        CHECK(!apply_player_edit(chooser(), plugin(), s, PlayerEdit::set_value(99, integer(1)), error) && has(error, "not declared"));
+        CHECK(!apply_player_edit(chooser(), plugin(), s, PlayerEdit::switch_module(7, true), error) && has(error, "module 7"));
+        CHECK(!apply_player_edit(chooser(), plugin(), s, PlayerEdit::choose_profile("gone"), error) && has(error, "'gone' is not a settings profile"));
+        CHECK(s.own == kept.own && s.base == kept.base && s.set_aside == kept.set_aside);
+        PlayerState no_selector = read({"", &plain(), std::nullopt, {}, {}}, no_mods, false).state;
+        CHECK(!apply_player_edit(plain(), plugin(), no_selector, PlayerEdit::choose_profile("auto"), error) && has(error, "no settings profiles"));
+        PlayerState unread = read({"", &plain(), "budget_mb = = 4\n", {}, {}}, no_mods).state;
+        CHECK(!apply_player_edit(plain(), plugin(), unread, PlayerEdit::set_value(budget, integer(512)), error) && has(error, "was not read"));
+    });
+
+    run("player save: a pin goes when its module is switched, and a profile takes the layer aside (points 8 and 9)", [&] {
+        // Without a selector: calls is pinned off, big pinned on.
+        PlayerState s = read({"", &plain(), "anvil-format = 2\ninterval_ms = 5\n", lists({"big"}, {"calls"}), {}}, no_mods, false).state;
+        CHECK(s.pins[kBig] == std::optional<bool>(true) && s.pins[kCalls] == std::optional<bool>(false) && s.own_count() == 3);
+        // On again is the default: no own switch, and the entry is to leave anvil.toml.
+        s = edited(plain(), s, PlayerEdit::switch_module(kCalls, true));
+        CHECK(!s.pins[kCalls] && !s.own.modules[kCalls] && s.dropped_pins == std::vector<std::string>{"calls"} && s.needs_write());
+        // Off for big differs from nothing underneath but its default: off is the default, so the pin alone goes.
+        s = edited(plain(), s, PlayerEdit::switch_module(kBig, false));
+        CHECK(!s.pins[kBig] && !s.own.modules[kBig] && s.dropped_pins.size() == 2 && s.own_count() == 1);
+        // With a selector: a pin and two own entries move aside under the profile, as they applied.
+        s = read({"", &chooser(), "anvil-format = 2\ninterval_ms = 5\nmodule-switch.fast = false\nmodule-switch.calls = true\n",
+                  lists({}, {"calls"}), {}},
+                 no_mods, false)
+                .state;
+        CHECK(effective_choices(chooser(), plugin(), s).profile->selected == "custom" && s.own_count() == 3);
+        PlayerState on_profile = edited(chooser(), s, PlayerEdit::choose_profile("mt3"));
+        CHECK(on_profile.base == "mt3" && on_profile.own.empty() && !on_profile.has_own() && on_profile.dropped_pins == std::vector<std::string>{"calls"});
+        CHECK(on_profile.set_aside && on_profile.set_aside->count() == 3 && on_profile.set_aside->modules[kCalls] == std::optional<bool>(false) &&
+              on_profile.set_aside->modules[kFast] == std::optional<bool>(false) && own_value(chooser(), *on_profile.set_aside, "interval_ms") == 5);
+        EffectiveChoices e = effective_choices(chooser(), plugin(), on_profile);
+        CHECK(e.profile->selected == "mt3" && e.profile->resolved == "mt3" && e.has_set_aside && e.modules_on[kCalls] && e.own == 0);
+        // Another profile over an empty layer keeps what waits; Custom brings it back over whatever is underneath then.
+        PlayerState automatic = edited(chooser(), on_profile, PlayerEdit::choose_profile("auto"));
+        CHECK(automatic.base == "auto" && automatic.set_aside == on_profile.set_aside);
+        PlayerState custom = edited(chooser(), automatic, PlayerEdit::choose_profile("custom"));
+        CHECK(!custom.set_aside && custom.own.count() == 3 && custom.own.modules[kCalls] == std::optional<bool>(false) && custom.base == "auto");
+        e = effective_choices(chooser(), plugin(), custom);
+        CHECK(e.profile->selected == "custom" && !e.modules_on[kCalls] && !e.modules_on[kFast] && value(chooser(), e, "interval_ms") == 5);
+        // Custom over an own layer, or with nothing set aside, changes nothing.
+        CHECK(edited(chooser(), custom, PlayerEdit::choose_profile("custom")).own == custom.own);
+        const PlayerState fresh = read({"", &chooser(), std::nullopt, {}, {}}, no_mods, false).state;
+        CHECK(edited(chooser(), fresh, PlayerEdit::choose_profile("custom")).own.empty());
+        // A new layer set aside replaces the one that waited.
+        PlayerState again = edited(chooser(), on_profile, PlayerEdit::set_value(chooser().find("ratio")->id, [] {
+                                       SettingValue v;
+                                       v.real = 0.25;
+                                       return v;
+                                   }()));
+        again = edited(chooser(), again, PlayerEdit::choose_profile("auto"));
+        CHECK(again.set_aside && again.set_aside->count() == 1 && again.set_aside->values[chooser().find("ratio")->id]);
+    });
+
+    run("player save: resetting a module's settings and a whole plugin (point 9)", [&] {
+        const SettingsFile owned = schema_of(std::string(kProfiles) + kValues +
+                                             "\n[setting.depth]\ntype = \"int\"\ndefault = 3\nmodule = \"fast\"\nlabel = \"Depth\"\n"
+                                             "\n[setting.width]\ntype = \"int\"\ndefault = 4\nmodule = \"fast\"\nlabel = \"Width\"\n");
+        const std::string text = "anvil-format = 2\nprofile = \"mt3\"\nbudget_mb = 4096\ndepth = 9\nwidth = 8\nnewer = 1\n"
+                                 "module-switch.calls = false\nset-aside.value.interval_ms = 7\ncalls_ironman = true\n";
+        PlayerState s = read({"", &owned, text, lists({"big"}, {}), {}}, no_mods, false).state;
+        CHECK(s.own_count() == 5 && s.grants.size() == 1 && s.pins[kBig] == std::optional<bool>(true));
+        PlayerState module = edited(owned, s, PlayerEdit::reset_module(kFast));
+        CHECK(module.own.count() == 2 && own_value(owned, module.own, "budget_mb") == 4096 && !module.own.values[owned.find("depth")->id]);
+        PlayerState all = edited(owned, s, PlayerEdit::reset_plugin());
+        CHECK(all.base == "auto" && all.own.empty() && !all.set_aside && all.grants.empty() && !all.has_own() &&
+              all.dropped_pins == std::vector<std::string>{"big"});
+        // The name another copy of the plugin wrote is not this copy's to remove.
+        CHECK(all.own.kept_values.size() == 1 && all.own.kept_values[0] == KeptEntry("newer", "1"));
+        // An opt-in taken back while a retired value still grants it: the value leaves the state, and so the file.
+        PlayerState revoked = s;
+        CHECK(!drop_grants(revoked, "calls", false) && revoked.grants.size() == 1);
+        CHECK(drop_grants(revoked, "calls", true) && revoked.grants.empty());
+        CHECK(!has(player_file_text(owned, plugin(), revoked), "calls_ironman"));
+    });
+
+    run("player save: a 1.28 Custom is migrated on disk, with a backup, once (point 13)", [&] {
+        const Folder f("custom");
+        const std::string player_before = "# The player's values of this plugin's settings that differ from the defaults (settings.toml in\n"
+                                          "# the plugin folder). Anvil rewrites this file when a value changes; edit it while the game is closed.\n"
+                                          "profile = \"custom\"\nbudget_mb = 2048\ninterval_ms = 5\n";
+        const std::string toml_before = "# mine\nenabled = true\ndisabled_plugins = [\"other\"]\n"
+                                        "enabled_modules = [\"bellows.big\", \"other.x\"]  # kept\n"
+                                        "disabled_modules = [\"bellows.fast\", \"bellows.calls\"]\n";
+        write_text(f.player(), player_before);
+        write_text(f.toml(), toml_before);
+        // With the mod on, Automatic gives mt3: the copy 1.28 made of it is two entries now.
+        PlayerState s = f.state(chooser(), with_mt3, true);
+        const EffectiveChoices before = effective_choices(chooser(), plugin(), s);
+        CHECK(s.migrates && s.needs_write() && s.dropped_pins.size() == 3 && s.own_count() == 2);
+        const PlayerSave saved = save_player_state(chooser(), plugin(), s, f.target());
+        CHECK(saved.saved && saved.lists_clean && saved.error.empty() && !s.needs_write());
+        CHECK(file_text(f.player()) == "# bellows: your own choices. Anvil Manager and the overlay write this file.\n"
+                                       "anvil-format = 2\ninterval_ms = 5\nmodule-switch.calls = false\n");
+        CHECK(saved.text == file_text(f.player()));
+        // The rest of anvil.toml is as the player wrote it; a list that lost its last entry stays, empty.
+        CHECK(file_text(f.toml()) == "# mine\nenabled = true\ndisabled_plugins = [\"other\"]\nenabled_modules = [\"other.x\"]  # kept\n"
+                                     "disabled_modules = []\n");
+        // The files as they were, byte for byte.
+        const std::vector<fs::path> backups = f.backups();
+        CHECK(backups.size() == 1 && file_text(backups[0] / "bellows" / "settings.toml") == player_before &&
+              file_text(backups[0] / "anvil.toml") == toml_before);
+        CHECK(saved.notes.size() == 1 &&
+              has(saved.notes[0].message, "settings.toml is now format 2: Custom was 2 own choices on Automatic 'mt3'; 3 entries left "
+                                          "anvil.toml; backup in data/anvil/backup/20"));
+        // What a start reads now is what it read before, and there is nothing left to write.
+        PlayerState again = f.state(chooser(), with_mt3, false);
+        CHECK(same_effect(chooser(), before, effective_choices(chooser(), plugin(), again)) && !again.needs_write() && !again.migrates);
+        const std::string player_after = file_text(f.player());
+        const std::string toml_after = file_text(f.toml());
+        const PlayerSave second = save_player_state(chooser(), plugin(), again, f.target());
+        CHECK(second.saved && second.notes.empty() && file_text(f.player()) == player_after && file_text(f.toml()) == toml_after &&
+              f.backups().size() == 1);
+        // Without the mod the same file is the same two choices over the other profile.
+        const EffectiveChoices other = effective_choices(chooser(), plugin(), f.state(chooser(), no_mods, false));
+        CHECK(other.underneath == "default" && other.own == 2 && value(chooser(), other, "budget_mb") == 1024 && !other.modules_on[kCalls]);
+    });
+
+    run("player save: a retired value's opt-in reaches anvil.toml before the file loses the value (point 11)", [&] {
+        const Folder f("grant");
+        const std::string player_before = "budget_mb = 2048\n\n# Retired settings: the next start moves them into anvil.toml.\n"
+                                          "fast_mode = \"off\"\ncalls_ironman = true\n";
+        write_text(f.player(), player_before);
+        write_text(f.toml(), "disabled_modules = [\"bellows.fast\"]\n");
+        PlayerState s = f.state(plain(), no_mods, true);
+        CHECK(s.grants.size() == 1 && s.own.modules[kFast] == std::optional<bool>(false) && s.dropped_pins == std::vector<std::string>{"fast"});
+        // anvil.toml that cannot be edited: nothing is replaced, and the grant is still in the file.
+        write_text(f.toml(), "disabled_modules = [\"bellows.fast\"\n");
+        PlayerState blocked = s;
+        const PlayerSave refused = save_player_state(plain(), plugin(), blocked, f.target());
+        CHECK(!refused.saved && has(refused.error, "cannot write anvil.toml") && file_text(f.player()) == player_before &&
+              blocked.grants.size() == 1 && blocked.needs_write());
+        write_text(f.toml(), "disabled_modules = [\"bellows.fast\"]\n");
+        const PlayerSave saved = save_player_state(plain(), plugin(), s, f.target());
+        CHECK(saved.saved && saved.lists_clean && s.grants.empty());
+        CHECK(file_text(f.player()) == "# bellows: your own choices. Anvil Manager and the overlay write this file.\n"
+                                       "anvil-format = 2\nbudget_mb = 2048\nmodule-switch.fast = false\n");
+        const AnvilSettings lists_now = read_anvil_settings(f.toml());
+        CHECK(lists_now.allow_ironman == std::vector<std::string>{"bellows.calls"} && lists_now.disabled_modules.empty());
+        bool granted = false;
+        for (const PlayerSave::Note& n : saved.notes) granted = granted || has(n.message, "retired setting calls_ironman = true: bellows.calls is allowed in ironman");
+        CHECK(granted);
+        const PlayerState again = f.state(plain(), no_mods, false);
+        CHECK(!again.needs_write() && again.grants.empty() && again.own.modules[kFast] == std::optional<bool>(false));
+    });
+
+    run("player save: a file is never saved over when it cannot be read, parsed or copied first (point 13)", [&] {
+        const Folder f("refused");
+        write_text(f.toml(), "enabled = true\n");
+        PlayerState s = f.state(plain(), no_mods, false);
+        s = edited(plain(), s, PlayerEdit::set_value(plain().find("budget_mb")->id, integer(4096)));
+        // A file that appeared since the state was read.
+        const std::optional<std::string> none;
+        PlayerSaveTarget target = f.target();
+        target.read_as = &none;
+        write_text(f.player(), "budget_mb = 512\n");
+        PlayerState copy = s;
+        PlayerSave r = save_player_state(plain(), plugin(), copy, target);
+        CHECK(!r.saved && r.error.starts_with(kPlayerFileChanged) && file_text(f.player()) == "budget_mb = 512\n");
+        // A file that does not parse, and one of a newer format.
+        for (const char* text : {"budget_mb = = 4\n", "anvil-format = 3\nbudget_mb = 1\n"}) {
+            write_text(f.player(), text);
+            copy = s;
+            r = save_player_state(plain(), plugin(), copy, f.target());
+            CHECK(!r.saved && has(r.error, "settings.toml") && file_text(f.player()) == text);
+        }
+        // A state that was not read is not written either.
+        PlayerState unread = f.state(plain(), no_mods, false);
+        CHECK(!unread.usable && !save_player_state(plain(), plugin(), unread, f.target()).saved);
+        // No backup, no migration: the place of the backups is taken by a file.
+        write_text(f.player(), "budget_mb = 512\n");
+        write_text(f.anvil / "data" / "anvil" / "backup", "not a folder");
+        PlayerState earlier_shape = f.state(plain(), no_mods, false);
+        CHECK(earlier_shape.migrates);
+        r = save_player_state(plain(), plugin(), earlier_shape, f.target());
+        CHECK(!r.saved && has(r.error, "no backup, so settings.toml is left as it is") && file_text(f.player()) == "budget_mb = 512\n" &&
+              earlier_shape.migrates);
+        fs::remove(f.anvil / "data" / "anvil" / "backup");
+        r = save_player_state(plain(), plugin(), earlier_shape, f.target());
+        CHECK(r.saved && has(file_text(f.player()), "anvil-format = 2\nbudget_mb = 512\n") && f.backups().size() == 1);
+    });
+
+    run("player save: an entry that could not leave anvil.toml does not count, and the next save removes it (point 8)", [&] {
+        const Folder f("pins");
+        write_text(f.player(), "anvil-format = 2\n");
+        write_text(f.toml(), "disabled_modules = [\"bellows.calls\"]\n");
+        PlayerState s = f.state(plain(), no_mods, false);
+        CHECK(s.pins[kCalls] == std::optional<bool>(false) && !s.needs_write());
+        s = edited(plain(), s, PlayerEdit::switch_module(kCalls, true));
+        // anvil.toml stops parsing between the two writes.
+        write_text(f.toml(), "disabled_modules = [\"bellows.calls\"\n");
+        PlayerSave r = save_player_state(plain(), plugin(), s, f.target());
+        CHECK(r.saved && !r.lists_clean && has(r.error, "cannot write anvil.toml") && has(file_text(f.player()), "dropped-pins = [\"calls\"]\n"));
+        CHECK(r.notes.size() == 1 && r.notes[0].level == ANVIL_LOG_WARNING && has(r.notes[0].message, "do not count"));
+        // The player repairs it; the entry is still there and still does not count.
+        write_text(f.toml(), "disabled_modules = [\"bellows.calls\"]\n");
+        PlayerState next = f.state(plain(), no_mods, false);
+        CHECK(!next.pins[kCalls] && effective_choices(plain(), plugin(), next).modules_on[kCalls] && next.needs_write());
+        r = save_player_state(plain(), plugin(), next, f.target());
+        CHECK(r.saved && r.lists_clean && !next.needs_write() && !has(file_text(f.player()), "dropped-pins") &&
+              read_anvil_settings(f.toml()).disabled_modules.empty());
+        // Other changes of anvil.toml ride in the same write as the pins.
+        write_text(f.toml(), "allow_ironman = [\"bellows.calls\", \"other\"]\nenabled_modules = [\"bellows.big\"]\n");
+        PlayerState reset = edited(plain(), f.state(plain(), no_mods, false), PlayerEdit::reset_plugin());
+        PlayerSaveTarget target = f.target();
+        target.also = {{"allow_ironman", "bellows.calls", false}};
+        r = save_player_state(plain(), plugin(), reset, target);
+        const AnvilSettings after = read_anvil_settings(f.toml());
+        CHECK(r.saved && r.lists_clean && after.enabled_modules.empty() && after.allow_ironman == std::vector<std::string>{"other"});
+    });
+
+    run("player save: the five newest backups stay", [&] {
+        const Folder f("backups");
+        const fs::path root = f.anvil / "data" / "anvil" / "backup";
+        for (const char* name : {"2026-12-01T100000Z", "2026-12-02T100000Z", "2026-12-03T100000Z", "2026-12-03T110000Z",
+                                 "2026-12-03T120000Z", "2026-12-03T130000Z", "2026-12-03T140000Z", "mine", "2026-12-03"}) {
+            write_text(root / name / "anvil.toml", "x = 1\n");
+        }
+        prune_player_backups(f.anvil);
+        CHECK(!fs::exists(root / "2026-12-01T100000Z") && !fs::exists(root / "2026-12-02T100000Z"));
+        CHECK(fs::exists(root / "2026-12-03T100000Z") && fs::exists(root / "2026-12-03T140000Z"));
+        // A folder Anvil did not name is someone else's.
+        CHECK(fs::exists(root / "mine") && fs::exists(root / "2026-12-03"));
+        // A copy that is already there is the older file, and stays.
+        PlayerBackup backup{f.anvil, "2026-12-03T140000Z"};
+        write_text(f.toml(), "x = 2\n");
+        std::string error;
+        CHECK(backup_file(backup, f.toml(), "anvil.toml", error) && file_text(root / "2026-12-03T140000Z" / "anvil.toml") == "x = 1\n");
+        CHECK(backup_file(backup, f.anvil / "none.toml", "none.toml", error) && !fs::exists(backup.dir() / "none.toml"));
+        CHECK(new_player_backup(f.anvil).time.size() == 18 && backup.shown() == "data/anvil/backup/2026-12-03T140000Z");
+    });
+
+    run("last start: the modules in effect and the profile underneath (ADR 0023, point 14)", [&] {
+        LastStart last;
+        last.anvil_version = "1.29.0";
+        last.written = "2026-12-03T18:15:00Z";
+        last.profiles["bellows"] = {"custom", "custom", "auto"};
+        last.profiles["older"] = {"auto", "default", ""};
+        last.modules["bellows"] = {{"fast", false}, {"big", true}};
+        const std::string text = last_start_text(last);
+        CHECK(has(text, "\"bellows\" = { selected = \"custom\", resolved = \"custom\", base = \"auto\" }\n"));
+        CHECK(has(text, "\"older\" = { selected = \"auto\", resolved = \"default\" }\n"));
+        CHECK(has(text, "\n[modules.\"bellows\"]\nbig = true\nfast = false\n"));
+        std::string error;
+        const std::optional<LastStart> back = parse_last_start(text, error);
+        CHECK(back && *back == last);
+        // A record from before these keys reads with none of them.
+        const std::optional<LastStart> earlier_record =
+            parse_last_start("format = 1\nanvil = \"1.28.0\"\n[profiles]\n\"bellows\" = { selected = \"auto\", resolved = \"mt3\" }\n", error);
+        CHECK(earlier_record && earlier_record->modules.empty() && earlier_record->profiles.at("bellows").base.empty());
     });
 }

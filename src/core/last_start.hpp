@@ -46,9 +46,16 @@ struct LastStart {
     struct Profile {
         std::string selected;
         std::string resolved;
+        // ADR 0023, point 14: the profile under the player's layer ("auto" or
+        // an id); "" in a record written before it.
+        std::string base;
         bool operator==(const Profile&) const = default;
     };
     std::map<std::string, Profile> profiles;
+    // ADR 0023, point 14: by plugin id, then module id: the switch in effect
+    // of every module of each plugin that resolved. None in a record written
+    // before it: the lists and the profile say the switches then.
+    std::map<std::string, std::map<std::string, bool>> modules;
 
     bool operator==(const LastStart&) const = default;
 };
