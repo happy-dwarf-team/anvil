@@ -427,8 +427,12 @@ std::vector<std::string> write_lines(const GameReport& report) {
         lines.push_back("makes the approved copy of " + c.id + " from mod '" +
                         report.plan.mods[static_cast<size_t>(c.mod)].mod.name + "' at " + shown(c.to));
     }
-    for (const PlannedRetiredMove& m : w.retired) {
-        lines.push_back("moves the retired setting(s) " + m.move.removed + " of " + m.plugin + " into anvil.toml");
+    // ADR 0023, point 13.
+    for (const PlannedPlayerFile& f : w.player_files) {
+        std::string line = "writes the player's choices for " + f.plugin + " in " + shown(f.player_file) + " as format 2";
+        if (!f.state.dropped_pins.empty()) line += ", and takes its module entries that no longer count out of anvil.toml";
+        if (!f.state.grants.empty()) line += ", and adds the opt-in a retired setting grants to anvil.toml";
+        lines.push_back(std::move(line));
     }
     return lines;
 }
@@ -642,15 +646,21 @@ std::string game_json(const GameReport& report) {
         out += std::string(i == 0 ? "" : ", ") + "{\"id\": " + json_string(c.id) + ", \"mod\": " +
                json_string(report.plan.mods[static_cast<size_t>(c.mod)].mod.name) + ", \"to\": " + json_string(shown(c.to)) + "}";
     }
-    out += "], \"retired\": [";
-    for (size_t i = 0; i < w.retired.size(); ++i) {
-        const PlannedRetiredMove& m = w.retired[i];
-        out += std::string(i == 0 ? "" : ", ") + "{\"plugin\": " + json_string(m.plugin) + ", \"settings\": " +
-               json_string(m.move.removed) + ", \"anvil_toml\": [";
-        for (size_t j = 0; j < m.move.edits.size(); ++j) {
-            const ListEdit& e = m.move.edits[j];
-            out += std::string(j == 0 ? "" : ", ") + "{\"key\": " + json_string(e.key) + ", \"id\": " + json_string(e.id) +
-                   ", \"listed\": " + (e.listed ? "true" : "false") + "}";
+    out += "], \"player_files\": [";
+    for (size_t i = 0; i < w.player_files.size(); ++i) {
+        const PlannedPlayerFile& f = w.player_files[i];
+        out += std::string(i == 0 ? "" : ", ") + "{\"plugin\": " + json_string(f.plugin) + ", \"file\": " +
+               json_string(shown(f.player_file)) + ", \"migrates\": " + (f.state.migrates ? "true" : "false") +
+               ", \"dropped_pins\": [";
+        for (size_t j = 0; j < f.state.dropped_pins.size(); ++j) {
+            out += (j == 0 ? "" : ", ") + json_string(f.plugin + "." + f.state.dropped_pins[j]);
+        }
+        out += "], \"grants\": [";
+        for (size_t j = 0; j < f.state.grants.size(); ++j) {
+            const RetiredGrant& g = f.state.grants[j];
+            out += std::string(j == 0 ? "" : ", ") + "{\"module\": " + json_string(f.plugin + "." + g.module) +
+                   ", \"ironman\": " + (g.ironman ? "true" : "false") + ", \"multiplayer\": " +
+                   (g.multiplayer ? "true" : "false") + "}";
         }
         out += "]}";
     }

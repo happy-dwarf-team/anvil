@@ -6,6 +6,7 @@
 #include "list_declined.hpp"
 #include "mod_plugins.hpp"
 #include "plugin_inventory.hpp"
+#include "plugin_settings.hpp"
 #include "plugin_translation.hpp"
 #include "resolver.hpp"
 #include "settings.hpp"
@@ -27,7 +28,6 @@ namespace anvil {
 
 class PluginRecord;
 class PluginSet;
-class PluginSettings;
 class ServiceBus;
 
 // What anvil.control reports on. The runtime fills it once the plugins are
@@ -41,8 +41,9 @@ struct ControlSources {
     const PluginSet* plugins = nullptr;
     const GameplayPolicy* policy = nullptr;  // may be null
     std::vector<std::string> disabled;       // disabled_plugins at this start
-    // The other lists of anvil.toml as this start read them (after the move
-    // of retired settings, ADR 0013): the opt-ins and the module switches.
+    // The other lists of anvil.toml as this start read them (StartPlan::lists,
+    // ADR 0023): the opt-ins, and the module switches of plugins whose
+    // choices were not read.
     std::vector<std::string> allow_ironman;
     std::vector<std::string> allow_multiplayer;
     std::vector<std::string> enabled_modules;
@@ -188,14 +189,17 @@ public:
     // anvil-overlay and the plugins it needs, by id: the overlay does not
     // turn them off.
     bool needed_by_overlay(std::string_view plugin_id) const { return needed_.contains(plugin_id); }
-    // Settings profiles (ADR 0015). profile_to_custom writes the profile's
-    // module switches into anvil.toml and makes its values the player's file.
+    // Settings profiles (ADR 0015) and the player's own choices over them
+    // (ADR 0023). profile_to_custom does nothing since 1.29: Custom is the
+    // player's layer not being empty, not a copy of a profile.
     bool profile(std::string_view plugin_id, AnvilControlProfile& out) const;
     AnvilResult profile_to_custom(std::string_view plugin_id, std::string_view by, std::string& error);
-    // A change of `setting` would leave the profile the player's file chose
-    // (any declared setting but the selector, under a profile). Whether the
-    // value fits is the caller's to check first (PluginSettings::check).
-    bool leaves_profile(std::string_view plugin_id, AnvilSetting setting) const;
+    // One change of a plugin's choices (ADR 0023, points 9 and 10), which its
+    // settings carry out and save: refused with WRONG_PHASE when a multiplayer
+    // session runs and it would move a setting that counts. NOT_FOUND for an
+    // unknown plugin. Must not be called with a lock of this object held: it
+    // runs the plugin's callbacks.
+    PluginSettings::Change edit_choices(std::string_view plugin_id, const PlayerEdit& edit);
 
 private:
     struct CrashCache {
@@ -220,15 +224,15 @@ private:
         std::string key;
     };
     std::optional<Target> target(std::string_view key) const;
-    // ADR 0015: the module switches of a plugin's profile, at this start and
-    // as the player's file chose for the next; nullopt under Custom.
-    std::optional<std::vector<bool>> profile_modules(const PluginRecord& plugin, bool next) const;
-    AnvilResult to_custom_locked(const PluginRecord& plugin, std::string_view by, std::string& error);
+    // A module's switch of a plugin whose choices are held by its settings.
+    AnvilResult module_switch_set(const Target& t, bool on, std::string_view by, std::string& error);
     // The lists of anvil.toml: as this start read them, and now.
     struct Lists {
         std::set<std::string, std::less<>> ironman, multiplayer, enabled_modules, disabled_modules;
     };
     bool state_of(const Target& t, uint32_t which, AnvilControlSwitch& out) const;  // mutex_ held
+    // What a save did to anvil.toml, in next_ and disabled_next_; mutex_ held.
+    void lists_changed(const std::vector<ListEdit>& edits);
     // The hash line of a handle (ADR 0013): "<key> <version>" and the values
     // in effect of the owner's settings that count, names sorted.
     std::string hash_line(const PluginRecord& p, const std::string& key, const Module* module) const;

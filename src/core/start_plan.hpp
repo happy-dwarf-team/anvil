@@ -5,6 +5,7 @@
 #include "discovery.hpp"
 #include "manifest.hpp"
 #include "mod_plugins.hpp"
+#include "player_state.hpp"
 #include "plugin_inventory.hpp"
 #include "profiles.hpp"
 #include "resolver.hpp"
@@ -24,17 +25,21 @@
 namespace anvil {
 
 // What the player chose for a start, as saved: anvil.toml, the approvals in
-// trust.toml, and the player's settings file of each plugin whose
-// settings.toml retires settings (ADR 0013, point 4), whose values move
-// into anvil.toml at the start.
+// trust.toml, and the player's file of each plugin that declares settings or
+// modules (ADR 0023): the player's own values and switches.
 struct PlayerChoices {
     AnvilSettings anvil_toml;
     TrustFile trust;
-    // anvil/data/<id>/settings.toml by plugin id; nullopt: there is none.
-    std::map<std::string, std::optional<std::string>> settings_files;
-    // anvil/data/anvil/retired-moved.toml: retired values anvil.toml has
-    // already, still in a player's file that could not be written.
+    // anvil/data/<id>/settings.toml by plugin id, as it is on disk.
+    std::map<std::string, PlayerFileText> settings_files;
+    // anvil/data/anvil/retired-moved.toml of the releases before ADR 0023:
+    // retired values anvil.toml has already, still in a player's file that
+    // could not be written. Read one last time, for the migration (point 12).
     MovedRetiredRecord moved_retired;
+    // anvil/data/anvil/last-start.toml says the last start was an Anvil
+    // before 1.29 (point 12: what 1.28 held as a custom set that was not in
+    // use is set aside instead of read as pins).
+    bool earlier_start = false;
 };
 
 // Reads the player's choices for the plugins of `inventory`. The loader,
@@ -91,11 +96,15 @@ struct PlannedPlugin {
     // implies (add_implied_dependencies) and `folder` as above; empty when
     // it does not parse.
     std::optional<Manifest> manifest;
-    // By [[modules]] entry: on or off at this start (the plan's lists, or
-    // the settings profile in effect).
+    // The player's choices for it as the files hold them (ADR 0023), and what
+    // they give at this start; nullopt without a plugin.toml that parses, and
+    // while its settings.toml does not parse or fit (the choices wait).
+    std::optional<PlayerState> choices;
+    std::optional<EffectiveChoices> effective;
+    // By [[modules]] entry: on or off at this start (`effective`'s).
     std::vector<bool> modules_on;
     // A plugin with a profile selector (ADR 0015): the profile chosen and
-    // the one in effect, resolved against the mod set.
+    // the one in effect, resolved against the mod set (`effective`'s).
     std::optional<ProfileResolution> profile;
     std::string approved_hash;  // a mod's plugin: the approved copy's hash
     bool makes_copy = false;    // the start makes its approved copy first (StartWrites::copies)
@@ -123,7 +132,20 @@ struct PlannedCopy {
     std::string hash;
 };
 
-// A plugin's retired settings to move into anvil.toml.
+// A plugin whose files do not hold its player's choices as the plan read them
+// (ADR 0023, point 13): its file is in an earlier shape, entries of the module
+// lists no longer count, or a retired value's opt-in is to reach anvil.toml.
+struct PlannedPlayerFile {
+    std::string plugin;
+    std::filesystem::path player_file;  // anvil/data/<id>/settings.toml
+    PlayerFileText read_as;             // the file as the plan read it
+    Manifest manifest;
+    SettingsFile schema;
+    PlayerState state;  // what save_player_state writes
+};
+
+// A plugin's retired settings to move into anvil.toml (releases before ADR
+// 0023; no plan holds one now).
 struct PlannedRetiredMove {
     std::string plugin;
     std::filesystem::path player_file;  // anvil/data/<id>/settings.toml
@@ -140,11 +162,16 @@ struct StartWrites {
     // unfinished copies); none while trust.toml does not parse.
     std::vector<std::filesystem::path> remove;
     std::vector<PlannedCopy> copies;
-    std::vector<PlannedRetiredMove> retired;  // only the moves that write
-    // Plugins whose entries leave the record of moved retired settings, as
-    // their files no longer hold them (not a write the player sees).
+    // The players' files to write in format 2, with what leaves or reaches
+    // anvil.toml (carry_out_player_files). None in a benchmark start, which
+    // reads the earlier shape in memory.
+    std::vector<PlannedPlayerFile> player_files;
+    // Plugins whose entries leave retired-moved.toml (releases before ADR
+    // 0023), as their files hold no retired value (not a write the player
+    // sees); the plugins of `player_files` leave it once their file is written.
     std::vector<std::string> forget_moved;
-    bool empty() const { return remove.empty() && copies.empty() && retired.empty(); }
+    std::vector<PlannedRetiredMove> retired;  // always empty: the Manager's host still names it
+    bool empty() const { return remove.empty() && copies.empty() && player_files.empty(); }
 };
 
 // Start plan (GLOSSARY, ADR 0014): what one start would do with the plugins
@@ -156,13 +183,16 @@ struct StartPlan {
     bool safe_mode = false;
     std::vector<PlannedPlugin> load;     // the load order: early plugins first, then main
     std::vector<PlannedPlugin> skipped;  // as the log lists them: at discovery, then the resolver's
-    // anvil.toml as it applies at this start: after the retired settings moved.
+    // anvil.toml as it applies at this start: without the entries of the
+    // module lists that no longer count (PlayerState::dropped_pins) and with
+    // the opt-ins retired values grant (ADR 0023, points 8 and 11).
     AnvilSettings lists;
     // The playset's plugins, decided against trust.toml (design §14), by
     // PluginInventory::mods. A Shadowed one has no PlannedPlugin.
     std::vector<ModPlugin> mods;
     std::vector<std::string> warnings;  // trust.toml that does not parse
-    // Retired settings that cannot move (their player's file does not parse).
+    // By plugin id, for the log in the plugin's name: what a benchmark start
+    // read in memory and left in the files.
     std::vector<std::pair<std::string, RetiredMoveNote>> notes;
     StartWrites writes;
 
@@ -181,6 +211,30 @@ struct StartPlan {
 // against the game, conflicts, dependencies, cycles).
 StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choices, const StartConditions& conditions);
 
+// What carrying the plan's player files out left (ADR 0023, point 13).
+struct PlayerFilesOutcome {
+    // By plugin id: the state the files hold now, of every planned write that
+    // was saved; one that was not keeps the plan's state, which still says
+    // needs_write().
+    std::map<std::string, PlayerState> states;
+    // Lines for the log, in the plugin's name ("anvil" for the record of
+    // moved retired settings and the backups): what each write did, and each
+    // file that was left alone with the reason.
+    struct Note {
+        std::string plugin;
+        AnvilLogLevel level = ANVIL_LOG_INFO;
+        std::string message;
+    };
+    std::vector<Note> notes;
+};
+// Writes the plan's player files, one backup folder for all of them, then
+// drops from retired-moved.toml the plugins whose files no longer hold the
+// values it records (the file goes with its last entry, after a copy to the
+// backup), and keeps the five newest backups.
+PlayerFilesOutcome carry_out_player_files(const StartPlan& plan, const PlayerChoices& choices,
+                                          const std::filesystem::path& anvil_dir);
+
+// Releases before ADR 0023; the Manager's host still calls it.
 // Carries a planned move out later than the plan was made (the Manager,
 // before a switch the player makes): planned again from the player's file
 // and anvil.toml as they are now, so a value saved since the plan stays.

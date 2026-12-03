@@ -118,7 +118,7 @@ void start_plan_tests() {
         CHECK(inv.local[0].check.manifest.manifest && inv.local[0].check.settings_fit);
         const StartPlan after = plan_start(inv, {}, {});
         CHECK(loaded(after) == loaded(before) && after.skipped.size() == before.skipped.size());
-        CHECK(after.writes.retired.size() == before.writes.retired.size());
+        CHECK(after.writes.player_files.size() == before.writes.player_files.size());
     });
     run("start plan: the load order, and dependencies that do not load as the player reads them", [] {
         PluginInventory inv = inventory({local("anvil-map", requires_plugin("mei")), local("mei"),
@@ -199,9 +199,9 @@ void start_plan_tests() {
                 return p.not_loading == NotLoading::Off && p.disabled && p.why.code == "all_disabled";
             }));
         }
-        // On, the same folder writes: the revoked copy goes, the retired setting moves.
+        // On, the same folder writes: the revoked copy goes, the player's file is written in format 2.
         const StartPlan on = plan_start(inv, choices, {});
-        CHECK(on.writes.remove.size() == 1 && on.writes.retired.size() == 1);
+        CHECK(on.writes.remove.size() == 1 && on.writes.player_files.size() == 1);
     });
 
     run("start plan: safe mode loads only the standard plugins, and leaves out one a crash was in", [] {
@@ -330,49 +330,62 @@ void start_plan_tests() {
               contains(i18n::english(plan.skipped[0].why), "mod 'Mod B' has this plugin too"));
     });
 
-    run("start plan: a retired setting turns its module off in the plan before the start that moves it", [] {
+    run("start plan: a retired setting turns its module off in the plan, as the player's own switch (ADR 0023)", [] {
         const PluginInventory inv = inventory({lode()});
         PlayerChoices choices;
         choices.settings_files["lode"] = "flows_mode = \"off\"\n";
         StartPlan plan = plan_start(inv, choices, {});
         // What the Manager and anvil check --game show before that start, and what the start does: the same.
-        CHECK(plan.lists.disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(choices.anvil_toml.disabled_modules.empty());  // the saved file is as it was
+        // The switch is the player's own entry of the plugin's file, so no list of anvil.toml names the module.
+        CHECK(plan.lists.disabled_modules.empty() && choices.anvil_toml.disabled_modules.empty());
         CHECK(entry(plan, "lode").modules_on == std::vector<bool>{false});
-        CHECK(plan.writes.retired.size() == 1 && plan.writes.retired[0].plugin == "lode" &&
-              plan.writes.retired[0].player_file == kAnvil / "data" / "lode" / "settings.toml");
-        // A value not in `off` keeps the module on; the value still leaves the player's file.
+        CHECK(entry(plan, "lode").effective && entry(plan, "lode").effective->module_from[0] == ChoiceFrom::Own);
+        CHECK(plan.writes.player_files.size() == 1 && plan.writes.player_files[0].plugin == "lode" &&
+              plan.writes.player_files[0].player_file == kAnvil / "data" / "lode" / "settings.toml" &&
+              plan.writes.player_files[0].state.own.modules[0] == std::optional<bool>(false));
+        // An entry of anvil.toml for that module does not count any more, and leaves it with the write.
+        choices.anvil_toml.enabled_modules = {"lode.flows"};
+        plan = plan_start(inv, choices, {});
+        CHECK(entry(plan, "lode").modules_on == std::vector<bool>{false} && plan.lists.enabled_modules.empty());
+        CHECK(plan.writes.player_files.size() == 1 &&
+              plan.writes.player_files[0].state.dropped_pins == std::vector<std::string>{"flows"});
+        choices.anvil_toml.enabled_modules.clear();
+        // A value not in `off` keeps the module on; the file is still written in format 2, without the value.
         choices.settings_files["lode"] = "flows_mode = \"on\"\n";
         plan = plan_start(inv, choices, {});
-        CHECK(entry(plan, "lode").modules_on == std::vector<bool>{true} && plan.writes.retired.size() == 1);
-        // A value the record of moved retired settings holds (its file could not be written
-        // after anvil.toml was): anvil.toml decides the module, the value only leaves the file.
+        CHECK(entry(plan, "lode").modules_on == std::vector<bool>{true} && plan.writes.player_files.size() == 1 &&
+              !plan.writes.player_files[0].state.own.modules[0]);
+        // A value the record of moved retired settings holds (a release before 1.29 could not write the
+        // file after anvil.toml): anvil.toml decides the module, and the write takes the plugin off the record.
         choices.settings_files["lode"] = "flows_mode = \"off\"\n";
         choices.moved_retired["lode"] = {{"flows_mode", "\"off\""}};
         plan = plan_start(inv, choices, {});
         CHECK(entry(plan, "lode").modules_on == std::vector<bool>{true} && plan.lists.disabled_modules.empty());
-        CHECK(plan.writes.retired.size() == 1 && plan.writes.retired[0].move.edits.empty() &&
-              plan.writes.retired[0].move.writes_player_file && plan.writes.forget_moved.empty());
+        CHECK(plan.writes.player_files.size() == 1 && !plan.writes.player_files[0].state.own.modules[0] &&
+              plan.writes.forget_moved.empty());
         // A recorded plugin whose file holds no retired value any more leaves the record.
         choices.settings_files["lode"] = std::nullopt;
         plan = plan_start(inv, choices, {});
-        CHECK(plan.writes.retired.empty() && plan.writes.forget_moved == std::vector<std::string>{"lode"});
+        CHECK(plan.writes.player_files.empty() && plan.writes.forget_moved == std::vector<std::string>{"lode"});
         choices.moved_retired.clear();
-        // A benchmark start: the module is off for that start only, and nothing is written (benchmark-v1.md §2).
+        // A benchmark start: the earlier shape is read in memory, and nothing is written (benchmark-v1.md §2).
         choices.settings_files["lode"] = "flows_mode = \"off\"\n";
         StartConditions bench;
         bench.benchmark = BenchmarkArm{true, "lode"};
         plan = plan_start(inv, choices, bench);
         CHECK(entry(plan, "lode").modules_on == std::vector<bool>{false} && plan.writes.empty());
-        CHECK(plan.notes.size() == 2 && plan.notes[0].second.message.find("at this benchmark start") != std::string::npos &&
-              plan.notes[1].second.message.find("stay for the next start") != std::string::npos);
-        // A second folder with the same id moves nothing: its data/<id> is the first one's.
+        CHECK(plan.notes.size() == 1 && plan.notes[0].first == "lode" &&
+              plan.notes[0].second.message.find("stay for the next start") != std::string::npos);
+        // A second folder with the same id writes nothing: data/<id> is the first one's, read by its rules,
+        // which know no retired setting (the name is kept in the file as one this copy cannot use).
         InventoryPlugin winner = local("lode", "\n[[modules]]\nid = \"flows\"\nname = \"Flows\"\naffects_gameplay = false\n");
         InventoryPlugin second = lode();
         second.folder = kAnvil / "plugins" / "lode-copy";
         if (second.check.manifest.manifest) second.check.manifest.manifest->folder = second.folder;
         plan = plan_start(inventory({winner, second}), choices, {});
-        CHECK(plan.writes.empty() && entry(plan, "lode").modules_on == std::vector<bool>{true});
+        CHECK(entry(plan, "lode").modules_on == std::vector<bool>{true});
+        CHECK(plan.writes.player_files.size() == 1 && !plan.writes.player_files[0].state.own.modules[0] &&
+              plan.writes.player_files[0].state.own.kept_values.size() == 1);
         CHECK(plan.skipped.size() == 1 && plan.skipped[0].why.code == "duplicate_id");
         // The first folder of the id fails another check and a later one loads: the first one's
         // retired rules leave the loaded one's data/<id> alone too.
@@ -382,21 +395,30 @@ void start_plan_tests() {
         if (winner.check.manifest.manifest) winner.check.manifest.manifest->folder = winner.folder;
         plan = plan_start(inventory({failing, winner}), choices, {});
         CHECK(loaded(plan) == "lode" && entry(plan, "lode").folder == winner.folder);
-        CHECK(plan.writes.empty() && entry(plan, "lode").modules_on == std::vector<bool>{true});
-        // Neither folder loads: the first one moves, once.
+        CHECK(entry(plan, "lode").modules_on == std::vector<bool>{true});
+        CHECK(plan.writes.player_files.size() == 1 && !plan.writes.player_files[0].state.own.modules[0]);
+        // Neither folder loads: the first one's rules write the file, once.
         failing.check.skip = i18n::Message("needs a newer Anvil");
         InventoryPlugin failing_too = lode();
         failing_too.folder = kAnvil / "plugins" / "lode-old";
         failing_too.check.skip = i18n::Message("needs a newer Anvil");
         plan = plan_start(inventory({failing, failing_too}), choices, {});
-        CHECK(plan.load.empty() && plan.writes.retired.size() == 1);
-        // No player's file: nothing to move.
+        CHECK(plan.load.empty() && plan.writes.player_files.size() == 1 &&
+              plan.writes.player_files[0].state.own.modules[0] == std::optional<bool>(false));
+        // No player's file: nothing to write.
         choices.settings_files["lode"] = std::nullopt;
         plan = plan_start(inv, choices, {});
         CHECK(plan.writes.empty() && entry(plan, "lode").modules_on == std::vector<bool>{true});
-        // A player's file that does not parse: a note, nothing moves.
+        // A player's file that does not parse is never written over (anvil#694): the plugin's own
+        // warning names it, the layers underneath apply.
         choices.settings_files["lode"] = "flows_mode = \n";
         plan = plan_start(inv, choices, {});
-        CHECK(plan.writes.empty() && plan.notes.size() == 1 && plan.notes[0].first == "lode");
+        CHECK(plan.writes.empty() && plan.notes.empty() && entry(plan, "lode").modules_on == std::vector<bool>{true});
+        CHECK(entry(plan, "lode").choices && !entry(plan, "lode").choices->usable &&
+              entry(plan, "lode").choices->warnings.size() == 1);
+        // So is a file that exists and cannot be read.
+        choices.settings_files["lode"] = PlayerFileText(std::nullopt, true);
+        plan = plan_start(inv, choices, {});
+        CHECK(plan.writes.empty() && entry(plan, "lode").choices && !entry(plan, "lode").choices->usable);
     });
 }

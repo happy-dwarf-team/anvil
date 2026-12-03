@@ -67,8 +67,16 @@ The mods enabled in the playset a start reads, each with its descriptor, name, v
 _Avoid_: playset (the game's file and its whole list), mod list, load order
 
 **Settings profile**:
-A set of module switches and setting values that a plugin declares in its `settings.toml` with the mods it suits; under Automatic the start plan picks the first whose `match` holds for the mod set, and Custom is the player's own set (ADR 0015).
+A set of module switches and setting values that a plugin declares in its `settings.toml` with the mods it suits; under Automatic the start plan picks the first whose `match` holds for the mod set. It applies wherever the player's layer says nothing; Custom means that layer is not empty (ADR 0015, ADR 0023).
 _Avoid_: preset, configuration, access profile (Bellows' learned file lists)
+
+**Player's layer**:
+The choices a player made for one plugin: the values and module switches in `anvil/data/<id>/settings.toml` and the plugin's module pins. A value in effect is the player's layer's where it has an entry, else the settings profile's, else the plugin's default (ADR 0023).
+_Avoid_: custom set (1.28's copy of a profile), overrides, user settings
+
+**Module pin**:
+An entry of `enabled_modules` or `disabled_modules` in `anvil.toml`: it wins over the plugin's file and counts as part of the player's layer. People and scripts write pins; the Manager and the overlay write a module's switch to the plugin's file (ADR 0023, which says "pin" for short).
+_Avoid_: forced module, module override
 
 **Plugin catalog**:
 The list of the team's plugins that the Manager offers to install, each pinned to one release zip by its size and SHA-256 (`catalog/plugins.json`).

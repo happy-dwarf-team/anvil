@@ -291,17 +291,17 @@ PlayerFile parse_player_file(const SettingsFile& schema, const Manifest& manifes
     return out;
 }
 
-PlayerFile load_player_file(const SettingsFile& schema, const Manifest& manifest, const std::filesystem::path& file) {
-    const PlayerSettings loaded = load_player_settings(schema, file);
-    if (!loaded.file_text) {
-        PlayerFile out = parse_player_file(schema, manifest, std::nullopt);
-        if (std::find(loaded.warnings.begin(), loaded.warnings.end(), kUnreadablePlayerFile) != loaded.warnings.end()) {
-            out.read = PlayerFile::Read::Unreadable;
-            out.warnings.push_back(kUnreadablePlayerFile);
-        }
-        return out;
+PlayerFile player_file_of(const SettingsFile& schema, const Manifest& manifest, const PlayerFileText& file) {
+    PlayerFile out = parse_player_file(schema, manifest, file.text);
+    if (!file.text && file.unreadable) {
+        out.read = PlayerFile::Read::Unreadable;
+        out.warnings.push_back(kUnreadablePlayerFile);
     }
-    return parse_player_file(schema, manifest, loaded.file_text);
+    return out;
+}
+
+PlayerFile load_player_file(const SettingsFile& schema, const Manifest& manifest, const std::filesystem::path& file) {
+    return player_file_of(schema, manifest, read_player_file_text(file));
 }
 
 PlayerState read_player_state(const SettingsFile& schema, const Manifest& manifest, const PlayerFile& file,
@@ -489,6 +489,15 @@ EffectiveChoices effective_choices(const SettingsFile& schema, const Manifest& m
     e.values[selector->id].integer = selector_index(*selector, r.resolved).value_or(0);
     e.profile = std::move(r);
     return e;
+}
+
+std::string choices_log_line(const SettingsFile& schema, const EffectiveChoices& e) {
+    if (!e.profile) return {};
+    if (!e.profile->custom()) return profile_log_line(schema, *e.profile);
+    const std::string under = "'" + e.underneath + "'";
+    return "settings profile Custom (" + std::to_string(e.own) + (e.own == 1 ? " own choice on " : " own choices on ") +
+           (e.base == kProfileAuto ? "Automatic: " + under : under) + ")" +
+           (e.profile->source == ProfileResolution::Source::Environment ? " (environment variable)" : "");
 }
 
 // ---- edits (ADR 0023, point 9) -------------------------------------------------------

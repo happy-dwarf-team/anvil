@@ -81,6 +81,27 @@ LoadResult run_plugin_load(const PluginRecord& plugin, const AnvilHost& host, Pl
 
 }  // namespace
 
+namespace {
+
+// What a plugin's settings start from: the plan's choices, or the files' for a
+// caller that planned no start. anvil.toml is two folders above anvil/data/<id>.
+PluginChoices choices_of(const SettingsFile& schema, const Manifest& manifest, const std::filesystem::path& data_dir,
+                         std::optional<PlayerState>& state, std::optional<EffectiveChoices>& effective) {
+    const std::filesystem::path player_file = data_dir.empty() ? std::filesystem::path() : data_dir / "settings.toml";
+    const std::filesystem::path anvil_toml =
+        data_dir.empty() ? std::filesystem::path() : data_dir.parent_path().parent_path() / "anvil.toml";
+    if (!state) return read_plugin_choices(schema, manifest, player_file, anvil_toml);
+    PluginChoices c;
+    c.manifest = manifest;
+    c.state = std::move(*state);
+    c.start = effective ? std::move(*effective) : effective_choices(schema, manifest, c.state);
+    c.player_file = player_file;
+    c.anvil_toml = anvil_toml;
+    return c;
+}
+
+}  // namespace
+
 PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> skipped, Dependencies dependencies)
     : deps_(std::move(dependencies)) {
     ChangeRegistry& changes = *deps_.context->changes;
@@ -114,10 +135,13 @@ PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> 
         handle->name = p.manifest_.id;
         handle->affects_gameplay = p.manifest_.affects_gameplay;
         add_owner(*handle);
-        // The player's values and the ANVIL_<ID>_<NAME> overrides, before any plugin loads.
-        if (r.settings) {
-            const auto notes = p.settings_.init(std::move(*r.settings), r.data_dir / "settings.toml", p.manifest_.id,
-                                                deps_.environment, shared, r.profile);
+        // The player's choices and the ANVIL_<ID>_<NAME> overrides, before any
+        // plugin loads. A plugin with modules and no settings.toml has choices
+        // too: its modules' switches (ADR 0023).
+        if (r.settings || r.choices) {
+            SettingsFile schema = r.settings ? std::move(*r.settings) : SettingsFile{};
+            PluginChoices choices = choices_of(schema, p.manifest_, r.data_dir, r.choices, r.effective);
+            const auto notes = p.settings_.init(std::move(schema), std::move(choices), deps_.environment, shared);
             for (const auto& note : notes) log(note.level, p.manifest_.id, note.message);
         }
         deps_.policy->add(p.manifest_, handle->owner);
@@ -144,11 +168,14 @@ PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> 
                 slot.handle = module.get();
                 p.module_handles_.push_back(std::move(module));
             } else {
-                log(ANVIL_LOG_INFO, "anvil",
-                    slot.key + ": module off at this start (" +
-                        (r.profile && !r.profile->custom() ? "settings profile '" + r.profile->resolved + "'"
-                                                           : std::string("anvil.toml")) +
-                        ")");
+                // Who says so: the player (their file, or a pin in anvil.toml), the profile, or plugin.toml.
+                const EffectiveChoices& start = p.settings_.start();
+                const ChoiceFrom from = p.settings_.has_choices() && i < start.module_from.size() ? start.module_from[i] : ChoiceFrom::Pin;
+                const std::string by = from == ChoiceFrom::Pin    ? "anvil.toml"
+                                       : from == ChoiceFrom::Own  ? "the player's choice in data/" + p.manifest_.id + "/settings.toml"
+                                       : from == ChoiceFrom::Profile ? "settings profile '" + start.underneath + "'"
+                                                                     : "its default in plugin.toml";
+                log(ANVIL_LOG_INFO, "anvil", slot.key + ": module off at this start (" + by + ")");
             }
             p.modules_.push_back(std::move(slot));
         }
@@ -171,9 +198,10 @@ PluginSet::PluginSet(std::vector<ResolvedPlugin> resolved, std::vector<Skipped> 
                 slot.name = p.manifest_.name + ": " + m.name;
                 p.modules_.push_back(std::move(slot));
             }
-            if (s.settings) {
-                p.settings_.init(std::move(*s.settings), s.data_dir / "settings.toml", p.manifest_.id, deps_.environment,
-                                 shared, s.profile);
+            if (s.settings || s.choices) {
+                SettingsFile schema = s.settings ? std::move(*s.settings) : SettingsFile{};
+                PluginChoices choices = choices_of(schema, p.manifest_, s.data_dir, s.choices, s.effective);
+                p.settings_.init(std::move(schema), std::move(choices), deps_.environment, shared);
                 p.settings_.save_only();
             }
         } else {

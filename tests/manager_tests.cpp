@@ -1383,7 +1383,7 @@ int main(int argc, char** argv) {
         CHECK(summaries.get(dir, "2026-11-15_08-00-00")->level == "in_plugin_code");
     });
 
-    run("plugins tab: a retired setting shows its module as the next start will have it (ADR 0014)", [] {
+    run("plugins tab: a retired setting's module is off in the next start's plan, before that start writes it (ADR 0014, ADR 0023)", [] {
         TempDir temp("retired-plan");
         const fs::path game = make_game(temp.dir / "game");
         const fs::path user = temp.dir / "user";
@@ -1400,61 +1400,49 @@ int main(int argc, char** argv) {
         options.game_dir = game;
         options.user_dir = user;
         const auto text = [](const fs::path&, const std::string& english) { return english; };
+        const auto flows_on = [](const cli::GameReport& report) {
+            const PlannedPlugin* planned = report.plan.find("lode");
+            return planned != nullptr && planned->loads() && planned->modules_on == std::vector<bool>{true};
+        };
 
-        // Before the first start after the update: anvil.toml does not list the module yet,
-        // but the start turns it off, so the tab shows it off.
+        // Before the first start after the update: the retired value is the player's own switch of the
+        // module, so the plan has it off, and no list of anvil.toml names it. The start writes the file.
         cli::GameReport report = cli::check_game(options);
-        CHECK(report.choices.anvil_toml.disabled_modules.empty());
-        CHECK(report.plan.writes.retired.size() == 1 && report.plan.writes.retired[0].plugin == "lode");
+        CHECK(report.choices.anvil_toml.disabled_modules.empty() && report.plan.lists.disabled_modules.empty());
+        CHECK(report.plan.writes.player_files.size() == 1 && report.plan.writes.player_files[0].plugin == "lode");
+        CHECK(report.plan.find("lode") != nullptr && report.plan.find("lode")->loads() && !flows_on(report));
+        // The Plugins page takes a module's switch from the lists until its host reads the plan's
+        // choices (the change that follows this one, ADR 0023): the page is built, and loads the plugin.
         PluginsSnapshot snapshot = build_plugins_snapshot(game, report, {}, text);
-        CHECK(snapshot.model.plugins.size() == 1 && snapshot.model.plugins[0].modules.size() == 1);
-        CHECK(!snapshot.model.plugins[0].modules[0].saved.on && snapshot.model.plugins[0].next.loads);
-        CHECK(contains(cli::format_game_report(report, cli::Format::Text), "the next start writes first (1):"));
-        CHECK(contains(cli::format_game_report(report, cli::Format::Json), "\"retired\": [{\"plugin\": \"lode\""));
+        CHECK(snapshot.model.plugins.size() == 1 && snapshot.model.plugins[0].modules.size() == 1 && snapshot.model.plugins[0].next.loads);
+        const std::string shown = cli::format_game_report(report, cli::Format::Text);
+        CHECK(contains(shown, "the next start writes first (1):") && contains(shown, "writes the player's choices for lode in "));
+        CHECK(contains(cli::format_game_report(report, cli::Format::Json), "\"player_files\": [{\"plugin\": \"lode\""));
         CHECK(fs::exists(player) && !fs::exists(game / "anvil" / "anvil.toml"));  // nothing written by the check
 
-        // A setting saved after the folder was read keeps the retired value (#402); the plan
-        // read the file before it, so the move is planned again from the file as it is now.
+        // A setting saved after the folder was read (#402): the plan read the file before it, and the
+        // write is refused rather than made over a file it did not read. The next plan writes it.
         write(player, "level = 5\nflows_mode = \"off\"\n");
-        CHECK(report.plan.writes.retired[0].move.player_text == "level = 3\n");  // the plan's, now stale
-
-        // The player's file cannot be replaced (another program holds it open): anvil.toml has the
-        // move, the file keeps the value (a warning), and the record of moved retired settings holds
-        // it, so the move is settled: the next start will not make it again, and the switch may go on.
-        const fs::path toml = game / "anvil" / "anvil.toml";
-        const fs::path record = moved_retired_file(game / "anvil");
-        const HANDLE held = CreateFileW(player.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        CHECK(held != INVALID_HANDLE_VALUE);
-        bool written = false;
-        bool settled = false;
-        std::vector<RetiredMoveNote> notes = carry_out_retired_move_now(report.plan.writes.retired[0], toml, &written, &settled);
-        CHECK(written && settled && contains(read(player), "flows_mode"));
-        CHECK(std::any_of(notes.begin(), notes.end(), [](const RetiredMoveNote& n) {
-            return n.level == ANVIL_LOG_WARNING && contains(n.message, "cannot remove the retired settings");
+        PlayerFilesOutcome done = carry_out_player_files(report.plan, report.choices, game / "anvil");
+        CHECK(done.states.empty() && read(player) == "level = 5\nflows_mode = \"off\"\n");
+        CHECK(std::any_of(done.notes.begin(), done.notes.end(), [](const PlayerFilesOutcome::Note& n) {
+            return n.level == ANVIL_LOG_WARNING && contains(n.message, "the next start tries again");
         }));
-        CHECK(read_moved_retired(record) == (MovedRetiredRecord{{"lode", {{"flows_mode", "\"off\""}}}}));
+        report = cli::check_game(options);
+        done = carry_out_player_files(report.plan, report.choices, game / "anvil");
+        CHECK(done.states.size() == 1 && read(player) == "# lode: your own choices. Anvil Manager and the overlay write this file.\n"
+                                                         "anvil-format = 2\nlevel = 5\nmodule-switch.flows = false\n");
+        CHECK(!fs::exists(game / "anvil" / "anvil.toml") && !fs::exists(moved_retired_file(game / "anvil")));
 
-        // The player turns the module on while the file is still held: the next start keeps it on
-        // and only tries again to remove the value.
+        // Written: the next plan reads the same choices and has nothing to write.
+        report = cli::check_game(options);
+        CHECK(report.plan.writes.empty() && !flows_on(report));
+        // A pin in anvil.toml wins over the file's own switch, as an entry a person or a script wrote does.
         std::string error;
-        CHECK(set_listed(toml, module_switch_edits("lode.flows", true, true), error));
+        CHECK(set_listed(game / "anvil" / "anvil.toml", {{"enabled_modules", "lode.flows", true}}, error));
         report = cli::check_game(options);
-        snapshot = build_plugins_snapshot(game, report, {}, text);
-        CHECK(snapshot.model.plugins[0].modules[0].saved.on && report.plan.lists.disabled_modules.empty());
-        CHECK(report.plan.writes.retired.size() == 1 && report.plan.writes.retired[0].move.edits.empty());
-        // Another switch before the start retries the removal (still held: settled all the same).
-        notes = carry_out_retired_move_now(report.plan.writes.retired[0], toml, &written, &settled);
-        CloseHandle(held);
-        CHECK(written && settled && read_anvil_settings(toml).disabled_modules.empty() && fs::exists(record));
-
-        // Released: the removal goes through, the setting saved since stays, and the record goes.
-        notes = carry_out_retired_move_now(report.plan.writes.retired[0], toml, &written, &settled);
-        CHECK(written && settled && read(player) == "level = 5\n" && !fs::exists(record));
-        CHECK(std::none_of(notes.begin(), notes.end(), [](const RetiredMoveNote& n) { return n.level == ANVIL_LOG_WARNING; }));
-        report = cli::check_game(options);
-        snapshot = build_plugins_snapshot(game, report, {}, text);
-        CHECK(report.plan.writes.empty() && snapshot.model.plugins[0].modules[0].saved.on);
-        CHECK(report.plan.lists.disabled_modules.empty());
+        CHECK(report.plan.writes.empty() && flows_on(report) && report.plan.find("lode")->effective &&
+              report.plan.find("lode")->effective->module_from[0] == ChoiceFrom::Pin);
     });
 
     run("plugins tab: the snapshot words a plugin's texts in the player's language and keeps its name", [] {

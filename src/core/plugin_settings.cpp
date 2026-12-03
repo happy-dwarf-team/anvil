@@ -1,5 +1,8 @@
 #include "plugin_settings.hpp"
 
+#include "discovery.hpp"
+#include "player_save.hpp"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -30,7 +33,32 @@ SettingValue normalized(const Setting& s, const SettingValue& v) {
     return out;
 }
 
+// The selector's option of a name; Automatic for one the plugin does not declare.
+int64_t option_of(const Setting& selector, std::string_view name) { return selector_index(selector, name).value_or(0); }
+
+const char* kLocked = "locked in a multiplayer game";
+
 }  // namespace
+
+PluginChoices read_plugin_choices(const SettingsFile& schema, Manifest manifest, std::filesystem::path player_file,
+                                  std::filesystem::path anvil_toml, const std::vector<PlaysetMod>& mods,
+                                  const std::optional<std::string>& selector) {
+    PluginChoices c;
+    c.manifest = std::move(manifest);
+    c.player_file = std::move(player_file);
+    c.anvil_toml = std::move(anvil_toml);
+    std::error_code ec;
+    const AnvilSettings lists =
+        !c.anvil_toml.empty() && std::filesystem::exists(c.anvil_toml, ec) ? read_anvil_settings(c.anvil_toml) : AnvilSettings{};
+    PlayerInputs inputs;
+    inputs.lists = &lists;
+    inputs.mods = &mods;
+    const PlayerFile file = c.player_file.empty() ? parse_player_file(schema, c.manifest, std::nullopt)
+                                                  : load_player_file(schema, c.manifest, c.player_file);
+    c.state = read_player_state(schema, c.manifest, file, inputs);
+    c.start = effective_choices(schema, c.manifest, c.state, selector);
+    return c;
+}
 
 SharedVariables shared_environment_names(const std::vector<PluginSchema>& plugins) {
     std::map<std::string, std::vector<std::string>> owners;
@@ -56,47 +84,61 @@ SharedVariables shared_environment_names(const std::vector<PluginSchema>& plugin
 
 std::vector<PluginSettings::Note> PluginSettings::init(SettingsFile schema, const std::filesystem::path& player_file,
                                                        std::string_view plugin_id, const Environment& environment,
-                                                       const SharedVariables& shared,
-                                                       std::optional<ProfileResolution> profile) {
+                                                       const SharedVariables& shared) {
+    Manifest manifest;
+    manifest.id = std::string(plugin_id);
+    // anvil/data/<id>/settings.toml: anvil.toml is three folders up.
+    const std::filesystem::path anvil_toml =
+        player_file.empty() ? std::filesystem::path() : player_file.parent_path().parent_path().parent_path() / "anvil.toml";
+    PluginChoices choices = read_plugin_choices(schema, std::move(manifest), player_file, anvil_toml);
+    return init(std::move(schema), std::move(choices), environment, shared);
+}
+
+std::vector<PluginSettings::Note> PluginSettings::init(SettingsFile schema, PluginChoices choices,
+                                                       const Environment& environment, const SharedVariables& shared) {
     std::vector<Note> notes;
     schema_ = std::move(schema);
-    player_file_ = player_file;
-    if (schema_.selector() != nullptr) profile_ = std::move(profile);
+    manifest_ = std::move(choices.manifest);
+    player_file_ = std::move(choices.player_file);
+    anvil_toml_ = std::move(choices.anvil_toml);
+    state_ = std::move(choices.state);
+    start_ = std::move(choices.start);
+    const std::string& plugin_id = manifest_.id;
     const size_t count = schema_.settings.size();
+    // Choices that were read for another copy of the plugin are read again as this one's.
+    if (state_.own.values.size() != count || state_.own.modules.size() != manifest_.modules.size()) {
+        PluginChoices again = read_plugin_choices(schema_, manifest_, player_file_, anvil_toml_);
+        state_ = std::move(again.state);
+        start_ = std::move(again.start);
+    } else if (start_.values.size() != count || start_.modules_on.size() != manifest_.modules.size()) {
+        start_ = effective_choices(schema_, manifest_, state_);
+    }
+    next_ = effective_choices(schema_, manifest_, state_);
+    has_choices_ = true;
     current_.resize(count);
-    saved_.resize(count);
-    custom_.resize(count);
     slots_.clear();
     for (size_t i = 0; i < count; ++i) slots_.push_back(std::make_unique<Slot>());
 
-    const std::string where = "data/" + std::string(plugin_id) + "/settings.toml";
-    const PlayerSettings player = load_player_settings(schema_, player_file_);
-    for (const auto& w : player.warnings) {
+    const std::string where = "data/" + plugin_id + "/settings.toml";
+    for (const auto& w : state_.warnings) {
         warnings_.push_back(where + ", " + w);
         notes.push_back({ANVIL_LOG_WARNING, warnings_.back()});
     }
-    for (const auto& s : schema_.settings) custom_[s.id] = normalized(s, player.values[s.id].value_or(s.default_value));
-    saved_ = custom_;
-    current_ = custom_;
+    for (const auto& s : schema_.settings) current_[s.id] = normalized(s, start_.values[s.id]);
+    SettingValue resolved_selector;  // the selector's slot: the profile in effect
     if (const Setting* selector = schema_.selector()) {
-        // ADR 0015: the next start's values follow the file's selector; this
-        // start's follow the plan's resolution (an override of it included).
-        saved_ = next_values(custom_[selector->id]);
-        const std::string in_effect = profile_ ? profile_->resolved : std::string(kProfileDefault);
-        if (in_effect != kProfileCustom) current_ = profile_values(schema_, in_effect, in_effect);
-        // The plugin reads the resolved profile; the apps compare the selector's
-        // saved and in-effect values, so Automatic that gave the profile it names
-        // stays Automatic there instead of showing as a change (ADR 0015, point 15).
-        resolved_selector_ = current_[selector->id];
-        resolved_selector_.integer = selector_index(*selector, in_effect).value_or(0);
-        const bool automatic = selector->options[static_cast<size_t>(custom_[selector->id].integer)].name == kProfileAuto &&
-                               profile_ && in_effect == profile_->automatic;
-        current_[selector->id] = automatic ? custom_[selector->id] : resolved_selector_;
+        resolved_selector = current_[selector->id];
+        // The plugin reads the profile in effect; the apps compare the selector's
+        // value now with the next start's, so Automatic stays Automatic there
+        // instead of showing as a change (ADR 0015, point 15).
+        if (start_.profile && start_.profile->selected == kProfileAuto) {
+            current_[selector->id].integer = option_of(*selector, kProfileAuto);
+        }
     }
     for (const auto& s : schema_.settings) {
         if (s.profile_selector) {
             // Its variable chose the profile in the plan, which logs it.
-            store(s, *slots_[s.id], resolved_selector_);
+            store(s, *slots_[s.id], resolved_selector);
             continue;
         }
         const std::string variable = setting_environment_name(plugin_id, s.name);
@@ -119,7 +161,7 @@ std::vector<PluginSettings::Note> PluginSettings::init(SettingsFile schema, cons
         store(s, *slots_[s.id], current_[s.id]);
     }
     // A retired setting's variable (a script from before its module's switch) would
-    // otherwise do nothing without a word: the switch is in anvil.toml.
+    // otherwise do nothing without a word: the module's switch replaced it.
     for (const RetiredSetting& r : schema_.retired) {
         const std::string variable = setting_environment_name(plugin_id, r.name);
         const auto text = environment ? environment(variable) : process_environment(variable);
@@ -132,7 +174,7 @@ std::vector<PluginSettings::Note> PluginSettings::init(SettingsFile schema, cons
         }
         const std::string key = std::string(plugin_id) + "." + r.module;
         warnings_.push_back(variable + ": " + r.name + " is a retired setting, replaced by the switch of module " + key +
-                            " (enabled_modules or disabled_modules in anvil.toml); ignored");
+                            "; ignored");
         notes.push_back({ANVIL_LOG_WARNING, warnings_.back()});
     }
     return notes;
@@ -191,8 +233,36 @@ std::optional<SettingValue> PluginSettings::current(AnvilSetting id) const {
 
 std::optional<SettingValue> PluginSettings::saved(AnvilSetting id) const {
     const std::lock_guard lock(mutex_);
-    if (id >= saved_.size()) return std::nullopt;
-    return saved_[id];
+    if (id >= next_.values.size() || id >= schema_.settings.size()) return std::nullopt;
+    const Setting& s = schema_.settings[id];
+    if (s.profile_selector && next_.profile) {
+        SettingValue chosen;
+        chosen.integer = option_of(s, next_.profile->selected);
+        return chosen;
+    }
+    return normalized(s, next_.values[id]);
+}
+
+EffectiveChoices PluginSettings::next() const {
+    const std::lock_guard lock(mutex_);
+    return next_;
+}
+
+PlayerState PluginSettings::choices() const {
+    const std::lock_guard lock(mutex_);
+    return state_;
+}
+
+ChoiceFrom PluginSettings::value_from(AnvilSetting id) const {
+    const std::lock_guard lock(mutex_);
+    return id < next_.value_from.size() ? next_.value_from[id] : ChoiceFrom::Default;
+}
+
+bool PluginSettings::grants(std::string_view module, bool ironman) const {
+    const std::lock_guard lock(mutex_);
+    return std::any_of(state_.grants.begin(), state_.grants.end(), [&](const RetiredGrant& g) {
+        return g.module == module && (ironman ? g.ironman : g.multiplayer);
+    });
 }
 
 AnvilResult PluginSettings::subscribe(AnvilSetting id, AnvilSettingCallback callback, void* context) {
@@ -235,44 +305,93 @@ PluginSettings::Change PluginSettings::check_text(AnvilSetting id, std::string_v
     return change;
 }
 
-PluginSettings::Change PluginSettings::set(AnvilSetting id, const SettingValue& value) {
-    if (Change refused = check(id, value); refused.result != ANVIL_OK) return refused;
+PluginSettings::Change PluginSettings::edit(const PlayerEdit& edit, const EditOptions& options) {
     Change change;
-    const Setting* s = schema_.get(id);
-    const SettingValue v = normalized(*s, value);
-    std::vector<Slot::Subscriber> notify;
-    {
-        const std::lock_guard lock(mutex_);
-        if (const Setting* selector = schema_.selector()) {
-            const int64_t custom = static_cast<int64_t>(selector->options.size() - 1);
-            if (s->profile_selector) {
-                // ADR 0015, point 12: the custom set stays in the file whatever is chosen.
-                saved_ = next_values(v);
-                if (v.integer == custom) custom_ = saved_;
-                else custom_[id] = v;
-            } else {
-                // Point 11: an option changed under a profile switches to Custom,
-                // starting from that profile's values.
-                if (saved_[selector->id].integer != custom) custom_ = saved_;
-                custom_[selector->id].integer = custom;
-                custom_[id] = v;
-                saved_ = custom_;
-            }
-            if (!player_file_.empty()) change.saved = write_player_settings(schema_, custom_, player_file_, change.error);
-        } else {
-            saved_[id] = v;
-            if (!player_file_.empty()) change.saved = write_player_settings(schema_, saved_, player_file_, change.error);
-        }
-        if (!s->restart && !save_only_) {
-            current_[id] = v;
-            store(*s, *slots_[id], v);
-            change.applied = true;
-            notify = slots_[id]->subscribers;
+    const bool sets = edit.kind == PlayerEdit::Kind::SetValue;
+    // The setting the edit names, which the plugin reads at once when it is restart = false.
+    const Setting* named = sets || edit.kind == PlayerEdit::Kind::ResetValue ? schema_.get(edit.setting) : nullptr;
+    if (sets || edit.kind == PlayerEdit::Kind::ResetValue) {
+        if (Change refused = check(edit.setting, sets ? edit.value : named != nullptr ? named->default_value : SettingValue{});
+            refused.result != ANVIL_OK) {
+            return refused;
         }
     }
-    for (const auto& subscriber : notify) subscriber.callback(id, subscriber.context);
-    change.notified = notify.size();
+    const auto locked = [&](uint32_t id) { return id < options.locked.size() && options.locked[id]; };
+    if (named != nullptr && locked(named->id)) {
+        change.result = ANVIL_ERROR_WRONG_PHASE;
+        change.error = kLocked;
+        return change;
+    }
+    struct Fire {
+        AnvilSetting id;
+        std::vector<Slot::Subscriber> subscribers;
+    };
+    std::vector<Fire> fire;
+    {
+        std::unique_lock<std::mutex> files;
+        if (options.files != nullptr) files = std::unique_lock<std::mutex>(*options.files);
+        const std::lock_guard lock(mutex_);
+        const auto apply = [&](const Setting& s, const SettingValue& value) {
+            if (s.profile_selector || s.restart || save_only_) return;
+            current_[s.id] = normalized(s, value);
+            store(s, *slots_[s.id], current_[s.id]);
+            change.applied = true;
+            fire.push_back({s.id, slots_[s.id]->subscribers});
+        };
+        // What the plugin reads of `named` from now on, also when the change cannot be saved.
+        std::optional<SettingValue> session;
+        if (!state_.usable) {
+            // Nothing of the player's own applies, so what is underneath is the next start's value.
+            change.error = "the plugin's settings.toml in anvil/data was not read, so the change is not saved";
+            if (named != nullptr && !named->profile_selector) session = sets ? edit.value : next_.values[named->id];
+        } else {
+            PlayerState state = state_;
+            std::string error;
+            if (!apply_player_edit(schema_, manifest_, state, edit, error)) {
+                change.result = ANVIL_ERROR_INVALID_ARGUMENT;
+                change.error = std::move(error);
+                return change;
+            }
+            EffectiveChoices next = effective_choices(schema_, manifest_, state);
+            for (const Setting& s : schema_.settings) {
+                if (s.profile_selector || !locked(s.id)) continue;
+                if (normalized(s, next.values[s.id]) == normalized(s, next_.values[s.id])) continue;
+                change.result = ANVIL_ERROR_WRONG_PHASE;
+                change.error = "it would change " + s.name + ", which is " + kLocked;
+                return change;
+            }
+            if (named != nullptr && !named->profile_selector) session = next.values[named->id];
+            bool keep = true;  // without a file the change holds for the session
+            if (!player_file_.empty()) {
+                PlayerSaveTarget target;
+                target.player_file = player_file_;
+                target.anvil_toml = anvil_toml_;
+                PlayerSave saved = save_player_state(schema_, manifest_, state, target);
+                change.saved = keep = saved.saved;
+                change.error = std::move(saved.error);
+                change.list_edits = std::move(saved.list_edits);
+                for (PlayerSave::Note& note : saved.notes) change.notes.push_back({note.level, std::move(note.message)});
+            }
+            if (keep) {
+                for (const Setting& s : schema_.settings) {
+                    if (&s == named || normalized(s, next.values[s.id]) == normalized(s, next_.values[s.id])) continue;
+                    apply(s, next.values[s.id]);
+                }
+                state_ = std::move(state);
+                next_ = std::move(next);
+            }
+        }
+        if (session) apply(*named, *session);
+    }
+    for (const Fire& f : fire) {
+        for (const auto& subscriber : f.subscribers) subscriber.callback(f.id, subscriber.context);
+        change.notified += f.subscribers.size();
+    }
     return change;
+}
+
+PluginSettings::Change PluginSettings::set(AnvilSetting id, const SettingValue& value) {
+    return edit(PlayerEdit::set_value(id, value));
 }
 
 PluginSettings::Change PluginSettings::set_text(AnvilSetting id, std::string_view text) {
@@ -281,76 +400,31 @@ PluginSettings::Change PluginSettings::set_text(AnvilSetting id, std::string_vie
     return set(id, *parse_setting_text(*schema_.get(id), text, error));
 }
 
-PluginSettings::Change PluginSettings::reset(AnvilSetting id) {
-    const Setting* s = schema_.get(id);
-    return set(id, s != nullptr ? s->default_value : SettingValue{});
-}
+PluginSettings::Change PluginSettings::reset(AnvilSetting id) { return edit(PlayerEdit::reset_value(id)); }
 
-std::vector<SettingValue> PluginSettings::next_values(const SettingValue& selector_value) const {
-    const Setting* selector = schema_.selector();
-    if (selector == nullptr) return custom_;
-    const std::string& name = selector->options[static_cast<size_t>(selector_value.integer)].name;
-    if (name == kProfileCustom) {
-        // Choosing Custom returns to the custom set; with none yet, it starts
-        // from the profile the file chose so far (point 12).
-        std::vector<SettingValue> values = custom_;
-        if (!custom_values_locked()) {
-            const std::string& before = selector->options[static_cast<size_t>(saved_.empty() ? 0 : saved_[selector->id].integer)].name;
-            if (before != kProfileCustom) {
-                const std::string target = before == kProfileAuto ? (profile_ ? profile_->automatic : std::string(kProfileDefault)) : before;
-                values = profile_values(schema_, target, kProfileCustom);
-            }
-        }
-        values[selector->id] = selector_value;
-        return values;
-    }
-    const std::string target = name == kProfileAuto ? (profile_ ? profile_->automatic : std::string(kProfileDefault)) : name;
-    std::vector<SettingValue> values = profile_values(schema_, target, name);
-    for (const Setting& s : schema_.settings) values[s.id] = normalized(s, values[s.id]);
-    return values;
-}
-
-std::vector<SettingValue> PluginSettings::custom_set() const {
-    const std::lock_guard lock(mutex_);
-    return custom_;
-}
-
-bool PluginSettings::has_custom_values() const {
-    const std::lock_guard lock(mutex_);
-    return custom_values_locked();
-}
-
-bool PluginSettings::custom_values_locked() const {
-    for (const Setting& s : schema_.settings) {
-        if (!s.profile_selector && s.id < custom_.size() && normalized(s, custom_[s.id]) != normalized(s, s.default_value)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-std::optional<std::string> PluginSettings::next_profile() const {
-    const Setting* selector = schema_.selector();
-    if (selector == nullptr) return std::nullopt;
-    const std::lock_guard lock(mutex_);
-    const auto index = static_cast<size_t>(saved_.empty() ? 0 : saved_[selector->id].integer);
-    const std::string& name = index < selector->options.size() ? selector->options[index].name : std::string(kProfileAuto);
-    if (name == kProfileCustom) return std::nullopt;
-    if (name == kProfileAuto) return profile_ ? profile_->automatic : std::string(kProfileDefault);
-    return name;
-}
-
-PluginSettings::Change PluginSettings::to_custom() {
+PluginSettings::Change PluginSettings::revoke_grant(std::string_view module, bool ironman) {
     Change change;
-    const Setting* selector = schema_.selector();
-    if (selector == nullptr) return change;
     const std::lock_guard lock(mutex_);
-    const int64_t custom = static_cast<int64_t>(selector->options.size() - 1);
-    if (saved_[selector->id].integer == custom) return change;
-    custom_ = saved_;
-    custom_[selector->id].integer = custom;
-    saved_ = custom_;
-    if (!player_file_.empty()) change.saved = write_player_settings(schema_, custom_, player_file_, change.error);
+    PlayerState state = state_;
+    if (!drop_grants(state, module, ironman)) return change;
+    if (player_file_.empty()) {
+        state_ = std::move(state);
+        return change;
+    }
+    PlayerSaveTarget target;
+    target.player_file = player_file_;
+    target.anvil_toml = anvil_toml_;
+    PlayerSave saved = save_player_state(schema_, manifest_, state, target);
+    change.error = std::move(saved.error);
+    change.list_edits = std::move(saved.list_edits);
+    for (PlayerSave::Note& note : saved.notes) change.notes.push_back({note.level, std::move(note.message)});
+    if (!saved.saved) {
+        change.result = ANVIL_ERROR_INTERNAL;
+        return change;
+    }
+    change.saved = true;
+    state_ = std::move(state);
+    next_ = effective_choices(schema_, manifest_, state_);
     return change;
 }
 

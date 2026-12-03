@@ -623,7 +623,7 @@ void startup_impl(const std::filesystem::path& game_dir) {
     };
 
     // The plan's writes, before any plugin loads: the approved copies
-    // trust.toml no longer names, the copies to make, the retired settings.
+    // trust.toml no longer names, the copies to make, the players' files.
     for (const std::filesystem::path& gone : plan.writes.remove) remove_tree(gone);
     std::map<int, std::string> copy_errors;  // by mod plugin
     for (const PlannedCopy& c : plan.writes.copies) {
@@ -635,24 +635,19 @@ void startup_impl(const std::filesystem::path& game_dir) {
             log_info(label + ": made the approved copy");
         }
     }
-    // A retired value whose player's file cannot be written once anvil.toml has its move
-    // goes into the record of moved retired settings, so the next start does not move it
-    // again over a switch the player makes meanwhile; it leaves once its file lost it.
-    MovedRetiredRecord moved_retired = choices.moved_retired;
-    for (const PlannedRetiredMove& m : plan.writes.retired) {
-        for (const RetiredMoveNote& note : carry_out_retired_move(m.move, m.player_file, g_runtime->anvil_dir / "anvil.toml",
-                                                                  nullptr, &moved_retired[m.plugin])) {
-            Log::instance().write(note.level, m.plugin, note.message);
-        }
-    }
-    for (const std::string& id : plan.writes.forget_moved) moved_retired.erase(id);
-    if (moved_retired_text(moved_retired) != moved_retired_text(choices.moved_retired)) {
-        if (std::string error; !write_moved_retired(moved_retired_file(g_runtime->anvil_dir), moved_retired, error)) {
-            log_warning("cannot write data/anvil/retired-moved.toml: " + error +
-                        "; the next start moves the retired values still in a player's settings.toml again");
-        }
-    }
+    // ADR 0023, point 13: a player's file in an earlier shape is written in
+    // format 2 after a copy to the backup, the entries that no longer count
+    // leave anvil.toml, and a retired value's opt-in reaches it. A benchmark
+    // start plans none of it.
+    const PlayerFilesOutcome player_files = carry_out_player_files(plan, choices, g_runtime->anvil_dir);
+    for (const PlayerFilesOutcome::Note& note : player_files.notes) Log::instance().write(note.level, note.plugin, note.message);
     for (const auto& [id, note] : plan.notes) Log::instance().write(note.level, id, note.message);
+    // The choices as the files hold them now: the saved state, else the plan's.
+    const auto choices_now = [&](const PlannedPlugin& p) -> std::optional<PlayerState> {
+        if (!p.choices) return std::nullopt;
+        const auto saved = player_files.states.find(p.id);
+        return saved != player_files.states.end() ? saved->second : *p.choices;
+    };
 
     std::map<std::string, std::vector<std::string>> shadowed;  // id -> the mods' names
     for (const ModPlugin& p : plan.mods) {
@@ -678,7 +673,8 @@ void startup_impl(const std::filesystem::path& game_dir) {
         const PluginCheck* check = check_of(inventory, plan, p);
         if (check == nullptr || !check->settings) continue;
         if (!p.profile->warning.empty()) log_warning(p.id + ": settings profile: " + p.profile->warning);
-        log_info(p.id + ": " + profile_log_line(*check->settings, *p.profile));
+        log_info(p.id + ": " + (p.effective ? choices_log_line(*check->settings, *p.effective)
+                                            : profile_log_line(*check->settings, *p.profile)));
         if (p.profile->selected == kProfileAuto && p.profile->resolved == kProfileDefault) {
             for (const std::string& line : p.profile->outside) {
                 log_info(p.id + ": " + line + "; Automatic uses '" + std::string(kProfileDefault) + "'");
@@ -713,6 +709,8 @@ void startup_impl(const std::filesystem::path& game_dir) {
         r.data_dir = g_runtime->anvil_dir / "data" / p.id;
         r.modules_on = p.modules_on;
         r.profile = p.profile;
+        r.choices = choices_now(p);
+        r.effective = p.effective;
         if (const auto failed = copy_errors.find(p.mod); failed != copy_errors.end()) {
             r.cannot_load = i18n::Message("copy_failed", {failed->second});
         }
@@ -741,10 +739,12 @@ void startup_impl(const std::filesystem::path& game_dir) {
             const PluginCheck& check = inventory.local[static_cast<size_t>(p.local)].check;
             if (check.settings_fit) s.settings = check.settings;
             s.profile = p.profile;
+            s.choices = choices_now(p);
+            s.effective = p.effective;
         }
         skipped.push_back(std::move(s));
     }
-    // The opt-ins as the retired settings left them, before the plugin set
+    // The opt-ins with those retired values grant, before the plugin set
     // gives the policy its plugins.
     g_runtime->policy->set_opt_ins(GameplayOptIns{plan.lists.allow_ironman, plan.lists.allow_multiplayer});
     PluginSet::Dependencies deps;
@@ -756,9 +756,9 @@ void startup_impl(const std::filesystem::path& game_dir) {
     // the next start's plan reads (#461).
     release_symbols(*g_runtime->inventory);
     crash::attach_plugins(g_runtime->plugins.get());
-    // What this start used (ADR 0013, point 8), now that the retired settings
-    // moved and every plugin's settings were read: the Manager marks what
-    // changes at the next start from it.
+    // What this start used (ADR 0013, point 8; ADR 0023, point 14), now that
+    // every plugin's choices were read: the Manager marks what changes at the
+    // next start from it.
     {
         LastStart last;
         last.anvil_version = kAnvilVersion;
@@ -773,12 +773,21 @@ void startup_impl(const std::filesystem::path& game_dir) {
         for (size_t i = 0; i < g_runtime->plugins->resolved_count(); ++i) {
             const PluginRecord& p = g_runtime->plugins->at(i);
             const PluginSettings& values = p.settings();
-            if (values.size() == 0) continue;
-            auto& out = last.settings[p.id()];
-            for (const Setting& s : values.schema().settings) {
-                if (const auto v = values.saved(s.id)) out[s.name] = setting_toml(s, *v);
+            if (!values.has_choices()) continue;
+            if (values.size() != 0) {
+                auto& out = last.settings[p.id()];
+                for (const Setting& s : values.schema().settings) {
+                    if (const auto v = values.saved(s.id)) out[s.name] = setting_toml(s, *v);
+                }
             }
-            if (const auto& profile = values.profile()) last.profiles[p.id()] = {profile->selected, profile->resolved};
+            const EffectiveChoices& start = values.start();
+            if (const auto& profile = values.profile()) {
+                last.profiles[p.id()] = {profile->selected, profile->resolved, start.base};
+            }
+            const std::vector<Module>& modules = p.manifest().modules;
+            for (size_t m = 0; m < modules.size() && m < start.modules_on.size(); ++m) {
+                last.modules[p.id()][modules[m].id] = start.modules_on[m];
+            }
         }
         g_runtime->last_start = last_start_text(last);
         std::string error;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "manifest.hpp"
+#include "player_state.hpp"
 #include "profiles.hpp"
 #include "settings.hpp"
 
@@ -52,6 +53,10 @@ struct Skipped {
     std::optional<Manifest> manifest;
     std::optional<SettingsFile> settings;
     std::optional<ProfileResolution> profile;  // ADR 0015: the start plan's
+    // ADR 0023: the player's choices as the files hold them after the start's
+    // writes, and what they give at this start; nullopt: read from the files.
+    std::optional<PlayerState> choices;
+    std::optional<EffectiveChoices> effective;
     std::filesystem::path data_dir;
 };
 

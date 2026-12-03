@@ -957,6 +957,15 @@ PlayerSettings load_player_settings(const SettingsFile& schema, const std::files
     return out;
 }
 
+PlayerFileText read_player_file_text(const std::filesystem::path& file) {
+    PlayerFileText out;
+    std::string text;
+    const PlayerRead read = read_player_text(file, text);
+    if (read == PlayerRead::ok) out.text = std::move(text);
+    out.unreadable = read == PlayerRead::unreadable;
+    return out;
+}
+
 std::string player_settings_text(const SettingsFile& schema, const std::vector<SettingValue>& values) {
     std::string body;
     for (const auto& s : schema.settings) {
