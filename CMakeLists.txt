@@ -144,6 +144,7 @@ add_library(anvil_core STATIC
     src/core/safe_mode.cpp
     src/core/settings.cpp
     src/core/start_plan.cpp
+    src/core/symbol_fingerprint.cpp
     src/core/symbols.cpp
     src/core/trust.cpp
     src/core/withdrawn_kept_write.cpp)
@@ -452,7 +453,11 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_cli_tests tests/test_cli.cpp)
     target_link_libraries(anvil_cli_tests PRIVATE anvil_load_test)
     add_dependencies(anvil_cli_tests anvil)
-    add_test(NAME anvil_cli_tests COMMAND anvil_cli_tests $<TARGET_FILE:anvil>)
+    # A built plugin (hello-c) for the check of an entry DLL's symbols fingerprint.
+    if(TARGET hello_c)
+        add_dependencies(anvil_cli_tests hello_c)
+    endif()
+    add_test(NAME anvil_cli_tests COMMAND anvil_cli_tests $<TARGET_FILE:anvil> ${CMAKE_BINARY_DIR}/plugin)
     add_executable(anvil_port_tests tests/port_tests.cpp)
     target_link_libraries(anvil_port_tests PRIVATE anvil_tool)
     add_test(NAME anvil_port_tests COMMAND anvil_port_tests)

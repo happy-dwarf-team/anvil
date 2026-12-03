@@ -10,6 +10,7 @@
 #include "core/plugin_check.hpp"
 #include "core/plugin_translation.hpp"
 #include "core/settings.hpp"
+#include "core/symbol_fingerprint.hpp"
 #include "core/symbols.hpp"
 #include "core/trusted_list.hpp"
 
@@ -260,6 +261,46 @@ void exe_checks(const CheckOptions& options, const SymbolFile& file, const Plugi
         return;
     }
     report.lock = "written";
+}
+
+// The entry DLL of a built plugin folder (design §5.2): the loader refuses it
+// when its symbols fingerprint is not that of symbols.toml (of an empty list
+// without one). A folder without the DLL (the sources) is not checked, nor a
+// file that is no 64-bit PE image (the loader's LoadLibrary reports that); a
+// DLL without the fingerprint (an SDK before 1.29) gets a note, as it loads.
+void dll_checks(const CheckOptions& options, const Manifest& m, const PluginCheck& check, CheckReport& report) {
+    const std::filesystem::path relative = utf8_path(m.entry);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(options.plugin_dir / relative, ec)) return;
+    if (!m.symbols.empty() && !check.symbols) return;  // symbols.toml has its problem already
+    const std::string dll_path = shown_path(options.plugin_dir, relative);
+    std::string error;
+    const auto reader = FileImageReader::load(options.plugin_dir / relative, error);
+    std::optional<PeImage> image;
+    if (reader) image = PeImage::parse(*reader, error);
+    if (!image) return;
+    const FingerprintRead read = read_symbols_fingerprint(*image);
+    if (!read.found) {
+        if (!m.symbols.empty()) {
+            report.notes.push_back({dll_path, 0,
+                                    "the DLL has no symbols fingerprint (built with an Anvil SDK before 1.29, or "
+                                    "without a generated header): Anvil cannot check that it was built from this "
+                                    "symbols.toml; rebuild it with a current SDK"});
+        }
+        return;
+    }
+    if (!read.error.empty()) {
+        report.problems.push_back({dll_path, 0, "cannot read the DLL's symbols fingerprint: " + read.error});
+        return;
+    }
+    if (!read.text.starts_with("anvil-symbols-1:")) {
+        report.warnings.push_back({dll_path, 0, "the DLL has a symbols fingerprint of a form this Anvil does not know"});
+        return;
+    }
+    const std::string expected = check.symbols ? symbols_fingerprint(*check.symbols) : symbols_fingerprint(SymbolFile{});
+    if (read.text != expected) {
+        report.problems.push_back({dll_path, 0, "Anvil refuses the DLL: " + fingerprint_mismatch(read.text, expected)});
+    }
 }
 
 // The first Anvil that reads [[modules]] (ADR 0011).
@@ -669,6 +710,7 @@ CheckReport check_report(const PluginCheck& check, const CheckOptions& options, 
             }
         }
     }
+    dll_checks(options, m, check, report);
     // settings.toml: the loader skips a plugin whose declarations do not parse.
     if (!m.settings.empty()) {
         const std::filesystem::path relative = utf8_path(m.settings);

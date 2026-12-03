@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -244,6 +246,34 @@ AnvilGameWorldService world_service() {
 
 }  // namespace fake
 
+// A copy of a plugin folder as `id`, with the first two [symbol.*] tables of
+// its symbols.toml swapped: the symbols still verify, but the DLL's ids now
+// name the other symbol (design §5.2).
+std::filesystem::path swapped_copy(const std::filesystem::path& folder, const std::string& id) {
+    namespace fs = std::filesystem;
+    const fs::path copy = folder.parent_path() / id;
+    std::error_code ec;
+    fs::remove_all(copy, ec);
+    fs::copy(folder, copy, fs::copy_options::recursive, ec);
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    std::string manifest = read(copy / "plugin.toml");
+    const size_t at = manifest.find("id = \"");
+    const size_t end = manifest.find('"', at + 6);
+    manifest.replace(at + 6, end - at - 6, id);
+    std::ofstream(copy / "plugin.toml", std::ios::binary | std::ios::trunc) << manifest;
+    const std::string symbols = read(copy / "symbols.toml");
+    const size_t first = symbols.find("[symbol.");
+    const size_t second = symbols.find("[symbol.", first + 1);
+    const size_t third = std::min(symbols.find("[symbol.", second + 1), symbols.size());
+    std::ofstream(copy / "symbols.toml", std::ios::binary | std::ios::trunc)
+        << symbols.substr(0, first) << symbols.substr(second, third - second) << "\n"
+        << symbols.substr(first, second - first) << symbols.substr(third);
+    return copy;
+}
+
 template <class F> F export_of(const AnvilPlugin* plugin, const char* name) {
     return plugin != nullptr ? reinterpret_cast<F>(GetProcAddress(plugin->record->dll(), name)) : nullptr;
 }
@@ -291,6 +321,8 @@ int main(int argc, char** argv) {
     for (const char* folder : {"hello-c", "hello-cpp"}) start.add(laid_out(folder));
     if (hello_rust_built) start.add(laid_out("hello-rust"));
     if (panel_rust_built) start.add(laid_out("panel-rust"));
+    // hello-c's DLL with its two symbols swapped in symbols.toml: refused.
+    start.add(swapped_copy(laid_out("hello-c"), "hello-c-stale"));
     start.make();
     using IntFn = int (*)(int);
     using U64Fn = uint64_t (*)(uint64_t);
@@ -529,6 +561,24 @@ int main(int argc, char** argv) {
         CHECK(start.logged("probe: subscribe_setting setting 0 (not declared) refused: not declared in symbols.toml or "
                             "settings.toml"));
         CHECK(h.setting_int(nullptr, 0) == 0 && std::string(h.setting_string(nullptr, 0)).empty());
+    });
+
+    run("api 2: a DLL built from another symbols.toml is refused before its load (design 5.2)", [&] {
+        CHECK(start.load("hello-c-stale") == nullptr);
+        const PluginRecord& stale = start.plugin("hello-c-stale");
+        const Outcome* o = stale.outcome();
+        CHECK(o != nullptr && o->kind == Outcome::Kind::failed && o->why.code == "symbols_stale");
+        CHECK(o != nullptr && o->reason == "its DLL was built for another symbols.toml; update the plugin");
+        CHECK(start.logged_containing("anvil: hello-c-stale 0.1.0: its DLL was built from another symbols.toml (the "
+                                      "DLL's list: 2 symbol(s), anvil-symbols-1:2:") == 1);
+        CHECK(start.logged_containing("Authors: run anvil gen on this symbols.toml and rebuild the DLL. Players: update "
+                                      "the plugin") == 1);
+        CHECK(stale.dll() == nullptr && start.changes.count(stale.handle()->owner) == 0);
+        CHECK(start.logged_containing("hello-c-stale: hello from C") == 0);  // its load never ran
+        // Every DLL of this run that loaded came with its fingerprint: C, C++ and Rust.
+        CHECK(start.logged_containing("has no symbols fingerprint") == 0);
+        CHECK(start.loaded("probe") && start.loaded("hello-c") && start.loaded("hello-cpp"));
+        CHECK(!hello_rust_built || start.loaded("hello-rust"));
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

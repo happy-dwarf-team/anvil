@@ -55,6 +55,7 @@ const std::vector<Pattern> kPatterns = {
     {"dependency_failed", "requires plugin '{0}', which failed to load"},
     {"load_error", "cannot load {0} (error {1})"},
     {"no_load_export", "the entry DLL does not export anvil_plugin_load"},
+    {"symbols_stale", "its DLL was built for another symbols.toml; update the plugin"},
     {"load_exception", "anvil_plugin_load crashed with exception {0}"},
     {"load_returned", "anvil_plugin_load returned {0}"},
     {"copy_changed", "its approved copy changed ({0}, approved {1}); approve it again"},

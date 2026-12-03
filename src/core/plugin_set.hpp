@@ -218,6 +218,7 @@ private:
     void set_outcome(PluginRecord& plugin, Outcome outcome);
     void log(AnvilLogLevel level, const std::string& id, const std::string& message) const;
     double now_ms() const;
+    std::string symbols_refusal(const PluginRecord& plugin, HMODULE module, const std::string& label) const;
 
     Dependencies deps_;
     std::deque<PluginRecord> records_;

@@ -32,4 +32,16 @@ fn main() {
         status.success(),
         "anvil gen --lang rust-sdk failed: {status}"
     );
+
+    // This crate includes both files, and a crate exports the symbols
+    // fingerprint once: the SDK copy keeps the static without its export.
+    let sdk_file = sdk.join("symbols.gen.rs");
+    let text = std::fs::read_to_string(&sdk_file).expect("anvil gen wrote sdk/symbols.gen.rs");
+    let export = "#[unsafe(no_mangle)]\npub static anvil_symbols_fingerprint";
+    assert!(
+        text.contains(export),
+        "anvil gen --lang rust-sdk wrote no fingerprint export"
+    );
+    let text = text.replace(export, "pub static anvil_symbols_fingerprint");
+    std::fs::write(&sdk_file, text).expect("cannot write sdk/symbols.gen.rs");
 }

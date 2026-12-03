@@ -47,8 +47,9 @@ configure with `-DAnvilPlugin_DIR=<sdk>/cmake` (or put the folder in
 `anvil_add_plugin(<target> SOURCES <files>...)` reads `plugin.toml` next to the
 `CMakeLists.txt` (`id`, `entry`, `symbols`, `settings`, `api`), then:
 
-- runs `anvil gen` on `symbols.toml` at build time (`symbols.gen.h`, `symbols.gen.hpp`)
-  and on `settings.toml` (`settings.gen.h`, `settings.gen.hpp`: `CFG_<NAME>` in C,
+- runs `anvil gen` on `symbols.toml` at build time (`symbols.gen.h`, `symbols.gen.hpp`;
+  a source file that includes one exports the list's symbols fingerprint, which Anvil
+  1.29 and later compare with `symbols.toml` before loading the DLL) and on `settings.toml` (`settings.gen.h`, `settings.gen.hpp`: `CFG_<NAME>` in C,
   `cfg::<name>.get()` in C++),
 - builds `<entry>.dll` with the static CRT, C++20 (C11 for C sources) and `/W4`,
 - lays out `<build>/plugin/<id>/` with `plugin.toml`, `symbols.toml`, `settings.toml`
@@ -91,7 +92,8 @@ wraps the services Anvil ships (`anvil::game`, `anvil::world`, `anvil::panel`,
 `anvil::benchmark`). The raw API, the same version as the release, is
 [`anvil-sys`](https://crates.io/crates/anvil-sys). `bin/anvil.exe gen --lang rust
 symbols.toml <out-dir>` writes `symbols.gen.rs`: symbol ids, a function type per
-`signature` and the values; `--lang rust-sdk` adds `sym::typed` for anvil-sdk's
+`signature`, the values and the symbols fingerprint's export (include the file once
+per crate); `--lang rust-sdk` adds `sym::typed` for anvil-sdk's
 safe `Host::hook_symbol`. `examples/hello-rust` (hooks on declared symbols, with
 a `build.rs`) and `examples/panel-rust` (the world service and an overlay panel,
 no game addresses) are in the repository and in the release package, under
