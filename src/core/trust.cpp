@@ -67,8 +67,21 @@ TrustFile parse_trust_text(std::string_view text) {
         return file;
     }
     try {
+        // `format` first: a file of a later format is not damage, and its
+        // other keys may be ones this Anvil does not know.
+        if (const toml::node* format = table.get("format")) {
+            const auto value = format->value_exact<int64_t>();
+            if (!value || *value < 1) throw Fail{"format must be a positive whole number", line_of(format->source())};
+            if (*value > kTrustFormat) {
+                throw Fail{"format " + std::to_string(*value) + " is newer than this Anvil reads (" +
+                               std::to_string(kTrustFormat) + "): update Anvil",
+                           line_of(format->source())};
+            }
+        }
         for (const auto& [key, node] : table) {
-            if (key.str() != "plugin") throw Fail{"unknown key '" + std::string(key.str()) + "'", line_of(node.source())};
+            if (key.str() != "plugin" && key.str() != "format") {
+                throw Fail{"unknown key '" + std::string(key.str()) + "'", line_of(node.source())};
+            }
         }
         if (const toml::node* node = table.get("plugin")) {
             const toml::array* list = node->as_array();

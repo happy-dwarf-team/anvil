@@ -365,6 +365,36 @@ int main() {
         CHECK(!parse_trust_text(entry + "by = true\n").error.empty());
     });
 
+    run("trust.toml: format 1 or none is read; a later format says update Anvil, not damage", [] {
+        const std::string hash(64, 'a');
+        const std::string entry = "[[plugin]]\nid = \"p\"\nversion = \"1.0.0\"\nmod = \"mod/p.mod\"\nmod_name = \"P\"\n"
+                                  "workshop_id = \"\"\nhash = \"" + hash + "\"\napproved = 2026-12-02T10:00:00Z\n";
+        TrustFile file = parse_trust_text("format = 1\n\n" + entry);
+        CHECK(file.error.empty() && file.entries.size() == 1);
+        // Format 1 is written without the key, as before, so an older Anvil reads it.
+        CHECK(trust_text(file.entries).find("format") == std::string::npos);
+        // A later format with a key this Anvil does not know: the format is the error.
+        file = parse_trust_text("format = 2\nmirror = \"x\"\n\n" + entry + "signed = true\n");
+        CHECK(file.error == "format 2 is newer than this Anvil reads (1): update Anvil" && file.line == 1 &&
+              file.entries.empty());
+        CHECK(parse_trust_text("format = 0\n").error == "format must be a positive whole number");
+        CHECK(parse_trust_text("format = \"1\"\n").error == "format must be a positive whole number");
+        // Without a format, an unknown key is still the error it was.
+        CHECK(parse_trust_text("mirror = \"x\"\n").error == "unknown key 'mirror'");
+        // write_trust does not replace a file of a later format.
+        const fs::path dir = fs::temp_directory_path() / ("anvil_trust_format_" + std::to_string(GetCurrentProcessId()));
+        fs::create_directories(dir);
+        const std::string later = "format = 2\n";
+        std::ofstream(dir / "trust.toml", std::ios::binary) << later;
+        std::string error;
+        CHECK(!write_trust(dir / "trust.toml", parse_trust_text(entry).entries, error) &&
+              error.find("update Anvil") != std::string::npos);
+        std::ifstream in(dir / "trust.toml", std::ios::binary);
+        CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == later);
+        in.close();
+        fs::remove_all(dir);
+    });
+
     run("anvil.toml: trusted_list, off unless true", [] {
         const fs::path dir = fs::temp_directory_path() / ("anvil_trusted_list_tests_" + std::to_string(GetCurrentProcessId()));
         const fs::path file = dir / "anvil.toml";

@@ -33,7 +33,13 @@ struct TrustFile {
     const TrustEntry* find(std::string_view id) const;
 };
 
-// [[plugin]] tables with every key above but the optional `by`, which may only
+// The format of trust.toml this Anvil reads and writes. A file may say
+// `format = N`; none is format 1, which Anvil writes without the key so that
+// an older Anvil still reads it. A later format writes the key, and this
+// Anvil then reports "update Anvil" instead of its first unknown key.
+inline constexpr int64_t kTrustFormat = 1;
+
+// An optional `format` (above), and [[plugin]] tables with every key above but the optional `by`, which may only
 // be "list" (approved: an offset date-time in UTC); an unknown key, a missing one, an id that is not a plugin
 // id, a hash that is not 64 hex digits or the same id twice is an error.
 TrustFile parse_trust_text(std::string_view text);
