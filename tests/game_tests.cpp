@@ -588,7 +588,7 @@ int main(int argc, char** argv) {
         CHECK(contains(clean_json, "\"result\": \"ok\"") && contains(clean_json, "\"problems\": [],\n  \"plugins\": ["));
         CHECK(contains(clean_json, "\"skipped\": [],\n  \"next_start\": {\"safe_mode\": false, \"unfinished_starts\": 0, \"safe\": \"none\", "
                                    "\"crashed_in\": [], "
-                                   "\"writes\": {\"remove\": [], \"copies\": [], \"retired\": []}},\n"));
+                                   "\"writes\": {\"remove\": [], \"copies\": [], \"player_files\": []}},\n"));
         CHECK(contains(clean_json, "\"warnings\": []\n}\n"));
         const std::string cannot_json = format_game_report(clean.check(clean.root / "none"), Format::Json);
         CHECK(contains(cannot_json, "\"result\": \"cannot-check\"") && contains(cannot_json, "\"cannot_check\": ") &&

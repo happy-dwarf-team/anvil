@@ -144,13 +144,18 @@ struct ResolvedPlugin {
     std::optional<SettingsFile> settings;  // settings.toml, parsed
     // ADR 0015: the start plan's settings profile (nullopt without a selector).
     std::optional<ProfileResolution> profile;
-    std::filesystem::path data_dir;        // anvil/data/<id>; its settings.toml holds the player's values
+    // ADR 0023: the player's choices as the files hold them after the start's
+    // writes, and what they give at this start (the start plan's). nullopt:
+    // the set reads them from the files, when the plugin declares settings.
+    std::optional<PlayerState> choices;
+    std::optional<EffectiveChoices> effective;
+    std::filesystem::path data_dir;        // anvil/data/<id>; its settings.toml holds the player's choices
     std::string approved_hash;             // a plugin from a mod: its approved copy's hash
     // The start could not prepare it (its approved copy could not be made):
     // its load fails with this reason, and so do the plugins that require it.
     i18n::Message cannot_load;
-    // On or off at this start, by [[modules]] entry (anvil.toml, `default`);
-    // a missing entry takes the module's default.
+    // On or off at this start, by [[modules]] entry (the plan's, from the
+    // player's choices); a missing entry takes the module's default.
     std::vector<bool> modules_on;
 };
 

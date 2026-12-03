@@ -102,8 +102,9 @@ struct PlayerFile {
 
 // `text`: the file's text, nullopt when there is none.
 PlayerFile parse_player_file(const SettingsFile& schema, const Manifest& manifest, const std::optional<std::string>& text);
-// From disk, as load_player_settings reads it (a byte order mark is dropped;
-// a file that exists and cannot be read is Unreadable).
+// The same for a file as read_player_file_text read it (a byte order mark is
+// dropped; a file that exists and cannot be read is Unreadable), and from disk.
+PlayerFile player_file_of(const SettingsFile& schema, const Manifest& manifest, const PlayerFileText& file);
 PlayerFile load_player_file(const SettingsFile& schema, const Manifest& manifest, const std::filesystem::path& file);
 
 // What decides a plugin's choices besides its own files.
@@ -196,6 +197,12 @@ struct EffectiveChoices {
 // empty. Other ANVIL_<ID>_<NAME> variables are PluginSettings' to apply.
 EffectiveChoices effective_choices(const SettingsFile& schema, const Manifest& manifest, const PlayerState& state,
                                    const std::optional<std::string>& environment = std::nullopt);
+
+// The anvil.log line of a plugin's settings profile at a start, in the
+// plugin's name: profile_log_line, and with choices of the player's own
+// "settings profile Custom (3 own choices on Automatic: 'default')". "" for a
+// plugin without a selector.
+std::string choices_log_line(const SettingsFile& schema, const EffectiveChoices& choices);
 
 // One change of a player's choices (ADR 0023, point 9). Both apps make every
 // change of a plugin's file through apply_player_edit and save_player_state

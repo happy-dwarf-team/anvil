@@ -154,6 +154,22 @@ anvil::ResolvedPlugin& add_plugin(TestStart& start, const std::string& id, bool 
     return r;
 }
 
+// The player's choices of a plugin added by hand, as the start plan reads them
+// (ADR 0023): its file under data_dir, anvil.toml above anvil/data, Automatic
+// for `mods`. Its modules and profile at this start follow from them.
+void read_choices(anvil::ResolvedPlugin& r, const std::vector<anvil::PlaysetMod>& mods = {}) {
+    static const anvil::SettingsFile none;
+    anvil::PluginChoices c =
+        anvil::read_plugin_choices(r.settings ? *r.settings : none, r.manifest, r.data_dir / "settings.toml",
+                                   r.data_dir.parent_path().parent_path() / "anvil.toml", mods);
+    r.choices = std::move(c.state);
+    r.effective = std::move(c.start);
+    r.modules_on = r.effective->modules_on;
+    r.profile = r.effective->profile;
+}
+
+const char* const kChoicesHead = ": your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n";
+
 struct Text {
     std::string value;
     static void sink(void* context, const char* text, size_t size) {
@@ -884,9 +900,9 @@ default = false
     run("control: switches and opt-ins for the next start, module settings (ADR 0013)", [] {
         const fs::path dir = fresh_dir("anvil-control-switches");
         TestStart start;
-        add_plugin(start, "anvil-game", true, "", dir / "data");
+        add_plugin(start, "anvil-game", true, "", dir / "anvil" / "data");
         add_plugin(start, "anvil-overlay", true, "[[dependencies]]\nid = \"anvil-game\"\nversion = \"^1\"\noptional = true\n",
-                   dir / "data", nullptr, "early");
+                   dir / "anvil" / "data", nullptr, "early");
         constexpr const char* kSmithySettings = R"toml([setting.drill_key]
 type = "key"
 default = "F9"
@@ -917,14 +933,16 @@ name = "Chase"
 affects_gameplay = true
 default = false
 )",
-                                            dir / "data", kSmithySettings);
+                                            dir / "anvil" / "data", kSmithySettings);
         smithy.manifest.affects_gameplay = true;  // plugin_toml writes false
         smithy.manifest.allow_ironman = Allow::OptIn;
-        smithy.modules_on = {true, false, false};  // drill_all off at this start (disabled_modules)
+        const fs::path toml = dir / "anvil" / "anvil.toml";
+        const fs::path player = dir / "anvil" / "data" / "smithy" / "settings.toml";
+        write_file(toml, "# mine\ndisabled_plugins = [\"tongs\"]\ndisabled_modules = [\"smithy.drill_all\"]\n");
+        read_choices(smithy);  // drill_all off at this start: its entry of disabled_modules is a pin
+        CHECK((smithy.modules_on == std::vector<bool>{true, false, false}));
         start.skip(skipped_for("tongs", i18n::Message("disabled", {}), dir / "tongs", SkipKind::other, true));
         start.make();
-        const fs::path toml = dir / "anvil" / "anvil.toml";
-        write_file(toml, "# mine\ndisabled_plugins = [\"tongs\"]\ndisabled_modules = [\"smithy.drill_all\"]\n");
         ControlSources sources;
         sources.anvil_dir = dir / "anvil";
         sources.plugins = &start.set();
@@ -952,11 +970,11 @@ default = false
             s = state(needed, ANVIL_CONTROL_SWITCH_ON);
             CHECK(s && s->next_start == 1 && s->can_set == 0 && std::string(s->refusal) == "needed");
         }
-        // Modules: by anvil.toml and `default`.
+        // Modules: by the player's choices (here a pin of anvil.toml) and `default`.
         s = state("smithy.drill_all", ANVIL_CONTROL_SWITCH_ON);
-        CHECK(s && s->this_start == 0 && s->next_start == 0 && s->can_set == 1);
+        CHECK(s && s->this_start == 0 && s->next_start == 0 && s->can_set == 1 && s->from == ANVIL_CONTROL_FROM_PIN);
         s = state("smithy.chase", ANVIL_CONTROL_SWITCH_ON);
-        CHECK(s && s->this_start == 0 && s->next_start == 0);
+        CHECK(s && s->this_start == 0 && s->next_start == 0 && s->from == ANVIL_CONTROL_FROM_DEFAULT);
         CHECK(!state("smithy.nope", ANVIL_CONTROL_SWITCH_ON) && !state("nope", ANVIL_CONTROL_SWITCH_ON) &&
               !state("tongs.x", ANVIL_CONTROL_SWITCH_ON) && !state("smithy", 7));
         // Opt-ins: only where plugin.toml offers them.
@@ -973,29 +991,33 @@ default = false
             const AnvilResult result = writes_of(svc).switch_set(test_overlay(), key, which, on, after, &r);
             return std::pair<AnvilResult, std::string>(result, r.error);
         };
-        // Turn drill_all on (it is on by default: out of disabled_modules) and chase on (into enabled_modules).
+        // Turn drill_all on: it is on by default, so its pin leaves anvil.toml and nothing takes its place.
+        // chase on and ui_fix off are the player's own switches, in the plugin's file (ADR 0023, point 9).
         AnvilControlSwitch after{};
         after.size = sizeof(after);
         CHECK(set("smithy.drill_all", ANVIL_CONTROL_SWITCH_ON, 1, &after).first == ANVIL_OK);
         CHECK(after.this_start == 0 && after.next_start == 1);  // the running game does not change
+        CHECK(after.from == ANVIL_CONTROL_FROM_DEFAULT);
         CHECK(set("smithy.chase", ANVIL_CONTROL_SWITCH_ON, 1).first == ANVIL_OK);
         CHECK(set("smithy.ui_fix", ANVIL_CONTROL_SWITCH_ON, 0).first == ANVIL_OK);
         CHECK(set("tongs", ANVIL_CONTROL_SWITCH_ON, 1).first == ANVIL_OK);
         CHECK(set("smithy", ANVIL_CONTROL_SWITCH_ON, 0).first == ANVIL_OK);
         CHECK(set("smithy", ANVIL_CONTROL_SWITCH_IRONMAN, 1).first == ANVIL_OK);
         CHECK(set("smithy.drill_all", ANVIL_CONTROL_SWITCH_MULTIPLAYER, 1).first == ANVIL_OK);
-        CHECK(read_file(toml) == "# mine\ndisabled_plugins = [\"smithy\"]\ndisabled_modules = [\"smithy.ui_fix\"]\n"
-                                 "enabled_modules = [\"smithy.chase\"]\nallow_ironman = [\"smithy\"]\n"
-                                 "allow_multiplayer = [\"smithy.drill_all\"]\n");
-        // What anvil.toml now says reads back as the next start's state, which the Manager writes alike.
-        const AnvilSettings next = read_anvil_settings(toml);
-        CHECK(module_enabled(next, "smithy.drill_all", true) && module_enabled(next, "smithy.chase", false) &&
-              !module_enabled(next, "smithy.ui_fix", true));
+        CHECK(read_file(toml) == "# mine\ndisabled_plugins = [\"smithy\"]\ndisabled_modules = []\n"
+                                 "allow_ironman = [\"smithy\"]\nallow_multiplayer = [\"smithy.drill_all\"]\n");
+        CHECK(read_file(player) == "# smithy" + std::string(kChoicesHead) + "module-switch.ui_fix = false\nmodule-switch.chase = true\n");
+        // What the files now say reads back as the next start's state, which the Manager reads alike.
+        {
+            const PluginRecord& record = start.plugin("smithy");
+            const PluginChoices next = read_plugin_choices(record.settings().schema(), record.manifest(), player, toml);
+            CHECK((next.start.modules_on == std::vector<bool>{false, true, true}) && next.start.own == 2);
+        }
         s = state("smithy.chase", ANVIL_CONTROL_SWITCH_ON);
-        CHECK(s && s->this_start == 0 && s->next_start == 1);
-        // Off again: chase is off by default, so it only leaves enabled_modules.
+        CHECK(s && s->this_start == 0 && s->next_start == 1 && s->from == ANVIL_CONTROL_FROM_OWN);
+        // Off again: chase is off by default, so its switch only leaves the file.
         CHECK(set("smithy.chase", ANVIL_CONTROL_SWITCH_ON, 0).first == ANVIL_OK);
-        CHECK(!contains_text(read_file(toml), "enabled_modules = [\"smithy.chase\"]"));
+        CHECK(read_file(player) == "# smithy" + std::string(kChoicesHead) + "module-switch.ui_fix = false\n");
         // Already so: OK, nothing written.
         const std::string before = read_file(toml);
         CHECK(set("smithy", ANVIL_CONTROL_SWITCH_ON, 0).first == ANVIL_OK && read_file(toml) == before);
@@ -1049,6 +1071,71 @@ default = false
         fs::remove_all(dir);
     });
 
+    run("control: taking an opt-in back removes the retired value that grants it first (ADR 0023, point 11)", [] {
+        const fs::path dir = fresh_dir("anvil-control-grant");
+        TestStart start;
+        add_plugin(start, "anvil-overlay", true, "", dir / "anvil" / "data", nullptr, "early");
+        constexpr const char* kLodeSettings = "[retired.flows_mp]\nmodule = \"flows\"\nmultiplayer = [true]\n";
+        ResolvedPlugin& lode = add_plugin(start, "lode", true,
+                                          "[[modules]]\nid = \"flows\"\nname = \"Flows\"\naffects_gameplay = true\n"
+                                          "allow_multiplayer = \"opt-in\"\n",
+                                          dir / "anvil" / "data", kLodeSettings);
+        const fs::path toml = dir / "anvil" / "anvil.toml";
+        const fs::path player = dir / "anvil" / "data" / "lode" / "settings.toml";
+        // A start that could not write the files (a benchmark start, a file in use): the value
+        // still waits in the player's file, and this start's lists have the opt-in it grants.
+        write_file(toml, "enabled = true\n");
+        write_file(player, "flows_mp = true\n");
+        read_choices(lode);
+        CHECK(lode.choices && lode.choices->grants.size() == 1);
+        start.make();
+        ControlSources sources;
+        sources.anvil_dir = dir / "anvil";
+        sources.plugins = &start.set();
+        sources.allow_multiplayer = {"lode.flows"};
+        sources.overlay = test_overlay();
+        Control control(sources);
+        control.loading_done();
+        const AnvilControlService& svc = *control.service();
+        const auto opted_in = [&] {
+            AnvilControlSwitch s{};
+            s.size = sizeof(s);
+            return svc.switch_state("lode.flows", ANVIL_CONTROL_SWITCH_MULTIPLAYER, &s) == 1 ? s.next_start : -1;
+        };
+        const auto take_back = [&] {
+            AnvilControlResult r{};
+            r.size = sizeof(r);
+            const AnvilResult result = writes_of(svc).switch_set(test_overlay(), "lode.flows", ANVIL_CONTROL_SWITCH_MULTIPLAYER, 0, nullptr, &r);
+            return std::pair<AnvilResult, std::string>(result, r.error);
+        };
+        CHECK(opted_in() == 1);
+        // While the file cannot be written the opt-in stays: the next start would grant it again.
+        {
+            const HANDLE held = CreateFileW(player.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            CHECK(held != INVALID_HANDLE_VALUE);
+            const auto refused = take_back();
+            CHECK(refused.first == ANVIL_ERROR_INTERNAL &&
+                  contains_text(refused.second, "a retired setting in data/lode/settings.toml still allows it, and that file cannot be written"));
+            CloseHandle(held);
+            CHECK(opted_in() == 1 && read_file(player) == "flows_mp = true\n");
+        }
+        // Written: the file loses the value, in format 2, with the file as it was in a backup.
+        CHECK(take_back().first == ANVIL_OK && opted_in() == 0);
+        CHECK(read_file(player) == "# lode" + std::string(kChoicesHead));
+        CHECK(read_anvil_settings(toml).allow_multiplayer.empty());
+        {
+            const PluginRecord& record = start.plugin("lode");
+            const PluginChoices next = read_plugin_choices(record.settings().schema(), record.manifest(), player, toml);
+            CHECK(next.state.grants.empty() && !next.state.needs_write());
+        }
+        size_t backups = 0;
+        for (const auto& e : fs::recursive_directory_iterator(dir / "anvil" / "data" / "anvil" / "backup")) {
+            if (e.path().filename() == "settings.toml") backups += read_file(e.path()) == "flows_mp = true\n" ? 1 : 0;
+        }
+        CHECK(backups == 1);
+        fs::remove_all(dir);
+    });
+
     run("control: settings in the multiplayer code, the code for a game started now, the lock (ADR 0013)", [] {
         const fs::path dir = fresh_dir("anvil-control-mp-settings");
         TestStart start(0, 0, nullptr, GameplayOptIns{{}, {"lode"}});  // the policy's allow_multiplayer
@@ -1095,7 +1182,7 @@ id = "look"
 name = "Look"
 affects_gameplay = false
 )",
-                                          dir / "data", kLodeSettings);
+                                          dir / "anvil" / "data", kLodeSettings);
         lode.manifest.affects_gameplay = true;  // plugin_toml writes false
         lode.manifest.allow_multiplayer = Allow::OptIn;
         start.make();
@@ -1175,12 +1262,12 @@ affects_gameplay = false
         fs::remove_all(dir);
     });
 
-    run("control: a settings profile, its module switches and the switch to Custom (ADR 0015)", [] {
+    run("control: a settings profile and the player's own choices over it (ADR 0015, ADR 0023)", [] {
         const fs::path dir = fresh_dir("anvil-control-profiles");
         TestStart start;
-        add_plugin(start, "anvil-game", true, "", dir / "data");
+        add_plugin(start, "anvil-game", true, "", dir / "anvil" / "data");
         add_plugin(start, "anvil-overlay", true, "[[dependencies]]\nid = \"anvil-game\"\nversion = \"^1\"\noptional = true\n",
-                   dir / "data", nullptr, "early");
+                   dir / "anvil" / "data", nullptr, "early");
         constexpr const char* kLodeSettings = R"toml([setting.profile]
 type = "profile"
 label = "Settings profile"
@@ -1214,18 +1301,18 @@ name = "B"
 affects_gameplay = false
 default = false
 )",
-                                          dir / "data", kLodeSettings);
-        ProfileResolution resolution;
-        resolution.selected = "auto";
-        resolution.resolved = "fast";
-        resolution.automatic = "fast";
-        resolution.mod_name = "Fast mod";
-        resolution.mod_version = "2";
-        lode.profile = resolution;
-        lode.modules_on = {true, true};
-        start.make();
+                                          dir / "anvil" / "data", kLodeSettings);
         const fs::path toml = dir / "anvil" / "anvil.toml";
+        const fs::path player = dir / "anvil" / "data" / "lode" / "settings.toml";
         write_file(toml, "# mine\n");
+        PlaysetMod fast;
+        fast.name = "Fast mod";
+        fast.version = "2";
+        fast.workshop_id = "1";
+        fast.descriptor = "mod/ugc_1.mod";
+        read_choices(lode, {fast});  // Automatic gives 'fast': b on, x = 5
+        CHECK((lode.modules_on == std::vector<bool>{true, true}));
+        start.make();
         ControlSources sources;
         sources.anvil_dir = dir / "anvil";
         sources.plugins = &start.set();
@@ -1243,6 +1330,13 @@ default = false
               std::string(profile.resolved) == "fast" && std::string(profile.automatic) == "fast" &&
               std::string(profile.mod_name) == "Fast mod" && std::string(profile.mod_version) == "2" &&
               profile.has_custom_set == 0);
+        CHECK(std::string(profile.base) == "auto" && std::string(profile.underneath) == "fast" && profile.own == 0 &&
+              profile.differs == 0 && profile.has_set_aside == 0);
+        // A caller built before 1.29 gets only the fields it knows.
+        AnvilControlProfile old{};
+        old.size = offsetof(AnvilControlProfile, base);
+        old.own = 77;
+        CHECK(svc.profile("lode", &old) == 1 && old.size == offsetof(AnvilControlProfile, base) && old.own == 77);
         const auto state = [&](const char* key) {
             AnvilControlSwitch st{};
             st.size = sizeof(st);
@@ -1254,37 +1348,49 @@ default = false
             svc.setting_value("lode", id, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &text);
             return text.value;
         };
-        // Under the profile its switches and values count, not anvil.toml's.
-        CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 1);
-        CHECK(saved(0) == "auto" && saved(1) == "5");
+        const auto from = [&](AnvilSetting id) {
+            AnvilControlSetting info{};
+            info.size = sizeof(info);
+            svc.setting_info("lode", id, &info);
+            return info.from;
+        };
+        const std::string head = "# lode" + std::string(kChoicesHead);
+        // Under the profile its switches and values are in effect.
+        CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 1 && state("lode.b").from == ANVIL_CONTROL_FROM_PROFILE);
+        CHECK(saved(0) == "auto" && saved(1) == "5" && from(1) == ANVIL_CONTROL_FROM_PROFILE);
         // Automatic that resolved to the profile it names is no pending change: in effect it is Automatic too.
         Text current;
         svc.setting_value("lode", 0, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &current);
         CHECK(current.value == "auto");
 
-        // Custom with no custom set starts from the profile, its module switches too (point 12).
+        // Custom with nothing of the player's own, and nothing set aside, changes nothing (point 9).
         AnvilControlResult result{};
         result.size = sizeof(result);
         CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "custom", &result) == ANVIL_OK);
-        CHECK(saved(0) == "custom" && saved(1) == "5" && state("lode.b").next_start == 1);
-        CHECK(contains_text(read_file(toml), "enabled_modules = [\"lode.b\"]"));
-        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "auto", &result) == ANVIL_OK && saved(0) == "auto");
+        CHECK(saved(0) == "auto" && saved(1) == "5" && state("lode.b").next_start == 1 && read_file(toml) == "# mine\n");
+        // profile_to_custom makes no copy of the profile any more.
+        CHECK(writes_of(svc).profile_to_custom(test_overlay(), "lode", &result) == ANVIL_OK && saved(0) == "auto" &&
+              !fs::exists(player));
+        CHECK(writes_of(svc).profile_to_custom(test_overlay(), "nope", &result) == ANVIL_ERROR_NOT_FOUND);
 
-        // Turning b off switches to Custom from the profile (point 11).
+        // Turning b off is one own switch: Custom on Automatic, the profile's value still underneath.
         CHECK(writes_of(svc).switch_set(test_overlay(), "lode.b", ANVIL_CONTROL_SWITCH_ON, 0, nullptr, &result) == ANVIL_OK);
         CHECK(saved(0) == "custom" && saved(1) == "5");
-        CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 0 && state("lode.a").next_start == 1);
-        const fs::path player = dir / "data" / "lode" / "settings.toml";
-        CHECK(contains_text(read_file(player), "profile = \"custom\"") && contains_text(read_file(player), "x = 5"));
-        CHECK(svc.profile("lode", &profile) == 1 && profile.has_custom_set == 1);
+        CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 0 && state("lode.a").next_start == 1 &&
+              state("lode.b").from == ANVIL_CONTROL_FROM_OWN);
+        CHECK(read_file(player) == head + "module-switch.b = false\n" && read_file(toml) == "# mine\n");
+        CHECK(svc.profile("lode", &profile) == 1 && profile.has_custom_set == 1 && profile.own == 1 && profile.differs == 1 &&
+              std::string(profile.base) == "auto" && std::string(profile.underneath) == "fast" &&
+              std::string(profile.resolved) == "fast");  // this start's profile does not change
 
-        // Back to Automatic: the profile again, the custom set kept (point 12).
+        // Back to Automatic: the profile again, and the player's switch waits for Custom.
         CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "auto", &result) == ANVIL_OK);
-        CHECK(saved(1) == "5" && state("lode.b").next_start == 1);
-        CHECK(contains_text(read_file(player), "x = 5"));
-        // A change the settings refuse leaves the profile and both files as
-        // they were: a value out of range, text that does not parse, a setting
-        // the plugin does not declare.
+        CHECK(saved(0) == "auto" && saved(1) == "5" && state("lode.b").next_start == 1);
+        CHECK(read_file(player) == head + "set-aside.module-switch.b = false\n");
+        CHECK(svc.profile("lode", &profile) == 1 && profile.has_custom_set == 1 && profile.own == 0 && profile.has_set_aside == 1);
+        // A change the settings refuse leaves both files as they were: a value
+        // out of range, text that does not parse, a setting the plugin does
+        // not declare.
         const std::string toml_before = read_file(toml);
         const std::string player_before = read_file(player);
         AnvilControlValue big{};
@@ -1297,21 +1403,23 @@ default = false
         CHECK(writes_of(svc).setting_reset(test_overlay(), "lode", 42, &result) == ANVIL_ERROR_NOT_DECLARED && result.saved == 0);
         CHECK(saved(0) == "auto" && saved(1) == "5" && state("lode.b").next_start == 1);
         CHECK(read_file(toml) == toml_before && read_file(player) == player_before);
-        CHECK(control.leaves_profile("lode", 1) && !control.leaves_profile("lode", 42));
-        // A setting changed under it switches to Custom and writes the profile's modules.
-        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "7", &result) == ANVIL_OK);
-        CHECK(saved(0) == "custom" && saved(1) == "7" && state("lode.b").next_start == 1);
-        CHECK(contains_text(read_file(toml), "enabled_modules = [\"lode.b\"]"));
-        // profile_to_custom under Custom changes nothing.
-        CHECK(writes_of(svc).profile_to_custom(test_overlay(), "lode", &result) == ANVIL_OK && saved(1) == "7");
-        CHECK(writes_of(svc).profile_to_custom(test_overlay(), "nope", &result) == ANVIL_ERROR_NOT_FOUND);
+        // A setting changed under the profile is one own value; b stays the profile's.
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "7", &result) == ANVIL_OK && result.saved == 1);
+        CHECK(saved(0) == "custom" && saved(1) == "7" && state("lode.b").next_start == 1 && from(1) == ANVIL_CONTROL_FROM_OWN);
+        CHECK(read_file(player) == head + "x = 7\nset-aside.module-switch.b = false\n" && read_file(toml) == toml_before);
+        // Reset takes the own value back: the profile's again, and Automatic by itself.
+        CHECK(writes_of(svc).setting_reset(test_overlay(), "lode", 1, &result) == ANVIL_OK && result.saved == 1);
+        CHECK(saved(0) == "auto" && saved(1) == "5" && from(1) == ANVIL_CONTROL_FROM_PROFILE);
+        // Custom brings back what waits.
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "custom", &result) == ANVIL_OK);
+        CHECK(saved(0) == "custom" && state("lode.b").next_start == 0 && read_file(player) == head + "module-switch.b = false\n");
         fs::remove_all(dir);
     });
 
     run("control: modules, settings and dependencies of a plugin that is off at this start (ADR 0013)", [] {
         const fs::path dir = fresh_dir("anvil-control-off");
         TestStart start;
-        add_plugin(start, "anvil-game", true, "", dir / "data");
+        add_plugin(start, "anvil-game", true, "", dir / "anvil" / "data");
         // A disabled plugin whose plugin.toml and settings.toml parse, as the
         // runtime keeps them; and one whose plugin.toml does not.
         auto parsed = parse_manifest_text(plugin_toml("lode", R"(issues = "https://example.org/lode"
@@ -1358,14 +1466,14 @@ restart = false
 )toml");
         CHECK(schema.file.has_value());
         lode.settings = std::move(*schema.file);
-        lode.data_dir = dir / "data" / "lode";
+        lode.data_dir = dir / "anvil" / "data" / "lode";
         const fs::path player = lode.data_dir / "settings.toml";
         write_file(player, "ratio = 2.5\n");
+        const fs::path toml = dir / "anvil" / "anvil.toml";
+        write_file(toml, "disabled_plugins = [\"lode\", \"broken\"]\n");
         start.skip(std::move(lode));
         start.skip(skipped_for("broken", i18n::Message("disabled", {}), dir / "plugins" / "broken", SkipKind::other, true));
         start.make();
-        const fs::path toml = dir / "anvil" / "anvil.toml";
-        write_file(toml, "disabled_plugins = [\"lode\", \"broken\"]\n");
         ControlSources sources;
         sources.anvil_dir = dir / "anvil";
         sources.plugins = &start.set();
@@ -1423,8 +1531,12 @@ restart = false
         CHECK(writes_of(svc).switch_set(test_overlay(), "lode.extra", ANVIL_CONTROL_SWITCH_ON, 1, &s, &result) == ANVIL_OK && s.next_start == 1);
         CHECK(writes_of(svc).switch_set(test_overlay(), "lode.extra", ANVIL_CONTROL_SWITCH_MULTIPLAYER, 1, nullptr, &result) == ANVIL_OK);
         CHECK(writes_of(svc).switch_set(test_overlay(), "lode", ANVIL_CONTROL_SWITCH_IRONMAN, 1, nullptr, &result) == ANVIL_OK);
-        CHECK(read_file(toml) == "disabled_plugins = [\"lode\", \"broken\"]\nenabled_modules = [\"lode.extra\"]\n"
+        // The module's switch is in the plugin's file, the opt-ins in anvil.toml.
+        CHECK(read_file(toml) == "disabled_plugins = [\"lode\", \"broken\"]\n"
                                  "allow_multiplayer = [\"lode.extra\"]\nallow_ironman = [\"lode\"]\n");
+        CHECK(read_file(player) == "# lode" + std::string(kChoicesHead) + "ratio = 3.5\nnote = \"y\"\nmodule-switch.extra = true\n");
+        // The file was in the earlier shape: its first write here kept a copy (ADR 0023, point 13).
+        CHECK(fs::exists(dir / "anvil" / "data" / "anvil" / "backup"));
         CHECK(svc.switch_state("broken.x", ANVIL_CONTROL_SWITCH_ON, &s) == 0);
 
         // Its dependencies, in plugin.toml order, then the implied one.
@@ -1818,7 +1930,7 @@ restart = false
         Text tail;
         svc.log_tail(20, Text::sink, &tail);
         CHECK(contains_text(tail.value, "[anvil] anvil-overlay's setting panel_key is changed (by anvil-overlay)"));
-        CHECK(contains_text(tail.value, "[anvil] anvil-overlay's setting scale is reset to its default (by anvil-overlay)"));
+        CHECK(contains_text(tail.value, "[anvil] anvil-overlay's setting scale is reset (by anvil-overlay)"));
         CHECK(contains_text(tail.value, "tongs is disabled from the next start (disabled_plugins in anvil.toml) (by anvil-overlay)"));
         CHECK(contains_text(tail.value, "plugin tongs asked to change the player's choices"));
     });

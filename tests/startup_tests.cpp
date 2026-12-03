@@ -13,11 +13,13 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -256,7 +258,7 @@ int main(int argc, char** argv) {
         CHECK(read(game.anvil / "anvil.toml") == toml);
     });
 
-    run("start-up: retired settings move at a normal start only, and never from a second folder of the same id", [&] {
+    run("start-up: a start writes a player's file of an earlier version in format 2; a benchmark start does not (ADR 0023)", [&] {
         Game game(probe);
         const fs::path local = game.anvil / "plugins" / "mod-probe";
         fs::copy(probe, local, fs::copy_options::recursive);
@@ -265,68 +267,103 @@ int main(int argc, char** argv) {
                                          "affects_gameplay = false\n");
         const std::string retired = "[setting.level]\ntype = \"int\"\ndefault = 1\nlabel = \"Level\"\n\n"
                                     "[retired.flows_mode]\nmodule = \"flows\"\noff = [\"off\"]\n";
+        const std::string renamed = "[setting.level]\ntype = \"int\"\ndefault = 1\nlabel = \"Level\"\n\n"
+                                    "[setting.flows_mode]\ntype = \"string\"\ndefault = \"on\"\nlabel = \"Mode\"\n";
         write(local / "settings.toml", retired);
         const fs::path player = game.anvil / "data" / "mod-probe" / "settings.toml";
+        const fs::path last_start = game.anvil / "data" / "anvil" / "last-start.toml";
+        const fs::path backup = game.anvil / "data" / "anvil" / "backup";
+        const std::string head = "# Mod probe: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n";
+        const std::string off_by_player = "mod-probe.flows: module off at this start (the player's choice in data/mod-probe/settings.toml)";
+        const auto backups = [&] {
+            std::vector<fs::path> out;
+            std::error_code ec;
+            for (const auto& e : fs::directory_iterator(backup, ec)) out.push_back(e.path());
+            std::sort(out.begin(), out.end());  // named after their time: oldest first
+            return out;
+        };
         write(player, "flows_mode = \"off\"\n");
         const std::string toml = read(game.anvil / "anvil.toml");
 
-        // A benchmark start: the module is off at this start, and neither file changes.
+        // A benchmark start: the retired value is the module's switch at this start, read in memory, and no file changes.
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", L"with:mod-probe");
         std::string log = game.start();
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", nullptr);
-        CHECK(contains(log, "means module mod-probe.flows off at this benchmark start; anvil.toml is not written"));
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "flows_mode = \"off\"\n");
+        CHECK(contains(log, "[mod-probe] a benchmark start writes neither anvil.toml nor settings.toml") && contains(log, off_by_player));
+        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "flows_mode = \"off\"\n" && backups().empty());
 
-        // A second folder with the same id loses, and its retired rules leave the winner's data alone.
+        // A second folder with the same id loses, and the file is read by the rules of the folder that
+        // loads: there flows_mode is a setting, so its value is the player's own, and the module stays on.
         const fs::path twin = game.anvil / "plugins" / "mod-probe-2";
         fs::copy(local, twin, fs::copy_options::recursive);
-        write(local / "settings.toml", "[setting.level]\ntype = \"int\"\ndefault = 1\nlabel = \"Level\"\n\n"
-                                       "[setting.flows_mode]\ntype = \"string\"\ndefault = \"on\"\nlabel = \"Mode\"\n");
+        write(local / "settings.toml", renamed);
         log = game.start();
-        CHECK(contains(log, "skipped") && contains(log, kRunning));
-        CHECK(!contains(log, "meant module mod-probe.flows"));
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "flows_mode = \"off\"\n");
+        CHECK(contains(log, "skipped") && contains(log, kRunning) && !contains(log, "module off at this start"));
+        CHECK(contains(log, "[mod-probe] settings.toml is now format 2: 1 own choice; backup in data/anvil/backup/20"));
+        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == head + "flows_mode = \"off\"\n");
+        CHECK(backups().size() == 1 && read(backups()[0] / "mod-probe" / "settings.toml") == "flows_mode = \"off\"\n");
+        CHECK(contains(read(last_start), "[settings.\"mod-probe\"]\nflows_mode = \"off\"\nlevel = 1\n") &&
+              contains(read(last_start), "[modules.\"mod-probe\"]\nflows = true\n"));
 
         // The first folder of the id fails another check (it asks for a newer Anvil) and the second one
-        // loads: the first one's retired rules leave the loaded one's data alone too.
+        // loads: the first one's retired rules leave the loaded one's data alone.
         const std::string manifest = read(local / "plugin.toml");
         write(local / "plugin.toml", "anvil = \">=99.0.0\"\n" + manifest);
         write(local / "settings.toml", retired);
-        write(twin / "settings.toml", "[setting.level]\ntype = \"int\"\ndefault = 1\nlabel = \"Level\"\n\n"
-                                      "[setting.flows_mode]\ntype = \"string\"\ndefault = \"on\"\nlabel = \"Mode\"\n");
+        write(twin / "settings.toml", renamed);
         log = game.start();
-        CHECK(contains(log, "skipped") && contains(log, kRunning));
-        CHECK(!contains(log, "meant module mod-probe.flows"));
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "flows_mode = \"off\"\n");
+        CHECK(contains(log, "skipped") && contains(log, kRunning) && !contains(log, "module off at this start"));
+        CHECK(!contains(log, "is now format 2") && read(player) == head + "flows_mode = \"off\"\n" && backups().size() == 1);
         write(local / "plugin.toml", manifest);
 
-        // Alone again with its retired setting, a normal start moves it: into anvil.toml, out of the player's file.
+        // Alone again with its retired setting, and a file as 1.28 left it: the value is the module's own
+        // switch, the entry of anvil.toml for that module no longer counts and leaves it, and the file is
+        // format 2 from this start on. The start reads what the files held before it.
         fs::remove_all(twin);
         write(local / "settings.toml", retired);
+        write(player, "# The player's values\nlevel = 2\nflows_mode = \"off\"\nfuture_knob = 3\n");
+        write(game.anvil / "anvil.toml", toml + "# mine\nenabled_modules = [\"mod-probe.flows\", \"other.x\"]\n");
+        Sleep(1100);  // a backup folder is named to the second: this start's must not be the earlier one's
         log = game.start();
-        CHECK(contains(log, "meant module mod-probe.flows off: added it to disabled_modules in anvil.toml"));
-        CHECK(contains(read(game.anvil / "anvil.toml"), "disabled_modules = [\"mod-probe.flows\"]") && !fs::exists(player));
+        CHECK(contains(log, "[mod-probe] settings.toml is now format 2: 2 own choices; 1 entry left anvil.toml; backup in data/anvil/backup/20"));
+        CHECK(contains(log, off_by_player) && contains(log, kRunning));
+        CHECK(contains(log, "data/mod-probe/settings.toml, line 4: 'future_knob' is not a setting of this plugin; ignored and kept in the file"));
+        CHECK(read(player) == head + "level = 2\nfuture_knob = 3\nmodule-switch.flows = false\n");
+        CHECK(read(game.anvil / "anvil.toml") == toml + "# mine\nenabled_modules = [\"other.x\"]\n");
+        CHECK(backups().size() == 2);
+        if (backups().size() == 2) {
+            CHECK(read(backups()[1] / "mod-probe" / "settings.toml") == "# The player's values\nlevel = 2\nflows_mode = \"off\"\nfuture_knob = 3\n" &&
+                  read(backups()[1] / "anvil.toml") == toml + "# mine\nenabled_modules = [\"mod-probe.flows\", \"other.x\"]\n");
+        }
+        CHECK(contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 2\n") && contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n"));
+        // The next start reads the same choices and writes nothing.
+        const std::string player_after = read(player);
+        log = game.start();
+        CHECK(!contains(log, "is now format 2") && contains(log, off_by_player) && read(player) == player_after && backups().size() == 2);
+        CHECK(contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n"));
 
-        // The player's file is read-only: anvil.toml gets the move, the record of moved retired
-        // settings holds the value the file keeps.
-        const fs::path record = game.anvil / "data" / "anvil" / "retired-moved.toml";
+        // A file of an earlier version that cannot be replaced (read-only): it is left as it is, with the
+        // reason, and the start reads it in memory all the same. The next start that can write it does.
         write(game.anvil / "anvil.toml", toml);
-        write(player, "level = 2\nflows_mode = \"off\"\n");
+        fs::remove(player);
+        write(player, "level = 3\nflows_mode = \"off\"\n");
         SetFileAttributesW(player.c_str(), FILE_ATTRIBUTE_READONLY);
         log = game.start();
-        CHECK(contains(log, "meant module mod-probe.flows off: added it to disabled_modules in anvil.toml"));
-        CHECK(contains(log, "cannot remove the retired settings from settings.toml") && contains(log, kRunning));
-        CHECK(contains(read(game.anvil / "anvil.toml"), "disabled_modules = [\"mod-probe.flows\"]"));
-        CHECK(contains(read(player), "flows_mode") && contains(read(record), "[moved.\"mod-probe\"]"));
-        // The player turns the module back on; the next start keeps that and only retries the removal.
-        write(game.anvil / "anvil.toml", toml);
-        log = game.start();
-        CHECK(contains(log, "was moved into anvil.toml before") && !contains(log, "meant module mod-probe.flows"));
-        CHECK(read(game.anvil / "anvil.toml") == toml && contains(read(player), "flows_mode") && fs::exists(record));
-        // Writable again: the value leaves the player's file and the record goes.
+        CHECK(contains(log, "[mod-probe] cannot write settings.toml") && contains(log, "the next start tries again"));
+        CHECK(contains(log, off_by_player) && contains(log, kRunning));
+        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "level = 3\nflows_mode = \"off\"\n");
+        CHECK(!fs::exists(game.anvil / "data" / "anvil" / "retired-moved.toml"));
+        CHECK(contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 3\n") && contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n"));
         SetFileAttributesW(player.c_str(), FILE_ATTRIBUTE_NORMAL);
         log = game.start();
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "level = 2\n" && !fs::exists(record));
+        CHECK(contains(log, "[mod-probe] settings.toml is now format 2: 2 own choices") && contains(log, off_by_player));
+        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == head + "level = 3\nmodule-switch.flows = false\n");
+
+        // A file that does not parse is never written over (anvil#694): the plugin's defaults apply, with a warning.
+        write(player, "level = \n");
+        log = game.start();
+        CHECK(contains(log, "data/mod-probe/settings.toml") && !contains(log, "module off at this start") && contains(log, kRunning));
+        CHECK(read(player) == "level = \n" && contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 1\n"));
     });
 
     run("start-up: a benchmark start writes its record at ready and when it quits", [&] {

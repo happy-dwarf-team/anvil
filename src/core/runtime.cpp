@@ -656,10 +656,17 @@ PlannedStart plan_this_start(const AnvilSettings& settings, const StartRecord& r
     return planned;
 }
 
+// What the plan's writes left: the approved copies that could not be made, and
+// the choices of each plugin whose files this start wrote, as the files hold
+// them now.
+struct WritesOutcome {
+    CopyErrors copy_errors;
+    SavedChoices saved;
+};
+
 // The plan's writes, before any plugin loads: the approved copies trust.toml
-// no longer names, the copies to make, the retired settings. Returns the
-// copies that could not be made.
-CopyErrors carry_out_writes(const PlannedStart& planned) {
+// no longer names, the copies to make, the players' files.
+WritesOutcome carry_out_writes(const PlannedStart& planned) {
     const StartPlan& plan = planned.plan;
     for (const std::filesystem::path& gone : plan.writes.remove) remove_tree(gone);
     CopyErrors copy_errors;
@@ -672,25 +679,14 @@ CopyErrors carry_out_writes(const PlannedStart& planned) {
             log_info(label + ": made the approved copy");
         }
     }
-    // A retired value whose player's file cannot be written once anvil.toml has its move
-    // goes into the record of moved retired settings, so the next start does not move it
-    // again over a switch the player makes meanwhile; it leaves once its file lost it.
-    MovedRetiredRecord moved_retired = planned.choices.moved_retired;
-    for (const PlannedRetiredMove& m : plan.writes.retired) {
-        for (const RetiredMoveNote& note : carry_out_retired_move(m.move, m.player_file, g_runtime->anvil_dir / "anvil.toml",
-                                                                  nullptr, &moved_retired[m.plugin])) {
-            Log::instance().write(note.level, m.plugin, note.message);
-        }
-    }
-    for (const std::string& id : plan.writes.forget_moved) moved_retired.erase(id);
-    if (moved_retired_text(moved_retired) != moved_retired_text(planned.choices.moved_retired)) {
-        if (std::string error; !write_moved_retired(moved_retired_file(g_runtime->anvil_dir), moved_retired, error)) {
-            log_warning("cannot write data/anvil/retired-moved.toml: " + error +
-                        "; the next start moves the retired values still in a player's settings.toml again");
-        }
-    }
+    // ADR 0023, point 13: a player's file in an earlier shape is written in
+    // format 2 after a copy to the backup, the entries that no longer count
+    // leave anvil.toml, and a retired value's opt-in reaches it. A benchmark
+    // start plans none of it.
+    PlayerFilesOutcome player_files = carry_out_player_files(plan, planned.choices, g_runtime->anvil_dir);
+    for (const PlayerFilesOutcome::Note& note : player_files.notes) Log::instance().write(note.level, note.plugin, note.message);
     for (const auto& [id, note] : plan.notes) Log::instance().write(note.level, id, note.message);
-    return copy_errors;
+    return {std::move(copy_errors), std::move(player_files.states)};
 }
 
 // The plan in the log: the mods' plugins, what is skipped and why, the
@@ -726,7 +722,8 @@ void log_plan(const StartPlan& plan) {
         const PluginCheck* check = check_of(inventory, plan, p);
         if (check == nullptr || !check->settings) continue;
         if (!p.profile->warning.empty()) log_warning(p.id + ": settings profile: " + p.profile->warning);
-        log_info(p.id + ": " + profile_log_line(*check->settings, *p.profile));
+        log_info(p.id + ": " + (p.effective ? choices_log_line(*check->settings, *p.effective)
+                                            : profile_log_line(*check->settings, *p.profile)));
         if (p.profile->selected == kProfileAuto && p.profile->resolved == kProfileDefault) {
             for (const std::string& line : p.profile->outside) {
                 log_info(p.id + ": " + line + "; Automatic uses '" + std::string(kProfileDefault) + "'");
@@ -751,10 +748,11 @@ std::string choose_player_language(const StartPlan& plan, const std::filesystem:
 // The plugin set: what the plan says of each plugin, in load order, then the
 // skipped ones. It adds the owners (the core's own last) and the gameplay
 // policy entries, before any plugin's code runs.
-void make_plugin_set(const StartPlan& plan, const CopyErrors& copy_errors, uintptr_t image_base) {
-    PluginSetInput input = plugin_set_input(*g_runtime->inventory, plan, g_runtime->anvil_dir, image_base, copy_errors);
+void make_plugin_set(const StartPlan& plan, const WritesOutcome& writes, uintptr_t image_base) {
+    PluginSetInput input = plugin_set_input(*g_runtime->inventory, plan, g_runtime->anvil_dir, image_base,
+                                            writes.copy_errors, writes.saved);
     for (const auto& [id, count] : input.verified) log_info(id + ": " + std::to_string(count) + " symbol(s) verified");
-    // The opt-ins as the retired settings left them, before the plugin set
+    // The opt-ins with those retired values grant, before the plugin set
     // gives the policy its plugins.
     g_runtime->policy->set_opt_ins(GameplayOptIns{plan.lists.allow_ironman, plan.lists.allow_multiplayer});
     PluginSet::Dependencies deps;
@@ -768,9 +766,9 @@ void make_plugin_set(const StartPlan& plan, const CopyErrors& copy_errors, uintp
     crash::attach_plugins(g_runtime->plugins.get());
 }
 
-// What this start used (ADR 0013, point 8), now that the retired settings
-// moved and every plugin's settings were read: the Manager marks what changes
-// at the next start from it.
+// What this start used (ADR 0013, point 8; ADR 0023, point 14), now that every
+// plugin's choices were read: the Manager marks what changes at the next start
+// from it.
 void write_last_start(const PlannedStart& planned, const StartRecord& record) {
     const LastStart last =
         last_start_of(planned.plan, planned.choices.trust, record.safe_mode, *g_runtime->plugins, kAnvilVersion, utc_now());
@@ -919,11 +917,11 @@ void startup_impl(const std::filesystem::path& game_dir) {
 
     const std::filesystem::path user_dir = take_plugin_inventory(*exe, unknown_build);
     const PlannedStart planned = plan_this_start(*settings, journal.record);
-    const CopyErrors copy_errors = carry_out_writes(planned);
+    const WritesOutcome writes = carry_out_writes(planned);
     log_plan(planned.plan);
     const std::string language = choose_player_language(planned.plan, user_dir);
 
-    make_plugin_set(planned.plan, copy_errors, exe->identity.image_base);
+    make_plugin_set(planned.plan, writes, exe->identity.image_base);
     write_last_start(planned, journal.record);
     install_core_changes(*exe);
     register_core_services({&planned.plan, &journal.record, &crash_names, language});

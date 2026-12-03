@@ -265,7 +265,18 @@ typedef struct AnvilControlSetting {
     int advanced;      /* folded behind "Advanced (n)" */
     int counts;        /* counts for the game: in the multiplayer code, locked in a multiplayer session */
     int locked;        /* counts and a multiplayer session runs now: the setting calls refuse it */
+    /* Appended in 1.29 (ADR 0023). */
+    uint32_t from;     /* ANVIL_CONTROL_FROM_*: where the next start's value comes from */
 } AnvilControlSetting;
+
+/* Where a value or a module's switch of the next start comes from (appended
+ * in 1.29, ADR 0023), lowest first. */
+enum {
+    ANVIL_CONTROL_FROM_DEFAULT = 0, /* the plugin's default */
+    ANVIL_CONTROL_FROM_PROFILE = 1, /* the settings profile underneath names it */
+    ANVIL_CONTROL_FROM_OWN = 2,     /* the player's own choice, in the plugin's file of anvil/data */
+    ANVIL_CONTROL_FROM_PIN = 3      /* a module: an entry of enabled_modules or disabled_modules in anvil.toml */
+};
 
 /* A dependency of a plugin (plugin.toml [[dependencies]]; appended in 1.23,
  * ADR 0013). Strings are valid for the process. */
@@ -301,7 +312,7 @@ typedef struct AnvilControlNextStart {
 /* Which value setting_value gives. */
 enum {
     ANVIL_CONTROL_VALUE_CURRENT = 0, /* what the plugin reads now */
-    ANVIL_CONTROL_VALUE_SAVED = 1,   /* what the next start reads (the player's file) */
+    ANVIL_CONTROL_VALUE_SAVED = 1,   /* what the next start reads: the player's own value, else the profile's, else the default */
     ANVIL_CONTROL_VALUE_DEFAULT = 2
 };
 
@@ -324,21 +335,23 @@ typedef struct AnvilControlResult {
 /* Which switch switch_state and switch_set read or write (appended in 1.23,
  * ADR 0013 point 7). */
 enum {
-    ANVIL_CONTROL_SWITCH_ON = 0,          /* a plugin: disabled_plugins; a module: enabled_modules, disabled_modules */
+    ANVIL_CONTROL_SWITCH_ON = 0,          /* a plugin: disabled_plugins; a module: its switch in the plugin's file of anvil/data */
     ANVIL_CONTROL_SWITCH_IRONMAN = 1,     /* allow_ironman */
     ANVIL_CONTROL_SWITCH_MULTIPLAYER = 2  /* allow_multiplayer */
 };
 
 typedef struct AnvilControlSwitch {
     uint32_t size;
-    int this_start; /* on at this start (as it read anvil.toml, and a module's `default`) */
-    int next_start; /* on at the next start: anvil.toml now */
+    int this_start; /* on at this start */
+    int next_start; /* on at the next start, as the files hold the player's choices now */
     int can_set;    /* switch_set may change next_start now */
     /* Why not when can_set is 0, as a code: "needed" (anvil-overlay or a plugin
      * it needs, today anvil-game: "turn it off in Anvil Manager"),
      * "not-offered" (plugin.toml does not offer that opt-in); "" otherwise.
      * Valid for the process. */
     const char *refusal;
+    /* Appended in 1.29 (ADR 0023). */
+    uint32_t from; /* a module's ANVIL_CONTROL_SWITCH_ON: ANVIL_CONTROL_FROM_* of next_start; 0 otherwise */
 } AnvilControlSwitch;
 
 typedef struct AnvilControlCrash {
@@ -366,9 +379,16 @@ typedef struct AnvilControlProfile {
     const char *automatic;   /* the profile Automatic gives for this start's mod set */
     const char *mod_name;    /* the mod that chose `automatic`; "" when none did (the default) */
     const char *mod_version; /* its version; "" when it has none */
-    /* The player's files hold a custom set (a value away from its default or
-     * a module switch in anvil.toml): choosing Custom returns to it. */
+    /* The player has choices of their own for the next start, or choices
+     * that wait for Custom (`own` is not 0, or `has_set_aside`). */
     int has_custom_set;
+    /* Appended in 1.29 (ADR 0023): the next start, as the files hold the
+     * player's choices now. "Custom" is `own` not being 0. */
+    const char *base;       /* the profile under the player's own choices as saved: "auto" or a profile's id */
+    const char *underneath; /* that profile's id (Automatic resolved for this start's mod set) */
+    uint32_t own;           /* the player's own choices: own values, own module switches and pins */
+    uint32_t differs;       /* those that differ from the profile underneath */
+    int has_set_aside;      /* choices wait for Custom: the player chose a profile over them */
 } AnvilControlProfile;
 
 /* What the player changes in the overlay (anvil.control v2, design §15,
@@ -441,16 +461,15 @@ typedef struct AnvilControlWrites {
     AnvilResult (*switch_set)(AnvilPlugin *self, const char *key, uint32_t which, int on, AnvilControlSwitch *state,
                               AnvilControlResult *out);
 
-    /* --- settings profiles (ADR 0015) --- */
-    /* Switches to Custom from the profile the player's file chose (ADR 0015,
-     * point 11): its module switches go into anvil.toml, its values into the
-     * player's file, and the selector to "custom". ANVIL_OK also when it was
-     * Custom. setting_set, setting_reset and switch_set of a module switch to
-     * Custom this way first when they change something a profile sets (since
-     * 1.29 a setting call they refuse, NOT_DECLARED or INVALID_ARGUMENT,
-     * changes nothing, the profile included), and
-     * setting_set of the selector to "custom" is this call while the player's
-     * files hold no custom set (point 12). Only on the player's request. */
+    /* --- settings profiles (ADR 0015, ADR 0023) --- */
+    /* Does nothing since 1.29 and answers ANVIL_OK (NOT_FOUND for an unknown
+     * plugin): Custom is no copy of a profile any more (ADR 0023). The
+     * player's own choices lie over the profile, so setting_set,
+     * setting_reset and switch_set of a module write only what the player
+     * changed, a change back to the profile's value removes the entry, and
+     * the plugin is Custom while such entries exist. setting_set of the
+     * selector to "custom" brings back the choices that wait for it
+     * (AnvilControlProfile::has_set_aside), and otherwise changes nothing. */
     AnvilResult (*profile_to_custom)(AnvilPlugin *self, const char *plugin_id, AnvilControlResult *out);
 
     /* --- the team's list (ADR 0016, design §14.2) --- */
@@ -605,10 +624,10 @@ typedef struct AnvilControlService {
     /* --- settings profiles (since 1.28, ADR 0015) --- */
     /* The profile selector of a plugin of this start; 0 for an unknown id or
      * a plugin without one. The selector is an enum setting whose options are
-     * "auto", the profiles and "custom". Under a profile, setting_value gives
-     * the profile's values, and switch_state the profile's module switches
-     * (this_start: this start's profile, next_start: the one the player's
-     * file chose). */
+     * "auto", the profiles and "custom". setting_value and switch_state give
+     * the values and module switches in effect: the player's own over the
+     * profile's (this_start: this start's profile, next_start: the one the
+     * player's file names). */
     int (*profile)(const char *plugin_id, AnvilControlProfile *out);
 
     /* --- the team's list (since 1.29, ADR 0016, design §14.2) --- */

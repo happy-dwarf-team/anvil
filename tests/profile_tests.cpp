@@ -1,7 +1,8 @@
 // Settings profiles that follow the mod set (ADR 0015): the selector and the
 // [profile.<id>] tables of settings.toml, version ranges, Automatic's choice,
 // the start plan's module switches, the values a plugin reads and the
-// player's file (the custom set). Part of anvil_tests.
+// player's own choices over a profile (ADR 0023). Part of anvil_tests.
+#include "core/discovery.hpp"
 #include "core/last_start.hpp"
 #include "core/plugin_settings.hpp"
 #include "core/profiles.hpp"
@@ -249,7 +250,7 @@ void profile_tests() {
         CHECK(profile_values(s, "default", "mt3")[s.find("budget_mb")->id].integer == 1024);
     });
 
-    run("profiles: the start plan switches modules by the profile, and Custom by anvil.toml", [] {
+    run("profiles: the start plan reads the player's pins and switches over the profile (ADR 0023)", [] {
         PluginInventory inventory;
         inventory.anvil_dir = L"C:\\game\\anvil";
         inventory.plugins_dir = inventory.anvil_dir / "plugins";
@@ -262,28 +263,48 @@ void profile_tests() {
         inventory.local.push_back(p);
         inventory.playset.mods = {kMt3};
         PlayerChoices choices;
-        choices.anvil_toml.disabled_modules = {"bellows.fast"};  // the custom set
         StartConditions conditions;
         StartPlan plan = plan_start(inventory, choices, conditions);
         const PlannedPlugin* planned = plan.find("bellows");
-        CHECK(planned != nullptr && planned->profile && planned->profile->resolved == "mt3");
+        CHECK(planned != nullptr && planned->profile && planned->profile->selected == "auto" && planned->profile->resolved == "mt3");
+        CHECK(planned != nullptr && (planned->modules_on == std::vector<bool>{true, true}) && plan.writes.empty());
+        // An entry of anvil.toml is a pin, the player's own: Custom on Automatic, that module off.
+        choices.anvil_toml.disabled_modules = {"bellows.fast"};
+        plan = plan_start(inventory, choices, conditions);
+        planned = plan.find("bellows");
+        CHECK(planned != nullptr && planned->profile && planned->profile->custom() && planned->effective &&
+              planned->effective->underneath == "mt3" && planned->effective->own == 1 &&
+              planned->effective->module_from[0] == ChoiceFrom::Pin);
+        CHECK(planned != nullptr && (planned->modules_on == std::vector<bool>{false, true}));
+        CHECK((plan.lists.disabled_modules == std::vector<std::string>{"bellows.fast"}) && plan.writes.empty());
+        // The same entry after a start of 1.28, which held it as a custom set that was not in use
+        // (point 12): it waits for Custom, and leaves anvil.toml where it would be a pin now.
+        choices.earlier_start = true;
+        plan = plan_start(inventory, choices, conditions);
+        planned = plan.find("bellows");
+        CHECK(planned != nullptr && planned->profile && planned->profile->resolved == "mt3" && planned->effective->has_set_aside);
         CHECK(planned != nullptr && (planned->modules_on == std::vector<bool>{true, true}));
-        // anvil.toml stays as the player saved it: the custom set.
-        CHECK((plan.lists.disabled_modules == std::vector<std::string>{"bellows.fast"}));
+        CHECK(plan.lists.disabled_modules.empty() && plan.writes.player_files.size() == 1 &&
+              plan.writes.player_files[0].plugin == "bellows" &&
+              plan.writes.player_files[0].player_file == inventory.anvil_dir / "data" / "bellows" / "settings.toml");
+        // 1.28's Custom: the file's values and the list entries were one set, which is the player's
+        // layer where it differs from the profile (budget_mb 1024, fast off, big off against mt3).
         choices.settings_files["bellows"] = std::string("profile = \"custom\"\n");
         plan = plan_start(inventory, choices, conditions);
         planned = plan.find("bellows");
-        CHECK(planned != nullptr && planned->profile && planned->profile->custom());
+        CHECK(planned != nullptr && planned->profile && planned->profile->custom() && planned->effective->own == 3);
         CHECK(planned != nullptr && (planned->modules_on == std::vector<bool>{false, false}));
-        // The environment chooses for one start.
+        CHECK(plan.lists.disabled_modules.empty() && plan.writes.player_files.size() == 1);
+        // The environment chooses for one start, without the player's layer.
         conditions.profiles["bellows"] = "anbennar";
         plan = plan_start(inventory, choices, conditions);
         planned = plan.find("bellows");
-        CHECK(planned != nullptr && planned->profile && planned->profile->resolved == "anbennar");
+        CHECK(planned != nullptr && planned->profile && planned->profile->resolved == "anbennar" &&
+              planned->profile->source == ProfileResolution::Source::Environment);
         CHECK(planned != nullptr && (planned->modules_on == std::vector<bool>{false, false}));
         // Without a playset mod that matches: default.
         conditions.profiles.clear();
-        choices.settings_files.clear();
+        choices = PlayerChoices{};
         inventory.playset.mods.clear();
         plan = plan_start(inventory, choices, conditions);
         planned = plan.find("bellows");
@@ -291,63 +312,137 @@ void profile_tests() {
         CHECK(planned != nullptr && (planned->modules_on == std::vector<bool>{true, false}));
     });
 
-    run("profiles: values in effect, the custom set and switching to Custom (points 7, 11, 12)", [] {
-        const fs::path dir = scratch("custom");
-        const fs::path file = dir / "settings.toml";
+    run("profiles: the player's own values lie over the profile, and choosing one sets them aside (ADR 0023, point 9)", [] {
+        const fs::path dir = scratch("layers");
+        const fs::path file = dir / "data" / "bellows" / "settings.toml";
+        const fs::path toml = dir / "anvil.toml";
+        fs::create_directories(file.parent_path());
         const SettingsFile s = schema();
+        const auto manifest = parse_manifest_text(plugin_toml("bellows", kModules), L"C:\\p").manifest;
+        CHECK(manifest.has_value());
+        if (!manifest) return;
         const auto none = [](const std::string&) { return std::optional<std::string>(); };
-        write(file, "budget_mb = 512\n");  // a custom set from earlier, unused under Automatic
-        ProfileResolution r = resolve_profile(s, read(file), std::nullopt, {kMt3});
+        const AnvilSetting budget = s.find("budget_mb")->id, interval = s.find("interval_ms")->id, selector = s.selector()->id;
+        const int64_t custom = static_cast<int64_t>(s.selector()->options.size() - 1);
+        const std::string head = "# bellows: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n";
         PluginSettings p;
-        p.init(s, file, "bellows", none, {}, r);
+        p.init(s, read_plugin_choices(s, *manifest, file, toml, {kMt3}), none);
         CHECK(int_of(p, s, "budget_mb") == 2048);  // the profile's
-        CHECK(std::string(p.get_string(s.selector()->id)) == "mt3");
-        CHECK(p.saved(s.find("budget_mb")->id)->integer == 2048);
-        CHECK(p.has_custom_values() && p.custom_set()[s.find("budget_mb")->id].integer == 512);
-        // Choosing a named profile writes the selector only: the custom set stays.
-        PluginSettings::Change c = p.set_text(s.selector()->id, "default");
-        CHECK(c.result == ANVIL_OK && c.saved);
-        CHECK(has(read(file), "budget_mb = 512") && has(read(file), "profile = \"default\""));
-        CHECK(p.saved(s.find("budget_mb")->id)->integer == 1024);
-        CHECK(int_of(p, s, "budget_mb") == 2048);  // restart = true: this start keeps the profile's
-        // Custom returns to the custom set.
-        c = p.set_text(s.selector()->id, "custom");
-        CHECK(c.result == ANVIL_OK && p.saved(s.find("budget_mb")->id)->integer == 512);
-        CHECK(has(read(file), "budget_mb = 512") && has(read(file), "profile = \"custom\""));
-        // Back to Automatic; then an option changes: Custom from the profile's values plus the change.
-        c = p.set_text(s.selector()->id, "auto");
-        CHECK(!has(read(file), "profile =") && has(read(file), "budget_mb = 512"));
-        c = p.set_text(s.find("interval_ms")->id, "50");
-        CHECK(c.result == ANVIL_OK && c.applied);
-        CHECK(int_of(p, s, "interval_ms") == 50);
-        const std::string text = read(file);
-        CHECK(has(text, "budget_mb = 2048") && has(text, "interval_ms = 50") && has(text, "profile = \"custom\""));
-        CHECK(p.saved(s.selector()->id)->integer == static_cast<int64_t>(s.selector()->options.size() - 1));
-        // to_custom under Custom changes nothing.
-        c = p.to_custom();
-        CHECK(!c.saved && read(file) == text);
+        CHECK(std::string(p.get_string(selector)) == "mt3" && !fs::exists(file));
+        CHECK(p.current(selector)->integer == 0 && p.saved(selector)->integer == 0);  // Automatic now and next
+        CHECK(p.value_from(budget) == ChoiceFrom::Profile && p.value_from(interval) == ChoiceFrom::Default);
+
+        // One own value: Custom on Automatic, and the file holds that value alone.
+        PluginSettings::Change c = p.set_text(interval, "50");
+        CHECK(c.result == ANVIL_OK && c.applied && c.saved && int_of(p, s, "interval_ms") == 50);
+        CHECK(read(file) == head + "interval_ms = 50\n");
+        EffectiveChoices next = p.next();
+        CHECK(next.profile && next.profile->custom() && next.own == 1 && next.differs == 1 && next.underneath == "mt3" &&
+              next.base == "auto");
+        CHECK(p.saved(selector)->integer == custom && p.saved(budget)->integer == 2048 && p.value_from(interval) == ChoiceFrom::Own);
+        CHECK(p.current(selector)->integer == 0 && std::string(p.get_string(selector)) == "mt3");  // this start does not change
+        // Back to the value underneath: the entry goes, and the plugin is on its profile again by itself.
+        c = p.set_text(interval, "100");
+        CHECK(c.saved && c.applied && read(file) == head && p.next().own == 0 && p.saved(selector)->integer == 0);
+        // A restart = true value waits for the next start.
+        c = p.set_text(budget, "512");
+        CHECK(c.result == ANVIL_OK && c.saved && !c.applied && int_of(p, s, "budget_mb") == 2048 &&
+              p.saved(budget)->integer == 512);
+        CHECK(p.set_text(interval, "50").applied);
+
+        // Choosing a profile sets the player's layer aside; a restart = false value it moves applies at once.
+        c = p.set_text(selector, "default");
+        CHECK(c.result == ANVIL_OK && c.saved && c.applied && int_of(p, s, "interval_ms") == 100);
+        CHECK(read(file) == head + "profile = \"default\"\nset-aside.value.budget_mb = 512\nset-aside.value.interval_ms = 50\n");
+        next = p.next();
+        CHECK(next.profile && next.profile->resolved == "default" && next.own == 0 && next.has_set_aside &&
+              p.saved(budget)->integer == 1024);
+        CHECK(int_of(p, s, "budget_mb") == 2048);  // restart = true: this start keeps what it read
+        // Custom brings the choices back, over the profile that was chosen.
+        c = p.set_text(selector, "custom");
+        CHECK(c.result == ANVIL_OK && c.saved && p.saved(budget)->integer == 512 && int_of(p, s, "interval_ms") == 50);
+        CHECK(read(file) == head + "profile = \"default\"\nbudget_mb = 512\ninterval_ms = 50\n");
+        next = p.next();
+        CHECK(next.own == 2 && next.base == "default" && !next.has_set_aside && p.saved(selector)->integer == custom);
+        // Custom with choices of the player's own already changes nothing.
+        const std::string before = read(file);
+        CHECK(p.set_text(selector, "custom").result == ANVIL_OK && read(file) == before);
+        // Automatic again: no selector line, and the choices wait once more.
+        c = p.set_text(selector, "auto");
+        CHECK(read(file) == head + "set-aside.value.budget_mb = 512\nset-aside.value.interval_ms = 50\n");
+        CHECK(p.saved(budget)->integer == 2048 && p.saved(selector)->integer == 0);
+
+        // A multiplayer session: an edit that names a locked setting, or would move one, is refused.
+        PluginSettings::EditOptions session;
+        session.locked.assign(s.settings.size(), false);
+        session.locked[budget] = true;
+        SettingValue wanted;
+        wanted.integer = 4096;
+        c = p.edit(PlayerEdit::set_value(budget, wanted), session);
+        CHECK(c.result == ANVIL_ERROR_WRONG_PHASE && c.error == "locked in a multiplayer game");
+        c = p.edit(PlayerEdit::choose_profile("default"), session);
+        CHECK(c.result == ANVIL_ERROR_WRONG_PHASE && c.error == "it would change budget_mb, which is locked in a multiplayer game");
+        wanted.integer = 70;
+        c = p.edit(PlayerEdit::set_value(interval, wanted), session);
+        CHECK(c.result == ANVIL_OK && c.saved && int_of(p, s, "interval_ms") == 70 && p.saved(budget)->integer == 2048);
+
+        // What the files hold is what the next start reads.
+        PluginSettings again;
+        again.init(s, read_plugin_choices(s, *manifest, file, toml, {kMt3}), none);
+        CHECK(int_of(again, s, "interval_ms") == 70 && int_of(again, s, "budget_mb") == 2048 && again.start().has_set_aside &&
+              again.start().own == 1);
     });
 
-    run("profiles: Custom chosen with no custom set starts from the profile, to_custom writes it", [] {
-        const fs::path dir = scratch("first");
-        const fs::path file = dir / "settings.toml";
+    run("profiles: a module's switch is an own entry, and a pin goes when its module is switched", [] {
+        const fs::path dir = scratch("switches");
+        const fs::path file = dir / "data" / "bellows" / "settings.toml";
+        const fs::path toml = dir / "anvil.toml";
+        fs::create_directories(file.parent_path());
         const SettingsFile s = schema();
+        const auto manifest = parse_manifest_text(plugin_toml("bellows", kModules), L"C:\\p").manifest;
+        CHECK(manifest.has_value());
+        if (!manifest) return;
         const auto none = [](const std::string&) { return std::optional<std::string>(); };
+        const std::string head = "# bellows: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n";
+        write(toml, "# mine\ndisabled_modules = [\"bellows.fast\"]\n");
         PluginSettings p;
-        p.init(s, file, "bellows", none, {}, resolve_profile(s, std::nullopt, std::nullopt, {kMt3}));
-        CHECK(!p.has_custom_values() && !fs::exists(file));
-        PluginSettings::Change c = p.set_text(s.selector()->id, "custom");
-        CHECK(c.result == ANVIL_OK && has(read(file), "budget_mb = 2048") && has(read(file), "profile = \"custom\""));
-        PluginSettings q;
-        fs::remove(file);
-        q.init(s, file, "bellows", none, {}, resolve_profile(s, std::nullopt, std::nullopt, {kMt3}));
-        c = q.to_custom();
-        CHECK(c.saved && has(read(file), "budget_mb = 2048") && has(read(file), "profile = \"custom\""));
-        // Without a resolution (a plugin off at this start), Automatic is the default profile.
-        PluginSettings off;
-        fs::remove(file);
-        off.init(s, file, "bellows", none, {});
-        CHECK(off.saved(s.find("budget_mb")->id)->integer == 1024);
+        p.init(s, read_plugin_choices(s, *manifest, file, toml, {kMt3}), none);
+        CHECK((p.start().modules_on == std::vector<bool>{false, true}) && p.start().module_from[0] == ChoiceFrom::Pin &&
+              p.start().module_from[1] == ChoiceFrom::Profile && p.start().profile->custom());
+        // On is what the profile says: the pin leaves anvil.toml and no entry is left.
+        PluginSettings::Change c = p.edit(PlayerEdit::switch_module(0, true));
+        // The edits name both module lists: the id is in neither afterwards.
+        CHECK(c.result == ANVIL_OK && c.saved && c.list_edits.size() == 2 && c.list_edits[0].key == "enabled_modules" &&
+              c.list_edits[1].key == "disabled_modules" && c.list_edits[1].id == "bellows.fast" && !c.list_edits[0].listed &&
+              !c.list_edits[1].listed);
+        CHECK(read_anvil_settings(toml).disabled_modules.empty() && read(file) == head);
+        EffectiveChoices next = p.next();
+        CHECK(next.own == 0 && (next.modules_on == std::vector<bool>{true, true}) && !next.profile->custom());
+        CHECK((p.start().modules_on == std::vector<bool>{false, true}));  // this start does not change
+        // Off against the profile: an own switch in the plugin's file, none in anvil.toml.
+        c = p.edit(PlayerEdit::switch_module(1, false));
+        CHECK(c.saved && c.list_edits.empty() && read(file) == head + "module-switch.big = false\n");
+        next = p.next();
+        CHECK(next.own == 1 && next.module_from[1] == ChoiceFrom::Own && (next.modules_on == std::vector<bool>{true, false}));
+        CHECK(p.edit(PlayerEdit::switch_module(7, false)).result == ANVIL_ERROR_INVALID_ARGUMENT);
+        // Taking it back.
+        c = p.edit(PlayerEdit::reset_switch(1));
+        CHECK(c.saved && read(file) == head && p.next().own == 0);
+
+        // A file that cannot be written: the choices stay as they were, and a restart = false
+        // value the edit names still holds for the session.
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY);
+        c = p.set_text(s.find("interval_ms")->id, "30");
+        CHECK(c.result == ANVIL_OK && !c.saved && !c.error.empty() && c.applied && int_of(p, s, "interval_ms") == 30);
+        CHECK(p.saved(s.find("interval_ms")->id)->integer == 100 && p.next().own == 0);
+        c = p.edit(PlayerEdit::switch_module(1, false));
+        CHECK(c.result == ANVIL_OK && !c.saved && !c.error.empty() && (p.next().modules_on == std::vector<bool>{true, true}));
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+
+        // Without a start plan and without mods (a caller that reads the files itself), Automatic is the default profile.
+        PluginSettings alone;
+        alone.init(s, dir / "data" / "other" / "settings.toml", "other", none, {});
+        CHECK(alone.saved(s.find("budget_mb")->id)->integer == 1024 && alone.profile() && alone.profile()->resolved == "default");
     });
 
     run("profiles: last-start.toml records the profiles", [] {
