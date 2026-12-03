@@ -262,6 +262,52 @@ struct Parked {
     }
 };
 
+// A memory for the registry that records each plan it is asked to make and
+// then lets the process's own make it, or refuses it.
+struct RecordingMemory final : ChangeMemory {
+    struct Seen {
+        std::vector<uintptr_t> code;            // where the plan's code writes go, in its order
+        std::vector<WritePlan::Inside> inside;  // and what each does to a thread inside its bytes
+        size_t slots = 0, stores = 0;
+        bool stop_threads = false;
+    };
+    std::unique_ptr<ChangeMemory> real;
+    std::vector<Seen> plans;
+    // What apply() answers to a plan that writes the game's memory, instead of
+    // making it. A plan of stores alone cannot fail, here as in the game.
+    WriteFailure refuse = WriteFailure::None;
+    int trampolines = 0, allocations = 0;
+
+    explicit RecordingMemory(const Scratch& s) : real(make_process_memory(s.at(0), s.size)) {}
+    bool readable(uintptr_t address, size_t size) const override { return real->readable(address, size); }
+    bool executable(uintptr_t address) const override { return real->executable(address); }
+    void* allocate_near(size_t size) override {
+        ++allocations;
+        return real->allocate_near(size);
+    }
+    bool allocated_near(uintptr_t address) const override { return real->allocated_near(address); }
+    void flush(const void* code, size_t size) override { real->flush(code, size); }
+    TrampolineError make_trampoline(uintptr_t address, const uint8_t* entry, const void*& made, int& code) override {
+        ++trampolines;
+        return real->make_trampoline(address, entry, made, code);
+    }
+    Trampoline trampoline(const void* made) const override { return real->trampoline(made); }
+    WriteResult apply(const WritePlan& plan, bool stop_threads) override {
+        Seen seen;
+        for (size_t i = 0; i < plan.n_code; ++i) {
+            seen.code.push_back(plan.code[i].address);
+            seen.inside.push_back(plan.code[i].inside);
+        }
+        seen.slots = plan.n_slots;
+        seen.stores = plan.n_stores;
+        seen.stop_threads = stop_threads;
+        plans.push_back(std::move(seen));
+        if (refuse != WriteFailure::None && plan.n_code + plan.n_slots != 0) return {refuse, 0};
+        return real->apply(plan, stop_threads);
+    }
+    void walk_threads(bool system) override { real->walk_threads(system); }
+};
+
 }  // namespace
 
 void change_tests() {
@@ -2028,5 +2074,91 @@ void change_tests() {
         CHECK(!broken.error.empty() && broken.line == 1 && broken.warnings.empty());
         std::error_code ignored;
         std::filesystem::remove(file, ignored);
+    });
+
+    run("memory: a request reaches the memory as one plan", [] {
+        Scratch s(0x2000);
+        s.put(0x40, kAddOne);
+        s.put(0x80, kAddOne);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        const auto g = reinterpret_cast<Fn>(s.base + 0x80);
+        RecordingMemory memory(s);
+        ChangeRegistry reg(s.at(0), 0x2000, memory);
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b");
+        // A group of two hooks and a patch: nothing is asked of the memory
+        // until it is committed, then one plan with the three code writes.
+        const uint8_t patch[4] = {1, 2, 3, 4};
+        CHECK(reg.begin_group(a) == ChangeStatus::Ok);
+        CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a)) ==
+              ChangeStatus::Ok);
+        CHECK(reg.hook_function(a, in_image(s.at(0x80)), reinterpret_cast<void*>(&detour_b), slot(g_next_b)) ==
+              ChangeStatus::Ok);
+        CHECK(reg.patch_bytes(a, in_image(s.at(0x100)), patch, sizeof(patch)) == ChangeStatus::Ok);
+        CHECK(memory.plans.empty() && memory.trampolines == 2 && memory.allocations > 0);
+        CHECK(reg.commit_group(a) == ChangeStatus::Ok);
+        using Inside = WritePlan::Inside;
+        CHECK(memory.plans.size() == 1 && memory.plans[0].stop_threads &&
+              (memory.plans[0].code == std::vector<uintptr_t>{s.at(0x40), s.at(0x80), s.at(0x100)}) &&
+              memory.plans[0].slots == 0);
+        // A thread inside a hook's stolen bytes moves to their copy; one inside the patch holds the request back.
+        CHECK((memory.plans[0].inside == std::vector<Inside>{Inside::Moves, Inside::Moves, Inside::Blocks}));
+        CHECK(traced(f, 1) == 102 && traced(g, 1) == 4 && std::memcmp(s.base + 0x100, patch, 4) == 0);
+        // Another plugin's link at a hooked site: one store, no code.
+        CHECK(reg.hook_function(b, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_c), slot(g_next_c)) ==
+              ChangeStatus::Ok);
+        CHECK(memory.plans.size() == 2 && memory.plans[1].code.empty() && memory.plans[1].slots == 0 &&
+              memory.plans[1].stores == 1 && memory.trampolines == 2);
+        CHECK(traced(f, 1) == 112 && g_trace == "ac");
+        // A suspension is one plan for all of the owner's sites: its jump and
+        // its patch come out; the site it shares only gets its stubs moved.
+        CHECK(reg.suspend(a) == ChangeStatus::Ok);
+        CHECK(memory.plans.size() == 3 &&
+              (memory.plans[2].code == std::vector<uintptr_t>{s.at(0x80), s.at(0x100)}) && memory.plans[2].stores > 0);
+        // Nobody moves when a jump comes out: the bytes become again what a thread there stood in.
+        CHECK((memory.plans[2].inside == std::vector<Inside>{Inside::Stays, Inside::Blocks}));
+        CHECK(traced(f, 1) == 12 && g_trace == "c" && traced(g, 1) == 2);
+        CHECK(reg.rollback(a) == 3 && reg.rollback(b) == 1 && traced(f, 1) == 2);
+    });
+
+    run("memory: a plan the memory refuses leaves the registry and the game as they were", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kAddOne);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        RecordingMemory memory(s);
+        ChangeRegistry reg(s.at(0), 0x1000, memory);
+        std::vector<std::string> refusals;
+        reg.set_refusal_sink([&](OwnerId, const std::string& message) { refusals.push_back(message); });
+        const OwnerId a = reg.add_owner("a");
+        const auto refused = [&](WriteFailure failure, const char* text) {
+            memory.refuse = failure;
+            ChangeId h = 7;
+            g_next_a = nullptr;
+            const ChangeStatus status =
+                reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a), &h);
+            memory.refuse = WriteFailure::None;
+            return status == ChangeStatus::Internal && h == 0 && g_next_a == nullptr && reg.count(a) == 0 &&
+                   traced(f, 1) == 2 && !refusals.empty() && refusals.back().find(text) != std::string::npos;
+        };
+        CHECK(refused(WriteFailure::Inside, "a thread of the game stays inside the bytes; none enabled"));
+        CHECK(refused(WriteFailure::Threads, "cannot stop the game's threads; none enabled"));
+        CHECK(refused(WriteFailure::Memory, "cannot write the game's memory; none enabled"));
+        ChangeId h = 0;
+        CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a), &h) ==
+              ChangeStatus::Ok);
+        CHECK(traced(f, 1) == 102);
+        // A removal the memory refuses keeps the change, with its handle.
+        memory.refuse = WriteFailure::Memory;
+        CHECK(reg.remove(a, h) == ChangeStatus::Internal && traced(f, 1) == 102 && reg.count(a) == 1);
+        CHECK(refusals.back().find("cannot restore the game's memory; the change stays in place") != std::string::npos);
+        // A rollback cannot be refused: the jump stays, and Anvil's stubs lead past the link that left.
+        CHECK(reg.rollback(a) == 1 && reg.count(a) == 0 && traced(f, 1) == 2 && g_trace.empty());
+        CHECK(s.base[0x40] == 0xE9);
+        // The next request there finds the jump in place and only moves the stubs.
+        memory.refuse = WriteFailure::None;
+        const size_t before = memory.plans.size();
+        CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a), &h) ==
+              ChangeStatus::Ok);
+        CHECK(memory.plans.size() == before + 1 && memory.plans.back().code.empty() && traced(f, 1) == 102);
+        CHECK(reg.remove(a, h) == ChangeStatus::Ok && traced(f, 1) == 2 && s.base[0x40] == kAddOne[0]);
     });
 }

@@ -3,10 +3,8 @@
 #include "instructions.hpp"
 
 #include <Zydis/Zydis.h>
-#include <safetyhook.hpp>
 
 #include <intrin.h>
-#include <tlhelp32.h>
 
 #include <algorithm>
 #include <atomic>
@@ -16,34 +14,6 @@
 #include <new>
 #include <sstream>
 #include <type_traits>
-
-// AnvilCpuContext is SafetyHook's Context64, field for field (design §8.5).
-static_assert(sizeof(AnvilCpuContext) == 408 && sizeof(AnvilCpuContext) == sizeof(safetyhook::Context64));
-static_assert(sizeof(AnvilXmm) == sizeof(safetyhook::Xmm) && sizeof(AnvilXmm) == 16);
-static_assert(offsetof(AnvilCpuContext, xmm) == offsetof(safetyhook::Context64, xmm0));
-static_assert(offsetof(AnvilCpuContext, xmm) + 15 * sizeof(AnvilXmm) == offsetof(safetyhook::Context64, xmm15));
-static_assert(offsetof(AnvilCpuContext, rflags) == offsetof(safetyhook::Context64, rflags) &&
-              offsetof(AnvilCpuContext, rflags) == 256);
-static_assert(offsetof(AnvilCpuContext, r15) == offsetof(safetyhook::Context64, r15));
-static_assert(offsetof(AnvilCpuContext, r14) == offsetof(safetyhook::Context64, r14));
-static_assert(offsetof(AnvilCpuContext, r13) == offsetof(safetyhook::Context64, r13));
-static_assert(offsetof(AnvilCpuContext, r12) == offsetof(safetyhook::Context64, r12));
-static_assert(offsetof(AnvilCpuContext, r11) == offsetof(safetyhook::Context64, r11));
-static_assert(offsetof(AnvilCpuContext, r10) == offsetof(safetyhook::Context64, r10));
-static_assert(offsetof(AnvilCpuContext, r9) == offsetof(safetyhook::Context64, r9));
-static_assert(offsetof(AnvilCpuContext, r8) == offsetof(safetyhook::Context64, r8));
-static_assert(offsetof(AnvilCpuContext, rdi) == offsetof(safetyhook::Context64, rdi));
-static_assert(offsetof(AnvilCpuContext, rsi) == offsetof(safetyhook::Context64, rsi));
-static_assert(offsetof(AnvilCpuContext, rdx) == offsetof(safetyhook::Context64, rdx));
-static_assert(offsetof(AnvilCpuContext, rcx) == offsetof(safetyhook::Context64, rcx));
-static_assert(offsetof(AnvilCpuContext, rbx) == offsetof(safetyhook::Context64, rbx));
-static_assert(offsetof(AnvilCpuContext, rax) == offsetof(safetyhook::Context64, rax));
-static_assert(offsetof(AnvilCpuContext, rbp) == offsetof(safetyhook::Context64, rbp));
-static_assert(offsetof(AnvilCpuContext, rsp) == offsetof(safetyhook::Context64, rsp) &&
-              offsetof(AnvilCpuContext, rsp) == 384);
-static_assert(offsetof(AnvilCpuContext, reserved) == offsetof(safetyhook::Context64, trampoline_rsp));
-static_assert(offsetof(AnvilCpuContext, rip) == offsetof(safetyhook::Context64, rip) &&
-              offsetof(AnvilCpuContext, rip) == 400);
 
 namespace anvil {
 
@@ -202,19 +172,6 @@ void set_call_stub(uint8_t* stub, uintptr_t target) {
     InterlockedExchange64(reinterpret_cast<volatile LONG64*>(stub + 32), static_cast<LONG64>(target));
 }
 
-bool readable(uintptr_t address, size_t size) {
-    constexpr DWORD kReadable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
-                                PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    uintptr_t current = address;
-    while (current < address + size) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(reinterpret_cast<const void*>(current), &mbi, sizeof(mbi)) == 0) return false;
-        if (mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD) != 0 || (mbi.Protect & kReadable) == 0) return false;
-        current = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-    }
-    return true;
-}
-
 // The plugin's own memory a request reads or writes (its expected bytes and
 // mask, its patch, its strings, its next or previous cell and its handle),
 // touched before the registry's lock is taken. Anvil is built with /EHsc, so a
@@ -278,301 +235,6 @@ bool plugin_target_readable(const ChangeTarget& target) {
            (target.mask == nullptr || plugin_bytes_readable(target.mask, target.expected_size));
 }
 
-bool executable(uintptr_t address) {
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi)) == 0) return false;
-    return (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
-}
-
-// ---- the window of a transaction (design §8.4) -------------------------------
-//
-// Every write a request makes to memory the game's threads run or read happens
-// in one window: the other threads of the process are stopped, a thread that
-// stands inside bytes about to change is dealt with, every write is made, and
-// the threads run again. So no thread ever sees a part of a request.
-//
-// Between stopping the threads and letting them go the window only makes
-// system calls and writes memory it was given. It takes no lock and allocates
-// nothing: a stopped thread may hold the heap's lock, the loader's or any
-// other, and would never give it back.
-
-// A run of bytes a window changes, and what happens to a thread that stands
-// inside it, past its first byte (a thread at the first byte runs the new
-// bytes from their start):
-struct Range {
-    enum class Inside : uint8_t {
-        Blocks,  // the request waits for it to leave: the bytes it would go on in change under it
-        Moves,   // it goes on at the same offset from `moved_to`: a jump goes in over the
-                 // instructions it is in, and the site's trampoline holds their copy
-        Stays,   // nothing: the bytes become again what it stood in (a jump comes out), or are data
-    };
-    uintptr_t address;
-    size_t size;
-    Inside inside;
-    uintptr_t moved_to;
-};
-
-using NtGetNextThreadFn = LONG(NTAPI*)(HANDLE process, HANDLE thread, ACCESS_MASK access, ULONG attributes,
-                                       ULONG flags, PHANDLE next);
-
-class ThreadWindow {
-public:
-    enum class Outcome {
-        Open,     // the threads stand still and every range is writable; close() ends it
-        NoRoom,   // more threads than room: prepare(..., true) makes more
-        Threads,  // a thread could not be read or moved
-        Blocked,  // a thread stands inside a range that blocks (`failed`)
-        Protect,  // a range cannot be made writable (`failed`)
-    };
-
-    ThreadWindow() {
-        if (const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
-            next_ = reinterpret_cast<NtGetNextThreadFn>(GetProcAddress(ntdll, "NtGetNextThread"));
-        }
-        snapshot_ = next_ == nullptr;
-        threads_.resize(64);
-    }
-
-    // The system's own walk of the process's threads (NtGetNextThread), or a
-    // Toolhelp snapshot taken before each window, which misses a thread
-    // created after it and lists the threads of every process: milliseconds
-    // on a quiet system, a tenth of a second and more on a busy one.
-    void walk_threads(bool system) { snapshot_ = !system || next_ == nullptr; }
-
-    // With every thread running: room for `pages` protection changes and, after
-    // NoRoom, for more threads; the snapshot where the system cannot walk.
-    void prepare(size_t pages, bool more_threads) {
-        if (pages_.size() < pages) pages_.resize(pages);
-        if (more_threads) threads_.resize(threads_.size() * 2);
-        if (!snapshot_) return;
-        listed_.clear();
-        listed_ok_ = false;
-        const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        if (snapshot == INVALID_HANDLE_VALUE) return;
-        const DWORD process = GetCurrentProcessId();
-        THREADENTRY32 entry{};
-        entry.dwSize = sizeof(entry);
-        for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
-            if (entry.th32OwnerProcessID == process) listed_.push_back(entry.th32ThreadID);
-        }
-        CloseHandle(snapshot);
-        listed_ok_ = true;
-        if (threads_.size() < listed_.size()) threads_.resize(listed_.size() + 16);
-    }
-
-    Outcome open(const Range* ranges, size_t count, size_t& failed) {
-        stopped_ = protected_ = 0;
-        if (const Outcome outcome = stop(); outcome != Outcome::Open) return outcome;
-        for (size_t t = 0; t < stopped_; ++t) {
-            Thread& thread = threads_[t];
-            for (size_t i = 0; i < count; ++i) {
-                const Range& range = ranges[i];
-                if (thread.rip <= range.address || thread.rip - range.address >= range.size) continue;
-                if (range.inside == Range::Inside::Blocks) {
-                    failed = i;
-                    release();
-                    return Outcome::Blocked;
-                }
-                if (range.inside == Range::Inside::Moves) thread.move_to = range.moved_to + (thread.rip - range.address);
-                break;  // ranges do not overlap
-            }
-        }
-        // Every page writable, or none.
-        for (size_t i = 0; i < count; ++i) {
-            if (unprotect(ranges[i].address, ranges[i].size)) continue;
-            failed = i;
-            close();
-            return Outcome::Protect;
-        }
-        // A moved thread runs the trampoline's copy of the instructions it was
-        // in and then the code after them, whether or not the writes follow.
-        for (size_t t = 0; t < stopped_; ++t) {
-            const Thread& thread = threads_[t];
-            if (thread.move_to == 0) continue;
-            CONTEXT context{};
-            context.ContextFlags = CONTEXT_CONTROL;
-            if (GetThreadContext(thread.handle, &context)) {
-                context.Rip = thread.move_to;
-                if (SetThreadContext(thread.handle, &context)) continue;
-            }
-            close();
-            return Outcome::Threads;
-        }
-        return Outcome::Open;
-    }
-
-    // The pages get their protection back and the threads run.
-    void close() {
-        while (protected_ > 0) {
-            const Page& page = pages_[--protected_];
-            DWORD ignored = 0;
-            VirtualProtect(reinterpret_cast<void*>(page.from), page.size, page.old, &ignored);
-        }
-        release();
-    }
-
-private:
-    struct Thread {
-        HANDLE handle;
-        uintptr_t rip;      // where it stands
-        uintptr_t move_to;  // where it goes on instead, or 0
-    };
-    struct Page {
-        uintptr_t from;
-        size_t size;
-        DWORD old;
-    };
-    static constexpr ACCESS_MASK kAccess =
-        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION;
-    static constexpr LONG kNoMoreEntries = static_cast<LONG>(0x8000001AL);  // STATUS_NO_MORE_ENTRIES
-
-    // Stops `thread` (not this one). False when the room is used up. A thread
-    // that cannot be stopped is ending and runs no more code; `kept` says
-    // whether the handle went into threads_.
-    bool stop_one(HANDLE thread, bool& kept) {
-        kept = false;
-        if (GetThreadId(thread) == GetCurrentThreadId()) return true;
-        if (stopped_ == threads_.size()) return false;
-        if (SuspendThread(thread) == static_cast<DWORD>(-1)) return true;
-        threads_[stopped_++] = {thread, 0, 0};
-        kept = true;
-        return true;
-    }
-
-    // SuspendThread only asks: reading a thread's context waits until it
-    // stands still, and says where.
-    bool settle(size_t from) {
-        for (size_t t = from; t < stopped_; ++t) {
-            CONTEXT context{};
-            context.ContextFlags = CONTEXT_CONTROL;
-            if (!GetThreadContext(threads_[t].handle, &context)) return false;
-            threads_[t].rip = context.Rip;
-        }
-        return true;
-    }
-
-    Outcome stop() {
-        Outcome outcome = Outcome::Open;
-        if (snapshot_) {
-            if (!listed_ok_) return Outcome::Threads;  // no list: nobody would be stopped
-            // By index: an iterator of a debug build takes the runtime's lock.
-            const DWORD* const listed = listed_.data();
-            const size_t count = listed_.size();
-            const DWORD process = GetCurrentProcessId();
-            for (size_t i = 0; i < count && outcome == Outcome::Open; ++i) {
-                const HANDLE thread = OpenThread(kAccess, FALSE, listed[i]);
-                if (thread == nullptr) continue;  // it ended since the snapshot
-                bool kept = false;
-                // The id may be another process's thread by now.
-                if (GetProcessIdOfThread(thread) == process && !stop_one(thread, kept)) outcome = Outcome::NoRoom;
-                if (!kept) CloseHandle(thread);
-            }
-            if (outcome == Outcome::Open && !settle(0)) outcome = Outcome::Threads;
-        } else {
-            // The walk gives the threads in the order they were made, so one a
-            // thread made before it stood still comes after those seen. Walk on
-            // from the last one until nothing new came after all stood still.
-            const HANDLE process = GetCurrentProcess();
-            HANDLE cursor = nullptr;
-            bool cursor_kept = true;
-            size_t settled = 0;
-            for (bool more = true; more && outcome == Outcome::Open;) {
-                more = false;
-                HANDLE thread = nullptr;
-                LONG status = 0;
-                while ((status = next_(process, cursor, kAccess, 0, 0, &thread)) >= 0) {
-                    if (!cursor_kept) CloseHandle(cursor);
-                    cursor = thread;
-                    const size_t before = stopped_;
-                    if (!stop_one(thread, cursor_kept)) {
-                        outcome = Outcome::NoRoom;
-                        break;
-                    }
-                    more = more || stopped_ != before;
-                }
-                // Any other end of the walk may have left threads out.
-                if (outcome == Outcome::Open && cursor != nullptr && status != kNoMoreEntries) outcome = Outcome::Threads;
-                if (outcome == Outcome::Open && !settle(settled)) outcome = Outcome::Threads;
-                settled = stopped_;
-            }
-            if (cursor == nullptr) {
-                // Not even this thread: the walk does not work on this system.
-                // The next prepare() takes the snapshot instead.
-                snapshot_ = true;
-                return Outcome::NoRoom;
-            }
-            if (!cursor_kept) CloseHandle(cursor);
-        }
-        if (outcome != Outcome::Open) release();
-        return outcome;
-    }
-
-    void release() {
-        while (stopped_ > 0) {
-            const HANDLE thread = threads_[--stopped_].handle;
-            ResumeThread(thread);
-            CloseHandle(thread);
-        }
-    }
-
-    // Each page on its own, as write_memory does. A page that is writable
-    // already is left alone.
-    bool unprotect(uintptr_t address, size_t size) {
-        constexpr uintptr_t kPage = 0x1000;
-        constexpr DWORD kWritable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-        constexpr DWORD kExecutable = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-        const uintptr_t end = address + size;
-        for (uintptr_t from = address; from < end;) {
-            const uintptr_t to = std::min(end, (from & ~(kPage - 1)) + kPage);
-            MEMORY_BASIC_INFORMATION mbi{};
-            if (VirtualQuery(reinterpret_cast<const void*>(from), &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT ||
-                (mbi.Protect & PAGE_GUARD) != 0) {
-                return false;
-            }
-            if ((mbi.Protect & kWritable) == 0) {
-                if (protected_ == pages_.size()) return false;
-                DWORD old = 0;
-                const DWORD writable = (mbi.Protect & kExecutable) != 0 ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
-                if (!VirtualProtect(reinterpret_cast<void*>(from), to - from, writable, &old)) return false;
-                pages_[protected_++] = {from, static_cast<size_t>(to - from), old};
-            }
-            from = to;
-        }
-        return true;
-    }
-
-    NtGetNextThreadFn next_ = nullptr;
-    bool snapshot_ = false;
-    std::vector<Thread> threads_;  // room made before the window
-    size_t stopped_ = 0;
-    std::vector<Page> pages_;
-    size_t protected_ = 0;
-    std::vector<DWORD> listed_;
-    bool listed_ok_ = false;
-};
-
-// An aligned pointer in one atomic store, in any memory: the page is made
-// writable for the store (keeping it executable if it was) and restored.
-bool store_pointer(uintptr_t address, uintptr_t value) {
-    constexpr DWORD kWritable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) {
-        return false;
-    }
-    auto* slot = reinterpret_cast<void*>(address);
-    const bool code = executable(address);
-    const bool unprotect = (mbi.Protect & kWritable) == 0;
-    DWORD old = 0;
-    if (unprotect && !VirtualProtect(slot, sizeof(value), code ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE, &old)) {
-        return false;
-    }
-    InterlockedExchangePointer(static_cast<void* volatile*>(slot), reinterpret_cast<void*>(value));
-    DWORD ignored = 0;
-    if (unprotect) VirtualProtect(slot, sizeof(value), old, &ignored);
-    if (code) FlushInstructionCache(GetCurrentProcess(), slot, sizeof(value));
-    return true;
-}
-
 std::string hex(uintptr_t value) {
     std::ostringstream s;
     s << "0x" << std::hex << std::uppercase << value;
@@ -613,14 +275,13 @@ ChangeStatus stolen_length(const uint8_t* code, size_t available, size_t jump, s
 // The offset in the stolen bytes `original` of offset `copied` in the E9
 // trampoline that holds their copy: past a widened short branch the copy
 // runs longer. Inside a widened branch, the branch's own offset.
-bool original_offset(const std::vector<uint8_t>& original, size_t copied, size_t& out) {
+bool original_offset(const uint8_t* original, size_t size, size_t copied, size_t& out) {
     ZydisDecoder decoder;
     if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64))) return false;
     size_t at = 0, in_copy = 0;
-    while (at < original.size()) {
+    while (at < size) {
         ZydisDecodedInstruction instruction;
-        if (!ZYAN_SUCCESS(
-                ZydisDecoderDecodeInstruction(&decoder, nullptr, original.data() + at, original.size() - at, &instruction))) {
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, original + at, size - at, &instruction))) {
             return false;
         }
         const size_t grown = widening(instruction);
@@ -650,18 +311,16 @@ bool whole_instructions(const uint8_t* code, size_t size) {
     return at == size;
 }
 
-ChangeStatus from_safetyhook(const safetyhook::InlineHook::Error& error, std::string& detail) {
-    using E = safetyhook::InlineHook::Error;
-    switch (error.type) {
-    case E::BAD_ALLOCATION: detail = "SafetyHook found no memory for a trampoline"; return ChangeStatus::OutOfMemory;
-    case E::FAILED_TO_DECODE_INSTRUCTION:
-    case E::SHORT_JUMP_IN_TRAMPOLINE:
-    case E::IP_RELATIVE_INSTRUCTION_OUT_OF_RANGE:
-    case E::UNSUPPORTED_INSTRUCTION_IN_TRAMPOLINE:
-    case E::NOT_ENOUGH_SPACE:
-        detail = "SafetyHook cannot relocate the stolen bytes (error " + std::to_string(static_cast<int>(error.type)) + ")";
+// Why the memory made no trampoline; `code` is SafetyHook's error number.
+ChangeStatus from_trampoline(TrampolineError error, int code, std::string& detail) {
+    switch (error) {
+    case TrampolineError::NoMemory:
+        detail = "SafetyHook found no memory for a trampoline";
+        return ChangeStatus::OutOfMemory;
+    case TrampolineError::Unrelocatable:
+        detail = "SafetyHook cannot relocate the stolen bytes (error " + std::to_string(code) + ")";
         return ChangeStatus::UnsafeSite;
-    default: detail = "SafetyHook error " + std::to_string(static_cast<int>(error.type)); return ChangeStatus::Internal;
+    default: detail = "SafetyHook error " + std::to_string(code); return ChangeStatus::Internal;
     }
 }
 
@@ -751,6 +410,13 @@ struct ChangeRegistry::CpuStub {
     std::atomic<const Dispatch*> current{nullptr};  // with every older list behind it
     std::atomic<bool> rip_noticed{false};           // the first rip change here is reported, once
 
+    // `current` as a plan stores it (WritePlan::Store): one aligned pointer.
+    void* volatile* current_cell() {
+        static_assert(sizeof(current) == sizeof(void*) && alignof(decltype(current)) == alignof(void*) &&
+                      std::atomic<const Dispatch*>::is_always_lock_free);
+        return reinterpret_cast<void* volatile*>(&current);
+    }
+
     CpuStub() = default;
     CpuStub(const CpuStub&) = delete;
     CpuStub& operator=(const CpuStub&) = delete;
@@ -774,7 +440,7 @@ struct ChangeRegistry::Site {
     OriginalBytes original;         // those bytes as the game shipped them
     uintptr_t terminal = 0;         // where the last link's next leads: trampoline (or call stub), callee, pointer
     uint8_t* entry = nullptr;       // code site, redirect: the stub the game jumps to first
-    std::unique_ptr<safetyhook::InlineHook> hook;  // code site
+    const void* trampoline = nullptr;  // code site: the memory's name for its trampoline, made once and kept
     std::unique_ptr<CpuStub> cpu;   // code site with mid hooks or a block replacement (once)
     uint8_t* call_stub = nullptr;   // code site on a `call rel32`: the call, to the callee or the redirect chain
     bool installed = false;         // the game's bytes are changed
@@ -800,7 +466,7 @@ struct ChangeRegistry::Plan {
         size_t size;
         const uint8_t* lasting;         // bytes that outlive the plan: a patch, a site's shipped bytes
         uint8_t own[kMaxStolenBytes];   // or the plan's own: a jump, a call
-        Range::Inside inside;
+        WritePlan::Inside inside;
         uintptr_t moved_to;
         const uint8_t* bytes() const { return lasting != nullptr ? lasting : own; }
     };
@@ -854,7 +520,7 @@ struct ChangeRegistry::Plan {
             cell(link.previous, target, &link);
         }
     }
-    Code& write(Site& site, size_t size, const uint8_t* lasting, Range::Inside inside, uintptr_t moved_to = 0) {
+    Code& write(Site& site, size_t size, const uint8_t* lasting, WritePlan::Inside inside, uintptr_t moved_to = 0) {
         code.push_back({&site, site.address, size, lasting, {}, inside, moved_to});
         return code.back();
     }
@@ -873,45 +539,6 @@ struct ChangeRegistry::Plan {
         site.installed = value;
     }
 };
-
-struct ChangeRegistry::Window : ThreadWindow {};
-
-// Each page the bytes cover is unprotected and restored on its own:
-// VirtualProtect answers only the first page's old protection, so one call
-// over a range that crosses into a page of another kind (.rdata into .data)
-// gave the later pages the first one's protection when it restored them.
-bool write_memory(void* address, const void* data, size_t size) {
-    if (size == 0) return true;
-    constexpr uintptr_t kPage = 0x1000;
-    const uintptr_t start = reinterpret_cast<uintptr_t>(address);
-    const uintptr_t end = start + size;
-    struct Page {
-        uintptr_t from;
-        size_t size;
-        DWORD old;
-    };
-    std::vector<Page> pages;
-    const auto restore = [&] {
-        for (const Page& page : pages) {
-            DWORD ignored = 0;
-            VirtualProtect(reinterpret_cast<void*>(page.from), page.size, page.old, &ignored);
-        }
-    };
-    for (uintptr_t from = start; from < end;) {
-        const uintptr_t to = std::min(end, (from & ~(kPage - 1)) + kPage);
-        DWORD old = 0;
-        if (!VirtualProtect(reinterpret_cast<void*>(from), to - from, PAGE_EXECUTE_READWRITE, &old)) {
-            restore();
-            return false;
-        }
-        pages.push_back({from, static_cast<size_t>(to - from), old});
-        from = to;
-    }
-    std::memcpy(address, data, size);
-    restore();
-    FlushInstructionCache(GetCurrentProcess(), address, size);
-    return true;
-}
 
 bool code_site_jump(uintptr_t target, size_t stolen, const uint8_t* trampoline, size_t trampoline_size,
                     uintptr_t entry, uint8_t* out) {
@@ -945,7 +572,13 @@ bool code_site_jump(uintptr_t target, size_t stolen, const uint8_t* trampoline, 
 }
 
 ChangeRegistry::ChangeRegistry(uintptr_t image_base, uint32_t image_size)
-    : image_base_(image_base), image_size_(image_size), window_(std::make_unique<Window>()) {}
+    : image_base_(image_base),
+      image_size_(image_size),
+      own_memory_(make_process_memory(image_base, image_size)),
+      memory_(own_memory_.get()) {}
+
+ChangeRegistry::ChangeRegistry(uintptr_t image_base, uint32_t image_size, ChangeMemory& memory)
+    : image_base_(image_base), image_size_(image_size), memory_(&memory) {}
 
 ChangeRegistry::~ChangeRegistry() {
     std::lock_guard lock(mutex_);
@@ -956,12 +589,11 @@ ChangeRegistry::~ChangeRegistry() {
         sites.push_back(site.get());
     }
     relink_all(sites);
-    for (auto& site : sites_) (void)site->hook.release();  // the trampoline stays allocated
 }
 
 void ChangeRegistry::walk_threads(bool system) {
     std::lock_guard lock(mutex_);
-    window_->walk_threads(system);
+    memory_->walk_threads(system);
 }
 
 OwnerId ChangeRegistry::add_owner(const std::string& name) {
@@ -1098,7 +730,7 @@ ChangeStatus ChangeRegistry::check_target(OwnerId owner, const ChangeTarget& tar
                           label + ": a raw pointer into eu4.exe; declare a symbol instead");
         }
     }
-    if (!readable(target.address, checked)) return refuse(owner, ChangeStatus::InvalidArgument, label + ": unreadable");
+    if (!memory_->readable(target.address, checked)) return refuse(owner, ChangeStatus::InvalidArgument, label + ": unreadable");
     if (target.expected_size == 0) return ChangeStatus::Ok;
     if (target.expected == nullptr) return ChangeStatus::InvalidArgument;
     std::vector<uint8_t> actual(target.expected_size);
@@ -1180,7 +812,7 @@ uint8_t* ChangeRegistry::new_stub(uintptr_t target) {
     const uint8_t jump[8] = {0xFF, 0x25, 0x02, 0x00, 0x00, 0x00, 0xCC, 0xCC};
     std::memcpy(stub, jump, sizeof(jump));
     set_stub(stub, target);
-    FlushInstructionCache(GetCurrentProcess(), stub, kStubSize);
+    memory_->flush(stub, kStubSize);
     return stub;
 }
 
@@ -1313,7 +945,7 @@ bool ChangeRegistry::relink(Site& site, Plan& plan) {
         const Site* code = find_site(site.address, ChangeKind::FunctionHook);
         if (code != nullptr && code->installed) break;
         if (!memory) return true;
-        if (!readable(site.address, 5)) return false;
+        if (!memory_->readable(site.address, 5)) return false;
         uint8_t wanted[5];
         if (want) {
             redirected_call(site, wanted);
@@ -1324,7 +956,7 @@ bool ChangeRegistry::relink(Site& site, Plan& plan) {
         plan.read(site.address, planned, sizeof(planned));
         if (std::memcmp(planned, wanted, sizeof(wanted)) != 0) {
             // One instruction for another: no thread stands inside it.
-            std::memcpy(plan.write(site, sizeof(wanted), nullptr, Range::Inside::Blocks).own, wanted, sizeof(wanted));
+            std::memcpy(plan.write(site, sizeof(wanted), nullptr, WritePlan::Inside::Blocks).own, wanted, sizeof(wanted));
         }
         break;
     }
@@ -1338,12 +970,12 @@ bool ChangeRegistry::relink(Site& site, Plan& plan) {
         // not write (a rollback with a thread inside it) still holds a patch
         // whose links are gone.
         if (memory && (want || site.installed)) {
-            if (!readable(site.address, site.footprint)) return false;
+            if (!memory_->readable(site.address, site.footprint)) return false;
             const uint8_t* wanted = want ? active.front()->bytes.get() : site.original.data();
             std::vector<uint8_t> planned(site.footprint);
             plan.read(site.address, planned.data(), planned.size());
             if (std::memcmp(planned.data(), wanted, planned.size()) != 0) {
-                plan.write(site, site.footprint, wanted, Range::Inside::Blocks);
+                plan.write(site, site.footprint, wanted, WritePlan::Inside::Blocks);
             }
         }
         break;
@@ -1378,7 +1010,7 @@ void ChangeRegistry::redirected_call(const Site& call, uint8_t* out) {
 bool ChangeRegistry::plan_code_site(Plan& plan, Site& site, bool installed) {
     const size_t size = site.footprint;
     if (size > kMaxStolenBytes) return false;
-    const auto& trampoline = site.hook->trampoline();
+    const Trampoline trampoline = memory_->trampoline(site.trampoline);
     const Site* call = find_site(site.address, ChangeKind::CallRedirect);
     if (installed) {
         // The trampoline holds a copy of what stood here when the site was
@@ -1396,15 +1028,15 @@ bool ChangeRegistry::plan_code_site(Plan& plan, Site& site, bool installed) {
             return false;
         }
         Plan::Code& jump =
-            plan.write(site, size, nullptr, Range::Inside::Moves, reinterpret_cast<uintptr_t>(trampoline.data()));
-        if (code_site_jump(site.address, size, trampoline.data(), trampoline.size(),
+            plan.write(site, size, nullptr, WritePlan::Inside::Moves, reinterpret_cast<uintptr_t>(trampoline.code));
+        if (code_site_jump(site.address, size, trampoline.code, trampoline.size,
                            reinterpret_cast<uintptr_t>(site.entry), jump.own)) {
             return true;
         }
         plan.code.pop_back();
         return false;
     }
-    Plan::Code& back = plan.write(site, size, nullptr, Range::Inside::Stays);
+    Plan::Code& back = plan.write(site, size, nullptr, WritePlan::Inside::Stays);
     std::memcpy(back.own, site.original.data(), size);
     if (call != nullptr && size == 5 &&
         std::any_of(call->links.begin(), call->links.end(), [](const Change* c) { return c->state == LinkState::Active; })) {
@@ -1426,19 +1058,10 @@ template <class Store, class SamePlace> void keep_last(std::vector<Store>& store
     stores.resize(kept);
 }
 
-// How often a request asks the threads again to leave the bytes it changes
-// (or to be stopped at all): at once a few times, then a millisecond apart.
-constexpr int kWindowAttempts = 40;
-constexpr int kWindowAttemptsAtOnce = 8;
-
 }  // namespace
 
-// Makes the plan's writes, all or none. A plan of one atomic store is made
-// as it is: no thread can see half of it. Any other is made in one window,
-// with the other threads stopped, so no thread runs between two of its writes:
-// one that enters any changed site afterwards finds the whole request, and one
-// that stood inside the stolen bytes of a jump that went in goes on in the
-// trampoline's copy of them.
+// Makes the plan's writes, all or none: the memory makes them together, in the
+// game with the other threads stopped (ChangeMemory::apply).
 //
 // A failure gives the site whose write failed and why; the game's memory is
 // then as it was, and the caller puts the plan's records back (undo).
@@ -1466,102 +1089,30 @@ ChangeRegistry::Site* ChangeRegistry::apply(Plan& plan, Failure& failure, bool s
         std::memcpy(&current, reinterpret_cast<const void*>(s.address), sizeof(current));
         return current == s.value;
     });
-    // The plan as plain arrays: inside the window nothing may take a lock, and
-    // a debug build's container iterators take the runtime's.
-    const Plan::Code* const code = plan.code.data();
-    const size_t n_code = plan.code.size();
-    const Plan::Slot* const slots = plan.slots.data();
-    const size_t n_slots = plan.slots.size();
-    const Plan::Cell* const cells = plan.cells.data();
-    const size_t n_cells = plan.cells.size();
-    const Plan::List* const lists = plan.lists.data();
-    const size_t n_lists = plan.lists.size();
-    // Anvil's own lists and cells: stores that cannot fail. A list before the
-    // stub that leads to it, for the requests made with the threads running.
-    const auto store = [=] {
-        for (size_t i = 0; i < n_lists; ++i) lists[i].stub->current.store(lists[i].list, std::memory_order_release);
-        for (size_t i = 0; i < n_cells; ++i) InterlockedExchangePointer(cells[i].cell, cells[i].value);
-    };
-    if (n_code == 0 && n_slots + n_cells + n_lists <= 1) {
-        if (n_slots == 0) {
-            store();
-            plan.lists.clear();  // published: the stub's to keep
-        } else if (!store_pointer(slots[0].address, slots[0].value)) {
-            failure = Failure::Memory;
-            return slots[0].site;
-        }
+    // The plan as the memory takes it. Anvil's own lists and cells are stores
+    // that cannot fail: a list before the stub that leads to it, for the
+    // requests made with the threads running.
+    std::vector<WritePlan::Code> code;
+    code.reserve(plan.code.size());
+    for (const Plan::Code& c : plan.code) code.push_back({c.address, c.size, c.bytes(), c.inside, c.moved_to});
+    std::vector<WritePlan::Slot> slots;
+    slots.reserve(plan.slots.size());
+    for (const Plan::Slot& s : plan.slots) slots.push_back({s.address, s.value});
+    std::vector<WritePlan::Store> stores;
+    stores.reserve(plan.lists.size() + plan.cells.size());
+    for (const Plan::List& l : plan.lists) stores.push_back({l.stub->current_cell(), l.list});
+    for (const Plan::Cell& c : plan.cells) stores.push_back({c.cell, c.value});
+    const WritePlan writes{code.data(), code.size(), slots.data(), slots.size(), stores.data(), stores.size()};
+    const WriteResult result = memory_->apply(writes, stop_threads);
+    switch (result.failure) {
+    case WriteFailure::None:
+        plan.lists.clear();  // published: the stubs' to keep
         return nullptr;
+    case WriteFailure::Memory: failure = Failure::Memory; break;
+    case WriteFailure::Inside: failure = Failure::Inside; break;
+    case WriteFailure::Threads: failure = Failure::Threads; break;
     }
-    if (!stop_threads) {
-        // The caller found that the threads cannot be stopped and planned only
-        // Anvil's own stores: each is whole by itself.
-        if (n_code + n_slots != 0) {
-            failure = Failure::Threads;
-            return n_code != 0 ? code[0].site : slots[0].site;
-        }
-        store();
-        plan.lists.clear();
-        return nullptr;
-    }
-    std::vector<Range> ranges;
-    ranges.reserve(n_code + n_slots);
-    size_t pages = 0;
-    for (size_t i = 0; i < n_code; ++i) {
-        ranges.push_back({code[i].address, code[i].size, code[i].inside, code[i].moved_to});
-        pages += code[i].size / 0x1000 + 2;
-    }
-    for (size_t i = 0; i < n_slots; ++i) {
-        ranges.push_back({slots[i].address, sizeof(uintptr_t), Range::Inside::Stays, 0});
-        ++pages;
-    }
-    const auto site_of = [=](size_t range) { return range < n_code ? code[range].site : slots[range - n_code].site; };
-    bool more_threads = false;
-    for (int attempt = 0;;) {
-        window_->prepare(pages, more_threads);
-        more_threads = false;
-        size_t failed = 0;
-        const ThreadWindow::Outcome outcome = window_->open(ranges.data(), ranges.size(), failed);
-        if (outcome == ThreadWindow::Outcome::Open) break;
-        if (outcome == ThreadWindow::Outcome::NoRoom) {
-            more_threads = true;
-            continue;
-        }
-        if (outcome == ThreadWindow::Outcome::Protect) {
-            failure = Failure::Memory;
-            return site_of(failed);
-        }
-        if (++attempt == kWindowAttempts) {
-            if (ranges.empty()) {
-                // Only Anvil's own stores: each is whole by itself, so they are
-                // made with the threads running rather than not at all.
-                store();
-                plan.lists.clear();
-                return nullptr;
-            }
-            failure = outcome == ThreadWindow::Outcome::Blocked ? Failure::Inside : Failure::Threads;
-            return site_of(outcome == ThreadWindow::Outcome::Blocked ? failed : 0);
-        }
-        if (attempt < kWindowAttemptsAtOnce) {
-            SwitchToThread();
-        } else {
-            Sleep(1);
-        }
-    }
-    // The window is open: only writes to memory until it closes.
-    for (size_t i = 0; i < n_code; ++i) {
-        std::memcpy(reinterpret_cast<void*>(code[i].address), code[i].bytes(), code[i].size);
-    }
-    for (size_t i = 0; i < n_slots; ++i) {
-        InterlockedExchangePointer(reinterpret_cast<void* volatile*>(slots[i].address),
-                                   reinterpret_cast<void*>(slots[i].value));
-    }
-    store();
-    for (size_t i = 0; i < n_code; ++i) {
-        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(code[i].address), code[i].size);
-    }
-    window_->close();
-    plan.lists.clear();  // published: the stubs' to keep
-    return nullptr;
+    return result.failed < code.size() ? plan.code[result.failed].site : plan.slots[result.failed - code.size()].site;
 }
 
 // After a plan that was not applied: the sites are installed as before it.
@@ -1648,7 +1199,7 @@ ChangeStatus ChangeRegistry::add_link(OwnerId owner, Site& site, ChangeKind kind
             std::memcpy(change->counting, code, sizeof(code));
             std::memcpy(change->counting + 3, &counter, sizeof(counter));
             std::memcpy(change->counting + 24, &detour, sizeof(detour));
-            FlushInstructionCache(GetCurrentProcess(), change->counting, kCountingStubSize);
+            memory_->flush(change->counting, kCountingStubSize);
         }
     }
     if (kind == ChangeKind::PointerSwap) {
@@ -1792,7 +1343,7 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
         uint8_t code[kMaxStolenBytes];
         size_t available = sizeof(code);
         if (target.inside_image) available = std::min<size_t>(available, image_base_ + image_size_ - target.address);
-        while (available > 0 && !readable(target.address, available)) --available;
+        while (available > 0 && !memory_->readable(target.address, available)) --available;
         if (!read_original_locked(target.address, code, available)) return ChangeStatus::InvalidArgument;
         size_t length = 0;
         std::string detail;
@@ -1812,14 +1363,17 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
         }
         uint8_t* entry = new_stub(0);
         if (entry == nullptr) return refuse(owner, ChangeStatus::OutOfMemory, label + ": no stub memory");
-        auto created = safetyhook::InlineHook::create(reinterpret_cast<void*>(target.address), entry,
-                                                      safetyhook::InlineHook::StartDisabled);
-        if (!created) {
-            const ChangeStatus s = from_safetyhook(created.error(), detail);
+        // The memory keeps a trampoline for good, also one of a site that is
+        // refused below: never free a trampoline.
+        const void* made = nullptr;
+        int error_code = 0;
+        if (const TrampolineError error = memory_->make_trampoline(target.address, entry, made, error_code);
+            error != TrampolineError::None) {
+            const ChangeStatus s = from_trampoline(error, error_code, detail);
             return refuse(owner, s, label + ": " + detail);
         }
-        auto hook = std::make_unique<safetyhook::InlineHook>(std::move(*created));
-        const size_t stolen = hook->original_bytes().size();
+        const Trampoline trampoline = memory_->trampoline(made);
+        const size_t stolen = trampoline.stolen_size;
         if (stolen > length) {  // SafetyHook's 14-byte form: check the longer range
             ChangeStatus s = ChangeStatus::Ok;
             size_t checked = 0;
@@ -1838,18 +1392,15 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
                     s = check_overlap(owner, nullptr, target.address, std::max(stolen, span), kind, label, partner);
                 }
             }
-            if (s != ChangeStatus::Ok) {
-                (void)hook.release();  // never free a trampoline
-                return s;
-            }
+            if (s != ChangeStatus::Ok) return s;
         }
         site = &add_site(target.address, ChangeKind::FunctionHook, stolen);
         // The shipped bytes: SafetyHook may have found a redirect's call.
         site->original.resize(stolen);
         read_original_locked(target.address, site->original.data(), stolen);
-        site->terminal = hook->trampoline().address();
+        site->terminal = reinterpret_cast<uintptr_t>(trampoline.code);
         site->entry = entry;
-        site->hook = std::move(hook);
+        site->trampoline = made;
         if (stolen == 5 && site->original[0] == 0xE8 && !add_call_stub(*site, call)) {
             return refuse(owner, ChangeStatus::OutOfMemory, label + ": no stub memory");
         }
@@ -1870,7 +1421,7 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
         std::memcpy(code, thunk, sizeof(thunk));
         std::memcpy(code + 7, &rel, sizeof(rel));
         std::memcpy(code + kThunkState, &state, sizeof(state));
-        FlushInstructionCache(GetCurrentProcess(), code, kThunkSize);
+        memory_->flush(code, kThunkSize);
         cpu->code = code;
         cpu->registry = this;
         cpu->address = site->address;
@@ -1900,7 +1451,7 @@ bool ChangeRegistry::add_call_stub(Site& code, const Site* call) {
     std::memcpy(&rel, code.original.data() + 1, sizeof(rel));
     const uintptr_t callee = code.address + 5 + static_cast<intptr_t>(rel);
     set_call_stub(stub, call != nullptr ? reinterpret_cast<uintptr_t>(call->entry) : callee);
-    FlushInstructionCache(GetCurrentProcess(), stub, kCallStubSize);
+    memory_->flush(stub, kCallStubSize);
     code.call_stub = stub;
     code.terminal = reinterpret_cast<uintptr_t>(stub);
     return true;
@@ -1924,7 +1475,7 @@ uint8_t* ChangeRegistry::context_stub(const uint8_t* from) {
     if (stub == nullptr || !reaches(stub)) return nullptr;
     std::memcpy(stub, kCpuStub, sizeof(kCpuStub));
     std::memcpy(stub + kCpuStubDestination, &destination, sizeof(destination));
-    FlushInstructionCache(GetCurrentProcess(), stub, sizeof(kCpuStub));
+    memory_->flush(stub, sizeof(kCpuStub));
     context_stubs_.push_back(stub);
     return stub;
 }
@@ -1991,7 +1542,7 @@ ChangeStatus ChangeRegistry::replace_block(OwnerId owner, const ChangeTarget& ta
     if (resume != end && resume >= target.address && resume < end) {
         return refuse(owner, ChangeStatus::InvalidArgument, label + ": resumes inside the block");
     }
-    if (!executable(resume)) {
+    if (!memory_->executable(resume)) {
         return refuse(owner, ChangeStatus::InvalidArgument, label + ": resumes " + where(resume) + ", not code");
     }
     Site* site = nullptr;
@@ -2379,7 +1930,7 @@ bool ChangeRegistry::suspended(OwnerId owner) const {
 }
 
 bool ChangeRegistry::read_original_locked(uintptr_t address, void* out, size_t size) const {
-    if (!readable(address, size)) return false;
+    if (!memory_->readable(address, size)) return false;
     auto* actual = static_cast<uint8_t*>(out);
     std::memcpy(actual, reinterpret_cast<const void*>(address), size);
     // Show the game's own bytes: undo every installed change in the copy.
@@ -2400,47 +1951,7 @@ bool ChangeRegistry::read_original(uintptr_t address, void* out, size_t size) co
 }
 
 void* ChangeRegistry::alloc_near_locked(size_t size) {
-    size = (size + 15) & ~static_cast<size_t>(15);
-    if (size == 0 || size > 0x10000) return nullptr;
-    for (auto& a : arenas_) {
-        if (a.size - a.used >= size) {
-            void* p = a.base + a.used;
-            a.used += size;
-            return p;
-        }
-    }
-    SYSTEM_INFO info{};
-    GetSystemInfo(&info);
-    const uintptr_t granularity = info.dwAllocationGranularity;
-    const uintptr_t span = 0x7FF00000;  // stay within rel32 reach of the whole image
-    const uintptr_t low = image_base_ > span ? ((image_base_ - span) & ~(granularity - 1)) : granularity;
-    const uintptr_t high = image_base_ + image_size_ + span - 0x10000;
-    // Try above the image first, then below.
-    for (int direction = 0; direction < 2; ++direction) {
-        uintptr_t candidate = direction == 0 ? ((image_base_ + image_size_ + granularity - 1) & ~(granularity - 1))
-                                             : ((image_base_ - granularity) & ~(granularity - 1));
-        while (candidate >= low && candidate <= high) {
-            MEMORY_BASIC_INFORMATION mbi{};
-            if (VirtualQuery(reinterpret_cast<void*>(candidate), &mbi, sizeof(mbi)) == 0) break;
-            if (mbi.State == MEM_FREE) {
-                void* block = VirtualAlloc(reinterpret_cast<void*>(candidate), 0x10000, MEM_RESERVE | MEM_COMMIT,
-                                           PAGE_EXECUTE_READWRITE);
-                if (block != nullptr) {
-                    arenas_.push_back({static_cast<uint8_t*>(block), size, 0x10000});
-                    std::memset(static_cast<uint8_t*>(block) + size, 0xCC, 0x10000 - size);
-                    return block;
-                }
-            }
-            if (direction == 0) {
-                candidate = (reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize + granularity - 1) &
-                            ~(granularity - 1);
-            } else {
-                if (candidate < granularity) break;
-                candidate -= granularity;
-            }
-        }
-    }
-    return nullptr;
+    return memory_->allocate_near(size);
 }
 
 void* ChangeRegistry::alloc_near(size_t size) {
@@ -2588,19 +2099,19 @@ bool ChangeRegistry::attribute(uintptr_t address, AddressAttribution& out) const
             add_site(s);
             return true;
         }
-        if (s.hook) {
-            const auto& trampoline = s.hook->trampoline();
-            if (inside(reinterpret_cast<const void*>(trampoline.address()), trampoline.size())) {
-                out.role = AddressRole::Trampoline;
-                // The stolen instructions, a widened short branch longer
-                // than its original; past them is its jump back.
-                size_t offset = 0;
-                if (original_offset(s.hook->original_bytes(), address - trampoline.address(), offset)) {
-                    out.original = s.address + offset;
-                }
-                add_site(s);
-                return true;
+        if (s.trampoline == nullptr) continue;
+        const Trampoline trampoline = memory_->trampoline(s.trampoline);
+        if (inside(trampoline.code, trampoline.size)) {
+            out.role = AddressRole::Trampoline;
+            // The stolen instructions, a widened short branch longer than
+            // its original; past them is its jump back.
+            size_t offset = 0;
+            if (original_offset(trampoline.stolen, trampoline.stolen_size,
+                                address - reinterpret_cast<uintptr_t>(trampoline.code), offset)) {
+                out.original = s.address + offset;
             }
+            add_site(s);
+            return true;
         }
     }
     for (const auto& site : sites_) {
@@ -2621,12 +2132,7 @@ bool ChangeRegistry::attribute(uintptr_t address, AddressAttribution& out) const
             return true;
         }
     }
-    for (const Arena& a : arenas_) {
-        if (inside(a.base, a.size)) {
-            out.role = AddressRole::StubMemory;
-            return true;
-        }
-    }
+    if (memory_->allocated_near(address)) out.role = AddressRole::StubMemory;
     return true;
 }
 

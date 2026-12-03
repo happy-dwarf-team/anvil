@@ -463,6 +463,12 @@ Every call that touches `eu4.exe` takes a declared symbol, never a raw RVA. Raw 
 - Anvil runs a copy of SafetyHook 0.7's stub, so a later SafetyHook cannot change the ABI: one context save for all mid hooks at an address and the block replacement. One copy serves every address; each address enters it through its own 24-byte thunk that pushes the address's state as `rip`, which the dispatch loop replaces with the resume address before any callback runs.
 - A lighter, volatile-only context is not offered (§17); the Unicode Patch port counts its text blocks' calls per frame to decide whether one is needed ([#104](https://github.com/happy-dwarf-team/anvil/issues/104#issuecomment-6407336807)).
 
+### 8.6 The registry and the game's memory
+
+- The change registry has one seam, `ChangeMemory` (`src/core/change_memory.hpp`). `ChangeRegistry` is the model: which changes exist, how they chain and what each site should hold. It reads the game's bytes, fills stubs that no thread runs yet and writes a new link's own `next` or `previous` (§8.1). Everything else done to the process is behind the seam: a request's writes and the stopped threads (§8.4), page protections, executable memory near the image, and the trampolines SafetyHook builds.
+- A request reaches the memory as one `WritePlan`: the code writes, each with what happens to a thread that stands inside its bytes, the game's pointer slots, and the stores to Anvil's own stubs and callback lists. The memory makes all of it or none, and names the write that failed; the registry then puts its records back as they were.
+- In the game the memory is the process's own (`make_process_memory`). A test gives the registry another one, which records each plan or refuses it, so what a request writes and what a refused one leaves behind are tested without stopping a thread.
+
 ## 9. Plugin API 2
 
 The C ABI is [`include/anvil/anvil_plugin.h`](../include/anvil/anvil_plugin.h) (`ANVIL_API_VERSION 2`); plugins vendor it. API 1 is gone: no bridge, and the manifest accepts only `api = 2` (§22.2).

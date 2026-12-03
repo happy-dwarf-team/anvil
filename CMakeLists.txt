@@ -175,6 +175,7 @@ add_library(anvil_loader STATIC
     src/core/benchmark.cpp
     src/core/modset.cpp
     src/core/benchmark_record.cpp
+    src/core/change_memory.cpp
     src/core/changes.cpp
     src/core/control.cpp
     src/core/crash.cpp
