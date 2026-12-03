@@ -573,7 +573,7 @@ int main(int argc, char** argv) {
         CHECK(contains(json, "\"result\": \"problems\"") && contains(json, "\"exit_code\": 1"));
         CHECK(contains(json, "\"game\": {\"folder\": ") && contains(json, "\"exe\": {\"name\": \"eu4.exe\", \"sha256\": \"" + game.exe_sha256));
         CHECK(contains(json, "\"build\": \"test-build\"}"));
-        CHECK(contains(json, "\"anvil_toml\": {\"enabled\": true, \"disabled_plugins\": [\"e-off\"], \"trusted_list\": false}"));
+        CHECK(contains(json, "\"anvil_toml\": {\"enabled\": true, \"disabled_plugins\": [\"e-off\"], \"trusted_list\": false, \"warnings\": []}"));
         CHECK(contains(json, "\"plugins\": [\n    {\n      \"folder\": \"a-core\",\n      \"status\": \"loaded\",\n      \"result\": \"ok\""));
         CHECK(contains(json, "\"status\": \"disabled\"") && contains(json, "\"status\": \"skipped\""));
         CHECK(contains(json, "\"load_order\": [\n    {\"id\": \"a-core\", \"version\": \"1.0.0\", \"phase\": \"main\", \"folder\": \"a-core\"},\n"));
@@ -586,13 +586,99 @@ int main(int argc, char** argv) {
         clean.plugin("a-core", "", symbols("test-build"));
         const std::string clean_json = format_game_report(clean.check(), Format::Json);
         CHECK(contains(clean_json, "\"result\": \"ok\"") && contains(clean_json, "\"problems\": [],\n  \"plugins\": ["));
-        CHECK(contains(clean_json, "\"skipped\": [],\n  \"next_start\": {\"safe_mode\": false, \"unfinished_starts\": 0, "
+        CHECK(contains(clean_json, "\"skipped\": [],\n  \"next_start\": {\"safe_mode\": false, \"unfinished_starts\": 0, \"safe\": \"none\", "
+                                   "\"crashed_in\": [], "
                                    "\"writes\": {\"remove\": [], \"copies\": [], \"retired\": []}},\n"));
         CHECK(contains(clean_json, "\"warnings\": []\n}\n"));
         const std::string cannot_json = format_game_report(clean.check(clean.root / "none"), Format::Json);
         CHECK(contains(cannot_json, "\"result\": \"cannot-check\"") && contains(cannot_json, "\"cannot_check\": ") &&
               contains(cannot_json, "\"plugins\": [],"));
         CHECK(format_game_report(clean.check(clean.root / "none"), Format::Github).starts_with("::error title=anvil check::"));
+    });
+
+    run("anvil.toml warnings and the start journal's decision (design §10, §16)", [&] {
+        Game game;
+        game.plugin("anvil-game");
+        game.plugin("anvil-overlay");
+        game.plugin("x-crashy");
+        game.plugin("y-plain");
+
+        // Keys and values the loader reads as the default: warnings at their
+        // line, which never change the exit code.
+        game.settings("disabled_plugin = [\"y-plain\"]\nlog_level = \"loud\"\n");
+        GameReport r = game.check();
+        CHECK(r.exit_code == kExitOk && r.settings_warnings.size() == 2 && r.problems.empty());
+        std::string text = format_game_report(r, Format::Text);
+        CHECK(contains(text, "anvil/anvil.toml:1: warning: unknown key 'disabled_plugin' (did you mean 'disabled_plugins'?); ignored\n"));
+        CHECK(contains(text, "anvil/anvil.toml:2: warning: log_level is not \"debug\", \"info\", \"warning\" or \"error\""));
+        CHECK(contains(text, ", 2 warning(s): OK\n"));
+        CHECK(contains(format_game_report(r, Format::Github), ",line=1,title=anvil check::unknown key 'disabled_plugin'"));
+        CHECK(contains(format_game_report(r, Format::Json),
+                       "\"trusted_list\": false, \"warnings\": [{\"line\": 1, \"message\": \"unknown key 'disabled_plugin' "
+                       "(did you mean 'disabled_plugins'?); ignored\"}, {\"line\": 2, \"message\": \"log_level is not "));
+        game.settings("");
+
+        const fs::path journal_file = game.dir / "anvil" / "data" / "anvil" / "start-journal.txt";
+        const auto journal = [&](const std::string& lines) { write(journal_file, lines); };
+        const auto report = [&](const std::string& name, const std::string& start, const std::string& plugin) {
+            write(game.dir / "anvil" / "crashes" / (name + ".json"),
+                  "{\n  \"format\": 1,\n  \"before_game_ready\": true,\n  \"start\": \"" + start +
+                      "\",\n  \"stage\": \"main_plugins\",\n  \"level\": \"in_plugin_code\",\n  \"summary\": \"in plugin " +
+                      plugin + "'s code\",\n  \"plugins_involved\": [\"" + plugin + "\"]\n}\n");
+        };
+
+        // No journal, and a last start that reached the menu: nothing to say.
+        CHECK(!contains(format_game_report(game.check(), Format::Text), "failed"));
+        journal("start 1-A stage menu end clean safe none\n");
+        CHECK(!contains(format_game_report(game.check(), Format::Text), "failed"));
+
+        // One failed start: counted, no safe start yet.
+        journal("start 1-A stage early_plugins end unknown safe none\n");
+        r = game.check();
+        CHECK(r.next_start.unfinished == 1 && r.next_start.safe() == SafeStart::none);
+        text = format_game_report(r, Format::Text);
+        CHECK(contains(text, "\nthe last start failed; after 2 failed starts in a row the next start is a safe start\n"));
+        CHECK(!contains(format_game_report(r, Format::Github), "::warning title=anvil check::the last start"));
+        CHECK(contains(format_game_report(r, Format::Json),
+                       "\"next_start\": {\"safe_mode\": false, \"unfinished_starts\": 1, \"safe\": \"none\", \"crashed_in\": [], "));
+
+        // Two failed starts without a report naming a plugin: safe mode.
+        journal("start 1-A stage early_plugins end unknown safe none\nstart 1-B stage main_plugins end unknown safe none\n");
+        r = game.check();
+        CHECK(r.next_start.safe() == SafeStart::all_off && r.exit_code == kExitOk);
+        text = format_game_report(r, Format::Text);
+        CHECK(contains(text, "\nthe next start is in safe mode after 2 failed starts in a row: it loads only the standard plugins "
+                             "the overlay needs; the load order above is that of a normal start\n"));
+        CHECK(contains(format_game_report(r, Format::Github), "::warning title=anvil check::the next start is in safe mode after 2"));
+        CHECK(contains(format_game_report(r, Format::Json),
+                       "\"next_start\": {\"safe_mode\": true, \"unfinished_starts\": 2, \"safe\": \"all_off\", \"crashed_in\": [], "));
+
+        // Two failed starts whose crashes were in a plugin's code: only that
+        // plugin is left out, and the line says so (not "safe mode").
+        report("2026-12-03_01-00-00", "2-A", "x-crashy");
+        report("2026-12-03_01-00-01", "2-B", "x-crashy");
+        journal("start 2-A stage main_plugins end crash safe none report 2026-12-03_01-00-00\n"
+                "start 2-B stage main_plugins end crash safe none report 2026-12-03_01-00-01\n");
+        r = game.check();
+        CHECK(r.next_start.safe() == SafeStart::plugins_off && r.next_start.unfinished == 2);
+        text = format_game_report(r, Format::Text);
+        CHECK(contains(text, "\nthe next start is a safe start after 2 failed starts in a row: it leaves out only x-crashy, which a "
+                             "crash of those starts was in; the other plugins load; the load order above is that of a normal start\n"));
+        CHECK(!contains(text, "safe mode"));
+        CHECK(contains(format_game_report(r, Format::Json),
+                       "\"safe_mode\": false, \"unfinished_starts\": 2, \"safe\": \"plugins_off\", \"crashed_in\": [\"x-crashy\"], "));
+
+        // That safe start failed too: safe mode, and a standard plugin a
+        // crash was in is named as left out of it.
+        report("2026-12-03_01-00-02", "2-C", "anvil-overlay");
+        journal("start 2-A stage main_plugins end crash safe none report 2026-12-03_01-00-00\n"
+                "start 2-C stage main_plugins end crash safe plugins_off report 2026-12-03_01-00-02\n");
+        r = game.check();
+        CHECK(r.next_start.safe() == SafeStart::all_off);
+        CHECK(contains(format_game_report(r, Format::Text),
+                       "it loads only the standard plugins the overlay needs, without anvil-overlay, which a crash of those "
+                       "starts was in; the load order above"));
+        CHECK(contains(format_game_report(r, Format::Json), "\"safe\": \"all_off\", \"crashed_in\": [\"anvil-overlay\", \"x-crashy\"], "));
     });
 
     run("the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)", [&] {
@@ -676,7 +762,7 @@ int main(int argc, char** argv) {
         CHECK(game.check().list_warnings.empty());
 
         const std::string json = format_game_report(r, Format::Json);
-        CHECK(contains(json, "\"trusted_list\": false}"));
+        CHECK(contains(json, "\"trusted_list\": false, \"warnings\": []}"));
         CHECK(contains(json, "\"hash\": \"" + hash_of(local / "l-verified") + "\",\n      \"source\": {\"level\": \"verified\", "
                              "\"repository\": \"https://github.com/o/l-verified\", \"commit\": \"" + std::string(40, 'a') +
                              "\", \"basis\": \"reviewed\"}"));
@@ -703,7 +789,7 @@ int main(int argc, char** argv) {
         CHECK(contains(github, "::warning file=") && contains(github, "title=anvil check::l-withdrawn 1.0.0: the team withdrew"));
 
         game.settings("trusted_list = true\n");
-        CHECK(contains(format_game_report(game.check({}, list), Format::Json), "\"trusted_list\": true}"));
+        CHECK(contains(format_game_report(game.check({}, list), Format::Json), "\"trusted_list\": true, \"warnings\": []}"));
     });
 
     run("anvil.exe check --game: arguments, exit codes and output", [&] {

@@ -116,9 +116,13 @@ struct GameReport {
     HostVersionSource host_source = HostVersionSource::Tool;
     std::string host_note;
     std::vector<Problem> problems;  // anvil.toml, dlc_load.json, trust.toml
+    // anvil.toml's keys and values the loader reads as the default instead
+    // (AnvilSettings::warnings): warnings, which never change the exit code.
+    std::vector<Problem> settings_warnings;
     // What the folder and its playset hold, the player's choices as saved,
     // and the plan of the next start as a normal start (no safe mode, no
-    // benchmark arm); `next_start` says whether that start is in safe mode.
+    // benchmark arm); `next_start` says whether that start is a safe start
+    // (safe mode, or only the plugins a crash was in left out).
     PluginInventory inventory;
     PlayerChoices choices;
     StartPlan plan;

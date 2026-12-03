@@ -211,6 +211,9 @@ GameReport check_game(const GameOptions& options) {
         report.problems.push_back({shown(anvil_dir / "anvil.toml"), settings.line,
                                    settings.error + " (the loader loads no plugin until it is fixed)"});
     }
+    for (const AnvilSettings::Warning& w : settings.warnings) {
+        report.settings_warnings.push_back({shown(anvil_dir / "anvil.toml"), w.line, w.text});
+    }
     report.user_dir = shown(user_dir);
     const Playset& playset = report.inventory.playset;
     if (!playset.error.empty()) {
@@ -430,9 +433,44 @@ std::vector<std::string> write_lines(const GameReport& report) {
     return lines;
 }
 
-std::string safe_mode_line(const GameReport& report) {
-    return "the next start is in safe mode: the last " + std::to_string(report.next_start.unfinished) +
-           " starts ended before the game was ready; it loads only the standard plugins the overlay needs";
+std::string joined(const std::vector<std::string>& ids) {
+    std::string out;
+    for (size_t i = 0; i < ids.size(); ++i) out += (i == 0 ? "" : i + 1 == ids.size() ? " and " : ", ") + ids[i];
+    return out;
+}
+
+// The plugins the crashes of the failed starts were in, when the next start
+// is a safe one; none otherwise.
+std::vector<std::string> crashed_in(const StartRecord& next) {
+    return next.safe() == SafeStart::none ? std::vector<std::string>{} : crash_plugins(next.crashes);
+}
+
+// What the start journal decides for the next start (design §10), in one
+// line: a safe start of either kind, or the failed starts counted so far; ""
+// when the last start did not fail.
+std::string safe_start_line(const GameReport& report) {
+    const StartRecord& next = report.next_start;
+    const std::string failed = std::to_string(next.unfinished) + " failed start" + (next.unfinished == 1 ? "" : "s");
+    const std::string normal_plan = "; the load order above is that of a normal start";
+    switch (next.safe()) {
+        case SafeStart::all_off: {
+            std::string line = "the next start is in safe mode after " + failed +
+                               " in a row: it loads only the standard plugins the overlay needs";
+            std::vector<std::string> standard;
+            for (const std::string& id : crashed_in(next)) {
+                if (loads_in_safe_mode(id)) standard.push_back(id);
+            }
+            if (!standard.empty()) line += ", without " + joined(standard) + ", which a crash of those starts was in";
+            return line + normal_plan;
+        }
+        case SafeStart::plugins_off:
+            return "the next start is a safe start after " + failed + " in a row: it leaves out only " +
+                   joined(crashed_in(next)) + ", which a crash of those starts was in; the other plugins load" + normal_plan;
+        case SafeStart::none: break;
+    }
+    if (next.unfinished == 0) return {};
+    return (next.unfinished == 1 ? std::string("the last start") : "the last " + std::to_string(next.unfinished) + " starts") +
+           " failed; after " + std::to_string(kSafeModeAfter) + " failed starts in a row the next start is a safe start";
 }
 
 // The Anvil version the plan checked the `anvil` ranges against, and where it
@@ -505,7 +543,12 @@ std::string game_json(const GameReport& report) {
     for (size_t i = 0; i < toml.disabled_plugins.size(); ++i) {
         out += (i == 0 ? "" : ", ") + json_string(toml.disabled_plugins[i]);
     }
-    out += "], \"trusted_list\": " + std::string(toml.trusted_list ? "true" : "false") + "},\n  \"problems\": [";
+    out += "], \"trusted_list\": " + std::string(toml.trusted_list ? "true" : "false") + ", \"warnings\": [";
+    for (size_t i = 0; i < report.settings_warnings.size(); ++i) {
+        const Problem& w = report.settings_warnings[i];
+        out += std::string(i == 0 ? "" : ", ") + "{\"line\": " + std::to_string(w.line) + ", \"message\": " + json_string(w.message) + "}";
+    }
+    out += "]},\n  \"problems\": [";
     for (size_t i = 0; i < report.problems.size(); ++i) {
         const Problem& p = report.problems[i];
         out += std::string(i == 0 ? "\n" : ",\n") + "    {\"file\": " + json_string(p.file) +
@@ -587,7 +630,11 @@ std::string game_json(const GameReport& report) {
     // The next start (ADR 0014): safe mode, and what it writes first.
     const StartWrites& w = report.plan.writes;
     out += "  \"next_start\": {\"safe_mode\": " + std::string(report.next_start.safe_mode ? "true" : "false") +
-           ", \"unfinished_starts\": " + std::to_string(report.next_start.unfinished) + ", \"writes\": {\"remove\": [";
+           ", \"unfinished_starts\": " + std::to_string(report.next_start.unfinished) + ", \"safe\": " +
+           json_string(safe_key(report.next_start.safe())) + ", \"crashed_in\": [";
+    const std::vector<std::string> crashed = crashed_in(report.next_start);
+    for (size_t i = 0; i < crashed.size(); ++i) out += (i == 0 ? "" : ", ") + json_string(crashed[i]);
+    out += "], \"writes\": {\"remove\": [";
     for (size_t i = 0; i < w.remove.size(); ++i) out += (i == 0 ? "" : ", ") + json_string(shown(w.remove[i]));
     out += "], \"copies\": [";
     for (size_t i = 0; i < w.copies.size(); ++i) {
@@ -631,6 +678,7 @@ std::string format_game_report(const GameReport& report, Format format) {
                       : "error: cannot check: " + report.cannot_check + "\n";
     }
     std::string out = problem_lines(report.problems, format, "error");
+    out += problem_lines(report.settings_warnings, format, "warning");
     for (const GamePlugin& plugin : report.plugins) {
         const bool off = turned_off(report, plugin);
         out += problem_lines(plugin.report.problems, format, off ? "warning" : "error");
@@ -690,10 +738,10 @@ std::string format_game_report(const GameReport& report, Format format) {
     std::vector<Problem> warnings = report.list_warnings;
     for (const OverlapWarning& w : report.warnings) warnings.push_back({w.file, w.line, w.message});
     out += problem_lines(warnings, format, "warning");
-    // The next start (ADR 0014): safe mode, and what it writes before any plugin loads.
-    if (report.next_start.safe_mode) {
-        out += github ? "::warning title=anvil check::" + github_escape(safe_mode_line(report), false) + "\n"
-                      : safe_mode_line(report) + "\n";
+    // The next start (ADR 0014): a safe start, and what it writes before any plugin loads.
+    if (const std::string line = safe_start_line(report); !line.empty()) {
+        const bool safe = report.next_start.safe() != SafeStart::none;
+        out += github && safe ? "::warning title=anvil check::" + github_escape(line, false) + "\n" : line + "\n";
     }
     if (const std::vector<std::string> lines = write_lines(report); !lines.empty()) {
         out += "the next start writes first (" + std::to_string(lines.size()) + "):\n";
@@ -713,7 +761,7 @@ std::string format_game_report(const GameReport& report, Format format) {
         out += ", " + std::to_string(report.mod_plugins.size()) + " in mods (" + std::to_string(waiting) +
                " waiting for the player)";
     }
-    if (const size_t count = report.warnings.size() + report.list_warnings.size(); count != 0) {
+    if (const size_t count = report.warnings.size() + report.list_warnings.size() + report.settings_warnings.size(); count != 0) {
         out += ", " + std::to_string(count) + " warning(s)";
     }
     if (report.exit_code == kExitCannotCheck) {
