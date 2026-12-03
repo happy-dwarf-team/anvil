@@ -3,6 +3,7 @@
 // suspension, call counters and `*_at`, on code written into scratch memory.
 #include "core/changes.hpp"
 #include "core/discovery.hpp"
+#include "core/instructions.hpp"
 #include "core/suspension.hpp"
 #include "test_support.hpp"
 
@@ -21,6 +22,16 @@
 namespace {
 
 using namespace anvil;
+
+// CHECK for a test that runs over a table of cases: a failure names the case.
+#define CHECK_CASE(cond, name)                                                         \
+    do {                                                                               \
+        ++g_checks;                                                                    \
+        if (!(cond)) {                                                                 \
+            ++g_failures;                                                              \
+            std::printf("  FAILED %s:%d: [%s] %s\n", __FILE__, __LINE__, name, #cond); \
+        }                                                                              \
+    } while (0)
 
 // Executable scratch "image".
 struct Scratch {
@@ -262,6 +273,115 @@ struct Parked {
     }
 };
 
+// The callee of a call site: records where it returns to and the frames a walk
+// by unwind data finds from it, and can throw through its caller.
+struct CallSeen {
+    void* return_address = nullptr;
+    void* frames[8] = {};  // [0] is the callee itself
+    size_t count = 0;
+};
+CallSeen g_call_seen;
+bool g_call_throws = false;
+
+// The walk a debugger, a profiler and a crash report make: each frame's unwind
+// data gives its caller. It ends at code that has none, as a trampoline or a
+// stub of Anvil's has none (RtlCaptureStackBackTrace does not read the function
+// tables a process adds, so it cannot walk the test's "game").
+size_t walk_stack(CONTEXT context, void** frames, size_t max) {
+    size_t count = 0;
+    while (count < max && context.Rip != 0) {
+        frames[count++] = reinterpret_cast<void*>(context.Rip);
+        DWORD64 base = 0;
+        RUNTIME_FUNCTION* const function = RtlLookupFunctionEntry(context.Rip, &base, nullptr);
+        if (function == nullptr) break;
+        void* handler_data = nullptr;
+        DWORD64 frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &handler_data, &frame, nullptr);
+    }
+    return count;
+}
+
+__declspec(noinline) int call_spy(int x) {
+    g_call_seen.return_address = _ReturnAddress();
+    CONTEXT context;
+    RtlCaptureContext(&context);
+    g_call_seen.count = walk_stack(context, g_call_seen.frames, 8);
+    g_trace += 's';
+    if (g_call_throws) throw x;
+    return x + 1;
+}
+
+// f(x), or minus what the callee threw through f.
+__declspec(noinline) int caught(Fn f, int x) {
+    g_trace.clear();
+    g_call_seen = {};
+    try {
+        return f(x);
+    } catch (int thrown) {
+        return -thrown;
+    }
+}
+
+bool in_this_module(const void* address) {
+    void* base = nullptr;
+    void* own = nullptr;
+    RtlPcToFileHeader(const_cast<void*>(address), &base);
+    RtlPcToFileHeader(reinterpret_cast<void*>(&call_spy), &own);
+    return base != nullptr && base == own;
+}
+
+// Functions of a "game" that make one call each, with the unwind data compiled
+// code has: sub rsp,28h; `before`; `site`; add rsp,28h; ret. The system walks
+// a stack through them and unwinds an exception, as it does through the game.
+struct CallingGame {
+    Scratch s{0x2000};
+    void* table[20] = {};   // for calls through [rax+disp]: every entry is call_spy
+    size_t next = 0x100;
+    DWORD functions = 0;
+
+    CallingGame() {
+        for (void*& entry : table) entry = reinterpret_cast<void*>(&call_spy);
+        // 0x800: mov rax, call_spy; jmp rax, for `call rel32`. 0x880: dq call_spy, for `call [rip+disp]`.
+        s.put(0x800, {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0});
+        const void* spy = reinterpret_cast<void*>(&call_spy);
+        std::memcpy(s.base + 0x802, &spy, sizeof(spy));
+        std::memcpy(s.base + 0x880, &spy, sizeof(spy));
+        // UNWIND_INFO of every function: version 1, a 4-byte prologue, UWOP_ALLOC_SMALL of 0x28.
+        s.put(0x1F00, {0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00});
+    }
+    ~CallingGame() { RtlDeleteFunctionTable(entries()); }
+    RUNTIME_FUNCTION* entries() { return reinterpret_cast<RUNTIME_FUNCTION*>(s.base + 0x1800); }
+
+    // mov rax, value
+    static std::vector<uint8_t> rax(const void* value) {
+        std::vector<uint8_t> code = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0};
+        std::memcpy(code.data() + 2, &value, sizeof(value));
+        return code;
+    }
+    // Adds a function; `site` is where its call site starts. A rel32 at
+    // `rel32_at` of the site (the bytes after E8, or the disp32 of FF 15) is
+    // set to reach `rel32_to` of the scratch.
+    Fn add(const std::vector<uint8_t>& before, std::vector<uint8_t> site_code, size_t& site, size_t rel32_at = 0,
+           size_t rel32_to = 0) {
+        const size_t start = next;
+        std::vector<uint8_t> code = {0x48, 0x83, 0xEC, 0x28};
+        code.insert(code.end(), before.begin(), before.end());
+        site = start + code.size();
+        if (rel32_at != 0) {
+            const int32_t rel = static_cast<int32_t>(rel32_to) - static_cast<int32_t>(site + rel32_at + 4);
+            std::memcpy(site_code.data() + rel32_at, &rel, sizeof(rel));
+        }
+        code.insert(code.end(), site_code.begin(), site_code.end());
+        const uint8_t epilogue[] = {0x48, 0x83, 0xC4, 0x28, 0xC3};
+        code.insert(code.end(), epilogue, epilogue + sizeof(epilogue));
+        s.put(start, code);
+        entries()[functions++] = {static_cast<DWORD>(start), static_cast<DWORD>(start + code.size()), 0x1F00};
+        next = (start + code.size() + 0x3F) & ~static_cast<size_t>(0x3F);
+        return reinterpret_cast<Fn>(s.base + start);
+    }
+    bool registered() { return RtlAddFunctionTable(entries(), functions, s.at(0)) != 0; }
+};
+
 // A memory for the registry that records each plan it is asked to make and
 // then lets the process's own make it, or refuses it.
 struct RecordingMemory final : ChangeMemory {
@@ -277,6 +397,13 @@ struct RecordingMemory final : ChangeMemory {
     // making it. A plan of stores alone cannot fail, here as in the game.
     WriteFailure refuse = WriteFailure::None;
     int trampolines = 0, allocations = 0;
+    // What the registry wrote into a fresh trampoline, and how many plans it had asked for by then.
+    struct Fill {
+        size_t at;
+        std::vector<uint8_t> bytes;
+        size_t plans;
+    };
+    std::vector<Fill> filled;
 
     explicit RecordingMemory(const Scratch& s) : real(make_process_memory(s.at(0), s.size)) {}
     bool readable(uintptr_t address, size_t size) const override { return real->readable(address, size); }
@@ -292,6 +419,10 @@ struct RecordingMemory final : ChangeMemory {
         return real->make_trampoline(address, entry, made, code);
     }
     Trampoline trampoline(const void* made) const override { return real->trampoline(made); }
+    bool fill_trampoline(const void* made, size_t at, const uint8_t* bytes, size_t size) override {
+        filled.push_back({at, std::vector<uint8_t>(bytes, bytes + size), plans.size()});
+        return real->fill_trampoline(made, at, bytes, size);
+    }
     WriteResult apply(const WritePlan& plan, bool stop_threads) override {
         Seen seen;
         for (size_t i = 0; i < plan.n_code; ++i) {
@@ -1394,6 +1525,153 @@ void change_tests() {
         CHECK(std::memcmp(s.base + 0x10, shipped.data(), shipped.size()) == 0 && traced(caller, 1) == 2);
     });
 
+    run("stolen bytes: the calls among them are reported, the last one apart", [] {
+        const auto rule = [](const std::vector<uint8_t>& code) { return stolen_bytes(code.data(), code.size()); };
+        const size_t none = StolenBytes::kNoCall;
+        // lea ecx,[rcx+1]; call rel32
+        StolenBytes r = rule({0x8D, 0x49, 0x01, 0xE8, 0, 0, 0, 0, 0x90});
+        CHECK(r.problem == StolenBytes::Problem::None && r.length == 8 && r.last_call == 3 && r.earlier_call == none);
+        // call [rax+90h] alone
+        r = rule({0xFF, 0x90, 0x90, 0, 0, 0, 0x90});
+        CHECK(r.length == 6 && r.last_call == 0 && r.earlier_call == none);
+        // call [rax+38h]; mov rbx,rax: the call returns to +3, inside a 5-byte jump
+        r = rule({0xFF, 0x50, 0x38, 0x48, 0x89, 0xC3, 0x90});
+        CHECK(r.problem == StolenBytes::Problem::None && r.length == 6 && r.last_call == none && r.earlier_call == 0);
+        // call rax; call rax; nop: the first is the earlier one
+        r = rule({0xFF, 0xD0, 0xFF, 0xD0, 0x90, 0x90});
+        CHECK(r.length == 5 && r.last_call == none && r.earlier_call == 0);
+        // lea eax,[rcx+1]; nops: no call
+        r = rule(kAddOne);
+        CHECK(r.length == 5 && r.last_call == none && r.earlier_call == none);
+    });
+
+    run("call stub: a call that is the last stolen instruction returns into the game's code", [] {
+        CallingGame game;
+        Scratch& s = game.s;
+        struct Form {
+            const char* name;
+            Fn f;
+            size_t site, stolen;
+            int result;  // of f(1) without a change
+        };
+        std::vector<Form> forms;
+        const auto form = [&](const char* name, const std::vector<uint8_t>& before, const std::vector<uint8_t>& site,
+                              int result, size_t rel32_at = 0, size_t rel32_to = 0) {
+            Form added{name, nullptr, 0, site.size(), result};
+            added.f = game.add(before, site, added.site, rel32_at, rel32_to);
+            forms.push_back(added);
+        };
+        const std::vector<uint8_t> table = CallingGame::rax(game.table);
+        form("call rel32", {}, {0xE8, 0, 0, 0, 0}, 2, 1, 0x800);
+        form("lea; call rel32", {}, {0x8D, 0x49, 0x01, 0xE8, 0, 0, 0, 0}, 3, 4, 0x800);
+        form("call [rax+90h]", table, {0xFF, 0x90, 0x90, 0, 0, 0}, 2);
+        form("mov rdx,rax; call [rax+8]", table, {0x48, 0x89, 0xC2, 0xFF, 0x50, 0x08}, 2);
+        form("mov rdx,rax; call rax", CallingGame::rax(reinterpret_cast<void*>(&call_spy)),
+             {0x48, 0x89, 0xC2, 0xFF, 0xD0}, 2);
+        form("call [rip+disp]", {}, {0xFF, 0x15, 0, 0, 0, 0}, 2, 2, 0x880);
+        form("lea; call [rip+disp]", {}, {0x8D, 0x49, 0x01, 0xFF, 0x15, 0, 0, 0, 0}, 3, 5, 0x880);
+        form("mov r9,rax; call [r9+60h]", table, {0x49, 0x89, 0xC1, 0x41, 0xFF, 0x51, 0x60}, 2);
+        CHECK(game.registered());
+        ChangeRegistry reg(s.at(0), 0x2000);
+        const OwnerId a = reg.add_owner("a");
+        // What the callee sees: its return address is the instruction after
+        // the site, the system walks from there into this test, and what the
+        // callee throws passes through the site's function.
+        const auto as_shipped = [&](const Form& f) {
+            g_call_throws = false;
+            const int result = caught(f.f, 1);
+            const CallSeen seen = g_call_seen;
+            g_call_throws = true;
+            const int thrown = caught(f.f, 1);
+            g_call_throws = false;
+            const void* const after = s.base + f.site + f.stolen;
+            const bool ok = result == f.result && seen.return_address == after && seen.count >= 3 &&
+                            seen.frames[1] == after && in_this_module(seen.frames[2]) && thrown == -(f.result - 1);
+            if (!ok) {
+                std::printf("  [%s] result %d, thrown %d, returns to %p (the site ends at %p), %zu frames: %p %p %p\n",
+                            f.name, result, thrown, seen.return_address, after, seen.count, seen.frames[0],
+                            seen.frames[1], seen.frames[2]);
+            }
+            return ok;
+        };
+        for (const Form& f : forms) {
+            const std::vector<uint8_t> shipped(s.base + f.site, s.base + f.site + f.stolen);
+            CHECK_CASE(as_shipped(f), f.name);
+            // Under a mid hook the call is the same call.
+            Probe pm{'m'};
+            ChangeId h = 0;
+            CHECK_CASE(reg.mid_hook(a, in_image(s.at(f.site)), &probe, &pm, &h) == ChangeStatus::Ok, f.name);
+            CHECK_CASE(s.base[f.site] == 0xE9 && as_shipped(f), f.name);
+            CHECK_CASE(caught(f.f, 1) == f.result && g_trace == "ms", f.name);
+            CHECK_CASE(reg.remove(a, h) == ChangeStatus::Ok && as_shipped(f) &&
+                              std::memcmp(s.base + f.site, shipped.data(), shipped.size()) == 0,
+                          f.name);
+        }
+        // A function hook over a function that starts sub rsp,28h; call: the
+        // callee returns into the function, under the detour's frame.
+        const Form& first = forms[0];
+        const size_t start = first.site - 4;
+        ChangeId h = 0;
+        CHECK(reg.hook_function(a, in_image(s.at(start)), reinterpret_cast<void*>(&detour_a), slot(g_next_a), &h) ==
+              ChangeStatus::Ok);
+        g_call_throws = false;
+        CHECK(caught(first.f, 1) == 102 && g_trace == "as");
+        CHECK(g_call_seen.return_address == s.base + first.site + 5 && g_call_seen.count >= 4 &&
+              g_call_seen.frames[1] == s.base + first.site + 5 && in_this_module(g_call_seen.frames[2]));
+        g_call_throws = true;
+        CHECK(caught(first.f, 1) == -1);
+        g_call_throws = false;
+        CHECK(reg.remove(a, h) == ChangeStatus::Ok && as_shipped(first));
+    });
+
+    run("call stub: a call that is not the last stolen instruction, or goes through rsp, keeps its copy", [] {
+        CallingGame game;
+        Scratch& s = game.s;
+        const std::vector<uint8_t> table = CallingGame::rax(game.table);
+        // call [rax+8]; mov rdx,rax: the call's return address, +3, is inside the hook's jump.
+        size_t early = 0;
+        const Fn f_early = game.add(table, {0xFF, 0x50, 0x08, 0x48, 0x89, 0xC2}, early);
+        // mov [rsp+30h],rax before; nop; call [rsp+30h]: the stub's push would move the operand.
+        std::vector<uint8_t> before = CallingGame::rax(reinterpret_cast<void*>(&call_spy));
+        before.insert(before.end(), {0x48, 0x89, 0x44, 0x24, 0x30});
+        size_t through_rsp = 0;
+        const Fn f_rsp = game.add(before, {0x90, 0xFF, 0x54, 0x24, 0x30}, through_rsp);
+        CHECK(game.registered());
+        ChangeRegistry reg(s.at(0), 0x2000);
+        std::vector<std::string> notices;
+        reg.set_notice_sink([&](OwnerId, const std::string& message) { notices.push_back(message); });
+        const OwnerId a = reg.add_owner("a");
+        g_call_throws = false;
+        CHECK(caught(f_early, 1) == 2 && g_call_seen.return_address == s.base + early + 3);
+        CHECK(caught(f_rsp, 1) == 2 && g_call_seen.return_address == s.base + through_rsp + 5);
+        // A block replacement runs no copy of the block: nothing to say.
+        Probe pb{'B', 0, 0, 0};
+        ChangeId hb = 0;
+        CHECK(reg.replace_block(a, in_image(s.at(early)), 6, 0, &probe, &pb, &hb) == ChangeStatus::Ok && notices.empty());
+        CHECK(reg.remove(a, hb) == ChangeStatus::Ok);
+        // A mid hook is made as before: the copy of the call runs in the
+        // trampoline and returns there. The first one at the site says so.
+        Probe pm{'m'};
+        ChangeId h1 = 0, h2 = 0, h3 = 0;
+        CHECK(reg.mid_hook(a, in_image(s.at(early)), &probe, &pm, &h1) == ChangeStatus::Ok);
+        CHECK(notices.size() == 1 && notices[0].find("mid hook") == 0 &&
+              notices[0].find("the call at +0x0 runs from Anvil's copy") != std::string::npos);
+        CHECK(reg.mid_hook(a, in_image(s.at(early)), &probe, &pm, &h2) == ChangeStatus::Ok && notices.size() == 1);
+        CHECK(caught(f_early, 1) == 2 && g_trace == "mms");
+        // The callee and the trampoline it returns into: the walk ends there.
+        const auto* returned = static_cast<const uint8_t*>(g_call_seen.return_address);
+        CHECK(returned != nullptr && (returned < s.base || returned >= s.base + s.size));
+        CHECK(g_call_seen.count == 2 && g_call_seen.frames[1] == returned);
+        CHECK(reg.mid_hook(a, in_image(s.at(through_rsp)), &probe, &pm, &h3) == ChangeStatus::Ok);
+        CHECK(notices.size() == 2 && notices[1].find("the call at +0x1 runs from Anvil's copy") != std::string::npos);
+        CHECK(caught(f_rsp, 1) == 2 && g_trace == "ms");
+        returned = static_cast<const uint8_t*>(g_call_seen.return_address);
+        CHECK(returned != nullptr && (returned < s.base || returned >= s.base + s.size));
+        CHECK(g_call_seen.count == 2 && g_call_seen.frames[1] == returned);
+        CHECK(reg.rollback(a) == 3 && caught(f_early, 1) == 2 && caught(f_rsp, 1) == 2);
+        CHECK(g_call_seen.return_address == s.base + through_rsp + 5);
+    });
+
     run("mid_hook_at outside the image, raw pointers into it refused", [] {
         Scratch image(0x1000);
         Scratch elsewhere(0x1000);
@@ -2118,6 +2396,37 @@ void change_tests() {
         CHECK((memory.plans[2].inside == std::vector<Inside>{Inside::Stays, Inside::Blocks}));
         CHECK(traced(f, 1) == 12 && g_trace == "c" && traced(g, 1) == 2);
         CHECK(reg.rollback(a) == 3 && reg.rollback(b) == 1 && traced(f, 1) == 2);
+    });
+
+    run("memory: the jump to a call stub goes into the fresh trampoline, before the request's plan", [] {
+        CallingGame game;
+        Scratch& s = game.s;
+        size_t lone = 0, prefixed = 0;
+        const Fn f_lone = game.add({}, {0xE8, 0, 0, 0, 0}, lone, 1, 0x800);
+        const Fn f_prefixed = game.add({}, {0x8D, 0x49, 0x01, 0xE8, 0, 0, 0, 0}, prefixed, 4, 0x800);
+        CHECK(game.registered());
+        RecordingMemory memory(s);
+        ChangeRegistry reg(s.at(0), 0x2000, memory);
+        const OwnerId a = reg.add_owner("a");
+        Probe pm{'m'};
+        // The call alone: the chain ends in the stub, and the trampoline stays as it was made.
+        CHECK(reg.mid_hook(a, in_image(s.at(lone)), &probe, &pm) == ChangeStatus::Ok);
+        CHECK(memory.trampolines == 1 && memory.filled.empty() && memory.plans.size() == 1);
+        // lea ecx,[rcx+1]; call: one write, over the copy of the call at +3,
+        // made while no plan has led a thread to the trampoline.
+        CHECK(reg.mid_hook(a, in_image(s.at(prefixed)), &probe, &pm) == ChangeStatus::Ok);
+        CHECK(memory.trampolines == 2 && memory.plans.size() == 2 && memory.filled.size() == 1);
+        if (memory.filled.size() == 1) {
+            const RecordingMemory::Fill& fill = memory.filled[0];
+            CHECK(fill.at == 3 && fill.bytes.size() == 5 && fill.bytes[0] == 0xE9 && fill.plans == 1);
+        }
+        g_call_throws = false;
+        CHECK(caught(f_lone, 1) == 2 && g_trace == "ms" && caught(f_prefixed, 1) == 3 && g_trace == "ms");
+        CHECK(g_call_seen.return_address == s.base + prefixed + 8);
+        // The site keeps its trampoline: another change there writes nothing into it.
+        CHECK(reg.mid_hook(a, in_image(s.at(prefixed)), &probe, &pm) == ChangeStatus::Ok);
+        CHECK(memory.trampolines == 2 && memory.filled.size() == 1);
+        CHECK(reg.rollback(a) == 3 && caught(f_prefixed, 1) == 3 && g_trace == "s");
     });
 
     run("memory: a plan the memory refuses leaves the registry and the game as they were", [] {

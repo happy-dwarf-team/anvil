@@ -375,6 +375,13 @@ public:
         return {hook->trampoline().data(), hook->trampoline().size(), hook->original_bytes().data(),
                 hook->original_bytes().size()};
     }
+    bool fill_trampoline(const void* made, size_t at, const uint8_t* bytes, size_t size) override {
+        const auto& trampoline = static_cast<const safetyhook::InlineHook*>(made)->trampoline();
+        if (at > trampoline.size() || size > trampoline.size() - at) return false;
+        std::memcpy(trampoline.data() + at, bytes, size);
+        FlushInstructionCache(GetCurrentProcess(), trampoline.data() + at, size);
+        return true;
+    }
     WriteResult apply(const WritePlan& plan, bool stop_threads) override;
     void walk_threads(bool system) override { window_.walk_threads(system); }
 

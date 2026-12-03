@@ -147,12 +147,26 @@ constexpr size_t kThunkSize = 24;
 constexpr size_t kThunkState = 16;
 constexpr size_t kThunkJumpEnd = 11;  // the jmp's rel32 counts from here
 
-// Call stub: the original `call rel32` of a code site, so mid hooks at a call
-// pass on to the callee or to the redirect chain with the game's own return
-// address. lea rsp,[rsp-8]; mov dword [rsp], lo; mov dword [rsp+4], hi;
-// jmp qword ptr [rip+6]; int3 x6; dq target. No register or flag changes;
-// the target sits 8-byte aligned at +32.
-constexpr size_t kCallStubSize = 40;
+// Call stub (design §8.3): a code site whose last stolen instruction is a call
+// makes that call here, with the address after the stolen bytes as its return
+// address. The callee returns into the game's own code, so the stack reads as
+// it does without the hook, and nothing returns into a trampoline, which has
+// no unwind data. At a `call rel32` site the target is the callee or the
+// entry of a redirect chain at that call.
+//   +0   call +16             the processor's return stack gets an entry for
+//   +5   int3 x11               the callee's `ret`, so the returns of the
+//                               callers stay predicted; that one `ret` is not
+//   +16  lea rsp, [rsp+8]     drop the address the call pushed
+//   +21  push qword [rip+21]  the game's return address (+48)
+//   +27  the jump: jmp qword [rip+23] (the target, +56) for `call rel32`, or
+//        the call's own `call r/m64` written as `jmp r/m64`; int3 up to +48
+//   +48  dq return address
+//   +56  dq target
+// No register or flag changes.
+constexpr size_t kCallStubSize = 64;
+constexpr size_t kCallStubJump = 27;
+constexpr size_t kCallStubReturn = 48;
+constexpr size_t kCallStubTarget = 56;
 
 // Counting stub (profile = true), in front of a function hook's or call
 // redirect's detour: push rax; mov rax, counter; lock inc qword [rax]; pop rax;
@@ -169,7 +183,7 @@ struct alignas(64) CallCounter {
 static_assert(sizeof(CallCounter) == 64);
 
 void set_call_stub(uint8_t* stub, uintptr_t target) {
-    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(stub + 32), static_cast<LONG64>(target));
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(stub + kCallStubTarget), static_cast<LONG64>(target));
 }
 
 // The plugin's own memory a request reads or writes (its expected bytes and
@@ -442,9 +456,15 @@ struct ChangeRegistry::Site {
     uint8_t* entry = nullptr;       // code site, redirect: the stub the game jumps to first
     const void* trampoline = nullptr;  // code site: the memory's name for its trampoline, made once and kept
     std::unique_ptr<CpuStub> cpu;   // code site with mid hooks or a block replacement (once)
-    uint8_t* call_stub = nullptr;   // code site on a `call rel32`: the call, to the callee or the redirect chain
+    uint8_t* call_stub = nullptr;   // code site whose last stolen instruction is a call: that call, with the
+                                    // game's return address (at a `call rel32` site, also to the redirect chain)
+    size_t copied_call = StolenBytes::kNoCall;  // a stolen call the trampoline's copy makes, until noticed
     bool installed = false;         // the game's bytes are changed
     std::vector<Change*> links;     // not Removed, in chain order (owner, then request)
+
+    // A code site that is one `call rel32`: a redirect of that call shares the
+    // address with the site's mid hooks, which pass on to it through the stub.
+    bool lone_call() const { return call_stub != nullptr && footprint == 5 && original.data()[0] == 0xE8; }
 };
 
 struct ChangeRegistry::Owner {
@@ -1331,7 +1351,7 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
                               " B) is longer than the block");
         }
         if (const ChangeStatus s = check_stolen(owner, target, site->footprint, label); s != ChangeStatus::Ok) return s;
-        if (partner != nullptr && site->call_stub == nullptr) partner = nullptr;  // reported as an overlap
+        if (partner != nullptr && !site->lone_call()) partner = nullptr;  // reported as an overlap
         if (const ChangeStatus s = check_overlap(owner, site, site->address, std::max(extent(*site), span), kind,
                                                  label, partner);
             s != ChangeStatus::Ok) {
@@ -1401,10 +1421,32 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
         site->terminal = reinterpret_cast<uintptr_t>(trampoline.code);
         site->entry = entry;
         site->trampoline = made;
-        if (stolen == 5 && site->original[0] == 0xE8 && !add_call_stub(*site, call)) {
-            return refuse(owner, ChangeStatus::OutOfMemory, label + ": no stub memory");
+        // A call among the stolen instructions (§8.3): the last one is made
+        // through a call stub; an earlier one keeps its copy.
+        const StolenBytes rule = stolen_bytes(site->original.data(), stolen, stolen);
+        if (rule.problem == StolenBytes::Problem::None) {
+            site->copied_call = rule.earlier_call;
+            if (rule.last_call != StolenBytes::kNoCall) {
+                const CallEnd end = add_call_stub(*site, call, rule.last_call);
+                if (end == CallEnd::NoMemory) {
+                    return refuse(owner, ChangeStatus::OutOfMemory, label + ": no stub memory");
+                }
+                if (end == CallEnd::Copy && site->copied_call == StolenBytes::kNoCall) {
+                    site->copied_call = rule.last_call;
+                }
+            }
         }
         set_stub(entry, site->terminal);
+    }
+    // The trampoline's copy of the site runs after mid hooks and as the end of
+    // a function-hook chain, not under a block replacement.
+    if (kind != ChangeKind::BlockReplacement && site->copied_call != StolenBytes::kNoCall) {
+        notice(owner, label + ": the call at +" + hex(site->copied_call) +
+                          " runs from Anvil's copy of the hook's stolen instructions and returns into it while the "
+                          "hook is in: a stack walk stops there, and an exception thrown out of that call cannot "
+                          "pass it. Only a call that is the last stolen instruction, and not one through rsp, is "
+                          "made with the game's return address (reported once for the site)");
+        site->copied_call = StolenBytes::kNoCall;
     }
     if (kind != ChangeKind::FunctionHook && !site->cpu) {
         auto* code = static_cast<uint8_t*>(alloc_near_locked(kThunkSize));
@@ -1431,30 +1473,114 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
     return ChangeStatus::Ok;
 }
 
-// The call stub of a code site on `call rel32`: to the redirect chain's entry
-// when `call` exists, else to the original callee. It becomes the site's
-// terminal, so mid hooks pass on with the game's own return address.
-bool ChangeRegistry::add_call_stub(Site& code, const Site* call) {
+// The call stub of a code site whose last stolen instruction, at offset `at`,
+// is a call (kCallStubSize above). The stub makes the call with the address
+// after the stolen bytes as its return address: to the callee, or at a `call
+// rel32` site to the redirect chain's entry when `call` exists.
+//  - A site that is the call alone gets the stub as its terminal, so mid hooks
+//    pass on straight to it.
+//  - With instructions before the call, the trampoline's copy of them runs
+//    first; a jump to the stub replaces the copy of the call there, and the
+//    trampoline's jump back after it is never reached.
+// Copy: the call keeps the trampoline's copy, as SafetyHook made it. That is a
+// call through the stack pointer, which the stub's own push would move, and a
+// trampoline or an operand out of rel32 reach of the stub.
+ChangeRegistry::CallEnd ChangeRegistry::add_call_stub(Site& code, const Site* call, size_t at) {
+    const size_t stolen = code.footprint;
+    const uint8_t* const shipped = code.original.data() + at;
+    const size_t size = stolen - at;
+    ZydisDecoder decoder;
+    ZydisDecodedInstruction instruction;
+    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64)) ||
+        !ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, shipped, size, &instruction)) ||
+        instruction.length != size || size > kCallStubReturn - kCallStubJump) {
+        return CallEnd::Copy;
+    }
+    const bool direct = size == 5 && shipped[0] == 0xE8;
+    const auto& modrm = instruction.raw.modrm;
+    const bool rip_relative = !direct && modrm.mod == 0 && modrm.rm == 5;
+    if (!direct) {
+        if (instruction.opcode != 0xFF || modrm.reg != 2 || modrm.offset == 0 || modrm.offset >= size) {
+            return CallEnd::Copy;
+        }
+        // rsp as the base of a memory operand, or as the register itself.
+        const uint8_t low = modrm.mod != 3 && modrm.rm == 4 ? instruction.raw.sib.base : modrm.rm;
+        const uint8_t base = static_cast<uint8_t>(low | (instruction.raw.rex.B << 3));
+        if (base == 4) return CallEnd::Copy;
+        if (rip_relative && (instruction.raw.disp.size != 32 || instruction.raw.disp.offset + 4 > size)) {
+            return CallEnd::Copy;
+        }
+    }
+    const Trampoline trampoline = memory_->trampoline(code.trampoline);
+    if (at != 0 && (trampoline.code == nullptr || at + 5 > trampoline.size)) return CallEnd::Copy;
+
     auto* stub = static_cast<uint8_t*>(alloc_near_locked(kCallStubSize));
-    if (stub == nullptr) return false;
-    const uintptr_t back = code.address + 5;
-    const uint32_t low = static_cast<uint32_t>(back), high = static_cast<uint32_t>(back >> 32);
-    const uint8_t head[32] = {0x48, 0x8D, 0x64, 0x24, 0xF8,                 // lea rsp, [rsp-8]
-                              0xC7, 0x04, 0x24, 0, 0, 0, 0,                 // mov dword [rsp], low
-                              0xC7, 0x44, 0x24, 0x04, 0, 0, 0, 0,           // mov dword [rsp+4], high
-                              0xFF, 0x25, 0x06, 0x00, 0x00, 0x00,           // jmp qword [rip+6]
-                              0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
-    std::memcpy(stub, head, sizeof(head));
-    std::memcpy(stub + 8, &low, sizeof(low));
-    std::memcpy(stub + 16, &high, sizeof(high));
-    int32_t rel = 0;
-    std::memcpy(&rel, code.original.data() + 1, sizeof(rel));
-    const uintptr_t callee = code.address + 5 + static_cast<intptr_t>(rel);
-    set_call_stub(stub, call != nullptr ? reinterpret_cast<uintptr_t>(call->entry) : callee);
-    memory_->flush(stub, kCallStubSize);
+    if (stub == nullptr) return CallEnd::NoMemory;
+    const uintptr_t back = code.address + stolen;
+    uint8_t body[kCallStubSize];
+    std::memset(body, 0xCC, sizeof(body));
+    const uint8_t head[] = {0xE8, 0x0B, 0x00, 0x00, 0x00};                             // call +16
+    const uint8_t drop[] = {0x48, 0x8D, 0x64, 0x24, 0x08,                              // lea rsp, [rsp+8]
+                            0xFF, 0x35, 0x15, 0x00, 0x00, 0x00};                       // push qword [rip+21]
+    static_assert(16 + sizeof(drop) == kCallStubJump && 21 + 6 + 0x15 == kCallStubReturn);
+    std::memcpy(body, head, sizeof(head));
+    std::memcpy(body + 16, drop, sizeof(drop));
+    uintptr_t target = 0;
+    if (direct) {
+        const uint8_t jump[] = {0xFF, 0x25, 0x17, 0x00, 0x00, 0x00};                   // jmp qword [rip+23]
+        static_assert(kCallStubJump + sizeof(jump) + 0x17 == kCallStubTarget);
+        std::memcpy(body + kCallStubJump, jump, sizeof(jump));
+        int32_t rel = 0;
+        std::memcpy(&rel, shipped + 1, sizeof(rel));
+        target = call != nullptr && at == 0 ? reinterpret_cast<uintptr_t>(call->entry)
+                                            : code.address + stolen + static_cast<intptr_t>(rel);
+    } else {
+        // The call's own bytes with /4 for /2: jmp r/m64 through the same operand.
+        std::memcpy(body + kCallStubJump, shipped, size);
+        body[kCallStubJump + modrm.offset] = static_cast<uint8_t>((shipped[modrm.offset] & 0xC7) | 0x20);
+        if (rip_relative) {
+            int32_t disp = 0;
+            std::memcpy(&disp, shipped + instruction.raw.disp.offset, sizeof(disp));
+            const intptr_t operand = static_cast<intptr_t>(code.address + stolen) + disp;
+            const intptr_t moved = operand - reinterpret_cast<intptr_t>(stub + kCallStubJump + size);
+            if (moved < INT32_MIN || moved > INT32_MAX) return CallEnd::Copy;
+            disp = static_cast<int32_t>(moved);
+            std::memcpy(body + kCallStubJump + instruction.raw.disp.offset, &disp, sizeof(disp));
+        }
+    }
+    std::memcpy(body + kCallStubReturn, &back, sizeof(back));
+    std::memcpy(body + kCallStubTarget, &target, sizeof(target));
+    if (at != 0) {
+        // The copy of the call starts where the call does: only the last stolen
+        // instruction may be one SafetyHook writes longer (stolen_length).
+        // What SafetyHook moves is the distance of a rel32 or of a rip-relative
+        // operand; the bytes before it are the call's own.
+        const size_t same = direct ? 1 : rip_relative ? instruction.raw.disp.offset : size;
+        const intptr_t rel = reinterpret_cast<intptr_t>(stub) - reinterpret_cast<intptr_t>(trampoline.code + at + 5);
+        if (rel < INT32_MIN || rel > INT32_MAX || std::memcmp(trampoline.code + at, shipped, same) != 0) {
+            return CallEnd::Copy;
+        }
+        uint8_t jump[16];
+        std::memset(jump, 0xCC, sizeof(jump));
+        jump[0] = 0xE9;
+        const int32_t rel32 = static_cast<int32_t>(rel);
+        std::memcpy(jump + 1, &rel32, sizeof(rel32));
+        std::memcpy(stub, body, sizeof(body));
+        memory_->flush(stub, kCallStubSize);
+        if (!memory_->fill_trampoline(code.trampoline, at, jump, std::max<size_t>(size, 5))) return CallEnd::Copy;
+    } else {
+        std::memcpy(stub, body, sizeof(body));
+        memory_->flush(stub, kCallStubSize);
+        code.terminal = reinterpret_cast<uintptr_t>(stub);
+    }
     code.call_stub = stub;
-    code.terminal = reinterpret_cast<uintptr_t>(stub);
-    return true;
+    return CallEnd::Stub;
+}
+
+// To the notice sink, as the request's owner.
+void ChangeRegistry::notice(OwnerId owner, const std::string& message) {
+    std::lock_guard lock(notice_mutex_);
+    if (notice_) notice_(owner, message);
 }
 
 // The shared context stub for the current dispatch function (profile or not)
@@ -1569,7 +1695,7 @@ ChangeStatus ChangeRegistry::redirect_call(OwnerId owner, const ChangeTarget& ta
     // call stub. Function hooks and block replacements here are a conflict.
     Site* code_site = find_site(target.address, ChangeKind::FunctionHook);
     const Site* partner = code_site;
-    if (code_site == nullptr || code_site->call_stub == nullptr ||
+    if (code_site == nullptr || !code_site->lone_call() ||
         std::any_of(code_site->links.begin(), code_site->links.end(),
                     [](const Change* c) { return c->kind != ChangeKind::MidHook; })) {
         partner = nullptr;
@@ -1600,7 +1726,7 @@ ChangeStatus ChangeRegistry::redirect_call(OwnerId owner, const ChangeTarget& ta
         site->original.assign(code, code + 5);
         site->terminal = callee;
         site->entry = entry;
-        if (code_site != nullptr && code_site->call_stub != nullptr) {
+        if (code_site != nullptr && code_site->lone_call()) {
             set_call_stub(code_site->call_stub, reinterpret_cast<uintptr_t>(entry));
         }
     } else {
