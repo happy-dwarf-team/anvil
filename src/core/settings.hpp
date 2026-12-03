@@ -250,8 +250,10 @@ PlayerSettings load_player_settings(const SettingsFile& schema, const std::files
 std::string player_settings_text(const SettingsFile& schema, const std::vector<SettingValue>& values);
 // Writes it through a temporary file, creating the folder. With only default
 // values the file is removed. A file that exists but cannot be read, or does
-// not parse, is left as it is (false with `error`). Names of the old file the
-// schema does not know (and are not retired) are kept, after the values.
+// not parse, is left as it is (false with `error`), and so is a file of
+// format 2 (ADR 0023, player_state.hpp), which this writer does not write.
+// Names of the old file the schema does not know (and are not retired) are
+// kept, after the values.
 // With `read_as` (PlayerSettings::file_text of the load), a file that is no longer
 // the one read then (saved, created or removed since) is left as it is: false
 // with an error that starts with kPlayerFileChanged.

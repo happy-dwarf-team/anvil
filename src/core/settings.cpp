@@ -3,7 +3,9 @@
 #include "files.hpp"
 #include "log.hpp"
 #include "manifest.hpp"
+#include "player_state.hpp"
 #include "profiles.hpp"
+#include "settings_toml.hpp"
 
 #include <toml++/toml.hpp>
 
@@ -44,14 +46,9 @@ bool valid_name(std::string_view name) {
                        [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
 }
 
-struct Entry {
-    std::string key;
-    const toml::node* node;
-    uint32_t line;  // of the key
-};
+}  // namespace
 
-// Table entries in the order they appear in the file (toml::table is sorted by key).
-std::vector<Entry> in_file_order(const toml::table& table) {
+std::vector<detail::Entry> detail::in_file_order(const toml::table& table) {
     std::vector<std::pair<const toml::key*, const toml::node*>> entries;
     for (const auto& [key, node] : table) entries.emplace_back(&key, &node);
     std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
@@ -60,9 +57,16 @@ std::vector<Entry> in_file_order(const toml::table& table) {
         return x.line != y.line ? x.line < y.line : x.column < y.column;
     });
     std::vector<Entry> out;
-    for (const auto& [key, node] : entries) out.push_back({std::string(key->str()), node, line_of(key->source())});
+    for (const auto& [key, node] : entries) {
+        out.push_back({std::string(key->str()), node, static_cast<uint32_t>(key->source().begin.line)});
+    }
     return out;
 }
+
+namespace {
+
+using detail::Entry;
+using detail::in_file_order;
 
 // Runs `body`; a Fail without a line gets `line`.
 template <typename Body> void at_line(uint32_t line, Body&& body) {
@@ -999,6 +1003,17 @@ bool write_player_settings(const SettingsFile& schema, const std::vector<Setting
             return false;
         }
     }
+    // A file of format 2 (ADR 0023) holds the player's own entries over a
+    // profile. This writer saves whole sets by the rules before it and would
+    // keep the marker over them, so the file stays as it is.
+    if (const toml::node* format = old_table.get(kPlayerFormatKey)) {
+        const auto* number = format->as_integer();
+        if (number == nullptr || number->get() != 1) {
+            error = shown(file.filename()) + " has " + std::string(kPlayerFormatKey) +
+                    ", a format this Anvil reads and does not write; not rewritten, so the choices in it are kept";
+            return false;
+        }
+    }
     // A retired setting's value that did not move at the start (anvil.toml could not be
     // written) waits in this file for the next start: a rewrite from the schema alone
     // would drop it, and with it the player's choice of the module's switch.
@@ -1129,6 +1144,20 @@ bool replace_text_file(const std::filesystem::path& file, const std::string& tex
     // Flushed before the one-step replace, so a crash or power cut right after
     // leaves the old file or the new one, never an empty one.
     return write_file_atomic(file, text, error);
+}
+
+std::optional<SettingValue> detail::setting_from_toml(const Setting& setting, const toml::node& node, std::string& error) {
+    try {
+        SettingValue v = value_from_node(setting, node, setting.name);
+        if (std::string problem = check_setting_value(setting, v); !problem.empty()) {
+            error = setting.name + ": " + problem;
+            return std::nullopt;
+        }
+        return v;
+    } catch (const Fail& f) {
+        error = f.message;
+        return std::nullopt;
+    }
 }
 
 std::string setting_environment_name(std::string_view plugin_id, std::string_view setting_name) {
