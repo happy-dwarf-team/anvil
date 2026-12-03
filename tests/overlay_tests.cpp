@@ -501,6 +501,48 @@ int main() {
         CHECK(list_warning_log_line(warning("k", ListWarning::Kind::Gameplay, true)).ends_with("the player keeps using it"));
     });
 
+    run("notices: what the start knows shows at once; only the plugins that need a look wait for the list", [] {
+        // A new crash, a plugin that failed, and a plugin in a mod that waits.
+        StartFacts facts;
+        facts.plugins = {row("anvil-game", "loaded"), row("c", "failed", "boom")};
+        CrashInfo crash;
+        crash.is_new = true;
+        crash.level = "in_plugin_code";
+        crash.plugins = {"c"};
+        crash.name = "2026-12-03_10-00-00";
+        facts.crash = crash;
+        ModRow waiting;
+        waiting.id = "w";
+        waiting.state = "pending";
+        waiting.can_approve = true;
+        facts.mod_plugins = {waiting};
+        facts.list_approved = {"Bellows 2.4.0"};
+        const auto ids = [](const std::vector<Notice>& notices) {
+            std::vector<std::string> out;
+            for (const Notice& n : notices) out.push_back(n.id);
+            return out;
+        };
+        // known_notices needs no fact of the team's list: what build_start_notices
+        // has before the request ends gives the same notices.
+        StartFacts before_list;
+        before_list.plugins = facts.plugins;
+        before_list.crash = facts.crash;
+        CHECK(ids(known_notices(facts)) == std::vector<std::string>({"crash", "not-loaded"}));
+        CHECK(ids(known_notices(before_list)) == ids(known_notices(facts)));
+        CHECK(ids(look_notices(facts)) == std::vector<std::string>({"plugins-look"}));
+        CHECK(look_notices(before_list).empty());
+        // start_notices is both, in that order.
+        std::vector<std::string> both = ids(known_notices(facts));
+        for (const std::string& id : ids(look_notices(facts))) both.push_back(id);
+        CHECK(ids(start_notices(facts)) == both);
+    });
+
+    run("notices: the notification time counts frames the player could see", [] {
+        CHECK(seen_ms(16, true) == 16 && seen_ms(0, true) == 0);
+        // A game in the background, or a stall such as a save loading between two frames.
+        CHECK(seen_ms(16, false) == 0 && seen_ms(30'000, true) == kMaxSeenFrameMs);
+    });
+
     run("notices: the list's warnings from the overlay's model", [] {
         OverlayPlugins plugins;
         anvil::ui::PluginSnap crash;

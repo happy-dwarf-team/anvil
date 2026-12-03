@@ -60,7 +60,7 @@ enum class Tab { None, Plugins, Crash, Log };
 
 struct ShownNotice {
     Notice notice;
-    ULONGLONG since = 0;
+    ULONGLONG seen = 0;  // ms the player could see it (seen_ms), toward the notification time
     bool closed = false;
 };
 
@@ -80,8 +80,10 @@ struct Ui {
     size_t waiting_for_build = 0;  // plugins_waiting_for_build at the start
 
     // Notices
-    bool start_built = false;
+    bool start_built = false;  // known_notices: when the game is ready
+    bool look_built = false;   // look_notices: then, or when the team's list's request ends
     std::vector<ShownNotice> start;
+    ULONGLONG last_frame = 0;  // the previous ui_frame, for seen_ms
     std::vector<Notice> session;
     std::vector<bool> session_closed;  // per session notice: closed by the player in this session
 
@@ -94,7 +96,7 @@ struct Ui {
     // request when the game is ready and one when the player turns it on, each
     // on a thread of its own; only such a list approves.
     bool list_planned = false;  // the start's request was decided
-    bool list_running = false;  // a request is out: the start notices wait for it
+    bool list_running = false;  // a request is out: the plugins that need a look wait for it
     std::vector<std::string> list_approved;        // ids the list approved in this game
     std::vector<std::string> list_approved_names;  // "Bellows 2.4.0", for the start notice
     bool list_failed = false;   // the last request brought no list, so it approved nothing
@@ -374,7 +376,7 @@ void start_release_check() {
 }
 
 // Once the game is ready, and again when the setting changes: check, ask, or nothing.
-void plan_release_check(ULONGLONG now) {
+void plan_release_check() {
     Ui& u = ui();
     const auto consent = static_cast<ReleaseConsent>(shared().release_check.load());
     std::optional<bool> manager_answer;
@@ -390,13 +392,13 @@ void plan_release_check(ULONGLONG now) {
         start_release_check();
     } else if (plan == ReleasePlan::Question && !u.release_questioned) {
         u.release_questioned = true;
-        u.start.push_back({release_question(), now, false});
+        u.start.push_back({release_question(), 0, false});
         log_info("release check: asking the player first");
     }
 }
 
 // The worker's answer: the notice of a newer release, or a line in the log.
-void take_release_result(ULONGLONG now) {
+void take_release_result() {
     Ui& u = ui();
     anvil::net::ReleaseCheck check;
     {
@@ -411,7 +413,7 @@ void take_release_result(ULONGLONG now) {
     log_info(("release check: the latest release is " + check.release->tag + ", this is Anvil " + running).c_str());
     u.latest = check.release;
     if (auto notice = release_notice(*check.release, running, dismissed_tag(read_small_file(dismissed_file())))) {
-        u.start.push_back({std::move(*notice), now, false});
+        u.start.push_back({std::move(*notice), 0, false});
     }
 }
 
@@ -674,7 +676,12 @@ std::vector<std::string> unlisted_updates(const std::vector<ModRow>& mods) {
     return ids;
 }
 
-void build_start_notices(ULONGLONG now) {
+// The start's notices, from when the game is ready: what the start knows at
+// once (a crash, safe mode, plugins not loaded), then the plugins that need a
+// look. With the opt-in on, the list is requested now and only the latter wait
+// for its answer (ADR 0016 point 26): a plugin it approves never shows as
+// waiting, and nothing else waits for GitHub.
+void build_start_notices() {
     Ui& u = ui();
     const ControlClient& control = shared().control;
     const AnvilControlStatus status = control.status();
@@ -682,15 +689,30 @@ void build_start_notices(ULONGLONG now) {
         shared().mark_dirty();  // retry with the next frame
         return;
     }
-    // With the opt-in on, the list is requested when the game is ready, and the
-    // notices wait for its answer: a plugin it approves never shows as waiting.
     if (!u.list_planned) {
         u.list_planned = true;
         if (control.trusted_list() && list_request_allowed(false)) start_list_fetch(false);
     }
+    if (!u.start_built) {
+        StartFacts facts;
+        facts.safe_mode = status.safe_mode != 0;
+        facts.unfinished_starts = status.unfinished_starts;
+        facts.plugins = control.plugins();
+        load_crash();
+        facts.crash = u.crash;
+        u.waiting_for_build = plugins_waiting_for_build(facts.plugins);
+        const size_t before = u.start.size();
+        for (Notice& n : known_notices(facts)) u.start.push_back({std::move(n), 0, false});
+        u.start_built = true;
+        if (u.start.size() > before) {
+            const std::string text = std::to_string(u.start.size() - before) + " notice(s) at the start";
+            log_info(text.c_str());
+        }
+        plan_release_check();
+    }
     if (u.list_running) return;  // the answer marks the frame dirty
     // The team's list's warnings need the model, and a local plugin's folder hash
-    // its thread: the notices wait for both (a few files' hashes, once per start).
+    // its thread: the notice waits for both (a few files' hashes, once per start).
     refresh(false);
     if (!u.model || !local_hashes_ready()) {
         shared().mark_dirty();
@@ -708,24 +730,18 @@ void build_start_notices(ULONGLONG now) {
             log_warning(line.c_str());
         }
     }
-    facts.safe_mode = status.safe_mode != 0;
-    facts.unfinished_starts = status.unfinished_starts;
-    facts.plugins = control.plugins();
     facts.mod_plugins = control.mod_plugins();
-    load_crash();
-    facts.crash = u.crash;
     facts.list_approved = u.list_approved_names;
     facts.list_failed = u.list_failed && control.trusted_list();
     facts.unlisted_updates = unlisted_updates(facts.mod_plugins);
     facts.can_restart = restart_service() != nullptr;
-    u.waiting_for_build = plugins_waiting_for_build(facts.plugins);
-    for (Notice& n : start_notices(facts)) u.start.push_back({std::move(n), now, false});
-    u.start_built = true;
-    if (!u.start.empty()) {
-        const std::string text = std::to_string(u.start.size()) + " notice(s) at the start";
+    const size_t before = u.start.size();
+    for (Notice& n : look_notices(facts)) u.start.push_back({std::move(n), 0, false});
+    u.look_built = true;
+    if (u.start.size() > before) {
+        const std::string text = std::to_string(u.start.size() - before) + " notice(s) of plugins that need a look";
         log_info(text.c_str());
     }
-    plan_release_check(now);
 }
 
 void build_session_notices() {
@@ -754,23 +770,26 @@ bool session_notice_shown(size_t index) {
     return index < u.session.size() && !(index < u.session_closed.size() && u.session_closed[index]);
 }
 
-bool notice_alive(const ShownNotice& n, ULONGLONG now) {
+// The notification time counts the time the player could see the notice
+// (seen_ms), not the clock: a notice shown before a save loads or while the
+// game is in the background is still there afterwards.
+bool notice_alive(const ShownNotice& n) {
     if (n.closed) return false;
     // The security part of the team's list's notice shows when notifications are off.
     if (n.notice.without_notifications) return !shared().notifications.load();
     if (!shared().notifications.load()) return false;
     if (n.notice.until_closed) return true;
     const int64_t seconds = shared().notification_seconds.load();
-    return seconds <= 0 || now - n.since < static_cast<ULONGLONG>(seconds) * 1000;
+    return seconds <= 0 || n.seen < static_cast<ULONGLONG>(seconds) * 1000;
 }
 
 // The notices or the panel need a frame.
-bool content_visible(ULONGLONG now) {
+bool content_visible() {
     const Shared& s = shared();
     const Ui& u = ui();
     bool any = s.panel_open.load() || s.recording_key.load() || s.panels.any_shown();
     for (size_t i = 0; i < u.session.size(); ++i) any = any || session_notice_shown(i);
-    for (const ShownNotice& n : u.start) any = any || notice_alive(n, now);
+    for (const ShownNotice& n : u.start) any = any || notice_alive(n);
     return any;
 }
 
@@ -780,9 +799,9 @@ bool badge_wanted() {
     return s.game != nullptr && s.menu_badge.load() && s.main_menu.load(std::memory_order_acquire);
 }
 
-void update_visible(ULONGLONG now) {
+void update_visible() {
     Shared& s = shared();
-    const bool any = content_visible(now) || badge_wanted();
+    const bool any = content_visible() || badge_wanted();
     s.visible.store(any, std::memory_order_release);
     if (!any) {
         s.want_mouse.store(false);
@@ -1222,8 +1241,11 @@ void draw_notice(const Notice& notice, bool* closed, float& y, int index) {
     ImGui::End();
 }
 
-void draw_notices(ULONGLONG now) {
+// `frame_ms`: since the previous frame, which the notices drawn now count as
+// seen when the game window is in the foreground.
+void draw_notices(ULONGLONG frame_ms) {
     Ui& u = ui();
+    const ULONGLONG seen = seen_ms(frame_ms, u.win32_window != nullptr && GetForegroundWindow() == u.win32_window);
     float y = 12.0f * scale();
     int index = 0;
     for (size_t i = 0; i < u.session.size(); ++i) {
@@ -1235,8 +1257,9 @@ void draw_notices(ULONGLONG now) {
     }
     bool release_closed = false;
     for (ShownNotice& n : u.start) {
-        if (!notice_alive(n, now)) continue;
+        if (!notice_alive(n)) continue;
         draw_notice(n.notice, &n.closed, y, index++);
+        n.seen += seen;
         release_closed = release_closed || (n.closed && n.notice.id == "release");
     }
     if (release_closed) dismiss_release_notice();
@@ -2002,12 +2025,14 @@ void ui_frame(IDirect3DDevice9* device) {
     Shared& s = shared();
     Ui& u = ui();
     const ULONGLONG now = GetTickCount64();
+    const ULONGLONG frame_ms = u.last_frame != 0 ? now - u.last_frame : 0;
+    u.last_frame = now;
     if (s.dirty.exchange(false, std::memory_order_acq_rel)) {
         if (list_fetch().done.exchange(false)) take_list_result();
-        if (s.start_ready.load() && !u.start_built) build_start_notices(now);
+        if (s.start_ready.load() && !(u.start_built && u.look_built)) build_start_notices();
         if (s.session_changed.exchange(false)) build_session_notices();
-        if (s.release_done.exchange(false)) take_release_result(now);
-        if (s.release_consent_changed.exchange(false) && u.start_built) plan_release_check(now);
+        if (s.release_done.exchange(false)) take_release_result();
+        if (s.release_consent_changed.exchange(false) && u.start_built) plan_release_check();
         if (s.panel_open.load()) refresh(true);
     }
     // A key recorded for the settings editor.
@@ -2021,11 +2046,11 @@ void ui_frame(IDirect3DDevice9* device) {
     // Recording a key ends with the panel (closed by its X or the badge): the
     // window procedure would take the next key pressed in the game for it.
     if (!s.panel_open.load() && s.recording_key.exchange(false)) u.record_plugin.clear();
-    update_visible(now);
+    update_visible();
     // The badge is drawn over the menu itself, not over a loading screen that
     // a frame drawn from inside a save load shows (anvil-game says which).
     const bool badge = badge_wanted() && s.game->main_menu() != 0;
-    if (!s.visible.load() || (!badge && !content_visible(now))) {
+    if (!s.visible.load() || (!badge && !content_visible())) {
         u.was_visible = false;
         // Nothing drawn: the window procedure passes every input to the game
         // (a panel closed just before a loading screen left want_keyboard set).
@@ -2048,7 +2073,7 @@ void ui_frame(IDirect3DDevice9* device) {
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     try {
-        draw_notices(now);
+        draw_notices(frame_ms);
         if (badge) draw_badge(now);
         draw_plugin_panels();
         if (s.panel_open.load()) draw_panel();
@@ -2066,7 +2091,7 @@ void ui_frame(IDirect3DDevice9* device) {
     s.want_mouse.store(io.WantCaptureMouse);
     s.want_keyboard.store(s.panel_open.load() && io.WantCaptureKeyboard);
     s.want_text.store(io.WantTextInput);
-    update_visible(now);
+    update_visible();
 }
 
 void ui_invalidate(IDirect3DDevice9* device) {

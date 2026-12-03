@@ -89,7 +89,25 @@ struct StartFacts {
     bool list_failed = false;
     bool can_restart = false;  // anvil-game has restart(): [Restart game...]
 };
+// The notices the start knows at once, shown when the game is ready: safe
+// mode, a new crash, an unknown game build, the plugins that wait for this
+// build and those that were not loaded. They need only `safe_mode`,
+// `unfinished_starts`, `plugins` and `crash`.
+std::vector<Notice> known_notices(const StartFacts& facts);
+// The plugins that need a look, from the rest of the facts: with the opt-in
+// Approve from the team's list on, they wait for its request (ADR 0016 point
+// 26), so a plugin the list approves never shows as waiting.
+std::vector<Notice> look_notices(const StartFacts& facts);
+// Both, in that order.
 std::vector<Notice> start_notices(const StartFacts& facts);
+
+// A notice that closes by itself counts its notification time only while the
+// player can see it: `seen_ms` of each frame that draws it, which is the
+// frame's time with the game window in the foreground, at most
+// kMaxSeenFrameMs, so a stall (a save loading between two frames) or a game
+// left in the background does not use it up.
+constexpr uint64_t kMaxSeenFrameMs = 250;
+uint64_t seen_ms(uint64_t frame_ms, bool foreground);
 
 // The crash in one sentence, in the player's language, for each level of the
 // report: "The crash was in plugin x's code.", "Plugin x was on the stack when
