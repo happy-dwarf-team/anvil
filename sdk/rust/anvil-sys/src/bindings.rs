@@ -159,6 +159,8 @@ pub const ANVIL_MAP_NO_COLOR: u32 = 4278190080;
 pub const ANVIL_MAP_LEGEND_MAX: u32 = 32;
 pub const ANVIL_SCRIPT_EFFECTS_SERVICE: &[u8; 21] = b"anvil-script.effects\0";
 pub const ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION: u32 = 1;
+pub const ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2: u32 = 2;
+pub const ANVIL_SCRIPT_EFFECT_BLOCK: u32 = 1;
 pub const ANVIL_SCRIPT_DAY_END_SERVICE: &[u8; 21] = b"anvil-script.day_end\0";
 pub const ANVIL_SCRIPT_DAY_END_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_SCRIPT_DAY_NEW_MONTH: u32 = 1;
@@ -2845,16 +2847,37 @@ const _: () = {
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct AnvilScriptMember {
+    pub name: *const core::ffi::c_char,
+    pub value: *const core::ffi::c_char,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AnvilScriptMember"][::core::mem::size_of::<AnvilScriptMember>() - 16usize];
+    [
+        "Alignment of AnvilScriptMember",
+    ][::core::mem::align_of::<AnvilScriptMember>() - 8usize];
+    [
+        "Offset of field: AnvilScriptMember::name",
+    ][::core::mem::offset_of!(AnvilScriptMember, name) - 0usize];
+    [
+        "Offset of field: AnvilScriptMember::value",
+    ][::core::mem::offset_of!(AnvilScriptMember, value) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct AnvilScriptCall {
     pub size: u32,
     pub reserved: u32,
     pub key: *const core::ffi::c_char,
     pub value: *const core::ffi::c_char,
     pub scope: AnvilScriptScope,
+    pub members: *const AnvilScriptMember,
+    pub member_count: u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of AnvilScriptCall"][::core::mem::size_of::<AnvilScriptCall>() - 40usize];
+    ["Size of AnvilScriptCall"][::core::mem::size_of::<AnvilScriptCall>() - 56usize];
     [
         "Alignment of AnvilScriptCall",
     ][::core::mem::align_of::<AnvilScriptCall>() - 8usize];
@@ -2873,6 +2896,12 @@ const _: () = {
     [
         "Offset of field: AnvilScriptCall::scope",
     ][::core::mem::offset_of!(AnvilScriptCall, scope) - 24usize];
+    [
+        "Offset of field: AnvilScriptCall::members",
+    ][::core::mem::offset_of!(AnvilScriptCall, members) - 40usize];
+    [
+        "Offset of field: AnvilScriptCall::member_count",
+    ][::core::mem::offset_of!(AnvilScriptCall, member_count) - 48usize];
 };
 pub type AnvilScriptExecute = ::core::option::Option<
     unsafe extern "C" fn(context: *mut core::ffi::c_void, call: *const AnvilScriptCall),

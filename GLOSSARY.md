@@ -183,7 +183,7 @@ _Avoid_: slots, free modes
 ### Script effects
 
 **Script effect**:
-A word of the game's script language that does something when the game runs it, such as `add_treasury = 50` in an event option. A plugin's script effect is one that a gameplay plugin adds through `anvil-script` and a mod writes like the game's own.
+A word of the game's script language that does something when the game runs it, such as `add_treasury = 50` in an event option. A plugin's script effect is one that a gameplay plugin adds through `anvil-script` and a mod writes like the game's own. It takes one value (`key = value`) or, registered for it, a block of members (`key = { name = value ... }`), each a name and a value.
 _Avoid_: command (the game's commands are what its clients exchange), script hook, custom effect (for the service)
 
 **Effect key**:

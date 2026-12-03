@@ -165,3 +165,5 @@ An absent symbol (§5.2) on a future build: without any of these the service is 
 ## 9. Not in version 1
 
 Triggers; block values and nested keys; a key from `plugin.toml` for `main` plugins; removing a key; effects in a safe start; a rule file for mod validators.
+
+Since Anvil 1.29 an effect may take a block of members: [version 2](script-effects-v2.md).

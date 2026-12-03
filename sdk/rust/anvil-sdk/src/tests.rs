@@ -31,6 +31,7 @@ struct Recorded {
     bindings: Vec<(i64, u32, usize, usize)>, // code, flags, handler, context
     day_ends: Vec<(usize, usize, usize)>,    // (self, callback, context)
     effects: Vec<(usize, String, usize, usize, usize)>, // (self, key, execute, describe, context)
+    effect_flags: Vec<u32>,                  // of `effects`, in their order
     runs: Vec<ScriptedRun>,
     commands: Vec<String>,
 }
@@ -173,6 +174,9 @@ unsafe extern "C" fn fake_get_service(
         ("anvil-overlay.input", 1) => ptr::from_ref(&*FAKE_INPUT).cast(),
         ("anvil-script.day_end", 1) => ptr::from_ref(&*FAKE_DAY_END).cast(),
         ("anvil-script.effects", 1) => ptr::from_ref(&*FAKE_EFFECTS).cast(),
+        ("anvil-script.effects", 2) if EFFECTS_V2.load(Ordering::Relaxed) => {
+            ptr::from_ref(&*FAKE_EFFECTS).cast()
+        }
         ("anvil-script.scripted_effects", 1) => ptr::from_ref(&*FAKE_SCRIPTED).cast(),
         ("anvil-game.commands", 1..=3) => ptr::from_ref(&*FAKE_COMMANDS).cast(),
         ("anvil-log-throttle.messages", 1) => ptr::from_ref(&*FAKE_LOG_MESSAGES).cast(),
@@ -630,6 +634,9 @@ static FAKE_DAY_END: Shared<AnvilScriptDayEndService> = Shared(AnvilScriptDayEnd
 
 // --- a fake effects service: copies the key, refuses one that is taken -----------------
 
+// anvil-script 1.29: the same table also as version 2, which takes the block flag.
+static EFFECTS_V2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 unsafe extern "C" fn effects_register(
     plugin: *mut AnvilPlugin,
     effect: *const AnvilScriptEffect,
@@ -647,6 +654,7 @@ unsafe extern "C" fn effects_register(
             effect.describe.map_or(0, |f| f as usize),
             effect.context as usize,
         ));
+        r.effect_flags.push(effect.flags);
         ANVIL_OK
     })
 }
@@ -1305,6 +1313,7 @@ fn fake_host() -> (MutexGuard<'static, ()>, &'static AnvilHost) {
     let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     FULL_WORLD.store(false, Ordering::Relaxed);
     WORLD_V2.store(false, Ordering::Relaxed);
+    EFFECTS_V2.store(false, Ordering::Relaxed);
     OLD_CORE.store(false, Ordering::Relaxed);
     *DURING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     WITH_GAME.store(false, Ordering::Relaxed);
@@ -2728,7 +2737,157 @@ fn raw_call(key: &CStr, value: &CStr, province: i32, country: &[u8; 4]) -> Anvil
             province,
             country: country.map(|b| b as c_char),
         },
+        members: ptr::null(),
+        member_count: 0,
     }
+}
+
+#[test]
+fn block_effects_need_version_2_and_get_the_members_in_the_files_order() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+
+    // Version 1 of the service (an anvil-script before 1.29): no call is made.
+    let old = script::Effects::get(&host).unwrap();
+    assert_eq!(old.version(), 1);
+    let refused = old
+        .register_block(&host, "chisel_shape", |_| {})
+        .unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::Unsupported);
+    assert!(refused.to_string().contains("version 2"), "{refused}");
+    assert_eq!(
+        old.register_block_with_tooltip(&host, "chisel_shape", |_| {}, |_| None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::Unsupported
+    );
+    assert!(with(|r| r.effects.is_empty()));
+
+    EFFECTS_V2.store(true, Ordering::Relaxed);
+    let effects = script::Effects::get(&host).unwrap();
+    assert_eq!(effects.version(), script::EFFECTS_VERSION_2);
+    type Seen = (String, String, Vec<(String, String)>, Option<String>);
+    static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+    static PLAIN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    SEEN.lock().unwrap().clear();
+    PLAIN.lock().unwrap().clear();
+    effects
+        .register_block_with_tooltip(
+            &host,
+            "chisel_shape",
+            |call| {
+                SEEN.lock().unwrap().push((
+                    call.call.key.to_owned(),
+                    call.call.value.clone().into_owned(),
+                    call.members
+                        .iter()
+                        .map(|m| (m.name.clone().into_owned(), m.value.clone().into_owned()))
+                        .collect(),
+                    call.member("height").map(str::to_owned),
+                ));
+            },
+            |call| Some(format!("{} member(s)", call.members.len())),
+        )
+        .unwrap();
+    // A plain effect through version 2 is what it was: the flags stay 0.
+    effects
+        .register(&host, "chisel_plain", |call| {
+            PLAIN.lock().unwrap().push(call.value.clone().into_owned());
+        })
+        .unwrap();
+    assert_eq!(
+        with(|r| r.effect_flags.clone()),
+        [ANVIL_SCRIPT_EFFECT_BLOCK, 0]
+    );
+    let registered = with(|r| r.effects.clone());
+
+    let execute = |index: usize, call: &AnvilScriptCall| {
+        let (_, _, f, _, context) = registered[index].clone();
+        let f: unsafe extern "C" fn(*mut c_void, *const AnvilScriptCall) =
+            unsafe { std::mem::transmute(f) };
+        unsafe { f(context as *mut c_void, call) };
+    };
+
+    // A block: the members in the file's order, a name twice, a value that is
+    // missing; the call's value is empty.
+    let members = [
+        AnvilScriptMember {
+            name: c"terrain".as_ptr(),
+            value: c"mountains".as_ptr(),
+        },
+        AnvilScriptMember {
+            name: c"height".as_ptr(),
+            value: c"3".as_ptr(),
+        },
+        AnvilScriptMember {
+            name: c"height".as_ptr(),
+            value: c"4".as_ptr(),
+        },
+        AnvilScriptMember {
+            name: c"note".as_ptr(),
+            value: ptr::null(),
+        },
+    ];
+    let block = AnvilScriptCall {
+        members: members.as_ptr(),
+        member_count: members.len() as u32,
+        ..raw_call(c"chisel_shape", c"", 295, b"RUS\0")
+    };
+    execute(0, &block);
+    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    assert_eq!(
+        *SEEN.lock().unwrap(),
+        [(
+            "chisel_shape".to_owned(),
+            String::new(),
+            vec![
+                pair("terrain", "mountains"),
+                pair("height", "3"),
+                pair("height", "4"),
+                pair("note", ""),
+            ],
+            Some("3".to_owned()),
+        )]
+    );
+
+    // `key = value` on the same effect: no members.
+    execute(0, &raw_call(c"chisel_shape", c"flat", 295, b"RUS\0"));
+    assert_eq!(
+        SEEN.lock().unwrap().last().unwrap(),
+        &("chisel_shape".to_owned(), "flat".to_owned(), vec![], None)
+    );
+
+    // A call whose size ends before the members (an anvil-script that knows
+    // none): they are not read.
+    let short = AnvilScriptCall {
+        size: std::mem::offset_of!(AnvilScriptCall, members) as u32,
+        ..block
+    };
+    execute(0, &short);
+    assert_eq!(SEEN.lock().unwrap().last().unwrap().2, vec![]);
+
+    // The tooltip handler gets the members too.
+    {
+        let (_, _, _, f, context) = registered[0].clone();
+        let f: unsafe extern "C" fn(*mut c_void, *const AnvilScriptCall, *mut c_char, u32) -> u32 =
+            unsafe { std::mem::transmute(f) };
+        let mut buffer = [0u8; 32];
+        let whole = unsafe {
+            f(
+                context as *mut c_void,
+                &block,
+                buffer.as_mut_ptr().cast(),
+                32,
+            )
+        };
+        assert_eq!(whole, 11);
+        assert_eq!(&buffer[..12], b"4 member(s)\0");
+    }
+
+    // The plain effect gets its value, whatever the call's members are.
+    execute(1, &raw_call(c"chisel_plain", c"yes", 0, b"\0\0\0\0"));
+    assert_eq!(*PLAIN.lock().unwrap(), ["yes".to_owned()]);
 }
 
 #[test]
