@@ -666,6 +666,20 @@ if(ANVIL_BUILD_TESTS)
     # And on one whose block reader it does not know.
     add_test(NAME anvil_script_unknown_block_reader_tests
         COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-block-reader)
+    # The hello-script example on stand-ins of anvil-script's services and of
+    # anvil-game.world, with its mod's scripted effects read from the mod's
+    # file (tests/hello_script_tests.cpp); then as an Anvil before 1.29 has it.
+    if(ANVIL_BUILD_EXAMPLES)
+        add_executable(anvil_hello_script_tests tests/hello_script_tests.cpp)
+        target_link_libraries(anvil_hello_script_tests PRIVATE anvil_loader)
+        add_dependencies(anvil_hello_script_tests hello_script)
+        add_test(NAME anvil_hello_script_tests COMMAND anvil_hello_script_tests
+            ${CMAKE_BINARY_DIR}/plugin/hello-script ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello-script/mod)
+        add_test(NAME anvil_hello_script_old_anvil_tests COMMAND anvil_hello_script_tests
+            ${CMAKE_BINARY_DIR}/plugin/hello-script ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello-script/mod --old-anvil)
+        add_test(NAME anvil_hello_script_manifest
+            COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello-script)
+    endif()
 
     # The symbols.lock of anvil-game and of every example matches its
     # symbols.toml (anvil check without --exe; the locks come from anvil check
