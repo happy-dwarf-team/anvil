@@ -36,6 +36,7 @@ struct Recorded {
     effect_flags: Vec<u32>,                  // of `effects`, in their order
     runs: Vec<ScriptedRun>,
     commands: Vec<String>,
+    triggers: Vec<String>, // what the fake triggers service saw, in order
 }
 
 static RECORDED: Mutex<Option<Recorded>> = Mutex::new(None);
@@ -191,6 +192,7 @@ unsafe extern "C" fn fake_get_service(
             ptr::from_ref(&*FAKE_EFFECTS).cast()
         }
         ("anvil-script.scripted_effects", 1) => ptr::from_ref(&*FAKE_SCRIPTED).cast(),
+        ("anvil-script.triggers", 1) => ptr::from_ref(&*FAKE_TRIGGERS).cast(),
         ("anvil-game.commands", 1..=3) => ptr::from_ref(&*FAKE_COMMANDS).cast(),
         ("anvil-log-throttle.messages", 1) => ptr::from_ref(&*FAKE_LOG_MESSAGES).cast(),
         ("anvil-game.camera", 1) => ptr::from_ref(&*FAKE_CAMERA).cast(),
@@ -931,6 +933,73 @@ static FAKE_SCRIPTED: Shared<AnvilScriptScriptedEffectsService> =
         size: std::mem::size_of::<AnvilScriptScriptedEffectsService>() as u32,
         run: Some(scripted_run),
     });
+
+// --- a fake triggers service: a trigger is its text; "is_ai = yes" is true on SWE ----
+
+unsafe extern "C" fn triggers_compile(
+    plugin: *mut AnvilPlugin,
+    text_ptr: *const c_char,
+    source: *const c_char,
+    out: *mut *mut AnvilScriptTrigger,
+) -> AnvilResult {
+    let body = text(text_ptr);
+    let source = if source.is_null() {
+        "-".to_string()
+    } else {
+        text(source)
+    };
+    with(|r| {
+        r.triggers
+            .push(format!("compile {:#x} {source}: {body}", plugin as usize))
+    });
+    if body.contains('}') && !body.contains('{') {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    let trigger = Box::into_raw(Box::new(body));
+    unsafe { *out = trigger.cast() };
+    ANVIL_OK
+}
+
+unsafe extern "C" fn triggers_evaluate(
+    plugin: *mut AnvilPlugin,
+    trigger: *const AnvilScriptTrigger,
+    scope: *const AnvilScriptTriggerScope,
+    out: *mut u32,
+) -> AnvilResult {
+    let body = unsafe { &*trigger.cast::<String>() };
+    let scope = unsafe { &*scope };
+    if scope.size as usize != std::mem::size_of::<AnvilScriptTriggerScope>() {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    let country = text(scope.country.as_ptr());
+    let root = text(scope.root.as_ptr());
+    with(|r| {
+        r.triggers.push(format!(
+            "evaluate {:#x} {body} on {}/{country}/{root}",
+            plugin as usize, scope.province
+        ))
+    });
+    if scope.province >= 5000 {
+        return ANVIL_ERROR_NOT_FOUND;
+    }
+    unsafe { *out = u32::from(body == "is_ai = yes" && (country == "SWE" || root == "SWE")) };
+    ANVIL_OK
+}
+
+unsafe extern "C" fn triggers_release(plugin: *mut AnvilPlugin, trigger: *mut AnvilScriptTrigger) {
+    let body = unsafe { Box::from_raw(trigger.cast::<String>()) };
+    with(|r| {
+        r.triggers
+            .push(format!("release {:#x} {body}", plugin as usize))
+    });
+}
+
+static FAKE_TRIGGERS: Shared<AnvilScriptTriggersService> = Shared(AnvilScriptTriggersService {
+    size: std::mem::size_of::<AnvilScriptTriggersService>() as u32,
+    compile: Some(triggers_compile),
+    evaluate: Some(triggers_evaluate),
+    release: Some(triggers_release),
+});
 
 // --- a fake world: a province name that grows between the calls, a list ------------
 
@@ -3191,6 +3260,74 @@ fn day_end_subscribes_with_the_plugin_and_passes_the_day() {
             new_month: true,
             new_year: true
         }
+    );
+}
+
+#[test]
+fn triggers_compile_once_evaluate_on_a_scope_and_release_when_dropped() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    assert_eq!(
+        script::TRIGGERS_SERVICE.to_bytes_with_nul(),
+        ANVIL_SCRIPT_TRIGGERS_SERVICE
+    );
+    let triggers = script::Triggers::get(&host).unwrap();
+    let swe = Tag::new("SWE").unwrap();
+    let rus = Tag::new("RUS").unwrap();
+    {
+        let ai = triggers
+            .compile(&host, "is_ai = yes", Some("map_modes/ai.txt"))
+            .unwrap();
+        assert!(ai
+            .evaluate(&host, script::TriggerScope::country(swe))
+            .unwrap());
+        assert!(!ai
+            .evaluate(&host, script::TriggerScope::country(rus))
+            .unwrap());
+        assert!(ai
+            .evaluate(&host, script::TriggerScope::province(295).with_root(swe))
+            .unwrap());
+        // The service's answer comes back as the error's code.
+        assert_eq!(
+            ai.evaluate(&host, script::TriggerScope::province(5000))
+                .unwrap_err()
+                .code(),
+            ErrorCode::NotFound
+        );
+        let other = triggers
+            .compile(&host, "owner = { is_core = ROOT }", None)
+            .unwrap();
+        assert!(!other
+            .evaluate(&host, script::TriggerScope::province(295))
+            .unwrap());
+    }
+    assert_eq!(
+        triggers.compile(&host, "a }", None).unwrap_err().code(),
+        ErrorCode::InvalidArgument
+    );
+    // A text or a source with a NUL never reaches the service.
+    for (body, source) in [("a\0b", None), ("a = b", Some("x\0"))] {
+        assert_eq!(
+            triggers.compile(&host, body, source).unwrap_err().code(),
+            ErrorCode::InvalidArgument
+        );
+    }
+    let me = format!("{:#x}", SELF as usize);
+    assert_eq!(
+        with(|r| r.triggers.clone()),
+        [
+            format!("compile {me} map_modes/ai.txt: is_ai = yes"),
+            format!("evaluate {me} is_ai = yes on 0/SWE/"),
+            format!("evaluate {me} is_ai = yes on 0/RUS/"),
+            format!("evaluate {me} is_ai = yes on 295//SWE"),
+            format!("evaluate {me} is_ai = yes on 5000//"),
+            format!("compile {me} -: owner = {{ is_core = ROOT }}"),
+            format!("evaluate {me} owner = {{ is_core = ROOT }} on 295//"),
+            format!("release {me} owner = {{ is_core = ROOT }}"),
+            format!("release {me} is_ai = yes"),
+            format!("compile {me} -: a }}"),
+        ]
     );
 }
 

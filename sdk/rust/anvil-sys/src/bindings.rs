@@ -215,6 +215,8 @@ pub const ANVIL_SCRIPT_DAY_NEW_MONTH: u32 = 1;
 pub const ANVIL_SCRIPT_DAY_NEW_YEAR: u32 = 2;
 pub const ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE: &[u8; 30] = b"anvil-script.scripted_effects\0";
 pub const ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION: u32 = 1;
+pub const ANVIL_SCRIPT_TRIGGERS_SERVICE: &[u8; 22] = b"anvil-script.triggers\0";
+pub const ANVIL_SCRIPT_TRIGGERS_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_LOG_THROTTLE_ID: &[u8; 19] = b"anvil-log-throttle\0";
 pub const ANVIL_LOG_MESSAGES_SERVICE: &[u8; 28] = b"anvil-log-throttle.messages\0";
 pub const ANVIL_LOG_MESSAGES_SERVICE_VERSION: u32 = 1;
@@ -3551,6 +3553,85 @@ const _: () = {
     [
         "Offset of field: AnvilScriptScriptedEffectsService::run",
     ][::core::mem::offset_of!(AnvilScriptScriptedEffectsService, run) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug)]
+pub struct AnvilScriptTrigger {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilScriptTriggerScope {
+    pub size: u32,
+    pub province: i32,
+    pub country: [core::ffi::c_char; 4usize],
+    pub root: [core::ffi::c_char; 4usize],
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of AnvilScriptTriggerScope",
+    ][::core::mem::size_of::<AnvilScriptTriggerScope>() - 16usize];
+    [
+        "Alignment of AnvilScriptTriggerScope",
+    ][::core::mem::align_of::<AnvilScriptTriggerScope>() - 4usize];
+    [
+        "Offset of field: AnvilScriptTriggerScope::size",
+    ][::core::mem::offset_of!(AnvilScriptTriggerScope, size) - 0usize];
+    [
+        "Offset of field: AnvilScriptTriggerScope::province",
+    ][::core::mem::offset_of!(AnvilScriptTriggerScope, province) - 4usize];
+    [
+        "Offset of field: AnvilScriptTriggerScope::country",
+    ][::core::mem::offset_of!(AnvilScriptTriggerScope, country) - 8usize];
+    [
+        "Offset of field: AnvilScriptTriggerScope::root",
+    ][::core::mem::offset_of!(AnvilScriptTriggerScope, root) - 12usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilScriptTriggersService {
+    pub size: u32,
+    pub compile: ::core::option::Option<
+        unsafe extern "C" fn(
+            self_: *mut AnvilPlugin,
+            text: *const core::ffi::c_char,
+            source: *const core::ffi::c_char,
+            out: *mut *mut AnvilScriptTrigger,
+        ) -> AnvilResult,
+    >,
+    pub evaluate: ::core::option::Option<
+        unsafe extern "C" fn(
+            self_: *mut AnvilPlugin,
+            trigger: *const AnvilScriptTrigger,
+            scope: *const AnvilScriptTriggerScope,
+            out: *mut u32,
+        ) -> AnvilResult,
+    >,
+    pub release: ::core::option::Option<
+        unsafe extern "C" fn(self_: *mut AnvilPlugin, trigger: *mut AnvilScriptTrigger),
+    >,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of AnvilScriptTriggersService",
+    ][::core::mem::size_of::<AnvilScriptTriggersService>() - 32usize];
+    [
+        "Alignment of AnvilScriptTriggersService",
+    ][::core::mem::align_of::<AnvilScriptTriggersService>() - 8usize];
+    [
+        "Offset of field: AnvilScriptTriggersService::size",
+    ][::core::mem::offset_of!(AnvilScriptTriggersService, size) - 0usize];
+    [
+        "Offset of field: AnvilScriptTriggersService::compile",
+    ][::core::mem::offset_of!(AnvilScriptTriggersService, compile) - 8usize];
+    [
+        "Offset of field: AnvilScriptTriggersService::evaluate",
+    ][::core::mem::offset_of!(AnvilScriptTriggersService, evaluate) - 16usize];
+    [
+        "Offset of field: AnvilScriptTriggersService::release",
+    ][::core::mem::offset_of!(AnvilScriptTriggersService, release) - 24usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

@@ -78,7 +78,22 @@
  *     arguments, so what a plugin passes must not depend on what differs
  *     between clients. Not tried in a multiplayer game.
  *
- * Each of the three services is there only when the game build has what it
+ * Game triggers (docs/adr/0020-game-triggers.md): a fourth service,
+ * anvil-script.triggers, is how a plugin asks the game's script a question.
+ * It compiles a trigger once, script text the game's own reader parses, and
+ * evaluates it on a province or a country, with ROOT the scope or a country
+ * it names.
+ *
+ *   - Who: any plugin, also one with affects_gameplay = false: a question
+ *     changes nothing. A gameplay plugin that acts on an answer evaluates
+ *     inside its Day end or execute, with a ROOT that is the same on every
+ *     client.
+ *   - When: compile on the main thread once the game is ready; evaluate where
+ *     anvil-game.world answers.
+ *   - It writes nothing of the game's state, runs no effect and draws no
+ *     random number. Ironman and multiplayer change nothing for it.
+ *
+ * Each of the four services is there only when the game build has what it
  * needs: get_service answers NULL for one that is not, and the others still
  * work.
  *
@@ -278,6 +293,81 @@ typedef struct AnvilScriptScriptedEffectsService {
      *   OUT_OF_MEMORY */
     AnvilResult (*run)(AnvilPlugin *self, const AnvilScriptRun *run);
 } AnvilScriptScriptedEffectsService;
+
+/* Game triggers on a scope (docs/adr/0020-game-triggers.md,
+ * docs/spec/script-triggers-v1.md): a plugin asks the game's script a
+ * question. It compiles a trigger once, script text the game's own reader
+ * parses, and evaluates it on a province or a country, to true or false.
+ * Any plugin may ask: a question changes nothing. */
+#define ANVIL_SCRIPT_TRIGGERS_SERVICE "anvil-script.triggers"
+#define ANVIL_SCRIPT_TRIGGERS_SERVICE_VERSION 1
+
+/* A compiled trigger: the caller's until it releases it. */
+typedef struct AnvilScriptTrigger AnvilScriptTrigger;
+
+/* What a trigger is evaluated on: exactly one of province and country, and
+ * its ROOT. */
+typedef struct AnvilScriptTriggerScope {
+    uint32_t size;    /* sizeof(AnvilScriptTriggerScope) as known by the caller */
+    int32_t province; /* the province to evaluate on, or 0 */
+    char country[4];  /* or the country, "RUS"; "" with a province */
+    char root[4];     /* ROOT, a country, "SWE"; "" for the scope itself */
+} AnvilScriptTriggerScope;
+
+typedef struct AnvilScriptTriggersService {
+    uint32_t size; /* sizeof(AnvilScriptTriggersService) as known by anvil-script */
+    /* Parses `text`, what a mod writes inside a trigger block
+     * (`potential = { ... }`), with the game's own reader, as the game reads
+     * an event's trigger:
+     *     owner = { is_core = ROOT } NOT = { owned_by = ROOT }
+     * A mod's scripted trigger is named inside the text, with its arguments.
+     * The text is ASCII (tab, line breaks and 0x20-0x7E), at most 16384 bytes,
+     * with its braces balanced and its quotes closed outside comments.
+     * `source` names the text in the reader's lines in error.log: printable
+     * ASCII, 1-255 bytes; NULL for the caller's id. On ANVIL_OK *out holds the
+     * trigger.
+     *
+     * Only on the main thread, once the game is ready (anvil-game.game's
+     * ready and main_thread_id), so a plugin compiles when it reads its own
+     * files and a modder sees a fault at the start.
+     *
+     * Results, in the order they are checked:
+     *   INVALID_ARGUMENT  NULL text or out, or a caller the core does not know
+     *   UNSUPPORTED       no anvil-game.game
+     *   WRONG_PHASE       before anvil-game.ready, or not on the main thread
+     *   INVALID_ARGUMENT  a text or a source that is not as above
+     *   LIMIT             the caller holds 1024 compiled triggers
+     *   INVALID_ARGUMENT  the game's reader reported a fault in the text (its
+     *                     lines are in error.log), or the game refused the
+     *                     trigger it read
+     *   OUT_OF_MEMORY */
+    AnvilResult (*compile)(AnvilPlugin *self, const char *text, const char *source, AnvilScriptTrigger **out);
+    /* Evaluates the caller's trigger on the scope; *out is 1 for true, 0 for
+     * false. A province's scope has no country of its own (the tag "---"), as
+     * when the game highlights a decision's provinces; `owner = { ... }`
+     * reads its owner. It writes nothing of the game's state and draws no
+     * random number.
+     *
+     * Where anvil-game.world answers: on the main thread after an outer frame,
+     * and inside anvil-script's Day end, execute and describe (ADR 0017).
+     *
+     * Results, in the order they are checked:
+     *   INVALID_ARGUMENT  NULL arguments, a size that does not cover root, a
+     *                     caller the core does not know, or a trigger that is
+     *                     not the caller's
+     *   UNSUPPORTED       no anvil-game.world
+     *   WRONG_PHASE       where anvil-game.world does not answer
+     *   INVALID_ARGUMENT  not exactly one of province (above 0) and country,
+     *                     or a country or a root that is not three of
+     *                     [A-Z0-9]
+     *   NOT_FOUND         no province with that ID, no country with that tag */
+    AnvilResult (*evaluate)(AnvilPlugin *self, const AnvilScriptTrigger *trigger, const AnvilScriptTriggerScope *scope,
+                            uint32_t *out);
+    /* Destroys the caller's trigger; NULL, or a trigger that is not the
+     * caller's, does nothing. Any thread: a trigger released while another
+     * thread evaluates it goes when that evaluation ends. */
+    void (*release)(AnvilPlugin *self, AnvilScriptTrigger *trigger);
+} AnvilScriptTriggersService;
 
 #ifdef __cplusplus
 }

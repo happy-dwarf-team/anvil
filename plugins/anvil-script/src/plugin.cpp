@@ -35,6 +35,7 @@
 #include "dlc_gate.hpp"
 #include "registry.hpp"
 #include "scripted.hpp"
+#include "triggers.hpp"
 #include "world_window.h"
 #include "text.hpp"
 #include "symbols.gen.hpp"
@@ -327,8 +328,8 @@ struct MeiText {
 };
 
 bool game_text_is_utf8() {
-    static const MeiText* mei = anvil::Host{}.service<MeiText>("mei.text", 1);
-    return mei != nullptr && mei->size >= sizeof(MeiText) && mei->game_text_utf8 != nullptr && mei->game_text_utf8() != 0;
+    static const anvil::Table<MeiText> mei = anvil::Host{}.service_table<MeiText>("mei.text", 1);
+    return mei.has(&MeiText::game_text_utf8) && mei.call(&MeiText::game_text_utf8) != 0;
 }
 
 // ADR 0007's rule, as anvil-map applies it (docs/spec/map-modes-v1.md section 7):
@@ -758,6 +759,335 @@ AnvilResult svc_run_scripted(AnvilPlugin* self, const AnvilScriptRun* run) {
 
 const AnvilScriptScriptedEffectsService kScriptedService{sizeof(AnvilScriptScriptedEffectsService), svc_run_scripted};
 
+// --- game triggers on a scope (docs/adr/0020-game-triggers.md) ----------------------
+//
+// compile does what the game does when it reads an event's trigger: the root
+// trigger's constructor, then the game's block reader on the root's readable
+// part, with a reader over a text lexer over a file in memory (the text in
+// place of a file on disk), and the validation the game runs on a root
+// trigger it has read. evaluate makes a scope as the game's highlight of a
+// decision's provinces does and calls the root's evaluation, the AND block's.
+// Every step is the game's function; nothing of the world is written here.
+
+constexpr std::size_t kTriggerRootBytes = 0x100;  // the root trigger, 0x78 bytes
+constexpr std::size_t kMemoryFileBytes = 0x100;   // the file in memory, 0x58
+constexpr std::size_t kLexerBytes = 0x400;        // the text lexer, 0x220
+constexpr std::size_t kReaderBytes = 0x1000;      // the reader, 0x6A8
+constexpr std::size_t kRootSlotEvaluate = 6;      // bool (scope&)
+constexpr std::size_t kRootSlotValidate = 13;     // bool ()
+constexpr std::size_t kPersistentSlotRead = 3;    // the block reader: void (reader&)
+constexpr std::uint32_t kMaxFaultLines = 20;
+
+struct TriggerLayout {
+    std::size_t persistent = 0;    // the root trigger's readable part
+    std::size_t reader_fault = 0;  // the reader's fault flag
+    std::size_t scope_size = 0;
+    std::size_t sub_province = 0, sub_tag = 0;  // a sub-scope's province and country
+} g_trigger_layout;
+TriggerTable g_triggers;
+std::atomic<const AnvilGameService*> g_game_service{nullptr};
+// The root trigger's objects, as one made at the game's ready shows them:
+// unknown until then, and false for good on a build whose objects differ.
+std::atomic<int> g_triggers_known{-1};
+std::atomic<std::uint64_t> g_evaluations{0};
+std::atomic<std::uint32_t> g_compile_logged{0}, g_evaluate_logged{0};  // bit r: a refusal with result r logged
+std::atomic<std::uint32_t> g_fault_lines{0};
+
+void* zeroed(std::size_t size) noexcept {
+    void* memory = ::operator new(size, std::nothrow);
+    if (memory != nullptr) std::memset(memory, 0, size);
+    return memory;
+}
+
+// One of the game's objects in our memory: its deleting destructor with flags
+// 0 (destroy, free nothing), then our memory.
+void destroy_object(void* object) noexcept {
+    if (object == nullptr) return;
+    using DeletingDtorFn = void* (*)(void*, unsigned);
+    if (void* dtor = slot_of(object, kSlotDeletingDtor)) reinterpret_cast<DeletingDtorFn>(dtor)(object, 0);
+    ::operator delete(object);
+}
+
+void* persistent_of(void* root) noexcept {
+    return static_cast<std::uint8_t*>(root) + g_trigger_layout.persistent;
+}
+
+// The root trigger's vtable and its readable part's must be the ones whose
+// slots this plugin calls.
+bool known_root(void* root) {
+    anvil::Host host;
+    return slot_of(root, kSlotDeletingDtor) != nullptr &&
+           slot_of(root, kRootSlotEvaluate) == host.address(sym::and_trigger_evaluate) &&
+           slot_of(root, kRootSlotValidate) == host.address(sym::trigger_root_validate) &&
+           slot_of(persistent_of(root), kPersistentSlotRead) == host.address(sym::effect_read_block);
+}
+
+// At the game's ready: one root trigger made and destroyed, to see its slots.
+void probe_triggers() {
+    void* root = zeroed(kTriggerRootBytes);
+    if (root == nullptr) return;  // out of memory: the next ready tries again
+    anvil::Host host;
+    host.call(sym::trigger_root_ctor, root);
+    const bool known = known_root(root);
+    destroy_object(root);
+    if (g_triggers_known.exchange(known ? 1 : 0) != 0 && !known) {
+        host.warn("the root trigger's vtable is not the one this plugin knows: anvil-script.triggers answers "
+                  "ANVIL_ERROR_UNSUPPORTED");
+    }
+}
+
+const AnvilGameService* game_service() {
+    const AnvilGameService* game = g_game_service.load(std::memory_order_acquire);
+    if (game != nullptr) return game;
+    game = anvil::Host{}.service<AnvilGameService>(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION);
+    if (game == nullptr || game->size < offsetof(AnvilGameService, main_thread_id) + sizeof(game->main_thread_id)) {
+        return nullptr;
+    }
+    g_game_service.store(game, std::memory_order_release);
+    return game;
+}
+
+void find_world(const anvil::Host& host);
+
+const AnvilGameWorldService* world_service() {
+    const AnvilGameWorldService* world = g_world.load(std::memory_order_acquire);
+    if (world == nullptr) {
+        find_world(anvil::Host{});
+        world = g_world.load(std::memory_order_acquire);
+    }
+    return world;
+}
+
+bool on_main_thread(const AnvilGameService* game) {
+    const std::uint32_t main = game->main_thread_id();
+    return main != 0 && main == GetCurrentThreadId();
+}
+
+// The country's tag as the game keeps it; false when the game has none.
+bool find_country(const char* text, std::uint64_t& tag) {
+    anvil::Host host;
+    tag = kNoTag;
+    void* const* countries = host.data(sym::countries);
+    if (countries != nullptr && *countries != nullptr) {
+        host.call(sym::country_tag_find, *countries, static_cast<void*>(&tag), text, true);
+    }
+    return (tag >> 56) != 0;
+}
+
+// The game's reader on the text, into a new root trigger; nullptr with
+// `result` and `why` set.
+void* parse_trigger(const std::string& text, const std::string& source, AnvilResult& result, std::string& why) {
+    anvil::Host host;
+    void* root = zeroed(kTriggerRootBytes);
+    void* file = zeroed(kMemoryFileBytes);
+    void* lexer = zeroed(kLexerBytes);
+    void* reader = zeroed(kReaderBytes);
+    if (root == nullptr || file == nullptr || lexer == nullptr || reader == nullptr) {
+        for (void* memory : {root, file, lexer, reader}) ::operator delete(memory);
+        why = "out of memory";
+        result = ANVIL_ERROR_OUT_OF_MEMORY;
+        return nullptr;
+    }
+    // Type 1 (text), mode 0 (read), and none of the three owns what it is
+    // given: each is destroyed here.
+    host.call(sym::memory_file_ctor, file, static_cast<const void*>(text.data()), static_cast<int>(text.size()), 1, 0,
+              false);
+    host.call(sym::text_lexer_ctor, lexer, file, false);
+    GameString name;
+    host.call(sym::cstring_from_text, static_cast<void*>(&name), source.c_str());
+    host.call(sym::reader_ctor, reader, lexer, static_cast<const void*>(&name), false);
+    host.call(sym::string_free, static_cast<void*>(&name));
+    host.call(sym::trigger_root_ctor, root);
+
+    bool fault = true, valid = false;
+    if (known_root(root)) {
+        host.call(sym::effect_read_block, persistent_of(root), reader);
+        fault = read_at<std::uint8_t>(reader, g_trigger_layout.reader_fault) != 0;
+        valid = !fault && host.call(sym::trigger_root_validate, root);
+    }
+    host.call(sym::reader_dtor, reader);
+    ::operator delete(reader);
+    destroy_object(lexer);
+    destroy_object(file);
+    if (fault || !valid) {
+        destroy_object(root);
+        why = fault ? "the game's reader reported a fault in the text; its lines are in error.log"
+                    : "the game refused the trigger it read";
+        result = ANVIL_ERROR_INVALID_ARGUMENT;
+        return nullptr;
+    }
+    return root;
+}
+
+AnvilResult compile_trigger(AnvilPlugin* self, const char* text, const char* source, AnvilScriptTrigger** out,
+                            std::string& why) {
+    AnvilControlPlugin info;
+    if (text == nullptr || out == nullptr || !caller_of(self, info)) {
+        why = "NULL arguments, or a caller the core does not know";
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    *out = nullptr;
+    const AnvilGameService* game = game_service();
+    if (game == nullptr || g_triggers_known.load() == 0) {
+        why = game == nullptr ? "anvil-game.game is not there" : "the game's trigger objects are not the ones this plugin knows";
+        return ANVIL_ERROR_UNSUPPORTED;
+    }
+    if (game->ready() == 0 || !on_main_thread(game) || g_triggers_known.load() != 1) {
+        why = "not on the main thread of a game that is ready";
+        return ANVIL_ERROR_WRONG_PHASE;
+    }
+    const std::string_view body(text, strnlen(text, kMaxTriggerText + 1));
+    if (!valid_trigger_text(body, why)) return ANVIL_ERROR_INVALID_ARGUMENT;
+    const std::string name = source != nullptr ? std::string(source, strnlen(source, kMaxTriggerSource + 1))
+                                               : std::string(info.id != nullptr ? info.id : "anvil-script");
+    if (!valid_trigger_source(name)) {
+        why = "a source that is not 1-255 bytes of printable ASCII";
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    if (!g_triggers.room_for(self)) {
+        why = "the plugin holds 1024 compiled triggers";
+        return ANVIL_ERROR_LIMIT;
+    }
+    AnvilResult result = ANVIL_ERROR_INTERNAL;
+    void* root = parse_trigger(std::string(body), name, result, why);
+    if (root == nullptr) {
+        if (result == ANVIL_ERROR_INVALID_ARGUMENT && g_fault_lines.fetch_add(1) < kMaxFaultLines) {
+            anvil::Host{}.warn("{}: trigger {} refused: {} (at most {} such lines)", info.id != nullptr ? info.id : "?",
+                               name, why, kMaxFaultLines);
+            why.clear();  // logged here, not once per reason
+        }
+        return result;
+    }
+    if (!g_triggers.add(self, root)) {
+        destroy_object(root);
+        why = "the plugin holds 1024 compiled triggers";
+        return ANVIL_ERROR_LIMIT;
+    }
+    *out = static_cast<AnvilScriptTrigger*>(root);
+    return ANVIL_OK;
+}
+
+AnvilResult evaluate_trigger(AnvilPlugin* self, const AnvilScriptTrigger* trigger, const AnvilScriptTriggerScope* scope,
+                             std::uint32_t* out, std::string& why) {
+    AnvilControlPlugin info;
+    if (trigger == nullptr || scope == nullptr || out == nullptr ||
+        scope->size < offsetof(AnvilScriptTriggerScope, root) + sizeof(scope->root) || !caller_of(self, info)) {
+        why = "NULL arguments, a scope's size that does not cover root, or a caller the core does not know";
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    void* root = g_triggers.acquire(self, trigger);
+    if (root == nullptr) {
+        why = "a trigger that is not the caller's";
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    struct Finish {
+        void* root;
+        ~Finish() { destroy_object(g_triggers.finish(root)); }
+    } finish{root};
+
+    const AnvilGameWorldService* world = world_service();
+    const AnvilGameService* game = game_service();
+    if (world == nullptr || game == nullptr) {
+        why = "anvil-game.world is not there";
+        return ANVIL_ERROR_UNSUPPORTED;
+    }
+    const std::int32_t limit = world->province_limit();
+    if (limit <= 0 || !on_main_thread(game)) {
+        why = "where anvil-game.world does not answer";
+        return ANVIL_ERROR_WRONG_PHASE;
+    }
+    TriggerScope checked;
+    if (const AnvilResult r = check_trigger_scope(*scope, checked, why); r != ANVIL_OK) return r;
+    std::uint64_t country = kNoTag, root_tag = kNoTag;
+    if (checked.province >= limit) {
+        why = "no province with that ID";
+        return ANVIL_ERROR_NOT_FOUND;
+    }
+    if ((checked.country[0] != 0 && !find_country(checked.country, country)) ||
+        (checked.root[0] != 0 && !find_country(checked.root, root_tag))) {
+        why = "no country with that tag";
+        return ANVIL_ERROR_NOT_FOUND;
+    }
+
+    anvil::Host host;
+    alignas(16) std::uint8_t outer[kMaxScope] = {};
+    bool answer = false;
+    if (checked.root[0] == 0) {
+        // The scope is its own ROOT.
+        host.call(sym::scope_ctor, static_cast<void*>(outer), country, checked.province, 0);
+        answer = host.call(sym::and_trigger_evaluate, root, static_cast<void*>(outer));
+    } else {
+        // ROOT's scope, then the game's sub-scope of it with the province (and
+        // the tag ---) or the country, as the game's highlight makes it.
+        alignas(16) std::uint8_t inner[kMaxScope] = {};
+        host.call(sym::scope_ctor, static_cast<void*>(outer), root_tag, 0, 0);
+        host.call(sym::subscope_ctor, static_cast<void*>(inner), 0, static_cast<void*>(outer));
+        std::memcpy(inner + g_trigger_layout.sub_province, &checked.province, sizeof checked.province);
+        std::memcpy(inner + g_trigger_layout.sub_tag, &country, sizeof country);
+        answer = host.call(sym::and_trigger_evaluate, root, static_cast<void*>(inner));
+        host.call(sym::scope_dtor, static_cast<void*>(inner));
+    }
+    host.call(sym::scope_dtor, static_cast<void*>(outer));
+    g_evaluations.fetch_add(1, std::memory_order_relaxed);
+    *out = answer ? 1u : 0u;
+    return ANVIL_OK;
+}
+
+void log_trigger_refusal(std::atomic<std::uint32_t>& logged, AnvilPlugin* self, const char* what, AnvilResult r,
+                         const std::string& why) {
+    if (r == ANVIL_OK || why.empty()) return;
+    const std::uint32_t bit = 1u << (static_cast<std::uint32_t>(r) & 31u);
+    if (logged.fetch_or(bit) & bit) return;
+    AnvilControlPlugin info;
+    const std::string owner = caller_of(self, info) && info.id != nullptr ? std::string(info.id) : "an unknown plugin";
+    anvil::Host{}.warn("{}: {} refused: {} (logged once per reason)", owner, what, why);
+}
+
+AnvilResult svc_compile_trigger(AnvilPlugin* self, const char* text, const char* source, AnvilScriptTrigger** out) {
+    try {
+        std::string why;
+        const AnvilResult r = compile_trigger(self, text, source, out, why);
+        log_trigger_refusal(g_compile_logged, self, "a trigger's compile", r, why);
+        return r;
+    } catch (const std::bad_alloc&) {
+        return ANVIL_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+}
+
+AnvilResult svc_evaluate_trigger(AnvilPlugin* self, const AnvilScriptTrigger* trigger,
+                                 const AnvilScriptTriggerScope* scope, std::uint32_t* out) {
+    try {
+        std::string why;
+        const AnvilResult r = evaluate_trigger(self, trigger, scope, out, why);
+        log_trigger_refusal(g_evaluate_logged, self, "a trigger's evaluation", r, why);
+        return r;
+    } catch (const std::bad_alloc&) {
+        return ANVIL_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+}
+
+void svc_release_trigger(AnvilPlugin* self, AnvilScriptTrigger* trigger) {
+    if (trigger != nullptr) destroy_object(g_triggers.release(self, trigger));
+}
+
+const AnvilScriptTriggersService kTriggersService{sizeof(AnvilScriptTriggersService), svc_compile_trigger,
+                                                  svc_evaluate_trigger, svc_release_trigger};
+
+// A session ended: how much the triggers were asked in it.
+void report_triggers(const void* payload) {
+    AnvilGameSession s{};
+    if (payload != nullptr) std::memcpy(&s, payload, std::min<std::size_t>(sizeof s, *static_cast<const std::uint32_t*>(payload)));
+    if (s.change != ANVIL_GAME_SESSION_ENDED) return;
+    const std::uint64_t evaluations = g_evaluations.exchange(0);
+    if (evaluations == 0) return;
+    anvil::Host{}.info("triggers in session {}: {} evaluation(s); {} compiled trigger(s) held", s.number, evaluations,
+                       g_triggers.size());
+}
+
 // --- has_dlc for plugin names ------------------------------------------------------
 
 constexpr std::size_t kTriggerSlots = 16;    // the has_dlc trigger's vtable, a trigger's 16 virtual slots
@@ -838,11 +1168,12 @@ void on_gate_session(const void* payload) {
     anvil::Host{}.info("has_dlc for this {}: {}", allowed ? "session" : (s.change == ANVIL_GAME_SESSION_STARTED ? "multiplayer session" : "menu"), answers);
 }
 
-bool g_effects = false, g_day_end_hooked = false, g_gate = false, g_scripted = false;
+bool g_effects = false, g_day_end_hooked = false, g_gate = false, g_scripted = false, g_triggers_on = false;
 
 void on_session(const void* payload) {
     refresh_suspended();
     if (g_gate) on_gate_session(payload);
+    if (g_triggers_on) report_triggers(payload);
 }
 
 std::string day_end_subscribers() {
@@ -896,7 +1227,8 @@ void report_ready() {
     // knew whether it is suspended has its answer from here on.
     refresh_suspended();
     claim_window(host);
-    if (g_scripted) find_world(host);
+    if (g_scripted || g_triggers_on) find_world(host);
+    if (g_triggers_on) probe_triggers();
     const std::size_t n = g_registry.size();
     const std::string day_end = day_end_subscribers() + "; " + gate_names();
     if (!g_effects) {
@@ -935,6 +1267,8 @@ struct AnvilScript : anvil::Plugin {
                          host.present(sym::effect_dtor), host.present(sym::array_append),
                          host.present(sym::scope_province_site), host.present(sym::scope_country_site),
                          host.present(sym::cstring_from_text)});
+        g_image_base = host.game().image_base;
+        g_image_end = g_image_base + host.game().image_size;
         g_day_end_hooked = host.present(sym::daily_tick) && host.present(sym::daily_tick_date_site);
         g_gate = host.present(sym::has_dlc_assign) && host.present(sym::has_dlc_make);
         if (!g_effects && !g_day_end_hooked && !g_gate) {
@@ -963,6 +1297,17 @@ struct AnvilScript : anvil::Plugin {
                           host.present(sym::country_database_site), host.present(sym::cstring_from_text)});
         if (g_scripted) g_scripted = load_scripted(host);
         else host.warn("the scripted effects' symbols are absent on this build: no anvil-script.scripted_effects");
+        // A question needs no callback: any plugin asks after a frame.
+        g_triggers_on = all({host.present(sym::trigger_root_ctor), host.present(sym::trigger_root_validate),
+                             host.present(sym::and_trigger_evaluate), host.present(sym::memory_file_ctor),
+                             host.present(sym::text_lexer_ctor), host.present(sym::reader_ctor),
+                             host.present(sym::reader_dtor), host.present(sym::reader_fault_site),
+                             host.present(sym::subscope_ctor), host.present(sym::string_free),
+                             host.present(sym::effect_read_block), host.present(sym::scope_ctor),
+                             host.present(sym::scope_dtor), host.present(sym::country_tag_find),
+                             host.present(sym::country_database_site), host.present(sym::cstring_from_text)});
+        if (g_triggers_on) g_triggers_on = load_triggers(host);
+        else host.warn("the triggers' symbols are absent on this build: no anvil-script.triggers");
         if (!g_effects && !g_day_end_hooked && !g_gate) {
             throw anvil::Error(ANVIL_ERROR_BYTES_MISMATCH,
                                "the effect's and the has_dlc trigger's vtables are not the ones this plugin knows, and "
@@ -1009,8 +1354,6 @@ struct AnvilScript : anvil::Plugin {
         g_scripted_layout.arguments = host.value(sym::scripted_effect_ctor, "arguments");
         g_scripted_layout.scope_size = host.value(sym::scope_dtor, "size");
         g_scripted_layout.scope_seed = host.value(sym::scope_ctor, "seed");
-        g_image_base = host.game().image_base;
-        g_image_end = g_image_base + host.game().image_size;
         if (g_scripted_layout.effect_size > kMaxScriptedEffect ||
             g_scripted_layout.arguments + 3 * sizeof(void*) > g_scripted_layout.effect_size ||
             g_scripted_layout.scope_size > kMaxScope ||
@@ -1022,6 +1365,31 @@ struct AnvilScript : anvil::Plugin {
         g_scope_seed = g_scripted_layout.scope_seed;
         host.register_service(ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE, ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION,
                               kScriptedService);
+        return true;
+    }
+
+    // The offsets compile and evaluate use, from the bytes the symbols
+    // verified; one this plugin has no room for, or two symbols that disagree,
+    // leave the service out.
+    static bool load_triggers(anvil::Host& host) {
+        g_trigger_layout.persistent = host.value(sym::trigger_root_ctor, "persistent");
+        const std::size_t last = host.value(sym::trigger_root_ctor, "last");
+        g_trigger_layout.reader_fault = host.value(sym::reader_ctor, "fault");
+        const std::size_t own_lexer = host.value(sym::reader_ctor, "own_lexer");
+        g_trigger_layout.scope_size = host.value(sym::scope_dtor, "size");
+        g_trigger_layout.sub_province = host.value(sym::subscope_ctor, "province");
+        g_trigger_layout.sub_tag = host.value(sym::subscope_ctor, "tag");
+        if (g_trigger_layout.reader_fault != host.value(sym::reader_fault_site, "fault") ||
+            own_lexer != host.value(sym::reader_dtor, "own_lexer") || own_lexer + 4 > kReaderBytes ||
+            g_trigger_layout.persistent + sizeof(void*) > last || last + sizeof(void*) > kTriggerRootBytes ||
+            g_trigger_layout.scope_size > kMaxScope ||
+            g_trigger_layout.sub_province + sizeof(std::int32_t) > g_trigger_layout.scope_size ||
+            g_trigger_layout.sub_tag + sizeof(std::uint64_t) > g_trigger_layout.scope_size) {
+            host.warn("the root trigger's, the reader's or the scope's layout is not the one this plugin knows: no "
+                      "anvil-script.triggers");
+            return false;
+        }
+        host.register_service(ANVIL_SCRIPT_TRIGGERS_SERVICE, ANVIL_SCRIPT_TRIGGERS_SERVICE_VERSION, kTriggersService);
         return true;
     }
 

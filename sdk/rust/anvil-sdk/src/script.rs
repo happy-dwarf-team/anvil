@@ -42,11 +42,20 @@
 //! Not in a tooltip handler, not after a frame, and not while Anvil suspends
 //! the plugin (its handlers are not called then).
 //!
+//! **`anvil-script.triggers`** ([`Triggers`], ADR 0020): how a plugin asks
+//! the game's script a question. It compiles a trigger once, script text the
+//! game's own reader parses (what a mod writes inside `potential = { ... }`),
+//! and evaluates it on a province or a country, with `ROOT` the scope or a
+//! country it names. Any plugin may ask, also one with `affects_gameplay =
+//! false`: a question changes nothing. Compile on the main thread once the
+//! game is ready; evaluate where [`World`](crate::world::World) answers.
+//!
 //! Depend on anvil-script in plugin.toml (`[[dependencies]] id =
 //! "anvil-script"`, `version = "^1.16"` for the effects, `"^1.18"` for the Day
-//! end, `"^1.29"` for an effect with a block and for the scripted effects) and
-//! look the services up with
-//! [`Effects::get`], [`DayEnd::get`] and [`ScriptedEffects::get`].
+//! end, `"^1.29"` for an effect with a block and for the scripted effects,
+//! `"^1.29"` for the triggers) and look the services up with
+//! [`Effects::get`], [`DayEnd::get`], [`ScriptedEffects::get`] and
+//! [`Triggers::get`].
 //!
 //! ```no_run
 //! use anvil::script::{Call, Effects};
@@ -77,12 +86,13 @@ use crate::event::read_sized;
 use crate::host::Host;
 use crate::panic::run_callback;
 use crate::sys::{
-    AnvilGameTag, AnvilScriptArgument, AnvilScriptCall, AnvilScriptDay, AnvilScriptDayEndService,
-    AnvilScriptEffect, AnvilScriptEffectsService, AnvilScriptMember, AnvilScriptRun,
-    AnvilScriptScriptedEffectsService, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION,
-    ANVIL_SCRIPT_DAY_NEW_MONTH, ANVIL_SCRIPT_DAY_NEW_YEAR, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION,
+    AnvilGameTag, AnvilPlugin, AnvilScriptArgument, AnvilScriptCall, AnvilScriptDay,
+    AnvilScriptDayEndService, AnvilScriptEffect, AnvilScriptEffectsService, AnvilScriptMember,
+    AnvilScriptRun, AnvilScriptScriptedEffectsService, AnvilScriptTrigger, AnvilScriptTriggerScope,
+    AnvilScriptTriggersService, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION, ANVIL_SCRIPT_DAY_NEW_MONTH,
+    ANVIL_SCRIPT_DAY_NEW_YEAR, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION,
     ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION_2, ANVIL_SCRIPT_EFFECT_BLOCK,
-    ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION,
+    ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION, ANVIL_SCRIPT_TRIGGERS_SERVICE_VERSION,
 };
 use crate::table::Table;
 use crate::Tag;
@@ -96,6 +106,11 @@ pub const VERSION: u32 = ANVIL_SCRIPT_DAY_END_SERVICE_VERSION;
 pub const SCRIPTED_EFFECTS_SERVICE: &CStr = c"anvil-script.scripted_effects";
 /// The scripted effects service's major version.
 pub const SCRIPTED_EFFECTS_VERSION: u32 = ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION;
+
+/// The triggers service's name.
+pub const TRIGGERS_SERVICE: &CStr = c"anvil-script.triggers";
+/// The triggers service's major version.
+pub const TRIGGERS_VERSION: u32 = ANVIL_SCRIPT_TRIGGERS_SERVICE_VERSION;
 
 /// The effects service's name.
 pub const EFFECTS_SERVICE: &CStr = c"anvil-script.effects";
@@ -721,5 +736,213 @@ impl ScriptedEffects {
         check(unsafe { f(host.raw_plugin(), &run) }, || {
             format!("run scripted effect {effect:?}")
         })
+    }
+}
+
+// ---- game triggers ------------------------------------------------------------
+
+/// What a trigger is evaluated on: the scope, and its `ROOT`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TriggerScope {
+    /// The province or the country the trigger reads.
+    pub target: Target,
+    /// `ROOT`: a country, or `None` for the scope itself.
+    pub root: Option<Tag>,
+}
+
+impl TriggerScope {
+    /// A province, its own `ROOT`. A province's scope has no country of its
+    /// own; `owner = { ... }` reads its owner.
+    pub fn province(id: i32) -> Self {
+        Self {
+            target: Target::Province(id),
+            root: None,
+        }
+    }
+
+    /// A country, its own `ROOT`.
+    pub fn country(tag: Tag) -> Self {
+        Self {
+            target: Target::Country(tag),
+            root: None,
+        }
+    }
+
+    /// The same scope with `ROOT` the country `root`: for a province, the form
+    /// the game uses when it highlights a decision's provinces, so that
+    /// `is_core = ROOT` asks about that country.
+    pub fn with_root(self, root: Tag) -> Self {
+        Self {
+            root: Some(root),
+            ..self
+        }
+    }
+
+    fn to_raw(self) -> AnvilScriptTriggerScope {
+        let (province, country) = match self.target {
+            Target::Province(id) => (id, [0; 4]),
+            Target::Country(tag) => (0, tag.c_text()),
+        };
+        AnvilScriptTriggerScope {
+            size: std::mem::size_of::<AnvilScriptTriggerScope>() as u32,
+            province,
+            country,
+            root: self.root.map_or([0; 4], Tag::c_text),
+        }
+    }
+}
+
+/// The `anvil-script.triggers` service.
+#[derive(Clone, Copy)]
+pub struct Triggers {
+    table: Table<AnvilScriptTriggersService>,
+}
+
+impl fmt::Debug for Triggers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Triggers")
+            .field("size", &self.table.size())
+            .finish()
+    }
+}
+
+impl Triggers {
+    /// The service; `None` without anvil-script, on an Anvil older than 1.29,
+    /// or on a build without the service's symbols.
+    pub fn get(host: &Host) -> Option<Self> {
+        // SAFETY: the table type of anvil-script.triggers version 1.
+        let table = unsafe {
+            host.service::<AnvilScriptTriggersService>(TRIGGERS_SERVICE, TRIGGERS_VERSION)
+        }?;
+        Some(Self { table })
+    }
+
+    /// The C table, for what this crate does not wrap.
+    pub fn c_api(&self) -> Table<AnvilScriptTriggersService> {
+        self.table
+    }
+
+    /// Compiles `text`, what a mod writes inside a trigger block, with the
+    /// game's own reader: `owner = { is_core = ROOT } NOT = { owned_by = ROOT
+    /// }`. A mod's scripted trigger is named inside the text, with its
+    /// arguments. `source` names the text in the reader's lines in
+    /// `error.log` (`None`: the plugin's id). The [`Trigger`] is released
+    /// when it is dropped.
+    ///
+    /// The text is ASCII (tab, line breaks and 0x20-0x7E), at most 16384
+    /// bytes, its braces balanced and its quotes closed outside comments; a
+    /// source is printable ASCII, 1-255 bytes.
+    ///
+    /// Results, in the order anvil-script checks them: `Unsupported` without
+    /// anvil-game's game service; `WrongPhase` before the game is ready or off
+    /// its main thread; `InvalidArgument` for a text or a source that is not
+    /// as above (or holds a NUL); `Limit` when the plugin holds 1024 compiled
+    /// triggers; `InvalidArgument` when the game's reader reported a fault in
+    /// the text (its lines are in `error.log`) or the game refused the trigger
+    /// it read; `OutOfMemory`.
+    pub fn compile(&self, host: &Host, text: &str, source: Option<&str>) -> Result<Trigger> {
+        let f = function!(self.table, AnvilScriptTriggersService, compile)?;
+        let release = function!(self.table, AnvilScriptTriggersService, release)?;
+        let c_text = CString::new(text).map_err(|_| {
+            Error::new(
+                ErrorCode::InvalidArgument,
+                "compile a trigger: the text holds a NUL",
+            )
+        })?;
+        let c_source = source
+            .map(|s| {
+                CString::new(s).map_err(|_| {
+                    Error::new(
+                        ErrorCode::InvalidArgument,
+                        format!("compile trigger {s:?}: the source holds a NUL"),
+                    )
+                })
+            })
+            .transpose()?;
+        let mut raw: *mut AnvilScriptTrigger = ptr::null_mut();
+        // SAFETY: this plugin's handle, texts that live until the call
+        // returns, and a place for the trigger.
+        let result = unsafe {
+            f(
+                host.raw_plugin(),
+                c_text.as_ptr(),
+                c_source.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
+                &mut raw,
+            )
+        };
+        check(result, || {
+            format!("compile trigger {}", source.unwrap_or("of this plugin"))
+        })?;
+        if raw.is_null() {
+            return Err(Error::new(
+                ErrorCode::Internal,
+                "compile a trigger: anvil-script answered OK without a trigger",
+            ));
+        }
+        Ok(Trigger {
+            raw,
+            plugin: host.raw_plugin(),
+            table: self.table,
+            release,
+        })
+    }
+}
+
+type ReleaseFn = unsafe extern "C" fn(*mut AnvilPlugin, *mut AnvilScriptTrigger);
+
+/// A compiled trigger, the plugin's until it is dropped.
+pub struct Trigger {
+    raw: *mut AnvilScriptTrigger,
+    plugin: *mut AnvilPlugin,
+    table: Table<AnvilScriptTriggersService>,
+    release: ReleaseFn,
+}
+
+// SAFETY: anvil-script's evaluate checks the thread itself (it answers
+// WrongPhase off the main thread) and its release works from any thread, also
+// while another thread evaluates the same trigger.
+unsafe impl Send for Trigger {}
+// SAFETY: as above; evaluate only reads the trigger.
+unsafe impl Sync for Trigger {}
+
+impl fmt::Debug for Trigger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Trigger").field("raw", &self.raw).finish()
+    }
+}
+
+impl Trigger {
+    /// Evaluates the trigger on `scope`: `true` or `false`, as the game's own
+    /// evaluation answers. It writes nothing of the game's state and draws no
+    /// random number.
+    ///
+    /// Where [`World`](crate::world::World) answers: on the main thread after
+    /// an outer frame, and inside anvil-script's Day end and an effect's
+    /// handlers. Results, in the order anvil-script checks them:
+    /// `Unsupported` without anvil-game's world; `WrongPhase` where it does
+    /// not answer; `InvalidArgument` for a province ID that is not above 0;
+    /// `NotFound` for a province or a country the game does not have.
+    pub fn evaluate(&self, host: &Host, scope: TriggerScope) -> Result<bool> {
+        let f = function!(self.table, AnvilScriptTriggersService, evaluate)?;
+        let raw_scope = scope.to_raw();
+        let mut answer = 0u32;
+        // SAFETY: this plugin's handle, its trigger, a scope and a place for
+        // the answer that live until the call returns.
+        let result = unsafe { f(host.raw_plugin(), self.raw, &raw_scope, &mut answer) };
+        check(result, || format!("evaluate a trigger on {scope:?}"))?;
+        Ok(answer != 0)
+    }
+
+    /// The C handle, for what this crate does not wrap. It stays the
+    /// trigger's: do not release it.
+    pub fn as_raw(&self) -> *mut AnvilScriptTrigger {
+        self.raw
+    }
+}
+
+impl Drop for Trigger {
+    fn drop(&mut self) {
+        // SAFETY: the handle anvil-script gave this plugin, released once.
+        unsafe { (self.release)(self.plugin, self.raw) };
     }
 }
