@@ -2,12 +2,15 @@
 // draws the same tab: src/ui/plugins_view.cpp draws the list and the detail
 // from the shared view model (src/ui/plugin_model.hpp). This file is the
 // Manager's host for it: it reads the folder, edits values with the settings
-// schema, writes anvil.toml and the players' settings files, and adds what only
-// the Manager says (authors, problems, catalog updates, Remove).
+// schema, writes anvil.toml and, through the core (ADR 0023), the players'
+// settings files, and adds what only the Manager says (authors, problems,
+// catalog updates, Remove).
 #include "core/anvil_toml_edit.hpp"
 #include "core/crash_history.hpp"
-#include "core/retired_move.hpp"
+#include "core/files.hpp"
 #include "core/log.hpp"
+#include "core/player_save.hpp"
+#include "core/start_plan.hpp"
 #include "core/trusted_list.hpp"
 #include "core/withdrawn_kept.hpp"
 #include "i18n/translate.hpp"
@@ -137,7 +140,11 @@ struct ManagerApp::PluginsHost final : mui::ModsHost {
             return english.empty() || !src.manifest ? english : app.plugin_text(src.manifest->folder, english);
         };
         if (value == value_text(setting, setting.default_value)) return manager::shown_value(setting, setting.default_value, told);
-        if (s < src.values.size() && value == value_text(setting, src.values[s])) return manager::shown_value(setting, src.values[s], told);
+        if (!src.effective) return value;
+        // The next start's value, and what is under the player's own (ADR 0023).
+        for (const std::vector<SettingValue>* values : {&src.effective->values, &src.effective->under_values}) {
+            if (s < values->size() && value == value_text(setting, (*values)[s])) return manager::shown_value(setting, (*values)[s], told);
+        }
         return value;
     }
 
@@ -402,8 +409,10 @@ void ManagerApp::draw_plugins_tab() {
     if (const StartWrites& writes = report->plan.writes; !writes.empty()) {
         begin_banner("next-start-writes", Tone::Info);
         for (const PlannedCopy& copy : writes.copies) wrapped(trf("The next start first makes the approved copy of {0}.", {copy.id}));
-        for (const PlannedRetiredMove& move : writes.retired) {
-            wrapped(trf("The next start first turns the old settings of {0} into module switches in anvil.toml.", {move.plugin}));
+        for (const PlannedPlayerFile& file : writes.player_files) {
+            wrapped(trf("The next start first writes your choices for {0} in the format of this Anvil; it copies the files it "
+                        "replaces to anvil/data/anvil/backup.",
+                        {file.plugin}));
         }
         if (!writes.remove.empty()) wrapped(tr("The next start first removes approved copies that are no longer approved."));
         end_banner(Tone::Info);
@@ -412,6 +421,7 @@ void ManagerApp::draw_plugins_tab() {
         banner("not-installed", Tone::Warn, tr("version.dll is not Anvil's or missing: nothing below loads until Anvil is installed."));
     }
     if (running_) banner("running", Tone::Warn, tr("The game is running: change plugins in the game's overlay, or here after it closes."));
+    if (const std::string locked = choices_locked(); !locked.empty()) banner("choices-locked", Tone::Warn, locked);
 
     PluginsHost host(*this);
     const mui::Snapshot& model = plugins_->model;
@@ -434,16 +444,32 @@ void ManagerApp::draw_plugins_confirm() {
     plugins_tab_.draw_confirm(host);
 }
 
+// ADR 0023, point 17: why a plugin's settings and module switches cannot be
+// changed here ("" when they can). An Anvil before 1.29 would not apply what
+// this Manager writes for them, without a word.
+std::string ManagerApp::choices_locked() const {
+    if (!snapshot_ || !snapshot_->installation || !snapshot_->installation->installed()) return {};
+    const std::optional<Version> version = Version::parse(snapshot_->installation->dll_version);
+    if (!version || reads_player_layers(*version)) return {};
+    return trf("Anvil {0} in this folder is older than this Manager and would not apply settings or module switches "
+               "changed here. Update Anvil on the Anvil page first.",
+               {snapshot_->installation->dll_version});
+}
+
 void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
     PluginSource& source = plugins_->sources[i];
-    if (!source.schema) return;
+    if (!source.schema || !source.effective) return;
     const Setting& setting = source.schema->settings[s];
-    // ADR 0015: with a profile selector the control shows the next start's
-    // value and a change goes through the model, which switches to Custom.
+    // The control shows the next start's value (ADR 0023): the player's own,
+    // else the profile's, else the default. A change goes through the model
+    // and the core, which keeps it as the player's own only where it differs
+    // from what is underneath.
     const mui::PluginSnap& plugin = plugins_->model.plugins[i];
-    const bool profiled = plugin.profile.active();
-    SettingValue next_value = profiled ? next_values(source)[s] : SettingValue{};
-    SettingValue& value = profiled ? next_value : source.values[s];
+    SettingValue value = source.effective->values[s];
+    if (setting.profile_selector && source.effective->profile) {
+        // The player's choice, which reads Custom while they have choices of their own.
+        value.integer = selector_index(setting, source.effective->profile->selected).value_or(0);
+    }
     const mui::SettingSnap& snap = plugin.settings[s];
     const std::string key = plugin.id + "/" + setting.name;
     (void)disabled;  // the shared row disables the control
@@ -514,11 +540,7 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
             break;
         }
     }
-    if (commit && profiled) {
-        apply_edits(mui::set_setting(plugin, setting.name, value_text(setting, value)), mui::OnRefusal::Stop);
-    } else if (commit) {
-        save_plugin_settings(i);
-    }
+    if (commit) apply_edits(mui::set_setting(plugin, setting.name, value_text(setting, value)), mui::OnRefusal::Stop);
 }
 
 void ManagerApp::keep_withdrawn(const std::string& hash) {
@@ -536,134 +558,160 @@ void ManagerApp::keep_withdrawn(const std::string& hash) {
     rebuild_plugins();
 }
 
-void ManagerApp::save_plugin_settings(size_t i) {
+// Saves `state` as the choices of plugin `i` (ADR 0023): its file in format
+// 2, written only while the file is still the one this tab read, with the
+// entries that no longer count taken out of anvil.toml and a file in an
+// earlier shape copied to the backup first (save_player_state). What a
+// migration did goes to anvil.log. False when the file was not written;
+// `reread` becomes true when the folder is to be read again.
+bool ManagerApp::save_choices(size_t i, PlayerState state, bool values_only, bool& reread) {
     PluginSource& source = plugins_->sources[i];
-    mui::PluginSnap& p = plugins_->model.plugins[i];
-    for (const Setting& setting : source.schema->settings) {
-        if (const std::string why = check_setting_value(setting, source.values[setting.id]); !why.empty()) {
-            show_message(tr("Not saved"), p.settings[setting.id].label + ": " + why);
-            return;
-        }
-    }
-    std::string error;
-    // Written only if the file is still the one this tab read: a save by the
-    // game, a second Manager or an editor since then is not undone.
-    if (!write_player_settings(*source.schema, source.values, source.player_file, error, &source.player_text)) {
-        // Saved by someone else since: show what the file holds now, so the
-        // player can make the change again over it.
-        if (error.starts_with(kPlayerFileChanged)) {
-            for (size_t k = 0; k < plugins_->sources.size(); ++k) {
-                if (plugins_->model.plugins[k].id == p.id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
-            }
-        }
+    const std::string id = plugins_->model.plugins[i].id;
+    const fs::path toml = game_ / "anvil" / "anvil.toml";
+    // Only the plugin's file changes: no entry leaves anvil.toml, nothing is migrated.
+    const bool file_only = !state.needs_write();
+    PlayerSaveTarget target;
+    target.player_file = source.player_file;
+    target.anvil_toml = toml;
+    target.read_as = &source.player_text;
+    const PlayerSave saved = save_player_state(*source.schema, *source.manifest, state, target);
+    for (const PlayerSave::Note& note : saved.notes) log_to_folder(note.level, id + ": " + note.message);
+    if (!saved.saved) {
+        // Saved by someone else since (the game, a second Manager, an editor): show what the file
+        // holds now, so the player can make the change again over it.
+        if (saved.error.starts_with(kPlayerFileChanged)) reread = true;
         std::optional<Elevation> retry;
-        if (error.find("error 5)") != std::string::npos) {
-            // The same write over the file as this tab read it, as administrator.
-            const std::string target = source.player_file.lexically_relative(game_).generic_string();
+        if (file_only && saved.error.find("error 5)") != std::string::npos) {
+            // The same file over the one this tab read, as administrator.
+            const std::string text = player_file_text(*source.schema, *source.manifest, state);
             retry = write_retry(
-                target, source.player_text,
-                [&source](const fs::path& copy, std::string& e) {
-                    return write_player_settings(*source.schema, source.values, copy, e, &source.player_text);
-                },
-                tr("The settings were not saved"), [this, id = p.id](const ElevatedResult&) { reread_settings_of(id); });
+                source.player_file.lexically_relative(game_).generic_string(), source.player_text,
+                [text](const fs::path& copy, std::string& e) { return text.empty() || write_file_atomic(copy, text, e); },
+                tr("The settings were not saved"), nullptr);
         }
-        failed(tr("The settings were not saved"), error, std::move(retry));
-        return;
+        failed(tr("The settings were not saved"), saved.error, std::move(retry));
+        return false;
     }
-    reread_settings_of(p.id);
+    source.state = std::move(state);
+    source.player_text = saved.text;
+    if (!saved.lists_clean) {
+        // The file names the entries that no longer count, so they do not apply; the next save or start removes them.
+        failed(tr("anvil.toml was not changed"), saved.error);
+        reread = true;
+    }
+    // Another entry of the id (a conflict, a shadowed copy) reads the same file with its own schema.
+    size_t entries = 0;
+    for (const mui::PluginSnap& p : plugins_->model.plugins) entries += p.id == id ? 1 : 0;
+    if (!values_only || !file_only || !saved.list_edits.empty() || entries != 1) reread = true;
+    if (!reread) show_saved_values(source, plugins_->model.plugins[i]);
+    return true;
 }
 
-void ManagerApp::reread_settings_of(const std::string& id) {
-    // Every entry of its id (each reads the same file with its own schema) shows
-    // what the file holds now, and remembers it for the next save.
-    if (!plugins_) return;
-    for (size_t k = 0; k < plugins_->sources.size(); ++k) {
-        if (plugins_->model.plugins[k].id == id) reread_player_settings(plugins_->sources[k], plugins_->model.plugins[k]);
-    }
-}
-
-// Writes the model's edits: switches and opt-ins to anvil.toml, settings to
-// the players' files. Switches change what loads, so the folder is read again.
+// Writes the model's edits. A setting's value and a module's switch are the
+// player's choices for a plugin (ADR 0023): the core applies each plugin's
+// edits to its state (apply_player_edit), and one save per plugin writes its
+// file (save_choices). A plugin's own switch and the opt-ins are lists of
+// anvil.toml. A module's switch, a profile and the lists change what loads, so
+// the folder is read again after them.
 void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal on_refusal) {
     if (edits.empty() || !plugins_ || read_only()) return;
     const fs::path toml = game_ / "anvil" / "anvil.toml";
-    bool switches = false;
+    bool reread = false;
     bool refused = false;
-    bool halted = false;  // a retired move failed: nothing after it is written
-    std::vector<size_t> settings;
-    std::set<std::string> moved;
+    // By plugin index: its choices with this change's edits, not saved yet.
+    struct Working {
+        PlayerState state;
+        bool values_only = true;  // only values of a plugin without a profile selector changed
+        bool changed = false;     // an edit was applied: there is something to save
+    };
+    std::map<size_t, Working> working;
+    const auto begin = [&](size_t i) -> Working& {
+        const PluginSource& source = plugins_->sources[i];
+        const auto [entry, added] = working.try_emplace(i);
+        if (added) {
+            entry->second.state = *source.state;
+            entry->second.values_only = !source.state->has_selector && !source.state->needs_write();
+        }
+        return entry->second;
+    };
+    const auto save = [&](size_t i) {
+        const auto entry = working.find(i);
+        if (entry == working.end()) return true;
+        Working w = std::move(entry->second);
+        working.erase(entry);
+        return !w.changed || save_choices(i, std::move(w.state), w.values_only, reread);
+    };
     // The first refusal is reported; a chain stops there, a reset or an Undo goes on (apply_in_order).
     mui::apply_in_order(edits, on_refusal, [&](const mui::Edit& e) -> std::string {
         const size_t i = plugin_index(e.plugin);
-        if (i == SIZE_MAX || halted) return {};
-        bool ok = true;
+        if (i == SIZE_MAX) return {};
+        PluginSource& source = plugins_->sources[i];
+        const bool module_switch = e.kind == mui::Edit::Kind::Switch && e.which == mui::Which::On && !e.module.empty();
+        // A module of a plugin whose settings.toml cannot be read has only anvil.toml's lists.
+        const bool choice = e.kind == mui::Edit::Kind::Setting || (module_switch && source.state.has_value());
         std::string error;
-        // The next start would first move this plugin's retired settings into
-        // anvil.toml (ADR 0013, point 4) and undo a switch saved before it:
-        // the move is made now, as that start would make it (ADR 0014),
-        // from the files as they are now (a setting saved since the folder
-        // was read stays). A move the next start would make again stops the
-        // switch: anvil.toml not written, or the player's file not written and
-        // the record of moved retired settings not either.
-        const char* move_failed = nullptr;
-        if (e.kind == mui::Edit::Kind::Switch && snapshot_->report && moved.insert(e.plugin).second) {
-            for (const PlannedRetiredMove& m : snapshot_->report->plan.writes.retired) {
-                if (m.plugin != e.plugin) continue;
-                switches = true;  // anvil.toml or the player's file changed: read the folder again
-                bool written = true;
-                bool settled = true;
-                for (const RetiredMoveNote& note : carry_out_retired_move_now(m, toml, &written, &settled)) {
-                    if (settled || note.level != ANVIL_LOG_WARNING || move_failed != nullptr) continue;
-                    move_failed = written ? tr("The settings were not saved") : tr("anvil.toml was not changed");
-                    error = note.message;
-                }
-            }
-        }
-        if (move_failed != nullptr) {
-            failed(move_failed, error);
-            halted = true;
-            return {};
-        }
-        if (e.kind == mui::Edit::Kind::Setting || e.kind == mui::Edit::Kind::ToCustom) {
-            ok = apply_setting_edit(plugins_->sources[i], e, error);
+        if (choice) {
             // A field shows the new value, not what was being typed into it.
             setting_texts_.erase(e.plugin + "/" + e.setting);
             setting_edits_.erase(e.plugin + "/" + e.setting);
-            if (ok && std::find(settings.begin(), settings.end(), i) == settings.end()) settings.push_back(i);
-            // ADR 0015: the selector decides the modules' switches too, so the folder is read again.
-            if (plugins_->model.plugins[i].profile.active()) switches = true;
-        } else {
-            switches = true;
-            ok = apply_toml_edit(toml, e, i, error);
-        }
-        if (!ok) {
-            if (!refused) {
-                const bool setting = e.kind == mui::Edit::Kind::Setting;
-                std::optional<Elevation> retry;
-                if (!setting && error.find("error 5)") != std::string::npos) {
-                    // Every switch of this change on anvil.toml as it is now, as administrator;
-                    // each sets a state, so one that went through before is set again alike.
-                    retry = write_retry(
-                        kPlayerToml, read_text_file(toml, 4u << 20),
-                        [this, &edits](const fs::path& copy, std::string& why) {
-                            for (const mui::Edit& other : edits) {
-                                const size_t k = plugin_index(other.plugin);
-                                const bool to_toml = other.kind != mui::Edit::Kind::Setting && other.kind != mui::Edit::Kind::ToCustom;
-                                if (k != SIZE_MAX && to_toml && !apply_toml_edit(copy, other, k, why)) return false;
-                            }
-                            return true;
-                        },
-                        tr("anvil.toml was not changed"), nullptr);
-                }
-                failed(setting ? tr("The settings were not saved") : tr("anvil.toml was not changed"), error, std::move(retry));
+            if (error = choices_locked(); !error.empty()) {
+                if (!refused) show_message(tr("Nothing changed"), error);
+                refused = true;
+                return error;
             }
+            const std::optional<PlayerEdit> edit = player_edit_of(source, e, error);
+            if (edit) {
+                Working& w = begin(i);
+                if (module_switch) w.values_only = false;
+                if (apply_player_edit(*source.schema, *source.manifest, w.state, *edit, error)) {
+                    w.changed = true;
+                    return {};
+                }
+            }
+            if (!refused) failed(tr("The settings were not saved"), error);
             refused = true;
             return error.empty() ? std::string("refused") : error;
         }
-        return {};
+        // An opt-in the player takes back while a retired value in the plugin's file still grants it
+        // (ADR 0023, point 11): the value leaves the file first, or the next start would grant it again.
+        if (e.which != mui::Which::On && !e.on && !e.module.empty() && source.state && source.state->usable &&
+            !source.state->grants.empty()) {
+            Working& w = begin(i);
+            if (drop_grants(w.state, e.module, e.which == mui::Which::Ironman)) w.changed = true;
+        }
+        // This plugin's choices so far reach the files before its lists change.
+        if (!save(i)) {
+            refused = true;
+            return "refused";
+        }
+        reread = true;
+        if (apply_toml_edit(toml, e, i, error)) return {};
+        if (!refused) {
+            std::optional<Elevation> retry;
+            if (error.find("error 5)") != std::string::npos) {
+                // Every switch of this change on anvil.toml as it is now, as administrator;
+                // each sets a state, so one that went through before is set again alike.
+                retry = write_retry(
+                    kPlayerToml, read_text_file(toml, 4u << 20),
+                    [this, &edits](const fs::path& copy, std::string& why) {
+                        for (const mui::Edit& other : edits) {
+                            const size_t k = plugin_index(other.plugin);
+                            if (k == SIZE_MAX || other.kind != mui::Edit::Kind::Switch) continue;
+                            const bool to_file = other.which == mui::Which::On && !other.module.empty() &&
+                                                 plugins_->sources[k].state.has_value();
+                            if (!to_file && !apply_toml_edit(copy, other, k, why)) return false;
+                        }
+                        return true;
+                    },
+                    tr("anvil.toml was not changed"), nullptr);
+            }
+            failed(tr("anvil.toml was not changed"), error, std::move(retry));
+        }
+        refused = true;
+        return error.empty() ? std::string("refused") : error;
     });
-    for (const size_t i : settings) save_plugin_settings(i);
-    if (switches) refresh();
+    while (!working.empty()) save(working.begin()->first);
+    if (reread) refresh();
 }
 
 bool ManagerApp::apply_toml_edit(const fs::path& toml, const mui::Edit& e, size_t i, std::string& error) {

@@ -51,6 +51,7 @@ status = "checked"
 "Anvil was not fully uninstalled" = "Anvil nie został odinstalowany w całości"
 "Anvil would not load it with this eu4.exe: {0}" = "Anvil nie załadowałby jej z tym eu4.exe: {0}"
 "Anvil would still skip it: {0}" = "Anvil i tak by ją pominął: {0}"
+"Anvil {0} in this folder is older than this Manager and would not apply settings or module switches changed here. Update Anvil on the Anvil page first." = { text = "Anvil {0} w tym folderze jest starszy niż ten Manager i nie zastosowałby zmienionych tutaj ustawień ani przełączników modułów. Najpierw zaktualizuj Anvila na stronie Anvil.", status = "draft" }
 "Anvil {0} is available." = "Dostępny jest Anvil {0}."
 "Anvil {0} is installed" = "Zainstalowany jest Anvil {0}"
 "Anvil {0} is installed and complete." = "Anvil {0} jest zainstalowany i kompletny."
@@ -291,7 +292,6 @@ status = "checked"
 "Not now" = "Nie teraz"
 "Not on the team's list" = { text = "Nie ma jej na liście zespołu", status = "draft" }
 "Not on the team's list yet" = { text = "Jeszcze nie na liście zespołu", status = "draft" }
-"Not saved" = "Nie zapisano"
 "Nothing changed" = "Nic się nie zmieniło"
 "Nothing is downloaded until you click: the list from the anvil repository on GitHub, and a plugin's zip from its GitHub release, installed only if its SHA-256 equals the list's." = "Nic nie jest pobierane, dopóki nie klikniesz: ani lista z repozytorium anvil na GitHubie, ani zip wtyczki z jej wydania na GitHubie, instalowany tylko wtedy, gdy jego SHA-256 zgadza się z listą."
 "Nothing is downloaded, installed or approved until you click. Change it later in About." = { text = "Nic nie jest pobierane, instalowane ani zatwierdzane, dopóki nie klikniesz. Zmienisz to później w zakładce O programie.", status = "draft" }
@@ -466,7 +466,7 @@ status = "checked"
 "The list was refused: {0}" = "Lista została odrzucona: {0}"
 "The next start first makes the approved copy of {0}." = { text = "Następne uruchomienie najpierw zrobi zatwierdzoną kopię {0}.", status = "draft" }
 "The next start first removes approved copies that are no longer approved." = { text = "Następne uruchomienie najpierw usunie zatwierdzone kopie, które nie są już zatwierdzone.", status = "draft" }
-"The next start first turns the old settings of {0} into module switches in anvil.toml." = { text = "Następne uruchomienie najpierw zamieni stare ustawienia {0} na przełączniki modułów w anvil.toml.", status = "draft" }
+"The next start first writes your choices for {0} in the format of this Anvil; it copies the files it replaces to anvil/data/anvil/backup." = { text = "Następne uruchomienie najpierw zapisze twoje wybory dla {0} w formacie tego Anvila; pliki, które zastępuje, skopiuje do anvil/data/anvil/backup.", status = "draft" }
 "The next start is not in safe mode" = "Następne uruchomienie nie będzie w trybie awaryjnym"
 "The next start would be in safe mode" = "Następne uruchomienie byłoby w trybie awaryjnym"
 "The overlay needs it, so it stays on here; turn it off in Anvil Manager." = { text = "Nakładka jej potrzebuje, więc tutaj zostaje włączona; wyłącz ją w Anvil Manager.", status = "draft" }
@@ -773,7 +773,6 @@ status = "checked"
 "there is no eu4.exe in this folder" = "w tym folderze nie ma eu4.exe"
 "this Anvil cannot change switches in the game" = { text = "ta wersja Anvila nie zmienia przełączników w grze", status = "draft" }
 "this Anvil has no plugins from mods" = "ten Anvil nie ma wtyczek z modów"
-"this Anvil has no settings profiles" = { text = "ten Anvil nie ma profili ustawień", status = "draft" }
 "times run to anvil-game.ready, not to Running application" = "czasy mierzone do anvil-game.ready, nie do Running application"
 "unclear" = "niejasne"
 "unclear (open cost between warm and cold)" = "niejasne (koszt otwarcia między ciepłym a zimnym)"

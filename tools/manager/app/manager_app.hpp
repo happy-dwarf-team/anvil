@@ -171,8 +171,8 @@ private:
     // The offer after an approval of a listed version with the opt-in off (design §14).
     std::string offer_id_, offer_version_;
     void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal on_refusal);
-    void save_plugin_settings(size_t i);
-    void reread_settings_of(const std::string& id);
+    bool save_choices(size_t i, PlayerState state, bool values_only, bool& reread);
+    std::string choices_locked() const;  // ADR 0023, point 17: "" when a plugin's choices can be changed here
     void ask_remove(const std::string& folder);
     void show_message(std::string title, std::string text);
     // "Retry as administrator" (design §15): the step Windows refused, run again

@@ -84,7 +84,7 @@ const ModuleSnap* find_module(const PluginSnap& plugin, std::string_view id) {
 }
 
 bool setting_pending(const SettingSnap& setting) { return setting.saved != setting.in_effect; }
-bool setting_changed(const SettingSnap& setting) { return !setting.by_profile && setting.saved != setting.default_value; }
+bool setting_changed(const SettingSnap& setting) { return setting.own; }
 
 float label_reserve(float avail, float trailing, float min_label) {
     return trailing > 0.0f && avail - trailing >= min_label ? trailing : 0.0f;
@@ -381,66 +381,13 @@ const SettingSnap* profile_selector(const PluginSnap& plugin) {
     return nullptr;
 }
 
-bool under_profile(const PluginSnap& plugin) {
-    const SettingSnap* s = profile_selector(plugin);
-    return s != nullptr && s->saved != plugin.profile.custom_value;
-}
-
-std::vector<Edit> to_custom(const PluginSnap& plugin) {
-    std::vector<Edit> out;
-    if (!under_profile(plugin)) return out;
-    for (const ModuleSnap& m : plugin.modules) out.push_back(switch_edit(plugin, m.id, Which::On, m.saved.on));
-    Edit e;
-    e.kind = Edit::Kind::ToCustom;
-    e.plugin = plugin.id;
-    out.push_back(std::move(e));
-    return out;
-}
-
-namespace {
-
-// A change of a module's switch or of a setting under a profile switches to
-// Custom first (ADR 0015, point 11).
-std::vector<Edit> custom_first(const PluginSnap& plugin, std::vector<Edit> edits) {
-    const bool switches_custom = std::any_of(edits.begin(), edits.end(), [&](const Edit& e) {
-        return (e.kind == Edit::Kind::Switch && !e.module.empty() && e.which == Which::On) ||
-               (e.kind == Edit::Kind::Setting && e.setting != plugin.profile.setting);
-    });
-    if (edits.empty() || !switches_custom || !under_profile(plugin)) return edits;
-    std::vector<Edit> out = to_custom(plugin);
-    out.insert(out.end(), edits.begin(), edits.end());
-    return out;
-}
-
-// Resets and Undo under a profile (ADR 0015): when the selector is not
-// Custom once the edits are made, the profile gives the modules' switches
-// and the settings, so the edits of those are left out.
-std::vector<Edit> follow_profile(const PluginSnap& plugin, std::vector<Edit> edits) {
-    const SettingSnap* selector = profile_selector(plugin);
-    if (selector == nullptr) return edits;
-    std::string final_value = selector->saved;
-    for (const Edit& e : edits) {
-        if (e.kind == Edit::Kind::Setting && e.setting == selector->name) final_value = e.value;
-    }
-    if (final_value == plugin.profile.custom_value) return edits;
-    std::vector<Edit> out;
-    for (Edit& e : edits) {
-        const bool follows = (e.kind == Edit::Kind::Switch && !e.module.empty() && e.which == Which::On) ||
-                             (e.kind == Edit::Kind::Setting && e.setting != selector->name);
-        if (!follows) out.push_back(std::move(e));
-    }
-    return out;
-}
-
-}  // namespace
-
 std::vector<Edit> set_where(const PluginSnap& plugin, std::string_view module, Where w) {
     std::vector<Edit> out;
     const ModuleSnap* m = module.empty() ? nullptr : find_module(plugin, module);
     if (!module.empty() && m == nullptr) return out;
     const Switches& from = m != nullptr ? m->saved : plugin.saved;
     switch_edits(plugin, module, from, with_where(from, w), out);
-    return custom_first(plugin, std::move(out));
+    return out;
 }
 
 std::vector<Edit> set_switch(const PluginSnap& plugin, std::string_view module, Which which, bool on) {
@@ -448,21 +395,20 @@ std::vector<Edit> set_switch(const PluginSnap& plugin, std::string_view module, 
     const ModuleSnap* m = module.empty() ? nullptr : find_module(plugin, module);
     if (!module.empty() && m == nullptr) return out;
     if (field(m != nullptr ? m->saved : plugin.saved, which) != on) out.push_back(switch_edit(plugin, module, which, on));
-    return custom_first(plugin, std::move(out));
+    return out;
 }
 
 std::vector<Edit> set_setting(const PluginSnap& plugin, std::string_view setting, std::string_view value) {
     std::vector<Edit> out;
     const SettingSnap* selector = profile_selector(plugin);
-    if (selector != nullptr && selector->name == setting && value == plugin.profile.custom_value && selector->saved != value &&
-        !plugin.profile.has_custom_set) {
-        // Custom with no custom set starts from the profile (point 12).
-        return to_custom(plugin);
+    if (selector != nullptr && selector->name == setting && value == plugin.profile.custom_value && !plugin.profile.has_custom_set) {
+        // Custom with nothing of the player's own and nothing set aside changes nothing (ADR 0023, point 9).
+        return out;
     }
     for (const SettingSnap& s : plugin.settings) {
         if (s.name == setting && s.saved != value) out.push_back(setting_edit(plugin, s, std::string(value)));
     }
-    return custom_first(plugin, std::move(out));
+    return out;
 }
 
 namespace {
@@ -514,9 +460,9 @@ std::string apply_in_order(const std::vector<Edit>& edits, OnRefusal on_refusal,
 std::vector<Edit> reset_setting(const PluginSnap& plugin, std::string_view setting) {
     std::vector<Edit> out;
     for (const SettingSnap& s : plugin.settings) {
-        if (s.name == setting && setting_changed(s)) out.push_back(setting_edit(plugin, s, s.default_value));
+        if (s.name == setting && setting_changed(s)) out.push_back(setting_edit(plugin, s, s.underneath));
     }
-    return follow_profile(plugin, std::move(out));
+    return out;
 }
 
 std::size_t changed_module_settings(const PluginSnap& plugin, std::string_view module) {
@@ -532,34 +478,70 @@ std::string repository_link(std::string_view repository) {
 std::vector<Edit> reset_module_settings(const PluginSnap& plugin, std::string_view module) {
     std::vector<Edit> out;
     for (const SettingSnap& s : plugin.settings) {
-        if (s.module == module && !s.locked && setting_changed(s)) out.push_back(setting_edit(plugin, s, s.default_value));
+        if (s.module == module && !s.locked && setting_changed(s)) out.push_back(setting_edit(plugin, s, s.underneath));
     }
-    return follow_profile(plugin, std::move(out));
+    return out;
 }
 
 std::vector<Edit> reset_plugin(const PluginSnap& plugin) {
     std::vector<Edit> out;
+    // The player's own entries first, each back to what is underneath; the
+    // selector last, so that choosing Automatic finds no layer to set aside.
     for (const SettingSnap& s : plugin.settings) {
-        if (!s.locked && setting_changed(s)) out.push_back(setting_edit(plugin, s, s.default_value));
+        if (!s.locked && !s.selector && setting_changed(s)) out.push_back(setting_edit(plugin, s, s.underneath));
     }
     for (const ModuleSnap& m : plugin.modules) {
-        switch_edits(plugin, m.id, m.saved, Switches{m.default_on, false, false}, out);
+        switch_edits(plugin, m.id, m.saved, Switches{m.own ? m.underneath_on : m.saved.on, false, false}, out);
     }
     Switches plugin_default = plugin.saved;  // never the plugin's own switch
     plugin_default.allow_ironman = false;
     plugin_default.allow_multiplayer = false;
     switch_edits(plugin, "", plugin.saved, plugin_default, out);
-    return follow_profile(plugin, std::move(out));
+    if (const SettingSnap* selector = profile_selector(plugin);
+        selector != nullptr && !selector->locked && !plugin.profile.base.empty() && plugin.profile.base != plugin.profile.auto_value) {
+        Edit e = setting_edit(plugin, *selector, plugin.profile.auto_value);
+        out.push_back(std::move(e));
+    }
+    return out;
 }
 
 std::vector<Edit> undo_pending(const PluginSnap& plugin) {
     std::vector<Edit> out;
     switch_edits(plugin, "", plugin.saved, plugin.in_effect, out);
+    const SettingSnap* selector = profile_selector(plugin);
+    const ProfileSnap& profile = plugin.profile;
+    if (selector != nullptr && !selector->locked && !profile.base_in_effect.empty() && profile.base != profile.base_in_effect) {
+        // The player chose another profile since (ADR 0023, point 9), which set
+        // their own choices of then aside. The layer of now goes first, so that
+        // going back to the earlier profile sets nothing aside over them; then
+        // every value and switch as it was, which the core keeps as the player's
+        // own where it is not the earlier profile's.
+        for (const SettingSnap& s : plugin.settings) {
+            if (!s.locked && !s.selector && s.own) out.push_back(setting_edit(plugin, s, s.underneath));
+        }
+        for (const ModuleSnap& m : plugin.modules) {
+            if (m.own && m.saved.on != m.underneath_on) out.push_back(switch_edit(plugin, m.id, Which::On, m.underneath_on));
+        }
+        out.push_back(setting_edit(plugin, *selector, profile.base_in_effect));
+        for (const ModuleSnap& m : plugin.modules) {
+            out.push_back(switch_edit(plugin, m.id, Which::On, m.in_effect.on));
+            Switches opt_ins = m.saved;
+            opt_ins.allow_ironman = m.in_effect.allow_ironman;
+            opt_ins.allow_multiplayer = m.in_effect.allow_multiplayer;
+            switch_edits(plugin, m.id, m.saved, opt_ins, out);
+        }
+        for (const SettingSnap& s : plugin.settings) {
+            if (!s.locked && !s.selector) out.push_back(setting_edit(plugin, s, s.in_effect));
+        }
+        return out;
+    }
     for (const ModuleSnap& m : plugin.modules) switch_edits(plugin, m.id, m.saved, m.in_effect, out);
     for (const SettingSnap& s : plugin.settings) {
-        if (!s.locked && setting_pending(s)) out.push_back(setting_edit(plugin, s, s.in_effect));
+        // The selector reads Custom while the player has choices of their own:
+        // with the same profile underneath it follows the edits around it.
+        if (!s.locked && !s.selector && setting_pending(s)) out.push_back(setting_edit(plugin, s, s.in_effect));
     }
-    return follow_profile(plugin, std::move(out));
+    return out;
 }
 
 std::vector<Edit> undo_pending(const Snapshot& snapshot) {

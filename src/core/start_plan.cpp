@@ -159,13 +159,6 @@ const PlannedPlugin* StartPlan::find(std::string_view id) const {
     return nullptr;
 }
 
-std::vector<RetiredMoveNote> carry_out_retired_move_now(const PlannedRetiredMove& move, const fs::path& anvil_toml,
-                                                        bool* anvil_toml_written, bool* settled) {
-    AnvilSettings lists = read_anvil_settings(anvil_toml);
-    return move_retired_settings(move.manifest, move.schema, move.player_file, anvil_toml, lists, true, anvil_toml_written,
-                                 moved_retired_file(anvil_toml.parent_path()), settled);
-}
-
 const PluginCheck* check_of(const PluginInventory& inventory, const StartPlan& plan, const PlannedPlugin& plugin) {
     if (plugin.local >= 0) return &inventory.local[static_cast<size_t>(plugin.local)].check;
     if (plugin.mod >= 0) {
@@ -173,6 +166,29 @@ const PluginCheck* check_of(const PluginInventory& inventory, const StartPlan& p
         return load_check(inventory, plan.mods[i], i);
     }
     return nullptr;
+}
+
+bool reads_player_layers(const Version& anvil) {
+    if (!(anvil < kLayersSince)) return true;
+    // A build between two releases carries the version of the last one: an
+    // Anvil of this build's own version reads them as this build does.
+    const std::optional<Version> own = Version::parse(ANVIL_VERSION);
+    return own && !(anvil < *own) && !(*own < anvil);
+}
+
+PlayerState player_state_of(const SettingsFile& schema, const Manifest& manifest, std::string_view id,
+                            const PlayerChoices& choices, const std::vector<PlaysetMod>& mods) {
+    static const PlayerFileText no_file;
+    const auto text = choices.settings_files.find(std::string(id));
+    const PlayerFileText& file = text != choices.settings_files.end() ? text->second : no_file;
+    PlayerInputs inputs;
+    inputs.lists = &choices.anvil_toml;
+    if (const auto recorded = choices.moved_retired.find(std::string(id)); recorded != choices.moved_retired.end()) {
+        inputs.recorded = &recorded->second;
+    }
+    inputs.earlier_start = choices.earlier_start;
+    inputs.mods = &mods;
+    return read_player_state(schema, manifest, player_file_of(schema, manifest, file), inputs);
 }
 
 StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choices, const StartConditions& conditions) {
@@ -404,7 +420,6 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
     // writes it in format 2 (point 13): of every local plugin, loading or not,
     // and of the mods' plugins that load; not in a benchmark start, which writes
     // no file (docs/spec/benchmark-v1.md §2) and reads the earlier shape in memory.
-    static const PlayerFileText no_file;
     std::set<std::string> applied;  // by id: the first plugin's choices reach plan.lists and the writes
     for (auto* list : {&plan.load, &plan.skipped}) {
         for (PlannedPlugin& p : *list) {
@@ -418,16 +433,7 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
                 }
                 continue;
             }
-            const auto text = choices.settings_files.find(p.id);
-            const PlayerFileText& file = text != choices.settings_files.end() ? text->second : no_file;
-            PlayerInputs inputs;
-            inputs.lists = &choices.anvil_toml;
-            if (const auto recorded = choices.moved_retired.find(p.id); recorded != choices.moved_retired.end()) {
-                inputs.recorded = &recorded->second;
-            }
-            inputs.earlier_start = choices.earlier_start;
-            inputs.mods = &inventory.playset.mods;
-            p.choices = read_player_state(*schema, *p.manifest, player_file_of(*schema, *p.manifest, file), inputs);
+            p.choices = player_state_of(*schema, *p.manifest, p.id, choices, inventory.playset.mods);
             const auto variable = conditions.profiles.find(p.id);
             p.effective = effective_choices(*schema, *p.manifest, *p.choices,
                                             variable != conditions.profiles.end() ? std::optional<std::string>(variable->second)
@@ -467,8 +473,10 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
                                                               "which stay for the next start to rewrite"});
                 continue;
             }
-            plan.writes.player_files.push_back(
-                {p.id, data_dir(inventory.anvil_dir, p.id) / "settings.toml", file, *p.manifest, *schema, state});
+            const auto text = choices.settings_files.find(p.id);
+            plan.writes.player_files.push_back({p.id, data_dir(inventory.anvil_dir, p.id) / "settings.toml",
+                                                text != choices.settings_files.end() ? text->second : PlayerFileText(),
+                                                *p.manifest, *schema, state});
         }
     }
     return plan;

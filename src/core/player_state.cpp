@@ -451,6 +451,8 @@ EffectiveChoices effective_choices(const SettingsFile& schema, const Manifest& m
     const std::vector<bool> under_modules = profile_modules_on(schema, manifest, e.underneath);
 
     e.values = under;
+    e.under_values = under;
+    e.under_modules = under_modules;
     e.value_from.assign(schema.settings.size(), ChoiceFrom::Default);
     for (const Setting& s : schema.settings) {
         if (s.profile_selector) continue;

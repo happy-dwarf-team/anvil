@@ -23,6 +23,9 @@ SettingSnap setting_snap(SettingFacts f, bool in_game) {
     s.default_value = std::move(f.default_value);
     s.saved = std::move(f.saved);
     s.in_effect = std::move(f.in_effect);
+    s.own = f.own;
+    s.by_profile = f.by_profile;
+    s.underneath = f.underneath.empty() ? s.default_value : std::move(f.underneath);
     // In the running game a setting that applies at once differs from the saved
     // one only by an environment override, which waits for nothing: "Undo them"
     // would save it. With the game closed it waits for the next start like any other.
@@ -44,12 +47,15 @@ ModuleSnap module_snap(ModuleFacts f) {
     m.offers = f.offers;
     m.saved = f.saved;
     m.in_effect = f.in_effect;
+    m.own = f.own;
+    m.by_profile = f.by_profile;
+    m.underneath_on = f.underneath_on.value_or(f.default_on);
     return m;
 }
 
-// ADR 0015: the selector, what Automatic gives and why, and what follows the
-// profile at the next start (every module and every setting but the selector,
-// unless the selector is saved as Custom).
+// ADR 0015, ADR 0023: the selector, what Automatic gives and why, and the
+// player's layer over the profile. The selector is "changed" while it is not
+// Automatic, and its Reset chooses Automatic.
 void apply_profile(PluginSnap& p, ProfileFacts f) {
     p.profile.setting = std::move(f.setting);
     p.profile.auto_value = std::move(f.auto_value);
@@ -57,19 +63,25 @@ void apply_profile(PluginSnap& p, ProfileFacts f) {
     p.profile.automatic_label = f.automatic_label.empty() ? f.automatic : std::move(f.automatic_label);
     p.profile.automatic = std::move(f.automatic);
     p.profile.has_custom_set = f.has_custom_set;
+    p.profile.base = std::move(f.base);
+    p.profile.base_in_effect = std::move(f.base_in_effect);
+    p.profile.underneath_label = f.underneath_label.empty() ? f.underneath : std::move(f.underneath_label);
+    p.profile.underneath = std::move(f.underneath);
+    p.profile.own = f.own;
+    p.profile.differs = f.differs;
     if (!f.mod_name.empty()) {
         const std::string mod = f.mod_version.empty() ? f.mod_name : f.mod_name + " " + f.mod_version;
         p.profile.reason = i18n::trf("Automatic chose it for the mod {0}.", {mod});
     } else {
         p.profile.reason = i18n::tr("No profile matches the enabled mods, so Automatic uses the default.");
     }
-    bool by_profile = false;
     for (SettingSnap& s : p.settings) {
         s.selector = s.name == p.profile.setting;
-        if (s.selector) by_profile = s.saved != p.profile.custom_value;
+        if (!s.selector) continue;
+        s.by_profile = false;
+        s.own = s.saved != p.profile.auto_value;
+        s.underneath = p.profile.auto_value;
     }
-    for (SettingSnap& s : p.settings) s.by_profile = by_profile && !s.selector;
-    for (ModuleSnap& m : p.modules) m.by_profile = by_profile;
 }
 
 // A plugin from a mod (design §14): the version that runs, its approval now and

@@ -52,10 +52,15 @@ struct SettingSnap {
     std::string in_effect;    // the running game's value, else the last start's
     std::string overridden;   // in the game: the value in effect when an environment
                               // variable overrides the saved one; "" for none
-    // ADR 0015: the plugin's profile selector, or a setting whose saved value
-    // a profile gives (it is "set by profile", never "changed").
-    bool selector = false;
+    // ADR 0023: where the saved value comes from, as the source says it. `own`:
+    // the player's own entry ("changed", with a Reset); `by_profile`: the settings
+    // profile underneath gives it ("set by profile"); neither: the default.
+    // `underneath` is the value without the own entry (the profile's, else the
+    // default): what a Reset goes back to.
+    bool selector = false;  // ADR 0015: the plugin's profile selector
     bool by_profile = false;
+    bool own = false;
+    std::string underneath;
 };
 
 struct ModuleSnap {
@@ -66,16 +71,24 @@ struct ModuleSnap {
     bool changes_game = false;
     bool default_on = true;  // plugin.toml's `default`
     Offers offers;
-    Switches saved;      // `on` resolved from the default and anvil.toml's lists
+    Switches saved;      // `on` as the next start has it: the player's own switch, the profile's, the default
     Switches in_effect;  // as the running game or the last start had it
-    bool by_profile = false;  // ADR 0015: `saved.on` is the profile's
+    // ADR 0023: where `saved.on` comes from. `own`: the player's own switch, or
+    // an entry of anvil.toml's module lists; `by_profile`: the profile underneath
+    // names the module. `underneath_on` is the switch without the player's own.
+    bool by_profile = false;
+    bool own = false;
+    bool underneath_on = true;
 };
 
-// ADR 0015: a plugin's settings profile. The selector itself is one of the
-// plugin's settings (`selector`), whose values are Automatic, a profile's id
-// and Custom as the app writes them: "\"auto\"" and "\"custom\"" in the
-// Manager (settings.toml's text), "auto" and "custom" in the overlay (option
-// names, as anvil.control's setting_value gives them).
+// ADR 0015, ADR 0023: a plugin's settings profile. The selector itself is one
+// of the plugin's settings (`selector`), whose values are Automatic, a
+// profile's id and Custom as the app writes them: "\"auto\"" and "\"custom\"" in
+// the Manager (settings.toml's text), "auto" and "custom" in the overlay
+// (option names, as anvil.control's setting_value gives them). The profile is a
+// layer under the player's own choices: the selector reads Custom while the
+// player has any (`own` is not 0), and the core works out every value, so the
+// model keeps no rule of its own for it.
 struct ProfileSnap {
     std::string setting;          // the selector's name; "" for a plugin without one
     std::string auto_value = "\"auto\"";
@@ -83,9 +96,18 @@ struct ProfileSnap {
     std::string automatic;        // the profile Automatic gives for the mod set (its id)
     std::string automatic_label;  // ... in the player's language
     std::string reason;           // why, in the player's language: the mod that chose it, or none
-    // The player's files hold a custom set (a value or a module switch of the
-    // plugin's own): choosing Custom returns to it.
+    // Choosing Custom has something to bring back: the player has choices of
+    // their own, or choices that were set aside when a profile was chosen.
     bool has_custom_set = false;
+    // The profile under the player's own choices, as a value of the selector
+    // (`auto_value` or a profile's): saved, and as the last start or the
+    // running game read it ("" when the source does not know).
+    std::string base;
+    std::string base_in_effect;
+    std::string underneath;        // that profile's id (Automatic resolved), and
+    std::string underneath_label;  // ... in the player's language
+    std::size_t own = 0;      // the player's own choices: values, module switches, entries of anvil.toml's lists
+    std::size_t differs = 0;  // those that differ from the profile underneath
     bool active() const { return !setting.empty(); }
 };
 
@@ -225,11 +247,12 @@ struct Snapshot {
 enum class Which { On, Ironman, Multiplayer };
 
 // One change for the app to write. A switch edit names `key` as the plugin id
-// or "<plugin>.<module>", as anvil.control's switch calls take it. ToCustom
-// (ADR 0015, point 11) makes the profile's values the plugin's custom set and
-// its selector "custom"; the model sends the profile's module switches before it.
+// or "<plugin>.<module>", as anvil.control's switch calls take it. A value or a
+// module's switch set to what is underneath (SettingSnap::underneath,
+// ModuleSnap::underneath_on) removes the player's own entry (ADR 0023, point 9),
+// which is how the resets are written.
 struct Edit {
-    enum class Kind { Switch, Setting, ToCustom } kind = Kind::Switch;
+    enum class Kind { Switch, Setting } kind = Kind::Switch;
     std::string plugin;
     std::string module;   // Switch: "" for the plugin's own switch
     Which which = Which::On;
@@ -390,16 +413,8 @@ std::vector<Edit> set_where(const PluginSnap& plugin, std::string_view module, W
 std::vector<Edit> set_switch(const PluginSnap& plugin, std::string_view module, Which which, bool on);
 std::vector<Edit> set_setting(const PluginSnap& plugin, std::string_view setting, std::string_view value);
 
-// ADR 0015.
+// ADR 0015: the plugin's profile selector, nullptr without one.
 const SettingSnap* profile_selector(const PluginSnap& plugin);
-// The plugin has a selector and it is not saved as Custom: its modules and
-// settings follow a profile at the next start.
-bool under_profile(const PluginSnap& plugin);
-// The edits that switch to Custom from the profile (point 11): each module's
-// switch as the profile has it, then ToCustom. None when not under a profile.
-// set_switch and set_setting put them before a change of a module's switch or
-// a setting under a profile, and a choice of Custom with no custom set is them.
-std::vector<Edit> to_custom(const PluginSnap& plugin);
 
 // Turning on a plugin whose dependencies are off: the plugins it turns on,
 // dependencies first, each with the plugin that needs it. `missing` lists
@@ -419,8 +434,8 @@ std::vector<Edit> edits_of(const Snapshot& snapshot, const Chain& chain);
 // None of them, nor Undo, touches a setting `locked` in a multiplayer game.
 std::vector<Edit> reset_setting(const PluginSnap& plugin, std::string_view setting);
 std::vector<Edit> reset_module_settings(const PluginSnap& plugin, std::string_view module);
-// The module's settings that differ from their default, locked ones included:
-// the count its row shows, as its setting rows mark them "changed".
+// The module's settings the player changed (their own entries), locked ones
+// included: the count its row shows, as its setting rows mark them "changed".
 std::size_t changed_module_settings(const PluginSnap& plugin, std::string_view module);
 
 // The repository a plugin names, for "Open its repository": an https://
@@ -428,10 +443,12 @@ std::size_t changed_module_settings(const PluginSnap& plugin, std::string_view m
 // otherwise, so no button is shown that would do nothing.
 std::string repository_link(std::string_view repository);
 // Settings, modules' switches and opt-ins, and the plugin's opt-ins; never the
-// plugin's own switch and never an approval. Module switches go back to their
-// `default_on`, opt-ins to not allowed.
+// plugin's own switch and never an approval. The player's own values and
+// module switches go back to what is underneath (the profile's, else the
+// default), opt-ins to not allowed, and a chosen profile back to Automatic.
 std::vector<Edit> reset_plugin(const PluginSnap& plugin);
-// Back to what is in effect: switches, opt-ins and settings that wait (not approvals).
+// Back to what is in effect: switches, opt-ins and settings that wait (not
+// approvals), and the profile underneath when the player chose another since.
 std::vector<Edit> undo_pending(const PluginSnap& plugin);
 std::vector<Edit> undo_pending(const Snapshot& snapshot);
 
