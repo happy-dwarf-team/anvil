@@ -49,12 +49,15 @@ registered stays registered for as long as a plugin may ask for it. This ADR pic
    ```
 
    "On this game build" counts: a command type whose symbols a port declared absent is not supported, so a caller
-   learns it before it posts. A service gets `supports` with its first new value after this ADR, and its first list of
-   capabilities names the values it had already, so a caller asks one way for old and new values alike.
+   learns it before it posts. A service gets `supports` with its first new value after this ADR. Its first list names
+   the values it had already that came after the function they belong to or that a game build may lack, and every
+   event it documents, so a caller asks one way for old and new values alike. A value that came with its function and
+   that every build has needs no number: `*_HAS` for that function says it.
 3. **A provider without `supports` is older than the rule for that service.** The header says, next to the list,
-   what such a provider has (for `anvil-game` 1.28 and older: the command types by the version the caller found, the
-   1.26 province flags when `province_key` exists, `STATE` when `values` is nonzero), and the SDKs' typed wrappers do
-   that fallback for the caller. The fallback is written once and never grows.
+   what such a provider has (for `anvil-game` 1.28 and older: the command types by the version the caller found; the
+   1.26 province flags when `province_key` exists; `STATE` only in an answer whose `values` is nonzero; an event by a
+   function of `anvil-game.game` from its release or later), and the SDKs' typed wrappers do that fallback for the
+   caller, answering no where only an answer can tell (`STATE`). The fallback is written once and never grows.
 4. **A service version is for a change of documented behaviour only** (ADR 0001): what an existing function does,
    when, on which thread, with which results. A version never announces a new function or a new value.
    - When one table can keep both promises, the provider registers the same table under both numbers
