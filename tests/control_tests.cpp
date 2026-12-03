@@ -323,7 +323,7 @@ void control_tests() {
         CHECK(set_trusted_list(file, true, error) && read_file(file) == "trusted_list = true\n");
         CHECK(read_anvil_settings(file).trusted_list);
         CHECK(set_trusted_list(file, false, error) && read_file(file) == "trusted_list = false\n");
-        CHECK(!read_anvil_settings(file).trusted_list && !fs::exists(dir / "anvil" / "anvil.toml.tmp"));
+        CHECK(!read_anvil_settings(file).trusted_list && !fs::exists(dir / "anvil" / "anvil.toml.anvil-new"));
     });
 
     run("anvil.toml edit: the file is replaced in one step", [] {
@@ -335,7 +335,7 @@ void control_tests() {
         write_file(file, "# mine\nenabled = true\ndisabled_plugins = [\"a\"]  # player\nprofile = false\n");
         CHECK(add_disabled_plugin(file, "tongs", error));
         CHECK(read_file(file) == "# mine\nenabled = true\ndisabled_plugins = [\"a\", \"tongs\"]  # player\nprofile = false\n");
-        CHECK(!fs::exists(dir / "anvil" / "anvil.toml.tmp"));
+        CHECK(!fs::exists(dir / "anvil" / "anvil.toml.anvil-new"));
         const AnvilSettings read = read_anvil_settings(file);
         CHECK(read.error.empty() && read.disabled_plugins == std::vector<std::string>({"a", "tongs"}));
         CHECK(add_disabled_plugin(file, "tongs", error));  // already listed
