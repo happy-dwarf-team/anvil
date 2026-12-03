@@ -153,6 +153,9 @@ pub const ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST: u32 = 257;
 pub const ANVIL_GAME_CAMERA_LOCKED: u32 = 1;
 pub const ANVIL_GAME_CAMERA_SERVICE: &[u8; 18] = b"anvil-game.camera\0";
 pub const ANVIL_GAME_CAMERA_SERVICE_VERSION: u32 = 1;
+pub const ANVIL_GAME_PRIMITIVES_SERVICE: &[u8; 22] = b"anvil-game.primitives\0";
+pub const ANVIL_GAME_PRIMITIVES_SERVICE_VERSION: u32 = 1;
+pub const ANVIL_GAME_CONSOLE_MAX_TOKENS: u32 = 64;
 pub const ANVIL_OVERLAY_ID: &[u8; 14] = b"anvil-overlay\0";
 pub const ANVIL_PANEL_SERVICE: &[u8; 20] = b"anvil-overlay.panel\0";
 pub const ANVIL_PANEL_SERVICE_VERSION: u32 = 1;
@@ -2417,6 +2420,120 @@ const _: () = {
     [
         "Offset of field: AnvilGameCameraService::pan",
     ][::core::mem::offset_of!(AnvilGameCameraService, pan) - 16usize];
+};
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct AnvilGameString {
+    pub text: AnvilGameString__bindgen_ty_1,
+    pub length: u64,
+    pub capacity: u64,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union AnvilGameString__bindgen_ty_1 {
+    pub buffer: [core::ffi::c_char; 16usize],
+    pub pointer: *mut core::ffi::c_char,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of AnvilGameString__bindgen_ty_1",
+    ][::core::mem::size_of::<AnvilGameString__bindgen_ty_1>() - 16usize];
+    [
+        "Alignment of AnvilGameString__bindgen_ty_1",
+    ][::core::mem::align_of::<AnvilGameString__bindgen_ty_1>() - 8usize];
+    [
+        "Offset of field: AnvilGameString__bindgen_ty_1::buffer",
+    ][::core::mem::offset_of!(AnvilGameString__bindgen_ty_1, buffer) - 0usize];
+    [
+        "Offset of field: AnvilGameString__bindgen_ty_1::pointer",
+    ][::core::mem::offset_of!(AnvilGameString__bindgen_ty_1, pointer) - 0usize];
+};
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AnvilGameString"][::core::mem::size_of::<AnvilGameString>() - 32usize];
+    [
+        "Alignment of AnvilGameString",
+    ][::core::mem::align_of::<AnvilGameString>() - 8usize];
+    [
+        "Offset of field: AnvilGameString::text",
+    ][::core::mem::offset_of!(AnvilGameString, text) - 0usize];
+    [
+        "Offset of field: AnvilGameString::length",
+    ][::core::mem::offset_of!(AnvilGameString, length) - 16usize];
+    [
+        "Offset of field: AnvilGameString::capacity",
+    ][::core::mem::offset_of!(AnvilGameString, capacity) - 24usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilGamePrimitivesService {
+    pub size: u32,
+    pub alloc: ::core::option::Option<
+        unsafe extern "C" fn(size: u64) -> *mut core::ffi::c_void,
+    >,
+    pub free: ::core::option::Option<
+        unsafe extern "C" fn(memory: *mut core::ffi::c_void),
+    >,
+    pub string_assign: ::core::option::Option<
+        unsafe extern "C" fn(
+            text: *mut AnvilGameString,
+            chars: *const core::ffi::c_char,
+            count: u64,
+        ) -> *mut AnvilGameString,
+    >,
+    pub string_free: ::core::option::Option<
+        unsafe extern "C" fn(text: *mut AnvilGameString),
+    >,
+    pub root: ::core::option::Option<
+        unsafe extern "C" fn(out: *mut usize) -> AnvilResult,
+    >,
+    pub date_now: ::core::option::Option<
+        unsafe extern "C" fn(out: *mut AnvilGameDate, hours: *mut i32) -> AnvilResult,
+    >,
+    pub console: ::core::option::Option<
+        unsafe extern "C" fn(
+            tokens: *const *const core::ffi::c_char,
+            count: u32,
+            utf8: *mut core::ffi::c_char,
+            capacity: u32,
+            length: *mut u32,
+            success: *mut i32,
+        ) -> AnvilResult,
+    >,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of AnvilGamePrimitivesService",
+    ][::core::mem::size_of::<AnvilGamePrimitivesService>() - 64usize];
+    [
+        "Alignment of AnvilGamePrimitivesService",
+    ][::core::mem::align_of::<AnvilGamePrimitivesService>() - 8usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::size",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, size) - 0usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::alloc",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, alloc) - 8usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::free",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, free) - 16usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::string_assign",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, string_assign) - 24usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::string_free",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, string_free) - 32usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::root",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, root) - 40usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::date_now",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, date_now) - 48usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::console",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, console) - 56usize];
 };
 #[repr(C)]
 #[derive(Debug)]
