@@ -1,6 +1,7 @@
 // The Plugins tab's view model (src/ui/plugin_model.hpp; ADR 0013, point 9;
 // docs/ui-guidelines.md §5), on made-up snapshots.
 #include "ui/list_origin.hpp"
+#include "ui/plugin_facts.hpp"
 #include "ui/plugin_model.hpp"
 #include "ui/line_breaks.hpp"
 
@@ -911,6 +912,230 @@ void warning_tests() {
     });
 }
 
+// The one builder of the snapshot (ui/plugin_facts.hpp): the rules both apps'
+// entries follow, whatever the source of the facts.
+PluginFacts facts(const std::string& id) {
+    PluginFacts f;
+    f.id = id;
+    f.name = id + " name";
+    f.version = "1.0.0";
+    return f;
+}
+
+SettingFacts setting_facts(const std::string& name, const std::string& saved, const std::string& in_effect, bool restart) {
+    SettingFacts s;
+    s.name = name;
+    s.default_value = saved;
+    s.saved = saved;
+    s.in_effect = in_effect;
+    s.restart = restart;
+    return s;
+}
+
+ModFacts mod_facts(ModState state, const std::string& version, const std::string& approved_version) {
+    ModFacts m;
+    m.state = state;
+    m.version = version;
+    m.approved_version = approved_version;
+    m.approval = !approved_version.empty();
+    return m;
+}
+
+void builder_tests() {
+    run("builder: an id stands in for a missing name, and a setting's name for its label", [] {
+        PluginFacts f = facts("p");
+        f.name.clear();
+        ModuleFacts named;
+        named.id = "m";
+        named.name = "Module";
+        ModuleFacts bare;
+        bare.id = "n";
+        f.modules = {named, bare};
+        SettingFacts labelled = setting_facts("x", "1", "1", false);
+        labelled.label = "X";
+        f.settings = {labelled, setting_facts("y", "1", "1", false)};
+        const PluginSnap p = plugin_snap(f);
+        CHECK(p.id == "p" && p.name == "p" && p.version == "1.0.0");
+        CHECK(p.modules.size() == 2 && p.modules[0].name == "Module" && p.modules[1].name == "n" && p.modules[1].id == "n");
+        CHECK(p.settings.size() == 2 && p.settings[0].label == "X" && p.settings[1].label == "y" && p.settings[1].name == "y");
+    });
+    run("builder: a plugin changes the game when it or one of its modules does", [] {
+        PluginFacts f = facts("p");
+        CHECK(!plugin_snap(f).changes_game);
+        ModuleFacts m;
+        m.id = "m";
+        m.changes_game = true;
+        f.modules = {m};
+        const PluginSnap p = plugin_snap(f);
+        CHECK(p.changes_game && p.modules[0].changes_game);
+        PluginFacts own = facts("q");
+        own.changes_game = true;
+        CHECK(plugin_snap(own).changes_game);
+    });
+    run("builder: the required plugins are the non-optional ones, each once", [] {
+        PluginFacts f = facts("p");
+        f.required = {{"a", false}, {"b", true}, {"a", false}, {"anvil-game", false}};
+        CHECK(plugin_snap(f).requires_ids == std::vector<std::string>({"a", "anvil-game"}));
+    });
+    run("builder: only the running game has an overridden setting", [] {
+        PluginFacts f = facts("p");
+        f.settings = {setting_facts("live", "1", "2", false), setting_facts("restart", "1", "2", true)};
+        // With the game closed both wait for the next start.
+        const PluginSnap closed = plugin_snap(f);
+        CHECK(closed.settings[0].overridden.empty() && closed.settings[0].in_effect == "2" && closed.settings[0].saved == "1");
+        CHECK(closed.settings[1].overridden.empty() && closed.settings[1].in_effect == "2");
+        // In the game a setting that applies at once differs only by an override, which waits for nothing.
+        f.in_game = true;
+        const PluginSnap running = plugin_snap(f);
+        CHECK(running.settings[0].overridden == "2" && running.settings[0].in_effect == "1" && running.settings[0].saved == "1");
+        CHECK(running.settings[1].overridden.empty() && running.settings[1].in_effect == "2");
+    });
+    run("builder: a profile marks the selector, and what follows it unless the selector is Custom", [] {
+        PluginFacts f = facts("p");
+        ModuleFacts m;
+        m.id = "m";
+        f.modules = {m};
+        f.settings = {setting_facts("profile", "\"auto\"", "\"auto\"", true), setting_facts("x", "1", "1", false)};
+        ProfileFacts profile;
+        profile.setting = "profile";
+        profile.automatic = "mt3";
+        profile.mod_name = "Meiou";
+        profile.mod_version = "3.0";
+        profile.has_custom_set = true;
+        f.profile = profile;
+        const PluginSnap p = plugin_snap(f);
+        CHECK(p.profile.active() && p.profile.setting == "profile" && p.profile.automatic == "mt3" && p.profile.has_custom_set);
+        CHECK(p.profile.automatic_label == "mt3");  // the id stands in for a missing label
+        CHECK(p.profile.reason == "Automatic chose it for the mod Meiou 3.0.");
+        CHECK(p.settings[0].selector && !p.settings[0].by_profile);
+        CHECK(!p.settings[1].selector && p.settings[1].by_profile && p.modules[0].by_profile);
+        CHECK(under_profile(p));
+
+        f.settings[0].saved = "\"custom\"";
+        f.profile->automatic_label = "M&T 3";
+        f.profile->mod_name.clear();
+        const PluginSnap custom = plugin_snap(f);
+        CHECK(custom.settings[0].selector && !custom.settings[1].by_profile && !custom.modules[0].by_profile);
+        CHECK(custom.profile.automatic_label == "M&T 3");
+        CHECK(custom.profile.reason == "No profile matches the enabled mods, so Automatic uses the default.");
+        CHECK(!plugin_snap(facts("q")).profile.active());
+    });
+    run("builder: a profile's Automatic and Custom are compared in the app's own value form", [] {
+        PluginFacts f = facts("p");
+        f.settings = {setting_facts("profile", "custom", "custom", true), setting_facts("x", "1", "1", false)};
+        ProfileFacts profile;
+        profile.setting = "profile";
+        profile.auto_value = "auto";
+        profile.custom_value = "custom";
+        f.profile = profile;
+        const PluginSnap custom = plugin_snap(f);
+        CHECK(custom.profile.auto_value == "auto" && custom.profile.custom_value == "custom" && !custom.settings[1].by_profile);
+        f.settings[0].saved = "auto";
+        CHECK(plugin_snap(f).settings[1].by_profile);
+    });
+    run("builder: a plugin from a mod shows the version that runs and the update that waits", [] {
+        PluginFacts f = facts("p");
+        f.origin = Origin::FromMod;
+        f.mod = mod_facts(ModState::Approved, "1.1.0", "1.1.0");
+        const PluginSnap approved = plugin_snap(f);
+        CHECK(approved.version == "1.1.0" && approved.approved && approved.approved_in_effect && approved.update_waits.empty());
+        CHECK(!approved.approved_by_list);
+
+        f.mod = mod_facts(ModState::UpdatePending, "1.2.0", "1.1.0");
+        const PluginSnap update = plugin_snap(f);
+        CHECK(update.version == "1.1.0" && update.update_waits == "1.2.0" && update.approved && update.approved_in_effect);
+        // Approved in this game: nothing waits for the player any more.
+        f.mod->approved_next = true;
+        f.mod->approved_next_by_list = true;
+        const PluginSnap taken = plugin_snap(f);
+        CHECK(taken.update_waits.empty() && taken.approved && taken.approved_by_list);
+    });
+    run("builder: an approval for another mod leaves a plugin pending, and a revoked one is not approved", [] {
+        PluginFacts f = facts("p");
+        f.origin = Origin::FromMod;
+        f.mod = mod_facts(ModState::Pending, "1.0.0", "1.0.0");
+        const PluginSnap other = plugin_snap(f);
+        CHECK(!other.approved && !other.approved_in_effect && other.version == "1.0.0");
+        f.mod->approved_next = true;
+        const PluginSnap now = plugin_snap(f);
+        CHECK(now.approved && !now.approved_in_effect && !now.approved_by_list);
+
+        f.mod = mod_facts(ModState::Approved, "1.0.0", "1.0.0");
+        f.mod->approval_by_list = true;
+        CHECK(plugin_snap(f).approved_by_list);
+        f.mod->revoked_next = true;
+        const PluginSnap revoked = plugin_snap(f);
+        CHECK(!revoked.approved && revoked.approved_in_effect && !revoked.approved_by_list);
+    });
+    run("builder: an update the list does not have yet, of a listed version, says which copy keeps running", [] {
+        PluginFacts f = facts("p");
+        f.origin = Origin::FromMod;
+        f.mod = mod_facts(ModState::UpdatePending, "1.2.0", "1.1.0");
+        OriginFacts listed;
+        listed.level = SourceLevel::Verified;
+        f.mod->approved_source = listed;
+        const PluginSnap p = plugin_snap(f);
+        CHECK(p.approved_source && p.approved_source->level == SourceLevel::Verified);
+        CHECK(p.source.update_not_listed == "1.2.0" && p.source.keeps_running == "1.1.0");
+        // A listed update needs no such note, and without an update the approved copy's facts are not shown.
+        f.source.level = SourceLevel::Verified;
+        CHECK(plugin_snap(f).source.update_not_listed.empty());
+        f.source = OriginFacts{};
+        f.mod->state = ModState::Approved;
+        CHECK(!plugin_snap(f).approved_source);
+    });
+    run("builder: the core's names of a mod plugin's state", [] {
+        CHECK(mod_state_named("approved") == ModState::Approved && mod_state_named("update-pending") == ModState::UpdatePending);
+        CHECK(mod_state_named("pending") == ModState::Pending && mod_state_named("conflict") == ModState::Conflict);
+        CHECK(mod_state_named("shadowed") == ModState::Shadowed && mod_state_named("invalid") == ModState::Invalid);
+        CHECK(mod_state_named("something new") == ModState::Invalid);
+    });
+    run("builder: the plan's verdict by its code, with a reason only when the plugin cannot load", [] {
+        const anvil::i18n::Message reason("needs a newer Anvil");
+        const LoadState loads = load_state(true, "", "", {}, reason);
+        CHECK(loads.loads && loads.why == LoadState::Why::None && loads.reason.empty());
+        CHECK(load_state(false, "off", "", {}, reason).why == LoadState::Why::Off);
+        const LoadState needs = load_state(false, "needs", "b", {"a"}, reason);
+        CHECK(needs.why == LoadState::Why::NeedsPlugin && needs.missing == "b" && needs.through == std::vector<std::string>({"a"}));
+        CHECK(needs.reason.empty() && !needs.loads);
+        CHECK(load_state(false, "not-installed", "b", {}, reason).why == LoadState::Why::NotInstalled);
+        CHECK(load_state(false, "approval", "", {}, reason).why == LoadState::Why::WaitsForApproval);
+        const LoadState cannot = load_state(false, "cannot-load", "", {}, reason);
+        CHECK(cannot.why == LoadState::Why::CannotLoad && cannot.reason == "needs a newer Anvil");
+        // A code this Anvil does not know, of a plugin that does not load.
+        const LoadState unknown = load_state(false, "quarantined", "", {}, reason);
+        CHECK(unknown.why == LoadState::Why::CannotLoad && unknown.reason == "needs a newer Anvil");
+        const LoadState own = cannot_load("Another plugin has this id.");
+        CHECK(!own.loads && own.why == LoadState::Why::CannotLoad && own.reason == "Another plugin has this id.");
+    });
+    run("builder: a reason of a plugin from a mod leaves the mod's name to the detail", [] {
+        const anvil::i18n::Message inner("needs a newer Anvil");
+        const anvil::i18n::Message wrapped("from_mod", {anvil::i18n::Message("Some Mod"), anvil::i18n::Message("workshop"), inner});
+        CHECK(reason_text(wrapped) == "needs a newer Anvil");
+        CHECK(reason_text(inner) == "needs a newer Anvil");
+        CHECK(load_state(false, "cannot-load", "", {}, wrapped).reason == "needs a newer Anvil");
+    });
+    run("builder: the entry carries the source's outcome of this start and its origin", [] {
+        PluginFacts f = facts("p");
+        f.description = "About p";
+        f.origin = Origin::WithAnvil;
+        f.offers = {true, false};
+        f.saved = {false, true, false};
+        f.in_effect = {true, false, false};
+        f.next = load_state(false, "off", "", {}, {});
+        f.runs = true;
+        f.failed = true;
+        f.failed_reason = "init failed";
+        f.needed_here = true;
+        f.source.standard = true;
+        const PluginSnap p = plugin_snap(f);
+        CHECK(p.description == "About p" && p.origin == Origin::WithAnvil && p.offers.ironman && !p.offers.multiplayer);
+        CHECK(!p.saved.on && p.saved.allow_ironman && p.in_effect.on && !p.in_effect.allow_ironman);
+        CHECK(p.next.why == LoadState::Why::Off && p.runs && p.failed && p.failed_reason == "init failed" && p.needed_here);
+        CHECK(p.source.standard && !p.approved && !p.approved_source);
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -927,6 +1152,7 @@ int main() {
     selector_tests();
     origin_tests();
     warning_tests();
+    builder_tests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

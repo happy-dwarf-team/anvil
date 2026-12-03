@@ -6,6 +6,7 @@
 #include "i18n/message.hpp"
 #include "i18n/translate.hpp"
 #include "ui/list_origin.hpp"
+#include "ui/plugin_facts.hpp"
 
 #include <algorithm>
 
@@ -21,72 +22,62 @@ bool listed(const std::vector<std::string>& list, const std::string& id) {
 
 fs::path widen(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }
 
-// The required plugins, for turn_on_chain and needed_by: the plan's manifest
-// has the dependency on anvil-game that affects_gameplay implies.
-std::vector<std::string> required(const Manifest& m) {
-    std::vector<std::string> ids;
-    for (const Dependency& d : m.dependencies) {
-        if (!d.optional) ids.push_back(d.id);
-    }
-    return ids;
-}
-
-// A reason for the player: from a mod, the card already names the mod.
-i18n::Message own_reason(const i18n::Message& why) {
-    return why.code == "from_mod" && why.args.size() == 3 ? why.args[2] : why;
+// The plugins [[dependencies]] names: the plan's manifest has the dependency
+// on anvil-game that affects_gameplay implies.
+std::vector<mui::RequiredFacts> required(const Manifest& m) {
+    std::vector<mui::RequiredFacts> out;
+    for (const Dependency& d : m.dependencies) out.push_back({d.id, d.optional});
+    return out;
 }
 
 // The plan's verdict on a plugin (ADR 0014), as the model takes it.
 mui::LoadState verdict(const PlannedPlugin& p) {
-    mui::LoadState s;
-    s.loads = p.loads();
-    switch (p.not_loading) {
-    case NotLoading::None: s.why = mui::LoadState::Why::None; break;
-    case NotLoading::Off: s.why = mui::LoadState::Why::Off; break;
-    case NotLoading::NeedsPlugin: s.why = mui::LoadState::Why::NeedsPlugin; break;
-    case NotLoading::NotInstalled: s.why = mui::LoadState::Why::NotInstalled; break;
-    case NotLoading::WaitsForApproval: s.why = mui::LoadState::Why::WaitsForApproval; break;
-    case NotLoading::CannotLoad: s.why = mui::LoadState::Why::CannotLoad; break;
-    }
-    s.missing = p.missing;
-    s.through = p.through;
-    if (s.why == mui::LoadState::Why::CannotLoad) s.reason = i18n::text(own_reason(p.why.empty() ? i18n::Message(p.reason) : p.why));
-    return s;
+    return mui::load_state(p.loads(), not_loading_name(p.not_loading), p.missing, p.through,
+                           p.why.empty() ? i18n::Message(p.reason) : p.why);
 }
 
-void fill_from_manifest(mui::PluginSnap& p, PluginSource& source, const Manifest& m, const AnvilSettings& toml,
-                        const PluginText& text) {
+// What plugin.toml and anvil.toml say of a plugin. Each module's switch is the
+// plan's, which is anvil.toml's or the settings profile's (ADR 0015); an entry
+// the plan does not have (a shadowed one) shows anvil.toml's.
+void fill_from_manifest(mui::PluginFacts& p, PluginSource& source, const Manifest& m, const PlannedPlugin* planned,
+                        const AnvilSettings& toml, const PluginText& text) {
+    const auto told = [&](const std::string& english) { return english.empty() ? std::string() : text(m.folder, english); };
     p.id = m.id;
-    p.name = m.name.empty() ? m.id : text(m.folder, m.name);
+    p.name = m.name;  // a plugin's name is not translated (design §5.4)
     p.version = m.version.to_string();
-    p.description = m.description.empty() ? std::string() : text(m.folder, m.description);
-    p.changes_game = affects_gameplay_anywhere(m);
+    p.description = told(m.description);
+    p.changes_game = m.affects_gameplay;
     p.offers = {m.allow_ironman == Allow::OptIn, m.allow_multiplayer == Allow::OptIn};
     p.saved = {!listed(toml.disabled_plugins, m.id), listed(toml.allow_ironman, m.id), listed(toml.allow_multiplayer, m.id)};
-    p.requires_ids = required(m);
-    // Where its code comes from, as plugin.toml says it; the team's list adds its word later (ADR 0016).
-    p.source = mui::declared_origin(m.repository);
-    for (const Module& mod : m.modules) {
+    p.in_effect = p.saved;
+    p.required = required(m);
+    const bool planned_modules = planned != nullptr && planned->modules_on.size() == m.modules.size();
+    for (size_t k = 0; k < m.modules.size(); ++k) {
+        const Module& mod = m.modules[k];
         const std::string key = module_key(m, mod);
-        mui::ModuleSnap s;
-        s.id = mod.id;
-        s.name = mod.name.empty() ? mod.id : text(m.folder, mod.name);
-        s.description = mod.description.empty() ? std::string() : text(m.folder, mod.description);
-        s.group = mod.group.empty() ? std::string() : text(m.folder, mod.group);
-        s.changes_game = mod.affects_gameplay;
-        s.default_on = mod.enabled_by_default;
-        s.offers = {mod.allow_ironman == Allow::OptIn, mod.allow_multiplayer == Allow::OptIn};
-        s.saved = {module_enabled(toml, key, mod.enabled_by_default), listed(toml.allow_ironman, key),
-                   listed(toml.allow_multiplayer, key)};
-        s.in_effect = s.saved;
-        p.modules.push_back(std::move(s));
+        const bool on = planned_modules ? planned->modules_on[k] : module_enabled(toml, key, mod.enabled_by_default);
+        mui::ModuleFacts f;
+        f.id = mod.id;
+        f.name = told(mod.name);
+        f.description = told(mod.description);
+        f.group = told(mod.group);
+        f.changes_game = mod.affects_gameplay;
+        f.default_on = mod.enabled_by_default;
+        f.offers = {mod.allow_ironman == Allow::OptIn, mod.allow_multiplayer == Allow::OptIn};
+        f.saved = {on, listed(toml.allow_ironman, key), listed(toml.allow_multiplayer, key)};
+        f.in_effect = f.saved;
+        p.modules.push_back(std::move(f));
     }
     source.manifest = m;
     source.player_file = fs::path("anvil") / "data" / widen(m.id) / "settings.toml";
 }
 
-void fill_settings(mui::PluginSnap& p, PluginSource& source, const fs::path& game_dir, const PluginText& text) {
+// The plugin's settings as the next start reads them (ADR 0015: the profile's
+// values unless the selector is Custom), and its profile selector.
+void fill_settings(mui::PluginFacts& p, PluginSource& source, const fs::path& game_dir, const PlannedPlugin* planned,
+                   const AnvilSettings& toml, const PluginText& text) {
     const Manifest& m = *source.manifest;
+    const auto told = [&](const std::string& english) { return english.empty() ? std::string() : text(m.folder, english); };
     source.player_file = game_dir / source.player_file;
     if (m.settings.empty()) return;
     const SettingsFileResult schema = load_settings(m.folder / widen(m.settings));
@@ -99,72 +90,46 @@ void fill_settings(mui::PluginSnap& p, PluginSource& source, const fs::path& gam
     source.settings_warnings = std::move(player.warnings);
     source.player_text = std::move(player.file_text);
     for (const Setting& setting : source.schema->settings) {
-        const SettingValue value = player.values[setting.id].value_or(setting.default_value);
-        source.values.push_back(value);
-        mui::SettingSnap s;
+        source.values.push_back(player.values[setting.id].value_or(setting.default_value));
+    }
+    // What Automatic gives for the mod set is the plan's answer.
+    const Setting* selector = source.schema->selector();
+    const ProfileResolution* resolution = planned != nullptr && planned->profile ? &*planned->profile : nullptr;
+    if (selector != nullptr) source.automatic = resolution != nullptr ? resolution->automatic : std::string(kProfileDefault);
+    const std::vector<SettingValue> next = next_values(source);
+    for (const Setting& setting : source.schema->settings) {
+        mui::SettingFacts s;
         s.name = setting.name;
-        s.label = setting.label.empty() ? setting.name : text(m.folder, setting.label);
-        s.description = setting.description.empty() ? std::string() : text(m.folder, setting.description);
-        s.group = setting.group.empty() ? std::string() : text(m.folder, setting.group);
+        s.label = told(setting.label);
+        s.description = told(setting.description);
+        s.group = told(setting.group);
         s.module = setting.module;
         s.advanced = setting.advanced;
         s.counts = setting_counts(setting, m);
         s.restart = setting.restart;
         s.default_value = value_text(setting, setting.default_value);
-        s.saved = value_text(setting, value);
+        s.saved = value_text(setting, next[setting.id]);
         s.in_effect = s.saved;
         p.settings.push_back(std::move(s));
     }
-}
-
-// ADR 0015: the selector, the profile's values and module switches as the
-// next start has them, and what Automatic gives for the mod set.
-void fill_profile(mui::PluginSnap& p, PluginSource& source, const PlannedPlugin* planned, const AnvilSettings& toml,
-                  const PluginText& text) {
-    if (!source.schema || !source.manifest) return;
-    const Setting* selector = source.schema->selector();
     if (selector == nullptr) return;
-    const Manifest& m = *source.manifest;
-    const ProfileResolution* resolution = planned != nullptr && planned->profile ? &*planned->profile : nullptr;
-    source.automatic = resolution != nullptr ? resolution->automatic : std::string(kProfileDefault);
-    p.profile.setting = selector->name;
-    p.profile.automatic = source.automatic;
-    const Profile* automatic = source.schema->find_profile(source.automatic);
-    p.profile.automatic_label = automatic != nullptr ? text(m.folder, automatic->label) : source.automatic;
-    if (resolution != nullptr && !resolution->mod_name.empty()) {
-        const std::string mod = resolution->mod_version.empty() ? resolution->mod_name
-                                                                : resolution->mod_name + " " + resolution->mod_version;
-        p.profile.reason = i18n::trf("Automatic chose it for the mod {0}.", {mod});
-    } else {
-        p.profile.reason = i18n::tr("No profile matches the enabled mods, so Automatic uses the default.");
+    mui::ProfileFacts f;
+    f.setting = selector->name;
+    f.automatic = source.automatic;
+    if (const Profile* automatic = source.schema->find_profile(source.automatic)) f.automatic_label = told(automatic->label);
+    if (resolution != nullptr) {
+        f.mod_name = resolution->mod_name;
+        f.mod_version = resolution->mod_version;
     }
-    bool custom_set = false;
+    // The custom set: a value of the player's file or a module switch of anvil.toml, as the core counts it.
     for (const Setting& s : source.schema->settings) {
-        if (!s.profile_selector && source.values[s.id] != s.default_value) custom_set = true;
+        if (!s.profile_selector && source.values[s.id] != s.default_value) f.has_custom_set = true;
     }
     for (const Module& mod : m.modules) {
         const std::string key = module_key(m, mod);
-        if (listed(toml.enabled_modules, key) || listed(toml.disabled_modules, key)) custom_set = true;
+        if (listed(toml.enabled_modules, key) || listed(toml.disabled_modules, key)) f.has_custom_set = true;
     }
-    p.profile.has_custom_set = custom_set;
-    const std::vector<SettingValue> next = next_values(source);
-    const bool by_profile = next[selector->id].integer != static_cast<int64_t>(selector->options.size() - 1);
-    for (const Setting& s : source.schema->settings) {
-        mui::SettingSnap& snap = p.settings[s.id];
-        snap.saved = value_text(s, next[s.id]);
-        snap.in_effect = snap.saved;
-        snap.selector = s.profile_selector;
-        snap.by_profile = by_profile && !s.profile_selector;
-    }
-    if (by_profile) {
-        const std::string& chosen = selector->options[static_cast<size_t>(source.values[selector->id].integer)].name;
-        const std::vector<bool> on = profile_modules_on(*source.schema, m, chosen == kProfileAuto ? source.automatic : chosen);
-        for (size_t k = 0; k < p.modules.size() && k < on.size(); ++k) {
-            p.modules[k].saved.on = on[k];
-            p.modules[k].in_effect.on = on[k];
-            p.modules[k].by_profile = true;
-        }
-    }
+    p.profile = std::move(f);
 }
 
 }  // namespace
@@ -191,33 +156,34 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
     // What the team's list says of each folder hash (ADR 0016): the report read
     // it from the freshest copy of this run; the versions kept are the player's.
     const mui::KeptHashes kept = read_withdrawn_kept(game_dir / "anvil");
+    // The facts become the model's entry by the builder the overlay uses too (ui/plugin_facts.hpp).
+    const auto add = [&out](mui::PluginFacts facts, PluginSource source) {
+        out.model.plugins.push_back(mui::plugin_snap(std::move(facts)));
+        out.sources.push_back(std::move(source));
+    };
     for (const cli::GamePlugin& plugin : report.plugins) {
-        mui::PluginSnap p;
+        mui::PluginFacts p;
         PluginSource source;
         source.folder = plugin.folder;
         const PlannedPlugin* planned = cli::planned(report, plugin);
         if (planned != nullptr && planned->manifest) {
-            fill_from_manifest(p, source, *planned->manifest, toml, text);
+            fill_from_manifest(p, source, *planned->manifest, planned, toml, text);
             source.standard = listed(standard_plugins, planned->id);
             p.origin = source.standard ? mui::Origin::WithAnvil : mui::Origin::Own;
-            p.source.standard = source.standard;
-            fill_settings(p, source, game_dir, text);
-            fill_profile(p, source, planned, toml, text);
+            fill_settings(p, source, game_dir, planned, toml, text);
             p.source = mui::origin_of(plugin.list, plugin.hash, kept);
             p.source.standard = source.standard;
         } else {
             // A folder whose plugin.toml cannot be read: an entry that cannot load.
             p.id = plugin.folder;
-            p.name = plugin.folder;
             p.saved.on = !listed(toml.disabled_plugins, plugin.folder);
+            p.in_effect = p.saved;
         }
         if (planned != nullptr) p.next = verdict(*planned);
-        p.in_effect = p.saved;
-        out.model.plugins.push_back(std::move(p));
-        out.sources.push_back(std::move(source));
+        add(std::move(p), std::move(source));
     }
     for (const cli::GameModPlugin& mod : report.mod_plugins) {
-        mui::PluginSnap p;
+        mui::PluginFacts p;
         PluginSource source;
         source.mod = &mod;
         const PlannedPlugin* planned = cli::planned(report, mod);
@@ -227,42 +193,30 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         // the next start makes does not exist yet.
         if (manifest && mod.report.manifest) manifest->folder = mod.report.manifest->folder;
         if (manifest) {
-            fill_from_manifest(p, source, *manifest, toml, text);
-            fill_settings(p, source, game_dir, text);
-            fill_profile(p, source, planned, toml, text);
+            fill_from_manifest(p, source, *manifest, planned, toml, text);
+            fill_settings(p, source, game_dir, planned, toml, text);
         } else {
             p.id = mod.id;
-            p.name = mod.id;
             p.saved.on = !listed(toml.disabled_plugins, mod.id);
+            p.in_effect = p.saved;
         }
         p.origin = mui::Origin::FromMod;
-        const bool update_waits = mod.state == ModPluginState::UpdatePending;
-        p.version = update_waits ? mod.approved_version : mod.version;
-        p.approved = !mod.approved_hash.empty() && mod.state != ModPluginState::Pending;
-        p.approved_in_effect = p.approved;
-        p.approved_by_list = p.approved && mod.approved_by == "list";
-        if (update_waits) p.update_waits = mod.version;
-        // The card of an update speaks of the files that wait, not of the copy that runs;
-        // the warning, of the approved copy, which loads until the update is approved.
+        // The files in the mod, and what trust.toml approves for it now.
+        mui::ModFacts approval;
+        approval.state = mui::mod_state_named(state_name(mod.state));
+        approval.version = mod.version;
+        approval.approved_version = mod.approved_version;
+        approval.approval = !mod.approved_hash.empty();
+        approval.approval_by_list = mod.approved_by == "list";
         p.source = mui::origin_of(mod.list, mod.hash, kept);
-        if (update_waits && mod.approved_list) {
-            p.approved_source = mui::origin_of(*mod.approved_list, mod.approved_hash, kept);
-            // An update the list does not have yet, of a listed version: it waits for the team or the player.
-            if (p.approved_source->level == mui::SourceLevel::Verified && p.source.level != mui::SourceLevel::Verified) {
-                p.source.update_not_listed = mod.version;
-                p.source.keeps_running = mod.approved_version;
-            }
+        if (mod.state == ModPluginState::UpdatePending && mod.approved_list) {
+            approval.approved_source = mui::origin_of(*mod.approved_list, mod.approved_hash, kept);
         }
-        if (planned != nullptr) {
-            p.next = verdict(*planned);
-        } else {
-            // Shadowed: a local plugin with its id loads instead.
-            p.next.why = mui::LoadState::Why::CannotLoad;
-            p.next.reason = mod.why.empty() ? mod.reason : i18n::text(mod.why);
-        }
-        p.in_effect = p.saved;
-        out.model.plugins.push_back(std::move(p));
-        out.sources.push_back(std::move(source));
+        p.mod = std::move(approval);
+        // Without a verdict it is shadowed: a local plugin with its id loads instead.
+        p.next = planned != nullptr ? verdict(*planned)
+                                    : mui::cannot_load(mui::reason_text(mod.why.empty() ? i18n::Message(mod.reason) : mod.why));
+        add(std::move(p), std::move(source));
     }
     return out;
 }
