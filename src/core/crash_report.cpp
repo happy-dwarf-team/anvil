@@ -759,6 +759,7 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
            s.build_id != nullptr ? s.build_id : "unknown");
     t.putf("Time: %s local, %.1f s after Anvil started%s\r\n", stamp, in.seconds,
            in.before_game_ready ? ", before the game was ready" : "");
+    if (in.stage_words != nullptr && in.stage_words[0] != '\0') t.putf("Stage: %s\r\n", in.stage_words);
     if (in.safe_mode) t.put("This start was in safe mode: no plugins were loaded.\r\n");
     t.putf("Exception: 0x%08lX %s", code, exception_name(code));
     if (access != nullptr) {
@@ -910,6 +911,11 @@ CrashVerdict build_report(const ReportInput& in, TextBuffer& j, TextBuffer& t) {
     j.putf(",\n  \"seconds_since_start\": %.1f,\n  \"before_game_ready\": %s,\n  \"safe_mode\": %s,\n"
            "  \"unfinished_starts\": %u,\n",
            in.seconds, in.before_game_ready ? "true" : "false", in.safe_mode ? "true" : "false", in.unfinished_starts);
+    j.put("  \"start\": ");
+    j.json(in.start != nullptr ? in.start : "");
+    j.put(",\n  \"stage\": ");
+    j.json(in.stage != nullptr ? in.stage : "");
+    j.put(",\n");
     j.putf("  \"exception\": {\"code\": \"0x%08lX\", \"name\": ", code);
     j.json(exception_name(code));
     if (access != nullptr) {

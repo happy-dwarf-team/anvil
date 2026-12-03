@@ -135,6 +135,8 @@ CrashSummary parse_crash_summary(std::string_view json) {
     s.time = top_level_string(json, "time");
     s.level = top_level_string(json, "level");
     s.summary = top_level_string(json, "summary");
+    s.start = top_level_string(json, "start");
+    s.stage = top_level_string(json, "stage");
     if (size_t at = top_level_value(json, "before_game_ready"); at != std::string_view::npos) {
         s.before_game_ready = json.substr(at, 4) == "true";
     }

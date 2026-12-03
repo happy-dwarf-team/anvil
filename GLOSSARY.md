@@ -261,7 +261,16 @@ What Anvil writes when the game crashes: where it happened and which plugins wer
 _Avoid_: crash log, blame, culprit
 
 **Safe mode**:
-A start that loads no plugins except the standard ones needed to explain it, because the two starts before it ended before the game was ready.
+A start that loads no plugins except the standard ones needed to explain it, because the two starts before it failed and no crash of theirs was in a plugin (or a safe start with those plugins off failed too).
+
+**Safe start**:
+A start that leaves out the plugins the crashes of the two failed starts before it were in, or, in safe mode, every plugin but the standard ones.
+
+**Failed start**:
+A start that crashed before a game was running, or ended unseen before the main menu. A start the player closed before the menu is not one.
+
+**Start journal**:
+`anvil/data/anvil/start-journal.txt`: the last starts, each with how far it came (its stage) and how it ended. Safe mode decides from it.
 _Avoid_: recovery mode, failsafe, disabled mode
 
 ### Start-up benchmark

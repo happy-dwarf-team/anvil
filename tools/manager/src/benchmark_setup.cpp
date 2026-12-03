@@ -186,7 +186,7 @@ SetupFacts read_setup_facts(const fs::path& game_dir, const cli::GameReport& rep
     f.eu4_running = any_eu4_running();
     // The safe mode record as the loader reads it (ADR 0014).
     const NextStart next = read_next_start(game_dir / "anvil");
-    f.next_safe_mode = next.record.safe_mode;
+    f.next_safe_mode = next.record.safe() != SafeStart::none;  // either kind of safe start
     SYSTEM_POWER_STATUS power{};
     f.on_battery = GetSystemPowerStatus(&power) && power.ACLineStatus == 0;
     f.installed_anvil = installed_anvil;

@@ -3,70 +3,182 @@
 #include "crash_history.hpp"
 
 #include "i18n/message.hpp"
+#include <windows.h>
+
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace anvil {
 
-// Safe mode (design §10, §12): the start after two consecutive starts that
-// ended before the game was ready (anvil-game.ready) loads no plugins, except
-// the standard ones the overlay needs to explain it.
+// The start journal and safe mode (design §10, §12).
 //
-// The record is one number in anvil/data/anvil/unfinished-starts.txt: how many
-// starts in a row ended before the game was ready or wrote a crash report
-// before it. Each start counts itself in at the beginning; readiness without
-// a crash report removes the file; a clean exit before it, without a crash
-// (crash::crashed), puts the previous number back. So a start that crashed,
-// was killed or hung before the game was ready stays counted, whatever caught
-// the crash, and so does one that crashed on another thread while the game
-// went on to the menu. The safe start removes the file: the next one loads
-// the plugins again.
+// The journal, anvil/data/anvil/start-journal.txt, holds the last starts that
+// loaded the core: for each, how far it came and how it ended. Each start adds
+// itself at the beginning and records each stage it reaches; it is written
+// whole each time, through a flushed temporary file that replaces it.
+//
+// A start failed when it crashed before a game was running (a crash report,
+// or a fatal-looking exception right before its exit), or ended unseen before
+// the main menu (killed, hung, or a crash no report caught). A start the
+// player closed, or one ended from outside, before the main menu neither
+// counts nor resets the count; a start that reached the main menu without
+// failing resets it. After kSafeModeAfter failed starts in a row:
+//
+//  - when a crash of those starts was in a plugin's own code or change, only
+//    those plugins are left out (a safe start with plugins off);
+//  - otherwise, or when that start failed too, only the standard plugins load
+//    (safe mode), minus one a crash was in.
+//
+// Safe mode lasts one start: the next one loads every plugin again.
 inline constexpr unsigned kSafeModeAfter = 2;
+inline constexpr size_t kJournalKept = 8;  // starts the journal keeps
+
+// How far a start came, in order.
+enum class StartStage : uint8_t {
+    loader,         // the core starting, before any plugin
+    early_plugins,  // loading the early plugins
+    main_plugins,   // loading the other plugins, until the game is ready
+    menu,           // the main menu is up (anvil-game.ready)
+    loading,        // the menu went away and no game runs yet: a save or a new game loading
+    in_game,        // a game runs (anvil-game.session)
+};
+// How a start ended.
+enum class StartEnd : uint8_t {
+    running,  // not yet: the process runs, or ended unseen until the next start looked
+    clean,    // the process exited without a crash
+    crash,    // a crash report, or a fatal-looking exception right before the exit
+    outside,  // ended from outside the process (Task Manager, a launcher), without a crash
+    unknown,  // ended unseen: no exit, no report
+};
+// How a start was made safe.
+enum class SafeStart : uint8_t {
+    none,
+    plugins_off,  // the plugins a crash was in were left out
+    all_off,      // safe mode: only the standard plugins
+};
+
+const char* stage_key(StartStage stage);
+const char* stage_words(StartStage stage);  // for a report's text
+std::optional<StartStage> parse_stage(std::string_view key);
+const char* end_key(StartEnd end);
+const char* safe_key(SafeStart safe);
+
+struct JournalEntry {
+    std::string start;  // start_id of its process
+    StartStage stage = StartStage::loader;
+    StartEnd end = StartEnd::running;
+    SafeStart safe = SafeStart::none;
+    std::string report;  // the name of its crash report, once found
+};
+
+// "<pid>-<process creation time as 16 hex digits>": unique while the system
+// runs and after, and enough to ask whether the process still runs.
+std::string start_id(DWORD pid, const FILETIME& created);
+std::string current_start_id();
+// Whether the process of `start` still runs (another game, or this one).
+bool start_running(const std::string& start);
+
+// The journal's text and back. Lines it does not know are left out.
+std::vector<JournalEntry> parse_journal(std::string_view text);
+std::string journal_text(const std::vector<JournalEntry>& journal);
+// One entry's line, for StartJournal's writes: at most kLineMax bytes.
+inline constexpr size_t kLineMax = 256;
+size_t journal_line(const JournalEntry& entry, char* out, size_t capacity);
+
+// The reports of anvil/crashes, read when a start asks for them.
+class CrashReports {
+public:
+    explicit CrashReports(std::filesystem::path crash_dir) : dir_(std::move(crash_dir)) {}
+    const CrashSummary* by_name(const std::string& name);
+    // The newest report a start wrote, or nullptr.
+    const CrashSummary* by_start(const std::string& start);
+
+private:
+    struct Loaded {
+        std::string name;
+        std::optional<CrashSummary> summary;
+    };
+    const Loaded& load(const std::string& name);
+    std::filesystem::path dir_;
+    std::optional<std::vector<std::string>> names_;
+    std::vector<Loaded> loaded_;
+};
+
+// Settles what the journal could not know: a start still `running` whose
+// process is gone ended with a crash when it wrote a report, else unseen
+// (unknown); a start that ended with a crash gets its report's name.
+void resolve_journal(std::vector<JournalEntry>& journal, CrashReports& reports,
+                     const std::function<bool(const std::string&)>& running = start_running);
+
+// Failed, neither, or reached the menu (see above).
+enum class StartVerdict { failed, neutral, passed };
+StartVerdict judge_start(const JournalEntry& entry, const CrashSummary* report);
+
+struct StartRecord {
+    unsigned unfinished = 0;  // failed starts in a row before this one
+    bool safe_mode = false;   // only the standard plugins load
+    bool plugins_off = false;  // only the plugins a crash was in are left out
+    // The reports of those failed starts, newest first: a plugin one of them
+    // was in (crash_in_plugin) is left out of a safe start.
+    std::vector<CrashSummary> crashes;
+    SafeStart safe() const {
+        return safe_mode ? SafeStart::all_off : plugins_off ? SafeStart::plugins_off : SafeStart::none;
+    }
+};
+
+// The start after a resolved journal (oldest first).
+StartRecord decide_start(const std::vector<JournalEntry>& journal, CrashReports& reports);
+
+// The next start as the journal and the reports say, without adding one:
+// what the Manager and anvil check --game say. StartJournal::begin decides
+// the same way.
+StartRecord read_start_record(const std::filesystem::path& anvil_dir);
 
 // The standard plugins that still load in safe mode: anvil-game and
 // anvil-overlay, so the overlay can explain it (design §10, #58).
 bool loads_in_safe_mode(std::string_view id);
 
-// Why a standard plugin that loads in safe mode is left out of this safe
-// start: one of `crashes` (the reports of the starts that led to it) was in
-// the plugin's own code or in its change, so loading it again could end this
-// start the same way. Empty when it loads.
+// Why a plugin is left out of a safe start: one of `crashes` (the reports of
+// the starts that led to it) was in the plugin's own code or in its change,
+// so loading it again could end this start the same way. Empty when it loads.
 i18n::Message safe_mode_exclusion(std::string_view id, const std::vector<CrashSummary>& crashes);
 
-// The reports of the starts that led to a safe start: of the newest reports
-// in `crash_dir`, those written before the game was ready, at most
-// `unfinished` of them. A start that hung or was killed wrote none, so an
-// older report may stand in for it.
-std::vector<CrashSummary> safe_mode_crashes(const std::filesystem::path& crash_dir, unsigned unfinished);
+// The plugins `crashes` were in (crash_in_plugin), each once.
+std::vector<std::string> crash_plugins(const std::vector<CrashSummary>& crashes);
 
-struct StartRecord {
-    unsigned unfinished = 0;  // starts before this one that ended before game_ready
-    bool safe_mode = false;
-};
-
-// The record as the next start will read it, without counting a start in:
-// what the Manager and anvil check --game say about the next start. The
-// loader's StartMarker::begin reads it the same way.
-StartRecord read_start_record(const std::filesystem::path& file);
-
-class StartMarker {
+// This start's entry in the journal. The stages and the end are written from
+// the runtime's threads and at exit (from the game's ExitProcess or from
+// DllMain): those writes take no allocation and no lock but their own.
+class StartJournal {
 public:
-    // Reads the record and counts this start in (or, in safe mode, clears it).
-    StartRecord begin(const std::filesystem::path& file);
-    // The game is ready: this start is not counted, unless a crash report
-    // was written before (crash::reported); then it stays counted.
-    void game_ready(bool crash_reported);
-    // The process exits without a crash before game_ready: the record goes
-    // back to what it was before this start.
-    void clean_exit();
-    bool active() const { return active_; }
+    // Reads and resolves the journal, decides this start and writes the
+    // journal with this start added (as `start`). An older
+    // unfinished-starts.txt counts as that many failed starts and goes.
+    StartRecord begin(const std::filesystem::path& anvil_dir, const std::string& start);
+    // This start reached `stage`; written when it changes. Stages up to the
+    // menu only go forward.
+    void stage(StartStage stage);
+    // The process exits: clean, or crash. Written once.
+    void end(StartEnd end);
+    bool active() const { return active_.load(); }
+    // The stage in effect: what stage() last took.
+    StartStage current() const { return current_.load(); }
 
 private:
+    void write();
     std::wstring file_;
-    unsigned previous_ = 0;
-    bool active_ = false;  // counted in, not yet ready or exited
+    std::wstring temporary_;
+    std::string before_;  // the earlier entries' lines
+    JournalEntry entry_;
+    SRWLOCK lock_ = SRWLOCK_INIT;
+    std::atomic<bool> active_{false};  // added, not yet ended
+    std::atomic<StartStage> current_{StartStage::loader};
 };
 
 }  // namespace anvil

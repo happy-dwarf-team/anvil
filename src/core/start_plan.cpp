@@ -196,7 +196,9 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
             set_skip(p, local.check.entry_missing, SkipKind::other, off);
         } else if (plan.safe_mode && !loads_in_safe_mode(p.id)) {
             set_skip(p, i18n::Message("safe_mode", {}), SkipKind::safe_mode, false);
-        } else if (i18n::Message why = plan.safe_mode ? safe_mode_exclusion(p.id, conditions.crashes) : i18n::Message();
+        } else if (i18n::Message why = plan.safe_mode || (plan.enabled && conditions.plugins_off)
+                                           ? safe_mode_exclusion(p.id, conditions.crashes)
+                                           : i18n::Message();
                    !why.empty()) {
             set_skip(p, std::move(why), SkipKind::safe_mode, false);
         } else {
@@ -247,6 +249,12 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
         if (plan.safe_mode) {
             skip(i18n::Message("safe_mode", {}), SkipKind::safe_mode);
             continue;
+        }
+        if (plan.enabled && conditions.plugins_off) {
+            if (i18n::Message why = safe_mode_exclusion(m.id, conditions.crashes); !why.empty()) {
+                skip(why, SkipKind::safe_mode);
+                continue;
+            }
         }
         p.folder = m.load_folder;
         if (p.manifest) p.manifest->folder = m.load_folder;
@@ -436,9 +444,10 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
 
 NextStart read_next_start(const fs::path& anvil_dir) {
     NextStart next;
-    next.record = read_start_record(anvil_dir / "data" / "anvil" / "unfinished-starts.txt");
+    next.record = read_start_record(anvil_dir);
     next.conditions.safe_mode = next.record.safe_mode;
-    if (next.record.safe_mode) next.conditions.crashes = safe_mode_crashes(anvil_dir / "crashes", next.record.unfinished);
+    next.conditions.plugins_off = next.record.plugins_off;
+    if (next.record.safe() != SafeStart::none) next.conditions.crashes = next.record.crashes;
     return next;
 }
 
