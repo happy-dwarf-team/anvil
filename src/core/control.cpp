@@ -148,16 +148,46 @@ int svc_setting_value(const char* plugin_id, AnvilSetting setting, uint32_t whic
     return 1;
 }
 
+// ---- the writes (AnvilControlWrites, design §15 "Who writes") --------------------
+
+const char* kOnlyOverlay = "only the overlay Anvil ships writes through anvil.control";
+
+// A write's line in anvil.log names its caller.
+std::string by_line(const std::string& line, std::string_view by) { return line + " (by " + std::string(by) + ")"; }
+
+// Each write's first step: its caller is the shipped overlay (Control::writer,
+// which notes any other in anvil.log), else UNSUPPORTED and nothing changes.
+bool may_write(AnvilPlugin* self, AnvilControlResult* out) {
+    reset_result(out);
+    if (g_control != nullptr && g_control->writer(self)) return true;
+    copy_error(out, kOnlyOverlay);
+    return false;
+}
+
+// A setting change the settings took, in anvil.log: which setting and who
+// changed it. Not the value: a string setting may hold what the player keeps
+// to themselves, and players attach the log to reports.
+AnvilResult setting_logged(const AnvilPlugin* self, const char* plugin_id, AnvilSetting setting, const char* what,
+                           AnvilResult r) {
+    if (r != ANVIL_OK) return r;
+    const PluginSettings* s = settings_of(plugin_id);
+    const Setting* d = s != nullptr ? s->schema().get(setting) : nullptr;
+    Log::instance().write(ANVIL_LOG_INFO, "anvil",
+                          std::string(plugin_id) + "'s setting " + (d != nullptr ? d->name : std::to_string(setting)) +
+                              " " + what + " (by " + self->name + ")");
+    return r;
+}
+
 // ADR 0015, point 11: a change a profile would override switches to Custom
 // first, and only a change the settings take: `check` is theirs (an unknown
 // setting, a value that does not fit), made before anything is written, so a
 // refused change leaves the profile, anvil.toml and the player's file alone.
 AnvilResult leave_profile(const char* plugin_id, AnvilSetting setting, const PluginSettings::Change& check,
-                          AnvilControlResult* out) {
+                          std::string_view by, AnvilControlResult* out) {
     if (check.result != ANVIL_OK) return finish_change(check, out);
     if (!g_control->leaves_profile(plugin_id, setting)) return ANVIL_OK;
     std::string error;
-    const AnvilResult r = g_control->profile_to_custom(plugin_id, error);
+    const AnvilResult r = g_control->profile_to_custom(plugin_id, by, error);
     if (r != ANVIL_OK) copy_error(out, error);
     return r;
 }
@@ -179,9 +209,9 @@ bool is_custom_index(const PluginSettings& s, AnvilSetting setting, int64_t inde
     return selector != nullptr && selector->id == setting && index == static_cast<int64_t>(selector->options.size() - 1);
 }
 
-AnvilResult custom_from_profile(const char* plugin_id, AnvilControlResult* out) {
+AnvilResult custom_from_profile(const char* plugin_id, std::string_view by, AnvilControlResult* out) {
     std::string error;
-    const AnvilResult r = g_control->profile_to_custom(plugin_id, error);
+    const AnvilResult r = g_control->profile_to_custom(plugin_id, by, error);
     if (out != nullptr) {
         out->saved = r == ANVIL_OK ? 1 : 0;
         copy_error(out, error);
@@ -189,9 +219,8 @@ AnvilResult custom_from_profile(const char* plugin_id, AnvilControlResult* out) 
     return r;
 }
 
-AnvilResult svc_setting_set(const char* plugin_id, AnvilSetting setting, const AnvilControlValue* value,
-                            AnvilControlResult* out) {
-    reset_result(out);
+AnvilResult set_value(const char* plugin_id, AnvilSetting setting, const AnvilControlValue* value, std::string_view by,
+                      AnvilControlResult* out) {
     PluginSettings* s = settings_of(plugin_id);
     if (s == nullptr) {
         copy_error(out, "no such plugin");
@@ -203,14 +232,21 @@ AnvilResult svc_setting_set(const char* plugin_id, AnvilSetting setting, const A
     v.integer = value->integer;
     v.real = value->real;
     if (value->text != nullptr) v.text = value->text;
-    if (starts_custom(plugin_id, setting, is_custom_index(*s, setting, v.integer))) return custom_from_profile(plugin_id, out);
-    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check(setting, v), out); r != ANVIL_OK) return r;
+    if (starts_custom(plugin_id, setting, is_custom_index(*s, setting, v.integer))) {
+        return custom_from_profile(plugin_id, by, out);
+    }
+    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check(setting, v), by, out); r != ANVIL_OK) return r;
     return finish_change(s->set(setting, v), out);
 }
 
-AnvilResult svc_setting_set_text(const char* plugin_id, AnvilSetting setting, const char* text,
-                                 AnvilControlResult* out) {
-    reset_result(out);
+AnvilResult svc_setting_set(AnvilPlugin* self, const char* plugin_id, AnvilSetting setting,
+                            const AnvilControlValue* value, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    return setting_logged(self, plugin_id, setting, "is changed", set_value(plugin_id, setting, value, self->name, out));
+}
+
+AnvilResult set_text(const char* plugin_id, AnvilSetting setting, const char* text, std::string_view by,
+                     AnvilControlResult* out) {
     PluginSettings* s = settings_of(plugin_id);
     if (s == nullptr) {
         copy_error(out, "no such plugin");
@@ -218,13 +254,22 @@ AnvilResult svc_setting_set_text(const char* plugin_id, AnvilSetting setting, co
     }
     if (text == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     if (g_control->setting_locked(plugin_id, setting)) return locked(out);
-    if (starts_custom(plugin_id, setting, std::string_view(text) == kProfileCustom)) return custom_from_profile(plugin_id, out);
-    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check_text(setting, text), out); r != ANVIL_OK) return r;
+    if (starts_custom(plugin_id, setting, std::string_view(text) == kProfileCustom)) {
+        return custom_from_profile(plugin_id, by, out);
+    }
+    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check_text(setting, text), by, out); r != ANVIL_OK) {
+        return r;
+    }
     return finish_change(s->set_text(setting, text), out);
 }
 
-AnvilResult svc_setting_reset(const char* plugin_id, AnvilSetting setting, AnvilControlResult* out) {
-    reset_result(out);
+AnvilResult svc_setting_set_text(AnvilPlugin* self, const char* plugin_id, AnvilSetting setting, const char* text,
+                                 AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    return setting_logged(self, plugin_id, setting, "is changed", set_text(plugin_id, setting, text, self->name, out));
+}
+
+AnvilResult reset_value(const char* plugin_id, AnvilSetting setting, std::string_view by, AnvilControlResult* out) {
     PluginSettings* s = settings_of(plugin_id);
     if (s == nullptr) {
         copy_error(out, "no such plugin");
@@ -233,8 +278,13 @@ AnvilResult svc_setting_reset(const char* plugin_id, AnvilSetting setting, Anvil
     if (g_control->setting_locked(plugin_id, setting)) return locked(out);
     const Setting* d = s->schema().get(setting);
     const PluginSettings::Change check = s->check(setting, d != nullptr ? d->default_value : SettingValue{});
-    if (const AnvilResult r = leave_profile(plugin_id, setting, check, out); r != ANVIL_OK) return r;
+    if (const AnvilResult r = leave_profile(plugin_id, setting, check, by, out); r != ANVIL_OK) return r;
     return finish_change(s->reset(setting), out);
+}
+
+AnvilResult svc_setting_reset(AnvilPlugin* self, const char* plugin_id, AnvilSetting setting, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    return setting_logged(self, plugin_id, setting, "is reset to its default", reset_value(plugin_id, setting, self->name, out));
 }
 
 int svc_setting_warning(const char* plugin_id, uint32_t index, AnvilControlSink sink, void* context) {
@@ -261,11 +311,11 @@ uint32_t svc_log_tail(uint32_t max_lines, AnvilControlSink sink, void* context) 
                                  (!tail.empty() && tail.back() != '\n' ? 1 : 0));
 }
 
-AnvilResult svc_disable_next_start(const char* plugin_id, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr || plugin_id == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_disable_next_start(AnvilPlugin* self, const char* plugin_id, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (plugin_id == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     std::string error;
-    const AnvilResult r = g_control->disable_next_start(plugin_id, error);
+    const AnvilResult r = g_control->disable_next_start(plugin_id, self->name, error);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     return r;
@@ -277,21 +327,20 @@ int svc_mod_plugin(uint32_t index, AnvilControlModPlugin* out) {
     return fill_sized(out, [&](AnvilControlModPlugin& full) { return g_control->mod_plugin(index, full); });
 }
 
-AnvilResult svc_approve_mod_plugin(uint32_t index, const char* hash, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr || hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_approve_mod_plugin(AnvilPlugin* self, uint32_t index, const char* hash, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     std::string error;
-    const AnvilResult r = g_control->approve_mod_plugin(index, hash, error);
+    const AnvilResult r = g_control->approve_mod_plugin(index, hash, self->name, error);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     return r;
 }
 
-AnvilResult svc_revoke_mod_plugin(uint32_t index, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_revoke_mod_plugin(AnvilPlugin* self, uint32_t index, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
     std::string error;
-    const AnvilResult r = g_control->revoke_mod_plugin(index, error);
+    const AnvilResult r = g_control->revoke_mod_plugin(index, self->name, error);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     return r;
@@ -299,31 +348,30 @@ AnvilResult svc_revoke_mod_plugin(uint32_t index, AnvilControlResult* out) {
 
 int svc_trusted_list() { return g_control != nullptr && g_control->trusted_list() ? 1 : 0; }
 
-AnvilResult svc_set_trusted_list(int on, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_set_trusted_list(AnvilPlugin* self, int on, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
     std::string error;
-    const AnvilResult r = g_control->set_trusted_list(on != 0, error);
+    const AnvilResult r = g_control->set_trusted_list(on != 0, self->name, error);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     return r;
 }
 
-AnvilResult svc_approve_mod_plugin_by_list(uint32_t index, const char* hash, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr || hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_approve_mod_plugin_by_list(AnvilPlugin* self, uint32_t index, const char* hash,
+                                           AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     std::string error;
-    const AnvilResult r = g_control->approve_mod_plugin(index, hash, error, ApprovedBy::List);
+    const AnvilResult r = g_control->approve_mod_plugin(index, hash, self->name, error, ApprovedBy::List);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     return r;
 }
 
-AnvilResult svc_revoke_mod_plugin_declined(uint32_t index, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_revoke_mod_plugin_declined(AnvilPlugin* self, uint32_t index, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
     std::string error;
-    const AnvilResult r = g_control->revoke_mod_plugin(index, error, true);
+    const AnvilResult r = g_control->revoke_mod_plugin(index, self->name, error, true);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     return r;
@@ -366,11 +414,12 @@ int svc_switch_state(const char* key, uint32_t which, AnvilControlSwitch* out) {
     return fill_sized(out, [&](AnvilControlSwitch& full) { return g_control->switch_state(key, which, full); });
 }
 
-AnvilResult svc_switch_set(const char* key, uint32_t which, int on, AnvilControlSwitch* state, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr || key == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_switch_set(AnvilPlugin* self, const char* key, uint32_t which, int on, AnvilControlSwitch* state,
+                           AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (key == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     std::string error;
-    const AnvilResult r = g_control->switch_set(key, which, on != 0, error);
+    const AnvilResult r = g_control->switch_set(key, which, on != 0, self->name, error);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     if (state != nullptr) svc_switch_state(key, which, state);
@@ -408,10 +457,10 @@ int svc_profile(const char* plugin_id, AnvilControlProfile* out) {
     return fill_sized(out, [&](AnvilControlProfile& full) { return g_control->profile(plugin_id, full); });
 }
 
-AnvilResult svc_profile_to_custom(const char* plugin_id, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr || plugin_id == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    return custom_from_profile(plugin_id, out);
+AnvilResult svc_profile_to_custom(AnvilPlugin* self, const char* plugin_id, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (plugin_id == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    return custom_from_profile(plugin_id, self->name, out);
 }
 
 int svc_plugin_hash(const char* plugin_id, AnvilControlSink sink, void* context) {
@@ -422,15 +471,33 @@ int svc_plugin_hash(const char* plugin_id, AnvilControlSink sink, void* context)
     return 1;
 }
 
-AnvilResult svc_keep_withdrawn(const char* hash, AnvilControlResult* out) {
-    reset_result(out);
-    if (g_control == nullptr || hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+AnvilResult svc_keep_withdrawn(AnvilPlugin* self, const char* hash, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (hash == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     std::string error;
-    const AnvilResult r = g_control->keep_withdrawn(hash, error);
+    const AnvilResult r = g_control->keep_withdrawn(hash, self->name, error);
     if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
     copy_error(out, error);
     return r;
 }
+
+const AnvilControlWrites* svc_writes(AnvilPlugin* self) { return g_control != nullptr ? g_control->writes(self) : nullptr; }
+
+const AnvilControlWrites kWrites{
+    sizeof(AnvilControlWrites),
+    c_api<svc_setting_set>,
+    c_api<svc_setting_set_text>,
+    c_api<svc_setting_reset>,
+    c_api<svc_disable_next_start>,
+    c_api<svc_approve_mod_plugin>,
+    c_api<svc_revoke_mod_plugin>,
+    c_api<svc_switch_set>,
+    c_api<svc_profile_to_custom>,
+    c_api<svc_keep_withdrawn>,
+    c_api<svc_set_trusted_list>,
+    c_api<svc_approve_mod_plugin_by_list>,
+    c_api<svc_revoke_mod_plugin_declined>,
+};
 
 const AnvilControlService kService{
     sizeof(AnvilControlService),
@@ -441,17 +508,11 @@ const AnvilControlService kService{
     c_api<svc_setting_info>,
     c_api<svc_setting_option>,
     c_api<svc_setting_value>,
-    c_api<svc_setting_set>,
-    c_api<svc_setting_set_text>,
-    c_api<svc_setting_reset>,
     c_api<svc_setting_warning>,
     c_api<svc_previous_crash>,
     c_api<svc_log_tail>,
-    c_api<svc_disable_next_start>,
     c_api<svc_mod_plugin_count>,
     c_api<svc_mod_plugin>,
-    c_api<svc_approve_mod_plugin>,
-    c_api<svc_revoke_mod_plugin>,
     c_api<svc_language>,
     c_api<svc_plugin_of>,
     c_api<svc_plugin_text>,
@@ -461,20 +522,15 @@ const AnvilControlService kService{
     c_api<svc_mod_plugin_module_count>,
     c_api<svc_mod_plugin_module>,
     c_api<svc_switch_state>,
-    c_api<svc_switch_set>,
     c_api<svc_last_start>,
     c_api<svc_requirement>,
     c_api<svc_next_start>,
     c_api<svc_mod_plugin_next_start>,
     c_api<svc_set_crash_note>,
     c_api<svc_profile>,
-    c_api<svc_profile_to_custom>,
     c_api<svc_plugin_hash>,
-    c_api<svc_keep_withdrawn>,
     c_api<svc_trusted_list>,
-    c_api<svc_set_trusted_list>,
-    c_api<svc_approve_mod_plugin_by_list>,
-    c_api<svc_revoke_mod_plugin_declined>,
+    c_api<svc_writes>,
 };
 
 // The reason as a message for the overlay (i18n::serialize).
@@ -573,6 +629,36 @@ Control::~Control() {
 }
 
 const AnvilControlService* Control::service() const { return &kService; }
+
+const AnvilControlWrites* Control::writes(const AnvilPlugin* caller) const { return writer(caller) ? &kWrites : nullptr; }
+
+bool Control::writer(const AnvilPlugin* caller) const {
+    if (caller != nullptr && caller == sources_.overlay) return true;
+    // Named by its plugin's entry: a caller may pass any pointer, so it is
+    // only compared, never read.
+    AnvilControlPlugin entry{};
+    entry.size = sizeof(entry);
+    const std::string who = plugin_of(caller, entry) ? "plugin " + std::string(entry.id) : std::string("a caller without a plugin's handle");
+    // Noted once per caller, and for the first few only: a plugin that passes
+    // a new pointer at each call fills neither the memory nor anvil.log.
+    constexpr size_t kMaxRefusedNoted = 16;
+    std::lock_guard lock(mutex_);
+    if (refused_.size() < kMaxRefusedNoted && refused_.insert(caller).second) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil",
+                              who + " asked to change the player's choices through anvil.control: refused, only the "
+                                    "overlay Anvil ships writes (design §15)");
+    }
+    return false;
+}
+
+const AnvilPlugin* shipped_overlay(const PluginSet& plugins, const std::filesystem::path& plugins_dir) {
+    const PluginRecord* p = plugins.find(kOverlayId);
+    if (p == nullptr || p->handle() == nullptr || !p->mod().empty() || !p->approved_hash().empty()) return nullptr;
+    // Its folder is anvil/plugins/anvil-overlay, whatever case the file system gives it.
+    const std::wstring folder = std::filesystem::path(p->plugin_dir()).lexically_normal().wstring();
+    const std::wstring shipped = (plugins_dir / kOverlayId).lexically_normal().wstring();
+    return _wcsicmp(folder.c_str(), shipped.c_str()) == 0 ? p->handle() : nullptr;
+}
 
 void Control::loading_done() {
     if (sources_.plugins != nullptr && !loading_done_.load(std::memory_order_acquire)) {
@@ -830,7 +916,7 @@ bool Control::disabled_next_start(std::string_view plugin_id) const {
     return disabled_next_.contains(plugin_id);
 }
 
-AnvilResult Control::disable_next_start(std::string_view plugin_id, std::string& error) {
+AnvilResult Control::disable_next_start(std::string_view plugin_id, std::string_view by, std::string& error) {
     if (sources_.plugins == nullptr || sources_.plugins->find(plugin_id) == nullptr) {
         error = "no plugin '" + std::string(plugin_id) + "' at this start";
         return ANVIL_ERROR_NOT_FOUND;
@@ -850,7 +936,7 @@ AnvilResult Control::disable_next_start(std::string_view plugin_id, std::string&
     disabled_next_.insert(std::string(plugin_id));
     next_plan_.reset();
     Log::instance().write(ANVIL_LOG_INFO, "anvil",
-                          std::string(plugin_id) + " is disabled from the next start (disabled_plugins in anvil.toml)");
+                          by_line(std::string(plugin_id) + " is disabled from the next start (disabled_plugins in anvil.toml)", by));
     return ANVIL_OK;
 }
 
@@ -866,14 +952,14 @@ std::string Control::plugin_hash(std::string_view plugin_id) const {
     return hash.sha256;
 }
 
-AnvilResult Control::keep_withdrawn(std::string_view hash, std::string& error) {
+AnvilResult Control::keep_withdrawn(std::string_view hash, std::string_view by, std::string& error) {
     std::lock_guard lock(mutex_);
     if (!add_withdrawn_kept(sources_.anvil_dir, hash, error)) {
         Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot keep " + std::string(hash) + " in withdrawn-kept.txt: " + error);
         return error.find("not a folder hash") != std::string::npos ? ANVIL_ERROR_INVALID_ARGUMENT : ANVIL_ERROR_INTERNAL;
     }
-    Log::instance().write(ANVIL_LOG_INFO, "anvil", "the player keeps using the withdrawn version " + std::string(hash) +
-                                                       " (withdrawn-kept.txt): no more reminders at start");
+    Log::instance().write(ANVIL_LOG_INFO, "anvil", by_line("the player keeps using the withdrawn version " + std::string(hash) +
+                                                               " (withdrawn-kept.txt): no more reminders at start", by));
     return ANVIL_OK;
 }
 
@@ -964,7 +1050,7 @@ bool Control::trusted_list() const {
     return *trusted_list_;
 }
 
-AnvilResult Control::set_trusted_list(bool on, std::string& error) {
+AnvilResult Control::set_trusted_list(bool on, std::string_view by, std::string& error) {
     std::lock_guard lock(mutex_);
     if (!anvil::set_trusted_list(sources_.anvil_dir / "anvil.toml", on, error)) {
         Log::instance().write(ANVIL_LOG_WARNING, "anvil", std::string("cannot turn ") + (on ? "on" : "off") +
@@ -973,9 +1059,10 @@ AnvilResult Control::set_trusted_list(bool on, std::string& error) {
     }
     trusted_list_ = on;
     Log::instance().write(ANVIL_LOG_INFO, "anvil",
-                          on ? "the player turned on Approve from the team's list (trusted_list in anvil.toml)"
-                             : "the player turned off Approve from the team's list (trusted_list in anvil.toml); "
-                               "its approvals stay");
+                          by_line(on ? "the player turned on Approve from the team's list (trusted_list in anvil.toml)"
+                                     : "the player turned off Approve from the team's list (trusted_list in anvil.toml); "
+                                       "its approvals stay",
+                                  by));
     return ANVIL_OK;
 }
 
@@ -1127,7 +1214,7 @@ bool Control::switch_state(std::string_view key, uint32_t which, AnvilControlSwi
     return state_of(*t, which, out);
 }
 
-AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, std::string& error) {
+AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, std::string_view by, std::string& error) {
     const auto t = target(key);
     if (!t) {
         error = "no plugin or module '" + std::string(key) + "' at this start";
@@ -1143,7 +1230,7 @@ AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, s
     if ((now.next_start != 0) == on) return ANVIL_OK;
     // ADR 0015, point 11: switching a module under a profile switches to Custom first.
     if (which == ANVIL_CONTROL_SWITCH_ON && t->module != nullptr && profile_modules(*t->plugin, true)) {
-        if (const AnvilResult r = to_custom_locked(*t->plugin, error); r != ANVIL_OK) return r;
+        if (const AnvilResult r = to_custom_locked(*t->plugin, by, error); r != ANVIL_OK) return r;
     }
     if (!now.can_set) {
         if (std::string_view(now.refusal) == kNeeded) {
@@ -1182,7 +1269,7 @@ AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, s
         else if (const auto it = list->find(e.id); it != list->end()) list->erase(it);
     }
     next_plan_.reset();
-    Log::instance().write(ANVIL_LOG_INFO, "anvil", t->key + " " + what + " (anvil.toml)");
+    Log::instance().write(ANVIL_LOG_INFO, "anvil", by_line(t->key + " " + what + " (anvil.toml)", by));
     return ANVIL_OK;
 }
 
@@ -1234,17 +1321,17 @@ bool Control::profile(std::string_view plugin_id, AnvilControlProfile& out) cons
     return true;
 }
 
-AnvilResult Control::profile_to_custom(std::string_view plugin_id, std::string& error) {
+AnvilResult Control::profile_to_custom(std::string_view plugin_id, std::string_view by, std::string& error) {
     const PluginRecord* p = declared(plugin_id);
     if (p == nullptr) {
         error = "no such plugin";
         return ANVIL_ERROR_NOT_FOUND;
     }
     std::lock_guard lock(mutex_);
-    return to_custom_locked(*p, error);
+    return to_custom_locked(*p, by, error);
 }
 
-AnvilResult Control::to_custom_locked(const PluginRecord& plugin, std::string& error) {
+AnvilResult Control::to_custom_locked(const PluginRecord& plugin, std::string_view by, std::string& error) {
     const auto on = profile_modules(plugin, true);
     if (!on) return ANVIL_OK;  // Custom already, or no selector
     const Manifest& m = plugin.manifest();
@@ -1269,7 +1356,8 @@ AnvilResult Control::to_custom_locked(const PluginRecord& plugin, std::string& e
         return ANVIL_ERROR_INTERNAL;
     }
     next_plan_.reset();
-    Log::instance().write(ANVIL_LOG_INFO, "anvil", m.id + " switches to the Custom settings profile from the next start");
+    Log::instance().write(ANVIL_LOG_INFO, "anvil",
+                          by_line(m.id + " switches to the Custom settings profile from the next start", by));
     return ANVIL_OK;
 }
 
@@ -1286,7 +1374,8 @@ bool Control::mod_plugin_module(uint32_t index, uint32_t module, AnvilControlMod
     return true;
 }
 
-AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, std::string& error, ApprovedBy by) {
+AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, std::string_view by, std::string& error,
+                                        ApprovedBy approver) {
     if (index >= mod_plugin_count()) {
         error = "no such plugin from a mod";
         return ANVIL_ERROR_NOT_FOUND;
@@ -1296,7 +1385,7 @@ AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, s
         error = "the plugin's hash is not the one shown";
         return ANVIL_ERROR_INVALID_ARGUMENT;
     }
-    const bool by_list = by == ApprovedBy::List;
+    const bool by_list = approver == ApprovedBy::List;
     if (by_list && !trusted_list()) {
         error = "Approve from the team's list is off";
         return ANVIL_ERROR_INVALID_ARGUMENT;
@@ -1314,7 +1403,7 @@ AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, s
             return ANVIL_ERROR_INVALID_ARGUMENT;
         }
     }
-    if (!anvil::approve_mod_plugin(sources_.anvil_dir, p, p.hash, running_hash(p.id), error, by)) {
+    if (!anvil::approve_mod_plugin(sources_.anvil_dir, p, p.hash, running_hash(p.id), error, approver)) {
         Log::instance().write(ANVIL_LOG_WARNING, "anvil",
                               std::string(by_list ? "the team's list cannot approve " : "cannot approve ") + label + ": " + error);
         return ANVIL_ERROR_INTERNAL;
@@ -1325,13 +1414,15 @@ AnvilResult Control::approve_mod_plugin(uint32_t index, std::string_view hash, s
     });
     next_plan_.reset();
     Log::instance().write(ANVIL_LOG_INFO, "anvil",
-                          std::string(by_list ? "the team's list approved " : "") + label + " " +
-                              (p.manifest ? p.manifest->version.to_string() : std::string()) + (by_list ? "" : " is approved") +
-                              " (hash " + short_hash(p.hash) + "); it loads from the next start");
+                          by_line(std::string(by_list ? "the team's list approved " : "") + label + " " +
+                                      (p.manifest ? p.manifest->version.to_string() : std::string()) +
+                                      (by_list ? "" : " is approved") + " (hash " + short_hash(p.hash) +
+                                      "); it loads from the next start",
+                                  by));
     return ANVIL_OK;
 }
 
-AnvilResult Control::revoke_mod_plugin(uint32_t index, std::string& error, bool declined) {
+AnvilResult Control::revoke_mod_plugin(uint32_t index, std::string_view by, std::string& error, bool declined) {
     if (index >= mod_plugin_count()) {
         error = "no such plugin from a mod";
         return ANVIL_ERROR_NOT_FOUND;
@@ -1352,8 +1443,11 @@ AnvilResult Control::revoke_mod_plugin(uint32_t index, std::string& error, bool 
     if (declined) declined_.reset();  // read again: the file now holds it
     next_plan_.reset();
     Log::instance().write(ANVIL_LOG_INFO, "anvil",
-                          "the approval of " + p.id + " from mod '" + p.mod.name + "' is revoked; it does not load from the next start" +
-                              (declined ? "; the team's list does not approve it from that mod again (list-declined.toml)" : ""));
+                          by_line("the approval of " + p.id + " from mod '" + p.mod.name +
+                                      "' is revoked; it does not load from the next start" +
+                                      (declined ? "; the team's list does not approve it from that mod again (list-declined.toml)"
+                                                : ""),
+                                  by));
     return ANVIL_OK;
 }
 

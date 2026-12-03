@@ -812,6 +812,8 @@ void startup_impl(const std::filesystem::path& game_dir) {
     sources.anvil_version = kAnvilVersion;
     sources.game_build = game.build_id;
     sources.plugins = g_runtime->plugins.get();
+    // Only the overlay Anvil ships writes (design §15, "Who writes").
+    if (g_runtime->plugins) sources.overlay = shipped_overlay(*g_runtime->plugins, g_runtime->anvil_dir / "plugins");
     sources.policy = g_runtime->policy.get();
     sources.disabled = plan.lists.disabled_plugins;
     sources.allow_ironman = plan.lists.allow_ironman;

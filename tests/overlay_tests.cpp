@@ -26,6 +26,14 @@ namespace {
 using namespace overlay;
 namespace fs = std::filesystem;
 
+// The overlay Anvil ships, as the runtime names it to anvil.control
+// (ControlSources::overlay, shipped_overlay): a handle these tests make.
+AnvilPlugin* test_overlay() {
+    static AnvilPlugin handle;
+    handle.name = "anvil-overlay";
+    return &handle;
+}
+
 PluginRow row(const std::string& id, const std::string& state, const std::string& reason = "", bool disabled = false) {
     PluginRow p;
     p.id = id;
@@ -879,9 +887,10 @@ int main() {
         sources.anvil_version = "1.1.0";
         sources.language = "de";
         sources.plugins = &start.make();
+        sources.overlay = test_overlay();
         anvil::Control control(sources);
         control.loading_done();
-        ControlClient client(control.service());
+        ControlClient client(control.service(), test_overlay());
         CHECK(static_cast<bool>(client) && client.status().plugins == 3);
         CHECK(client.language() == anvil::i18n::Language::German && ControlClient().language() == anvil::i18n::Language::English);
         const auto rows = client.plugins();
@@ -942,9 +951,10 @@ int main() {
         anvil::ControlSources sources;
         sources.anvil_dir = anvil;
         sources.mods = &mods;
+        sources.overlay = test_overlay();
         anvil::Control control(sources);
         control.loading_done();
-        ControlClient client(control.service());
+        ControlClient client(control.service(), test_overlay());
         auto rows = client.mod_plugins();
         CHECK(rows.size() == 1 && rows[0].id == "probe" && rows[0].mod == "M" && rows[0].state == "pending");
         CHECK(rows[0].authors == "A" && rows[0].repository == "https://example.org/p" && rows[0].hash.size() == 64);
@@ -981,6 +991,7 @@ int main() {
         anvil::ControlSources sources;
         sources.anvil_dir = anvil;
         sources.mods = &mods;
+        sources.overlay = test_overlay();
         anvil::Control control(sources);  // no inventory: the core has no plan of the next start
         control.loading_done();
         const AnvilControlStatus status{};
@@ -988,7 +999,7 @@ int main() {
             return build_overlay_plugins(client, status, client.plugins(), client.mod_plugins(), {});
         };
         // A core with the call but no plan (Anvil off, or no inventory): not "it cannot load".
-        ControlClient client(control.service());
+        ControlClient client(control.service(), test_overlay());
         CHECK(client.has_next_start() && !client.mod_plugin_next_start(0));
         OverlayPlugins m = model_of(client);
         CHECK(m.model.plugins.size() == 1 && m.model.plugins[0].next.why == anvil::ui::LoadState::Why::WaitsForApproval);
@@ -997,7 +1008,7 @@ int main() {
         // An older core without the call: approved in this game, it loads from the next start and waits no more.
         AnvilControlService older = *control.service();
         older.size = static_cast<uint32_t>(offsetof(AnvilControlService, next_start));
-        ControlClient old_client(&older);
+        ControlClient old_client(&older, test_overlay());
         CHECK(!old_client.has_next_start());
         CHECK(old_client.approve_mod_plugin(old_client.mod_plugins()[0]).empty());
         m = model_of(old_client);

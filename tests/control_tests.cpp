@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -159,6 +160,24 @@ bool contains_text(const std::string& text, const std::string& part) { return te
 
 int g_notified = 0;
 void count_notification(AnvilSetting, void*) { ++g_notified; }
+
+// The overlay Anvil ships, as the runtime names it to anvil.control
+// (ControlSources::overlay, shipped_overlay): a handle these tests make.
+AnvilPlugin* test_overlay() {
+    static AnvilPlugin handle;
+    handle.name = "anvil-overlay";
+    return &handle;
+}
+
+// The writes anvil.control gives that overlay (design §15, "Who writes").
+const AnvilControlWrites& writes_of(const AnvilControlService& svc) {
+    const AnvilControlWrites* writes = svc.writes(test_overlay());
+    if (writes == nullptr) {
+        std::printf("  anvil.control gave the tests' overlay no writes\n");
+        std::abort();
+    }
+    return *writes;
+}
 
 // Functions of the C API's shapes that throw (anvil#457).
 AnvilResult api_out_of_memory(int) { throw std::bad_alloc(); }
@@ -511,6 +530,7 @@ void control_tests() {
         sources.disabled = {"off"};
         sources.safe_mode = true;
         sources.unfinished_starts = 2;
+        sources.overlay = test_overlay();
         Control control(sources);
         const AnvilControlService& svc = *control.service();
         CHECK(svc.size == sizeof(AnvilControlService));
@@ -569,31 +589,31 @@ void control_tests() {
         g_notified = 0;
         CHECK(settings.subscribe(0, count_notification, nullptr) == ANVIL_OK);
         AnvilControlResult result{};
-        CHECK(svc.setting_set_text("anvil-overlay", 0, "Ctrl+F11", &result) == ANVIL_OK);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "anvil-overlay", 0, "Ctrl+F11", &result) == ANVIL_OK);
         CHECK(result.applied == 1 && result.saved == 1 && result.notified == 1 && g_notified == 1);
         CHECK(svc.setting_value("anvil-overlay", 0, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &text) == 1 &&
               text.value == "Ctrl+F11");
         CHECK(read_file(anvil / "data" / "anvil-overlay" / "settings.toml").find("panel_key = \"Ctrl+F11\"") !=
               std::string::npos);
         // restart = true: saved now, current at the next start.
-        CHECK(svc.setting_set_text("anvil-overlay", 4, "7", &result) == ANVIL_OK && result.applied == 0 &&
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "anvil-overlay", 4, "7", &result) == ANVIL_OK && result.applied == 0 &&
               result.saved == 1);
         CHECK(svc.setting_value("anvil-overlay", 4, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &text) && text.value == "3");
         CHECK(svc.setting_value("anvil-overlay", 4, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &text) && text.value == "7");
         CHECK(svc.setting_value("anvil-overlay", 4, ANVIL_CONTROL_VALUE_DEFAULT, Text::sink, &text) && text.value == "3");
         AnvilControlValue value{0, 1.5, nullptr};
-        CHECK(svc.setting_set("anvil-overlay", 1, &value, &result) == ANVIL_OK && result.applied == 1);
+        CHECK(writes_of(svc).setting_set(test_overlay(), "anvil-overlay", 1, &value, &result) == ANVIL_OK && result.applied == 1);
         CHECK(settings.get_float(1) == 1.5);
         value = {0, 0, "Overlay"};
-        CHECK(svc.setting_set("anvil-overlay", 3, &value, &result) == ANVIL_OK &&
+        CHECK(writes_of(svc).setting_set(test_overlay(), "anvil-overlay", 3, &value, &result) == ANVIL_OK &&
               std::string(settings.get_string(3)) == "Overlay");
-        CHECK(svc.setting_set_text("anvil-overlay", 4, "99", &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "anvil-overlay", 4, "99", &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
               result.error[0] != '\0');
-        CHECK(svc.setting_set_text("anvil-overlay", 42, "1", &result) == ANVIL_ERROR_NOT_DECLARED);
-        CHECK(svc.setting_set_text("missing", 0, "1", &result) == ANVIL_ERROR_NOT_FOUND &&
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "anvil-overlay", 42, "1", &result) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "missing", 0, "1", &result) == ANVIL_ERROR_NOT_FOUND &&
               std::string(result.error) == "no such plugin");
-        CHECK(svc.setting_set_text("anvil-overlay", 0, nullptr, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
-        CHECK(svc.setting_reset("anvil-overlay", 0, &result) == ANVIL_OK && g_notified == 2);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "anvil-overlay", 0, nullptr, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(writes_of(svc).setting_reset(test_overlay(), "anvil-overlay", 0, &result) == ANVIL_OK && g_notified == 2);
         CHECK(svc.setting_value("anvil-overlay", 0, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &text) &&
               text.value == "Ctrl+Shift+F12");
         CHECK(svc.setting_warning("anvil-overlay", 0, Text::sink, &text) == 0);
@@ -608,27 +628,27 @@ void control_tests() {
         CHECK(svc.previous_crash(&crash) == 0);
 
         // Disable at the next start.
-        CHECK(svc.disable_next_start("missing", &result) == ANVIL_ERROR_NOT_FOUND && result.error[0] != '\0');
-        CHECK(svc.disable_next_start("gameplay", &result) == ANVIL_OK && result.saved == 1);
+        CHECK(writes_of(svc).disable_next_start(test_overlay(), "missing", &result) == ANVIL_ERROR_NOT_FOUND && result.error[0] != '\0');
+        CHECK(writes_of(svc).disable_next_start(test_overlay(), "gameplay", &result) == ANVIL_OK && result.saved == 1);
         CHECK(read_anvil_settings(anvil / "anvil.toml").disabled_plugins == std::vector<std::string>({"gameplay"}));
         CHECK(svc.plugin(1, &p) == 1 && p.disabled_next_start == 1);
-        CHECK(svc.disable_next_start("tongs", &result) == ANVIL_OK);  // a skipped plugin
+        CHECK(writes_of(svc).disable_next_start(test_overlay(), "tongs", &result) == ANVIL_OK);  // a skipped plugin
         CHECK(read_anvil_settings(anvil / "anvil.toml").disabled_plugins ==
               std::vector<std::string>({"gameplay", "tongs"}));
         write_file(anvil / "anvil.toml", "broken = = 1\n");
-        CHECK(svc.disable_next_start("broken", &result) == ANVIL_ERROR_INTERNAL &&
+        CHECK(writes_of(svc).disable_next_start(test_overlay(), "broken", &result) == ANVIL_ERROR_INTERNAL &&
               std::string(result.error).find("does not parse") != std::string::npos);
 
         // The team's list (#660): a local plugin's folder hash, and Keep using it.
-        CHECK(svc.size >= offsetof(AnvilControlService, keep_withdrawn) + sizeof(svc.keep_withdrawn));
+        CHECK(writes_of(svc).size == sizeof(AnvilControlWrites) && writes_of(svc).keep_withdrawn != nullptr);
         CHECK(svc.plugin_hash("missing", Text::sink, &text) == 0);
         CHECK(svc.plugin_hash(nullptr, Text::sink, &text) == 0);
         const std::string kept(64, 'e');
-        CHECK(svc.keep_withdrawn(kept.c_str(), &result) == ANVIL_OK && result.saved == 1);
+        CHECK(writes_of(svc).keep_withdrawn(test_overlay(), kept.c_str(), &result) == ANVIL_OK && result.saved == 1);
         CHECK(read_withdrawn_kept(anvil).contains(kept));
-        CHECK(svc.keep_withdrawn("not-a-hash", &result) == ANVIL_ERROR_INVALID_ARGUMENT && result.saved == 0 &&
+        CHECK(writes_of(svc).keep_withdrawn(test_overlay(), "not-a-hash", &result) == ANVIL_ERROR_INVALID_ARGUMENT && result.saved == 0 &&
               result.error[0] != '\0');
-        CHECK(svc.keep_withdrawn(nullptr, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(writes_of(svc).keep_withdrawn(test_overlay(), nullptr, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
         fs::remove_all(dir);
     });
 
@@ -651,6 +671,7 @@ void control_tests() {
         sources.game_build = "eu4-1.37.5-steam-win64";
         sources.plugins = &start.set();
         sources.disabled = {"off"};
+        sources.overlay = test_overlay();
         Control control(sources);
         const AnvilControlService& svc = *control.service();
 
@@ -684,9 +705,9 @@ void control_tests() {
         AnvilControlResult result{};
         for (int i = 0; i < 200; ++i) {
             AnvilControlValue value{0, i % 2 == 0 ? 1.5 : 1.0, nullptr};
-            if (svc.setting_set("anvil-overlay", 1, &value, &result) != ANVIL_OK) ++bad;
+            if (writes_of(svc).setting_set(test_overlay(), "anvil-overlay", 1, &value, &result) != ANVIL_OK) ++bad;
         }
-        if (svc.disable_next_start("gameplay", &result) != ANVIL_OK) ++bad;
+        if (writes_of(svc).disable_next_start(test_overlay(), "gameplay", &result) != ANVIL_OK) ++bad;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         stop = true;
         for (auto& t : readers) t.join();
@@ -731,6 +752,7 @@ default = false
         ControlSources sources;
         sources.anvil_dir = dir / "anvil";
         sources.plugins = &start.set();
+        sources.overlay = test_overlay();
         Control control(sources);
         control.loading_done();
         const AnvilControlService& svc = *control.service();
@@ -821,6 +843,7 @@ default = false
         sources.disabled = {"tongs"};
         sources.disabled_modules = {"smithy.drill_all"};
         sources.last_start = "format = 1\n";
+        sources.overlay = test_overlay();
         Control control(sources);
         control.loading_done();
         const AnvilControlService& svc = *control.service();
@@ -859,7 +882,7 @@ default = false
         const auto set = [&](const char* key, uint32_t which, int on, AnvilControlSwitch* after = nullptr) {
             AnvilControlResult r{};
             r.size = sizeof(r);
-            const AnvilResult result = svc.switch_set(key, which, on, after, &r);
+            const AnvilResult result = writes_of(svc).switch_set(test_overlay(), key, which, on, after, &r);
             return std::pair<AnvilResult, std::string>(result, r.error);
         };
         // Turn drill_all on (it is on by default: out of disabled_modules) and chase on (into enabled_modules).
@@ -904,7 +927,7 @@ default = false
         for (const char* needed : {"anvil-overlay", "anvil-game"}) {
             AnvilControlResult r{};
             r.size = sizeof(r);
-            CHECK(svc.disable_next_start(needed, &r) == ANVIL_ERROR_UNSUPPORTED && r.saved == 0 &&
+            CHECK(writes_of(svc).disable_next_start(test_overlay(), needed, &r) == ANVIL_ERROR_UNSUPPORTED && r.saved == 0 &&
                   contains_text(r.error, "turn it off in Anvil Manager"));
             s = state(needed, ANVIL_CONTROL_SWITCH_ON);
             CHECK(s && s->next_start == 1);
@@ -994,6 +1017,7 @@ affects_gameplay = false
         sources.plugins = &start.set();
         sources.policy = &start.policy;
         sources.allow_multiplayer = {"lode"};  // not lode.flows
+        sources.overlay = test_overlay();
         Control control(sources);
         control.loading_done();
         const AnvilControlService& svc = *control.service();
@@ -1019,13 +1043,13 @@ affects_gameplay = false
         AnvilControlResult r{};
         r.size = sizeof(r);
         // A restart = false value changes the code at once; a restart = true one at the next start.
-        CHECK(svc.setting_set_text("lode", 3, "2", &r) == ANVIL_OK && r.applied == 1);
-        CHECK(svc.setting_set_text("lode", 0, "12", &r) == ANVIL_OK && r.applied == 0);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 3, "2", &r) == ANVIL_OK && r.applied == 1);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "12", &r) == ANVIL_OK && r.applied == 0);
         s = status();
         CHECK(std::string(s.gameplay_hash) == plugin_set_hash({own, "lode.flows 1.2.3 flip_ratio=2"}));
         CHECK(std::string(s.next_game_hash) == plugin_set_hash({own}));
         // What does not count changes no code.
-        CHECK(svc.setting_set_text("lode", 1, "true", &r) == ANVIL_OK && svc.setting_set_text("lode", 4, "blue", &r) == ANVIL_OK);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "true", &r) == ANVIL_OK && writes_of(svc).setting_set_text(test_overlay(), "lode", 4, "blue", &r) == ANVIL_OK);
         CHECK(std::string(status().gameplay_hash) == std::string(s.gameplay_hash));
 
         // A multiplayer session: flows is suspended, the counting settings lock.
@@ -1035,22 +1059,22 @@ affects_gameplay = false
               std::string(s.next_game_hash) == std::string(s.gameplay_hash));
         CHECK(svc.setting_info("lode", 0, &info) == 1 && info.counts == 1 && info.locked == 1);
         CHECK(svc.setting_info("lode", 1, &info) == 1 && info.locked == 0);
-        CHECK(svc.setting_set_text("lode", 0, "6", &r) == ANVIL_ERROR_WRONG_PHASE &&
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "6", &r) == ANVIL_ERROR_WRONG_PHASE &&
               std::string(r.error) == "locked in a multiplayer game");
         AnvilControlValue value{};
         value.real = 3.0;
-        CHECK(svc.setting_set("lode", 3, &value, &r) == ANVIL_ERROR_WRONG_PHASE);
-        CHECK(svc.setting_reset("lode", 3, &r) == ANVIL_ERROR_WRONG_PHASE);
-        CHECK(svc.setting_set_text("lode", 1, "false", &r) == ANVIL_OK);  // logging does not lock
-        CHECK(svc.setting_set_text("lode", 2, "F10", &r) == ANVIL_OK);    // nor does a key
+        CHECK(writes_of(svc).setting_set(test_overlay(), "lode", 3, &value, &r) == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(writes_of(svc).setting_reset(test_overlay(), "lode", 3, &r) == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "false", &r) == ANVIL_OK);  // logging does not lock
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 2, "F10", &r) == ANVIL_OK);    // nor does a key
         Text text;
         CHECK(svc.setting_value("lode", 3, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &text) == 1 && text.value == "2");
         start.policy.session_ended();
-        CHECK(status().settings_locked == 0 && svc.setting_reset("lode", 3, &r) == ANVIL_OK);
+        CHECK(status().settings_locked == 0 && writes_of(svc).setting_reset(test_overlay(), "lode", 3, &r) == ANVIL_OK);
 
         // Ironman alone locks nothing.
         start.policy.session_started(SessionMode{true, false});
-        CHECK(status().settings_locked == 0 && svc.setting_set_text("lode", 3, "1.25", &r) == ANVIL_OK);
+        CHECK(status().settings_locked == 0 && writes_of(svc).setting_set_text(test_overlay(), "lode", 3, "1.25", &r) == ANVIL_OK);
         start.policy.session_ended();
 
         // A caller built before 1.23 gets only the fields it knows.
@@ -1118,10 +1142,11 @@ default = false
         sources.anvil_dir = dir / "anvil";
         sources.plugins = &start.set();
         sources.last_start = "format = 1\n";
+        sources.overlay = test_overlay();
         Control control(sources);
         control.loading_done();
         const AnvilControlService& svc = *control.service();
-        CHECK(svc.size >= offsetof(AnvilControlService, profile_to_custom) + sizeof(svc.profile_to_custom));
+        CHECK(svc.size >= offsetof(AnvilControlService, profile) + sizeof(svc.profile) && writes_of(svc).profile_to_custom != nullptr);
 
         AnvilControlProfile profile{};
         profile.size = sizeof(profile);
@@ -1152,13 +1177,13 @@ default = false
         // Custom with no custom set starts from the profile, its module switches too (point 12).
         AnvilControlResult result{};
         result.size = sizeof(result);
-        CHECK(svc.setting_set_text("lode", 0, "custom", &result) == ANVIL_OK);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "custom", &result) == ANVIL_OK);
         CHECK(saved(0) == "custom" && saved(1) == "5" && state("lode.b").next_start == 1);
         CHECK(contains_text(read_file(toml), "enabled_modules = [\"lode.b\"]"));
-        CHECK(svc.setting_set_text("lode", 0, "auto", &result) == ANVIL_OK && saved(0) == "auto");
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "auto", &result) == ANVIL_OK && saved(0) == "auto");
 
         // Turning b off switches to Custom from the profile (point 11).
-        CHECK(svc.switch_set("lode.b", ANVIL_CONTROL_SWITCH_ON, 0, nullptr, &result) == ANVIL_OK);
+        CHECK(writes_of(svc).switch_set(test_overlay(), "lode.b", ANVIL_CONTROL_SWITCH_ON, 0, nullptr, &result) == ANVIL_OK);
         CHECK(saved(0) == "custom" && saved(1) == "5");
         CHECK(state("lode.b").this_start == 1 && state("lode.b").next_start == 0 && state("lode.a").next_start == 1);
         const fs::path player = dir / "data" / "lode" / "settings.toml";
@@ -1166,7 +1191,7 @@ default = false
         CHECK(svc.profile("lode", &profile) == 1 && profile.has_custom_set == 1);
 
         // Back to Automatic: the profile again, the custom set kept (point 12).
-        CHECK(svc.setting_set_text("lode", 0, "auto", &result) == ANVIL_OK);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "auto", &result) == ANVIL_OK);
         CHECK(saved(1) == "5" && state("lode.b").next_start == 1);
         CHECK(contains_text(read_file(player), "x = 5"));
         // A change the settings refuse leaves the profile and both files as
@@ -1176,22 +1201,22 @@ default = false
         const std::string player_before = read_file(player);
         AnvilControlValue big{};
         big.integer = 99;
-        CHECK(svc.setting_set("lode", 1, &big, &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+        CHECK(writes_of(svc).setting_set(test_overlay(), "lode", 1, &big, &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
               contains_text(result.error, "above the maximum"));
-        CHECK(svc.setting_set_text("lode", 1, "seven", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
-        CHECK(svc.setting_set("lode", 42, &big, &result) == ANVIL_ERROR_NOT_DECLARED);
-        CHECK(svc.setting_set_text("lode", 42, "1", &result) == ANVIL_ERROR_NOT_DECLARED);
-        CHECK(svc.setting_reset("lode", 42, &result) == ANVIL_ERROR_NOT_DECLARED && result.saved == 0);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "seven", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(writes_of(svc).setting_set(test_overlay(), "lode", 42, &big, &result) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 42, "1", &result) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK(writes_of(svc).setting_reset(test_overlay(), "lode", 42, &result) == ANVIL_ERROR_NOT_DECLARED && result.saved == 0);
         CHECK(saved(0) == "auto" && saved(1) == "5" && state("lode.b").next_start == 1);
         CHECK(read_file(toml) == toml_before && read_file(player) == player_before);
         CHECK(control.leaves_profile("lode", 1) && !control.leaves_profile("lode", 42));
         // A setting changed under it switches to Custom and writes the profile's modules.
-        CHECK(svc.setting_set_text("lode", 1, "7", &result) == ANVIL_OK);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "7", &result) == ANVIL_OK);
         CHECK(saved(0) == "custom" && saved(1) == "7" && state("lode.b").next_start == 1);
         CHECK(contains_text(read_file(toml), "enabled_modules = [\"lode.b\"]"));
         // profile_to_custom under Custom changes nothing.
-        CHECK(svc.profile_to_custom("lode", &result) == ANVIL_OK && saved(1) == "7");
-        CHECK(svc.profile_to_custom("nope", &result) == ANVIL_ERROR_NOT_FOUND);
+        CHECK(writes_of(svc).profile_to_custom(test_overlay(), "lode", &result) == ANVIL_OK && saved(1) == "7");
+        CHECK(writes_of(svc).profile_to_custom(test_overlay(), "nope", &result) == ANVIL_ERROR_NOT_FOUND);
         fs::remove_all(dir);
     });
 
@@ -1258,6 +1283,7 @@ restart = false
         sources.plugins = &start.set();
         sources.policy = &start.policy;
         sources.disabled = {"lode", "broken"};
+        sources.overlay = test_overlay();
         Control control(sources);
         control.loading_done();
         const AnvilControlService& svc = *control.service();
@@ -1294,21 +1320,21 @@ restart = false
         CHECK(svc.setting_value("lode", 0, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &value) == 1 && value.value == "2.5");
         AnvilControlResult result{};
         result.size = sizeof(result);
-        CHECK(svc.setting_set_text("lode", 0, "3.5", &result) == ANVIL_OK && result.applied == 0 && result.saved == 1 &&
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 0, "3.5", &result) == ANVIL_OK && result.applied == 0 && result.saved == 1 &&
               result.notified == 0);
         CHECK(svc.setting_value("lode", 0, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &value) == 1 && value.value == "2.5");
         CHECK(svc.setting_value("lode", 0, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &value) == 1 && value.value == "3.5");
         CHECK(contains_text(read_file(player), "ratio = 3.5"));
-        CHECK(svc.setting_set_text("lode", 1, "y", &result) == ANVIL_OK && result.applied == 0);
-        CHECK(svc.setting_set_text("broken", 0, "1", &result) == ANVIL_ERROR_NOT_FOUND);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "lode", 1, "y", &result) == ANVIL_OK && result.applied == 0);
+        CHECK(writes_of(svc).setting_set_text(test_overlay(), "broken", 0, "1", &result) == ANVIL_ERROR_NOT_FOUND);
 
         // Its switches: the module keys answer as for a plugin that loads.
         AnvilControlSwitch s{};
         s.size = sizeof(s);
         CHECK(svc.switch_state("lode.extra", ANVIL_CONTROL_SWITCH_ON, &s) == 1 && s.this_start == 0 && s.next_start == 0);
-        CHECK(svc.switch_set("lode.extra", ANVIL_CONTROL_SWITCH_ON, 1, &s, &result) == ANVIL_OK && s.next_start == 1);
-        CHECK(svc.switch_set("lode.extra", ANVIL_CONTROL_SWITCH_MULTIPLAYER, 1, nullptr, &result) == ANVIL_OK);
-        CHECK(svc.switch_set("lode", ANVIL_CONTROL_SWITCH_IRONMAN, 1, nullptr, &result) == ANVIL_OK);
+        CHECK(writes_of(svc).switch_set(test_overlay(), "lode.extra", ANVIL_CONTROL_SWITCH_ON, 1, &s, &result) == ANVIL_OK && s.next_start == 1);
+        CHECK(writes_of(svc).switch_set(test_overlay(), "lode.extra", ANVIL_CONTROL_SWITCH_MULTIPLAYER, 1, nullptr, &result) == ANVIL_OK);
+        CHECK(writes_of(svc).switch_set(test_overlay(), "lode", ANVIL_CONTROL_SWITCH_IRONMAN, 1, nullptr, &result) == ANVIL_OK);
         CHECK(read_file(toml) == "disabled_plugins = [\"lode\", \"broken\"]\nenabled_modules = [\"lode.extra\"]\n"
                                  "allow_multiplayer = [\"lode.extra\"]\nallow_ironman = [\"lode\"]\n");
         CHECK(svc.switch_state("broken.x", ANVIL_CONTROL_SWITCH_ON, &s) == 0);
@@ -1358,6 +1384,7 @@ restart = false
         ControlSources sources;
         sources.anvil_dir = dir / "anvil";
         sources.plugins = &start.set();
+        sources.overlay = test_overlay();
         Control control(sources);
         const AnvilControlService& svc = *control.service();
         AnvilControlModule entry{};
@@ -1419,6 +1446,7 @@ restart = false
         sources.mods = &mods;
         std::string hash;
         {
+            sources.overlay = test_overlay();
             Control control(sources);
             control.loading_done();
             const AnvilControlService& svc = *control.service();
@@ -1451,47 +1479,47 @@ restart = false
                   short_struct.size == offsetof(AnvilControlPlugin, mod));
 
             AnvilControlResult result{};
-            CHECK(svc.approve_mod_plugin(0, "00", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(svc.approve_mod_plugin(1, hash.c_str(), &result) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(svc.revoke_mod_plugin(0, &result) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK && result.saved == 1);
+            CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 0, "00", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 1, hash.c_str(), &result) == ANVIL_ERROR_NOT_FOUND);
+            CHECK(writes_of(svc).revoke_mod_plugin(test_overlay(), 0, &result) == ANVIL_ERROR_NOT_FOUND);
+            CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 0, hash.c_str(), &result) == ANVIL_OK && result.saved == 1);
             CHECK(svc.mod_plugin(0, &m) == 1 && m.approved_next_start == 1 && m.can_approve == 0 && m.can_revoke == 1);
             CHECK(std::string(m.state) == "pending");  // this start's decision stays
             CHECK(read_trust(anvil / "trust.toml").find("probe") != nullptr);
             CHECK(fs::exists(approved_copy(anvil, "probe", hash) / "probe.dll"));
-            CHECK(svc.revoke_mod_plugin(0, &result) == ANVIL_OK);
+            CHECK(writes_of(svc).revoke_mod_plugin(test_overlay(), 0, &result) == ANVIL_OK);
             CHECK(svc.mod_plugin(0, &m) == 1 && m.approved_next_start == 0 && m.can_approve == 1 && m.can_revoke == 0);
             CHECK(read_trust(anvil / "trust.toml").find("probe") == nullptr);
-            CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK);
+            CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 0, hash.c_str(), &result) == ANVIL_OK);
 
             // The team's list (ADR 0016): no approval at this start, the opt-in off.
             CHECK(svc.mod_plugin(0, &m) == 1 && std::string(m.approved_by).empty() && m.list_may_approve == 0);
             CHECK(m.list_declined == 0 && m.list_approved_next_start == 0 && svc.trusted_list() == 0);
             // Revoked by the player: list-declined.toml holds it, so the list may not approve it.
-            CHECK(svc.revoke_mod_plugin_declined(0, &result) == ANVIL_OK && result.saved == 1);
+            CHECK(writes_of(svc).revoke_mod_plugin_declined(test_overlay(), 0, &result) == ANVIL_OK && result.saved == 1);
             CHECK(read_list_declined(anvil).holds("probe", "mod/probe-mod.mod"));
             CHECK(svc.mod_plugin(0, &m) == 1 && m.list_declined == 1 && m.list_may_approve == 0 && m.can_revoke == 0);
-            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+            CHECK(writes_of(svc).approve_mod_plugin_by_list(test_overlay(), 0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   contains_text(result.error, "is off"));
-            CHECK(svc.set_trusted_list(1, &result) == ANVIL_OK && result.saved == 1 && svc.trusted_list() == 1);
+            CHECK(writes_of(svc).set_trusted_list(test_overlay(), 1, &result) == ANVIL_OK && result.saved == 1 && svc.trusted_list() == 1);
             CHECK(read_anvil_settings(anvil / "anvil.toml").trusted_list);
-            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+            CHECK(writes_of(svc).approve_mod_plugin_by_list(test_overlay(), 0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   contains_text(result.error, "declined"));
             // A hand approval lifts the refusal.
-            CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK);
+            CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 0, hash.c_str(), &result) == ANVIL_OK);
             CHECK(!read_list_declined(anvil).holds("probe", "mod/probe-mod.mod"));
             CHECK(svc.mod_plugin(0, &m) == 1 && m.list_declined == 0 && m.list_may_approve == 0);  // approved now
-            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+            CHECK(writes_of(svc).approve_mod_plugin_by_list(test_overlay(), 0, hash.c_str(), &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   contains_text(result.error, "approved"));
             // Revoked from a withdrawal warning: nothing recorded, the list may approve it.
-            CHECK(svc.revoke_mod_plugin(0, &result) == ANVIL_OK);
+            CHECK(writes_of(svc).revoke_mod_plugin(test_overlay(), 0, &result) == ANVIL_OK);
             CHECK(svc.mod_plugin(0, &m) == 1 && m.list_declined == 0 && m.list_may_approve == 1);
-            CHECK(svc.approve_mod_plugin_by_list(0, "00", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(svc.approve_mod_plugin_by_list(0, hash.c_str(), &result) == ANVIL_OK && result.saved == 1);
+            CHECK(writes_of(svc).approve_mod_plugin_by_list(test_overlay(), 0, "00", &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(writes_of(svc).approve_mod_plugin_by_list(test_overlay(), 0, hash.c_str(), &result) == ANVIL_OK && result.saved == 1);
             CHECK(svc.mod_plugin(0, &m) == 1 && m.approved_next_start == 1 && m.list_approved_next_start == 1);
             CHECK(m.list_may_approve == 0 && read_trust(anvil / "trust.toml").find("probe")->by == "list");
             // Turning the opt-in off keeps the list's approvals.
-            CHECK(svc.set_trusted_list(0, &result) == ANVIL_OK && svc.trusted_list() == 0);
+            CHECK(writes_of(svc).set_trusted_list(test_overlay(), 0, &result) == ANVIL_OK && svc.trusted_list() == 0);
             CHECK(!read_anvil_settings(anvil / "anvil.toml").trusted_list);
             CHECK(read_trust(anvil / "trust.toml").find("probe")->by == "list");
             // A caller built before 1.29 gets none of the new fields.
@@ -1499,7 +1527,7 @@ restart = false
             old.size = offsetof(AnvilControlModPlugin, approved_by);
             CHECK(svc.mod_plugin(0, &old) == 1 && old.approved_by == nullptr && old.list_may_approve == 0);
             // The player approves it again for the next start below.
-            CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK);
+            CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 0, hash.c_str(), &result) == ANVIL_OK);
             CHECK(read_trust(anvil / "trust.toml").find("probe")->by.empty());
             CHECK(svc.mod_plugin(0, &m) == 1 && m.list_approved_next_start == 0);
         }
@@ -1513,6 +1541,7 @@ restart = false
             loaded.approved_hash = hash;
             sources.plugins = &next.make();
             CHECK(next.load("probe") != nullptr);  // its approved copy still has the approved hash
+            sources.overlay = test_overlay();
             Control control(sources);
             control.loading_done();
             const AnvilControlService& svc = *control.service();
@@ -1525,7 +1554,7 @@ restart = false
             p.size = sizeof(p);
             CHECK(svc.plugin(0, &p) == 1 && std::string(p.mod) == "Probe Mod" && p.awaiting_approval == 0);
             AnvilControlResult result{};
-            CHECK(svc.revoke_mod_plugin(0, &result) == ANVIL_OK);
+            CHECK(writes_of(svc).revoke_mod_plugin(test_overlay(), 0, &result) == ANVIL_OK);
             CHECK(svc.mod_plugin(0, &m) == 1 && m.revoked_next_start == 1 && m.can_approve == 1);
             CHECK(fs::exists(approved_copy(anvil, "probe", hash)));  // in use by this start
         }
@@ -1556,6 +1585,7 @@ restart = false
         sources.plugins = &start.make();
         sources.mods = &mods;
         sources.inventory = &inventory;
+        sources.overlay = test_overlay();
         Control control(sources);
         control.loading_done();
         const AnvilControlService& svc = *control.service();
@@ -1566,7 +1596,7 @@ restart = false
         CHECK(svc.mod_plugin_next_start(0, &n) == 1 && n.loads == 0 && std::string(n.why) == "approval");
         // Turned off in the game: the plan of the next start says so, and what needs it.
         AnvilControlResult result{};
-        CHECK(svc.switch_set("a", ANVIL_CONTROL_SWITCH_ON, 0, nullptr, &result) == ANVIL_OK);
+        CHECK(writes_of(svc).switch_set(test_overlay(), "a", ANVIL_CONTROL_SWITCH_ON, 0, nullptr, &result) == ANVIL_OK);
         CHECK(svc.next_start("a", &n) == 1 && n.loads == 0 && std::string(n.why) == "off");
         CHECK(svc.next_start("b", &n) == 1 && n.loads == 0 && std::string(n.why) == "needs" && std::string(n.needs) == "a" &&
               std::string(n.through).empty() && i18n::parse(n.reason_message).code == "requires_missing");
@@ -1575,19 +1605,102 @@ restart = false
         m.size = sizeof(m);
         CHECK(svc.mod_plugin(0, &m) == 1);
         const std::string hash = m.hash;
-        CHECK(svc.approve_mod_plugin(0, hash.c_str(), &result) == ANVIL_OK);
+        CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 0, hash.c_str(), &result) == ANVIL_OK);
         CHECK(svc.mod_plugin_next_start(0, &n) == 1 && n.loads == 1);
         // A plugin installed while the game runs is in the plan after a restart, not now.
         write_file(anvil / "plugins" / "c" / "plugin.toml", plugin_toml("c"));
         write_file(anvil / "plugins" / "c" / "c.dll", "MZ");
         CHECK(svc.next_start("c", &n) == 0 && svc.mod_plugin_next_start(1, &n) == 0);
         // Everything turned off in anvil.toml: no plan to report.
-        CHECK(svc.disable_next_start != nullptr);
+        CHECK(writes_of(svc).disable_next_start != nullptr);
         write_file(anvil / "anvil.toml", "enabled = false\n");
-        CHECK(svc.switch_set("a", ANVIL_CONTROL_SWITCH_ON, 1, nullptr, &result) == ANVIL_OK);
+        CHECK(writes_of(svc).switch_set(test_overlay(), "a", ANVIL_CONTROL_SWITCH_ON, 1, nullptr, &result) == ANVIL_OK);
         CHECK(svc.next_start("b", &n) == 0);
         fs::remove_all(dir);
     });
+
+    run("control: only the overlay Anvil ships writes, and anvil.log names the writer (design §15)", [] {
+        const fs::path dir = fresh_dir("anvil-control-writer");
+        const fs::path anvil = dir / "anvil";
+        // This process's log goes to the start's anvil.log, which log_tail reads back.
+        Log::instance().open(anvil / "anvil.log");
+
+        // shipped_overlay: the overlay by how the start loaded it, not by its id.
+        {
+            TestStart start;
+            start.add(plugin_toml("anvil-overlay", "", "1.2.3", "early"), anvil / "plugins" / "anvil-overlay");
+            start.add(plugin_toml("tongs"), anvil / "plugins" / "tongs");
+            const PluginSet& set = start.make();
+            CHECK(shipped_overlay(set, anvil / "plugins") == start.handle("anvil-overlay"));
+            CHECK(shipped_overlay(set, anvil / "Plugins" / ".") == start.handle("anvil-overlay"));  // case, form
+            CHECK(shipped_overlay(set, dir / "elsewhere") == nullptr);
+        }
+        {
+            TestStart start;  // a copy with the id, from another folder
+            start.add(plugin_toml("anvil-overlay", "", "1.2.3", "early"), dir / "copy" / "anvil-overlay");
+            CHECK(shipped_overlay(start.make(), anvil / "plugins") == nullptr);
+        }
+        {
+            TestStart start;  // from a mod: it runs from its approved copy
+            start.add(plugin_toml("anvil-overlay", "", "1.2.3", "early"), anvil / "plugins" / "anvil-overlay").approved_hash =
+                std::string(64, 'a');
+            CHECK(shipped_overlay(start.make(), anvil / "plugins") == nullptr);
+        }
+        {
+            TestStart start;  // none
+            start.add(plugin_toml("tongs"), anvil / "plugins" / "tongs");
+            CHECK(shipped_overlay(start.make(), anvil / "plugins") == nullptr);
+        }
+
+        TestStart start;
+        add_plugin(start, "anvil-overlay", true, "", anvil / "data", kOverlaySchema, "early");
+        add_plugin(start, "tongs", true, "", anvil / "data");
+        ControlSources sources;
+        sources.anvil_dir = anvil;
+        sources.plugins = &start.make();
+        AnvilPlugin* overlay = start.handle("anvil-overlay");
+        AnvilPlugin* tongs = start.handle("tongs");
+        sources.overlay = overlay;
+        Control control(sources);
+        const AnvilControlService& svc = *control.service();
+        const AnvilControlWrites* w = svc.writes(overlay);
+        CHECK(w != nullptr && w->size == sizeof(AnvilControlWrites));
+        if (w == nullptr) return;
+        // Any other caller gets no writes; a pointer that is no handle is only compared.
+        const size_t warnings = Log::instance().warning_count();
+        CHECK(svc.writes(tongs) == nullptr && svc.writes(nullptr) == nullptr);
+        CHECK(svc.writes(reinterpret_cast<AnvilPlugin*>(uintptr_t{0x10})) == nullptr);
+        // A write that names another caller changes nothing.
+        AnvilControlResult result{};
+        result.size = sizeof(result);
+        CHECK(w->disable_next_start(tongs, "tongs", &result) == ANVIL_ERROR_UNSUPPORTED && result.saved == 0 &&
+              contains_text(result.error, "only the overlay Anvil ships writes"));
+        CHECK(w->setting_set_text(tongs, "anvil-overlay", 0, "F11", &result) == ANVIL_ERROR_UNSUPPORTED);
+        CHECK(w->set_trusted_list(nullptr, 1, &result) == ANVIL_ERROR_UNSUPPORTED && svc.trusted_list() == 0);
+        CHECK(!fs::exists(anvil / "anvil.toml") && !control.disabled_next_start("tongs"));
+        Text value;
+        CHECK(svc.setting_value("anvil-overlay", 0, ANVIL_CONTROL_VALUE_SAVED, Text::sink, &value) == 1 &&
+              value.value == "Ctrl+Shift+F12");
+        // anvil.log notes each refused caller once: tongs, null and 0x10.
+        CHECK(Log::instance().warning_count() == warnings + 3);
+        if (Log::instance().warning_count() <= Log::kMaxWarnings) {
+            const auto lines = Log::instance().warnings();
+            CHECK(contains_text(lines[lines.size() - 3], "plugin tongs asked to change the player's choices through anvil.control"));
+            CHECK(contains_text(lines.back(), "a caller without a plugin's handle"));
+        }
+
+        // The overlay's writes go through, and each line names it; a setting's line has no value.
+        CHECK(w->setting_set_text(overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK);
+        CHECK(w->setting_reset(overlay, "anvil-overlay", 1, &result) == ANVIL_OK);
+        CHECK(w->disable_next_start(overlay, "tongs", &result) == ANVIL_OK && result.saved == 1);
+        Text tail;
+        svc.log_tail(20, Text::sink, &tail);
+        CHECK(contains_text(tail.value, "[anvil] anvil-overlay's setting panel_key is changed (by anvil-overlay)"));
+        CHECK(contains_text(tail.value, "[anvil] anvil-overlay's setting scale is reset to its default (by anvil-overlay)"));
+        CHECK(contains_text(tail.value, "tongs is disabled from the next start (disabled_plugins in anvil.toml) (by anvil-overlay)"));
+        CHECK(contains_text(tail.value, "plugin tongs asked to change the player's choices"));
+    });
+
     run("control: the previous crash is new once", [] {
         const fs::path dir = fresh_dir("anvil-control-previous");
         const fs::path anvil = dir / "anvil";
@@ -1599,6 +1712,7 @@ restart = false
         sources.anvil_dir = anvil;
         sources.previous_crash = crash_report_names(anvil / "crashes").front();
         {
+            sources.overlay = test_overlay();
             Control control(sources);
             AnvilControlCrash crash{};
             CHECK(control.service()->previous_crash(&crash) == 1);
@@ -1619,6 +1733,7 @@ restart = false
         }
         {
             sources.previous_crash = "missing";
+            sources.overlay = test_overlay();
             Control control(sources);
             AnvilControlCrash crash{};
             CHECK(control.service()->previous_crash(&crash) == 0);
@@ -1626,6 +1741,7 @@ restart = false
         // Without a Control (the table outlives it) every call reports nothing.
         const AnvilControlService* svc = nullptr;
         {
+            sources.overlay = test_overlay();
             Control control(sources);
             svc = control.service();
         }

@@ -124,9 +124,14 @@ struct CrashInfo {
 
 class ControlClient {
 public:
-    explicit ControlClient(const AnvilControlService* service = nullptr) : service_(service) {}
+    // `self` is the overlay's handle, which every write passes (anvil.control
+    // v2): the writes come only to the overlay Anvil ships.
+    explicit ControlClient(const AnvilControlService* service = nullptr, AnvilPlugin* self = nullptr);
     const AnvilControlService* service() const { return service_; }
     explicit operator bool() const { return service_ != nullptr; }
+    // The core gave this overlay its writes; without them every change
+    // returns why.
+    bool can_write() const { return writes_ != nullptr; }
 
     AnvilControlStatus status() const;
     // The player's language ("en" from a core before 1.7).
@@ -202,6 +207,8 @@ public:
 
 private:
     const AnvilControlService* service_;
+    AnvilPlugin* self_;
+    const AnvilControlWrites* writes_;
 };
 
 // "a, b" -> {"a", "b"}

@@ -66,11 +66,20 @@ struct ControlSources {
     // This start's plugin inventory (ADR 0014), which the next start's plan
     // is made from; may be null (then there is none).
     const PluginInventory* inventory = nullptr;
+    // The overlay Anvil ships (shipped_overlay): the one caller writes()
+    // gives the writes to. Null: no caller writes.
+    const AnvilPlugin* overlay = nullptr;
 };
+
+// The overlay Anvil ships, as this start loaded it (design §15, "Who
+// writes"): the resolved plugin anvil-overlay whose folder is
+// `plugins_dir`/anvil-overlay (anvil/plugins), not a plugin from a mod. Its
+// handle; null when there is none. An id alone does not make it.
+const AnvilPlugin* shipped_overlay(const PluginSet& plugins, const std::filesystem::path& plugins_dir);
 
 // The core's private service for anvil-overlay (src/control/anvil_control.h,
 // design §15). One per process; service() is what the core registers as
-// "anvil.control" v1. Every call may come from any thread.
+// "anvil.control" v2. Every call may come from any thread.
 class Control {
 public:
     explicit Control(ControlSources sources);
@@ -82,6 +91,12 @@ public:
     // process-wide pointer that the constructor sets (and the destructor
     // clears), so only one Control exists at a time.
     const AnvilControlService* service() const;
+    // The writes (AnvilControlWrites) for the shipped overlay's handle; null
+    // for any other caller.
+    const AnvilControlWrites* writes(const AnvilPlugin* caller) const;
+    // `caller` is the shipped overlay (ControlSources::overlay). Any other
+    // caller is refused, and anvil.log notes it once per handle.
+    bool writer(const AnvilPlugin* caller) const;
 
     // Every plugin was processed: the plugins' outcomes are final from now on
     // and the service reports them.
@@ -103,11 +118,14 @@ public:
     // `english` itself. The result lives as long as this object.
     const char* plugin_text(std::string_view plugin_id, const char* english) const;
     const char* mod_plugin_text(uint32_t index, const char* english) const;
-    AnvilResult disable_next_start(std::string_view plugin_id, std::string& error);
+
+    // The writes. `by` names the caller in the line each one gives anvil.log
+    // ("(by anvil-overlay)"); the service checks the caller first (writer).
+    AnvilResult disable_next_start(std::string_view plugin_id, std::string_view by, std::string& error);
     // The team's list (ADR 0016): a local plugin's folder hash, read now ("" for
     // none), and Keep using it (withdrawn-kept.txt).
     std::string plugin_hash(std::string_view plugin_id) const;
-    AnvilResult keep_withdrawn(std::string_view hash, std::string& error);
+    AnvilResult keep_withdrawn(std::string_view hash, std::string_view by, std::string& error);
     bool disabled_next_start(std::string_view plugin_id) const;
 
     // Plugins in mods (design §14). Approving or revoking changes trust.toml
@@ -117,16 +135,16 @@ public:
     // `by` List (the team's list, ADR 0016) needs the opt-in on and the
     // plugin's list_may_approve; trust.toml records `by = "list"`. The
     // player's approval removes the id and mod from list-declined.toml.
-    AnvilResult approve_mod_plugin(uint32_t index, std::string_view hash, std::string& error,
-                                   ApprovedBy by = ApprovedBy::Player);
+    AnvilResult approve_mod_plugin(uint32_t index, std::string_view hash, std::string_view by, std::string& error,
+                                   ApprovedBy approver = ApprovedBy::Player);
     // `declined`: the player revoked a version that is not withdrawn, so the
     // list does not approve it from that mod again (list-declined.toml).
-    AnvilResult revoke_mod_plugin(uint32_t index, std::string& error, bool declined = false);
+    AnvilResult revoke_mod_plugin(uint32_t index, std::string_view by, std::string& error, bool declined = false);
 
     // The opt-in Approve from the team's list (ADR 0016 point 23): anvil.toml's
     // `trusted_list`, read on the first call (never at the start), and set.
     bool trusted_list() const;
-    AnvilResult set_trusted_list(bool on, std::string& error);
+    AnvilResult set_trusted_list(bool on, std::string_view by, std::string& error);
 
     // Modules (ADR 0011): of a plugin of this start by id, with their state at
     // this start, and of a plugin in a mod by its index, as declared.
@@ -149,7 +167,7 @@ public:
     // plugin id of this start or "<plugin>.<module>" of a resolved plugin,
     // `which` an ANVIL_CONTROL_SWITCH_*.
     bool switch_state(std::string_view key, uint32_t which, AnvilControlSwitch& out) const;
-    AnvilResult switch_set(std::string_view key, uint32_t which, bool on, std::string& error);
+    AnvilResult switch_set(std::string_view key, uint32_t which, bool on, std::string_view by, std::string& error);
     const std::string& last_start() const { return sources_.last_start; }
     // The next start's plan of a plugin (ADR 0014): from this start's
     // inventory and the choices saved now, made again after each change this
@@ -162,7 +180,7 @@ public:
     // Settings profiles (ADR 0015). profile_to_custom writes the profile's
     // module switches into anvil.toml and makes its values the player's file.
     bool profile(std::string_view plugin_id, AnvilControlProfile& out) const;
-    AnvilResult profile_to_custom(std::string_view plugin_id, std::string& error);
+    AnvilResult profile_to_custom(std::string_view plugin_id, std::string_view by, std::string& error);
     // A change of `setting` would leave the profile the player's file chose
     // (any declared setting but the selector, under a profile). Whether the
     // value fits is the caller's to check first (PluginSettings::check).
@@ -194,7 +212,7 @@ private:
     // ADR 0015: the module switches of a plugin's profile, at this start and
     // as the player's file chose for the next; nullopt under Custom.
     std::optional<std::vector<bool>> profile_modules(const PluginRecord& plugin, bool next) const;
-    AnvilResult to_custom_locked(const PluginRecord& plugin, std::string& error);
+    AnvilResult to_custom_locked(const PluginRecord& plugin, std::string_view by, std::string& error);
     // The lists of anvil.toml: as this start read them, and now.
     struct Lists {
         std::set<std::string, std::less<>> ironman, multiplayer, enabled_modules, disabled_modules;
@@ -240,6 +258,7 @@ private:
     const ListDeclinedFile& declined_locked() const;
     mutable std::optional<ListDeclinedFile> declined_;  // under mutex_
     mutable std::optional<bool> trusted_list_;          // under mutex_: anvil.toml's, read on first use
+    mutable std::set<const AnvilPlugin*> refused_;      // under mutex_: callers writer() refused and logged
 
     // The next start's plan, made on first use; mutex_ held. Each write
     // (a switch, disable_next_start, an approval) drops it.

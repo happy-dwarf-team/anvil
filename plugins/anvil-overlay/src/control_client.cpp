@@ -63,7 +63,14 @@ std::string result_text(AnvilResult result, const AnvilControlResult& out) {
     return anvil::i18n::trf("refused ({0})", {std::to_string(static_cast<int>(result))});
 }
 
+// The core gives its writes only to the overlay Anvil ships (anvil.control v2).
+const char* const kNoWrites = "this overlay is not the one Anvil ships: anvil.control gives it no writes";
+
 }  // namespace
+
+ControlClient::ControlClient(const AnvilControlService* service, AnvilPlugin* self)
+    : service_(service), self_(self),
+      writes_(service != nullptr && self != nullptr ? service->writes(self) : nullptr) {}
 
 anvil::i18n::Language ControlClient::language() const {
     if (service_ == nullptr || service_->size < offsetof(AnvilControlService, language) + sizeof(void*)) {
@@ -211,36 +218,40 @@ std::vector<std::string> ControlClient::setting_warnings(const std::string& plug
 
 std::string ControlClient::set(const std::string& plugin, AnvilSetting setting, const AnvilControlValue& value) const {
     if (service_ == nullptr) return "no anvil.control";
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->setting_set(plugin.c_str(), setting, &value, &out), out);
+    return result_text(writes_->setting_set(self_, plugin.c_str(), setting, &value, &out), out);
 }
 
 std::string ControlClient::set_text(const std::string& plugin, AnvilSetting setting, const std::string& text) const {
     if (service_ == nullptr) return "no anvil.control";
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->setting_set_text(plugin.c_str(), setting, text.c_str(), &out), out);
+    return result_text(writes_->setting_set_text(self_, plugin.c_str(), setting, text.c_str(), &out), out);
 }
 
 std::string ControlClient::reset(const std::string& plugin, AnvilSetting setting) const {
     if (service_ == nullptr) return "no anvil.control";
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->setting_reset(plugin.c_str(), setting, &out), out);
+    return result_text(writes_->setting_reset(self_, plugin.c_str(), setting, &out), out);
 }
 
 std::string ControlClient::disable_next_start(const std::string& plugin) const {
     if (service_ == nullptr) return "no anvil.control";
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->disable_next_start(plugin.c_str(), &out), out);
+    return result_text(writes_->disable_next_start(self_, plugin.c_str(), &out), out);
 }
 
 namespace {
 // The core has the functions of 1.3 (appended to the table).
 bool has_mod_plugins(const AnvilControlService* service) {
-    return service != nullptr && service->size >= offsetof(AnvilControlService, revoke_mod_plugin) + sizeof(void*);
+    return service != nullptr && service->size >= offsetof(AnvilControlService, mod_plugin) + sizeof(void*);
 }
 }  // namespace
 
@@ -306,16 +317,18 @@ std::vector<ModRow> ControlClient::mod_plugins() const {
 
 std::string ControlClient::approve_mod_plugin(const ModRow& plugin) const {
     if (!has_mod_plugins(service_)) return anvil::i18n::tr("this Anvil has no plugins from mods");
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->approve_mod_plugin(plugin.index, plugin.hash.c_str(), &out), out);
+    return result_text(writes_->approve_mod_plugin(self_, plugin.index, plugin.hash.c_str(), &out), out);
 }
 
 std::string ControlClient::revoke_mod_plugin(const ModRow& plugin) const {
     if (!has_mod_plugins(service_)) return anvil::i18n::tr("this Anvil has no plugins from mods");
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->revoke_mod_plugin(plugin.index, &out), out);
+    return result_text(writes_->revoke_mod_plugin(self_, plugin.index, &out), out);
 }
 
 bool ControlClient::has_switches() const {
@@ -332,9 +345,10 @@ std::optional<SwitchRow> ControlClient::switch_state(const std::string& key, uin
 
 std::string ControlClient::switch_set(const std::string& key, uint32_t which, bool on) const {
     if (!has_switches()) return anvil::i18n::tr("this Anvil cannot change switches in the game");
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->switch_set(key.c_str(), which, on ? 1 : 0, nullptr, &out), out);
+    return result_text(writes_->switch_set(self_, key.c_str(), which, on ? 1 : 0, nullptr, &out), out);
 }
 
 std::vector<Requirement> ControlClient::requirements(const std::string& plugin) const {
@@ -383,7 +397,7 @@ std::optional<NextStartRow> ControlClient::mod_plugin_next_start(uint32_t index)
 }
 
 bool ControlClient::has_profiles() const {
-    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, profile_to_custom) + sizeof(void*);
+    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, profile) + sizeof(void*);
 }
 
 std::optional<ProfileRow> ControlClient::profile(const std::string& plugin) const {
@@ -403,13 +417,14 @@ std::optional<ProfileRow> ControlClient::profile(const std::string& plugin) cons
 
 std::string ControlClient::profile_to_custom(const std::string& plugin) const {
     if (!has_profiles()) return anvil::i18n::tr("this Anvil has no settings profiles");
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->profile_to_custom(plugin.c_str(), &out), out);
+    return result_text(writes_->profile_to_custom(self_, plugin.c_str(), &out), out);
 }
 
 bool ControlClient::has_list_calls() const {
-    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, keep_withdrawn) + sizeof(void*);
+    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, plugin_hash) + sizeof(void*);
 }
 
 std::string ControlClient::plugin_hash(const std::string& plugin) const {
@@ -420,36 +435,40 @@ std::string ControlClient::plugin_hash(const std::string& plugin) const {
 
 std::string ControlClient::keep_withdrawn(const std::string& hash) const {
     if (!has_list_calls()) return "this Anvil cannot record a kept version";
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->keep_withdrawn(hash.c_str(), &out), out);
+    return result_text(writes_->keep_withdrawn(self_, hash.c_str(), &out), out);
 }
 
 bool ControlClient::has_opt_in_calls() const {
-    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, revoke_mod_plugin_declined) + sizeof(void*);
+    return service_ != nullptr && service_->size >= offsetof(AnvilControlService, trusted_list) + sizeof(void*);
 }
 
 bool ControlClient::trusted_list() const { return has_opt_in_calls() && service_->trusted_list() != 0; }
 
 std::string ControlClient::set_trusted_list(bool on) const {
     if (!has_opt_in_calls()) return "this Anvil cannot approve from the team's list";
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->set_trusted_list(on ? 1 : 0, &out), out);
+    return result_text(writes_->set_trusted_list(self_, on ? 1 : 0, &out), out);
 }
 
 std::string ControlClient::approve_mod_plugin_by_list(const ModRow& plugin) const {
     if (!has_opt_in_calls()) return "this Anvil cannot approve from the team's list";
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->approve_mod_plugin_by_list(plugin.index, plugin.hash.c_str(), &out), out);
+    return result_text(writes_->approve_mod_plugin_by_list(self_, plugin.index, plugin.hash.c_str(), &out), out);
 }
 
 std::string ControlClient::revoke_mod_plugin_declined(const ModRow& plugin) const {
     if (!has_opt_in_calls()) return revoke_mod_plugin(plugin);
+    if (writes_ == nullptr) return kNoWrites;
     AnvilControlResult out{};
     out.size = sizeof(out);
-    return result_text(service_->revoke_mod_plugin_declined(plugin.index, &out), out);
+    return result_text(writes_->revoke_mod_plugin_declined(self_, plugin.index, &out), out);
 }
 
 std::vector<std::string> split_list(const std::string& text) {
