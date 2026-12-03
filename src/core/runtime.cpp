@@ -27,6 +27,7 @@
 #include "safe_mode.hpp"
 #include "seh_guard.hpp"
 #include "start_plan.hpp"
+#include "start_steps.hpp"
 #include "services.hpp"
 #include "plugin_translation.hpp"
 #include "settings.hpp"
@@ -389,14 +390,21 @@ void WINAPI exit_process(UINT code) {
     reinterpret_cast<ExitProcessFn>(g_exit_next)(code);
 }
 
-void startup_impl(const std::filesystem::path& game_dir) {
+// ---- the start, step by step (design §10) ---------------------------------------
+//
+// Each step takes what it needs from the steps before it as arguments and
+// returns what the steps after it need; what lives for the whole process
+// (the registry, the bus, the plugin set, the services) goes into g_runtime.
+// startup_impl, at the end, is the order of a start and where it stops.
+
+// Time 0 of every "at ... ms" in the log: AnvilEntry, before the game's C
+// runtime starts (the start-up budget of design §17 counts from here). The
+// same moment on the system clock and the tick counters, for the start-up
+// benchmark's record and labels (docs/spec/benchmark-v1.md §6).
+void begin_runtime(const std::filesystem::path& game_dir) {
     auto runtime = std::make_unique<Runtime>();
-    // Time 0 of every "at ... ms" in the log: AnvilEntry, before the game's
-    // C runtime starts (the start-up budget of design §17 counts from here).
     QueryPerformanceFrequency(&runtime->frequency);
     QueryPerformanceCounter(&runtime->start);
-    // The same moment on the system clock and the tick counters, for the
-    // start-up benchmark's record and labels (docs/spec/benchmark-v1.md §6).
     FILETIME entry{};
     GetSystemTimePreciseAsFileTime(&entry);
     runtime->entry_filetime = (static_cast<uint64_t>(entry.dwHighDateTime) << 32) | entry.dwLowDateTime;
@@ -405,74 +413,87 @@ void startup_impl(const std::filesystem::path& game_dir) {
     runtime->game_dir = game_dir;
     runtime->anvil_dir = game_dir / "anvil";
     g_runtime = runtime.release();  // lives for the process
+}
 
-    if (!std::filesystem::is_directory(g_runtime->anvil_dir)) return;  // not installed: pure proxy, no files
-    Log::instance().open(g_runtime->anvil_dir / "anvil.log");
-    log_info(std::string("Anvil ") + kAnvilVersion + " (plugin API " + std::to_string(kManifestApi) + ")");
-
+// anvil.toml as this start applies it, its warnings logged before the level
+// applies (so log_level = "error" cannot hide them; the overlay lists the
+// start's warnings). nullopt: no plugin loads at this start (ANVIL_DISABLE=1,
+// an anvil.toml that cannot be read, enabled = false).
+std::optional<AnvilSettings> read_start_settings() {
     wchar_t disable[8] = {};
     if (GetEnvironmentVariableW(L"ANVIL_DISABLE", disable, 8) == 1 && disable[0] == L'1') {
         log_info("ANVIL_DISABLE=1: no plugins loaded");
-        return;
+        return std::nullopt;
     }
-    const AnvilSettings settings = read_anvil_settings(g_runtime->anvil_dir / "anvil.toml");
+    AnvilSettings settings = read_anvil_settings(g_runtime->anvil_dir / "anvil.toml");
     if (!settings.error.empty()) {
         // Fail safe (K3, #537): the lists are unknown, so a plugin the player
         // turned off would load again. Nothing loads and nothing is written,
         // last-start.toml included, so the Manager still shows the last start.
         log_error("anvil.toml cannot be read (line " + std::to_string(settings.line) + "): " + settings.error +
                   "; no plugins loaded until it is fixed");
-        return;
+        return std::nullopt;
     }
-    // Before the level applies, so log_level = "error" cannot hide them; the
-    // overlay lists the start's warnings.
     for (const AnvilSettings::Warning& w : settings.warnings) {
         log_warning("anvil.toml line " + std::to_string(w.line) + ": " + w.text);
     }
     Log::instance().set_min_level(settings.log_level);
     if (!settings.enabled) {
         log_info("disabled in anvil.toml: no plugins loaded");
-        return;
+        return std::nullopt;
     }
+    return settings;
+}
 
-    // A benchmark start (docs/spec/benchmark-v1.md §2): the arm is in the
-    // environment the Manager started the game with; anvil.toml is never
-    // written for it.
-    std::optional<BenchmarkArm>& arm = g_runtime->arm;
-    {
-        wchar_t text[96] = {};
-        const DWORD n = GetEnvironmentVariableW(kBenchmarkVariable, text, static_cast<DWORD>(std::size(text)));
-        if (n > 0) {
-            std::string error;
-            const std::string value = n < std::size(text) ? narrow(text) : std::string("(too long)");
-            arm = n < std::size(text) ? parse_benchmark_arm(value, error) : std::nullopt;
-            if (arm) {
-                log_info("benchmark start: arm " + arm->text());
-                // A start that never reaches ready leaves no record, not the last one's.
-                std::error_code ignored;
-                std::filesystem::remove(benchmark_record_file(), ignored);
-            } else {
-                log_warning("ANVIL_BENCHMARK=" + value + " ignored, so this is not a benchmark start: " +
-                            (error.empty() ? std::string("too long") : error));
-            }
-        }
+// A benchmark start (docs/spec/benchmark-v1.md §2): the arm is in the
+// environment the Manager started the game with; anvil.toml is never written
+// for it. nullopt: not a benchmark start.
+std::optional<BenchmarkArm> read_benchmark_arm() {
+    wchar_t text[96] = {};
+    const DWORD n = GetEnvironmentVariableW(kBenchmarkVariable, text, static_cast<DWORD>(std::size(text)));
+    if (n == 0) return std::nullopt;
+    std::string error;
+    const std::string value = n < std::size(text) ? narrow(text) : std::string("(too long)");
+    std::optional<BenchmarkArm> arm = n < std::size(text) ? parse_benchmark_arm(value, error) : std::nullopt;
+    if (arm) {
+        log_info("benchmark start: arm " + arm->text());
+        // A start that never reaches ready leaves no record, not the last one's.
+        std::error_code ignored;
+        std::filesystem::remove(benchmark_record_file(), ignored);
+    } else {
+        log_warning("ANVIL_BENCHMARK=" + value + " ignored, so this is not a benchmark start: " +
+                    (error.empty() ? std::string("too long") : error));
     }
+    return arm;
+}
 
-    HMODULE exe = GetModuleHandleW(nullptr);
-    wchar_t exePath[MAX_PATH * 2] = {};
-    GetModuleFileNameW(exe, exePath, static_cast<DWORD>(std::size(exePath)));
-    g_runtime->exe_path = exePath;
-    const auto identity = read_pe_identity(exe);
+// The game's executable as this process mapped it.
+struct GameExe {
+    HMODULE module = nullptr;
+    PeIdentity identity;
+};
+
+// The game's executable, its known build and the change registry over its
+// image, with the registry's sinks. nullopt: its header cannot be read, and
+// no plugin loads.
+std::optional<GameExe> identify_game(const AnvilSettings& settings) {
+    GameExe exe;
+    exe.module = GetModuleHandleW(nullptr);
+    wchar_t path[MAX_PATH * 2] = {};
+    GetModuleFileNameW(exe.module, path, static_cast<DWORD>(std::size(path)));
+    g_runtime->exe_path = path;
+    const auto identity = read_pe_identity(exe.module);
     if (!identity) {
         log_error("cannot read the game executable header; no plugins loaded");
-        return;
+        return std::nullopt;
     }
+    exe.identity = *identity;
     g_runtime->identity = *identity;
     g_runtime->build = find_known_build(*identity);
     g_runtime->changes = std::make_unique<ChangeRegistry>(identity->image_base, identity->size_of_image);
     g_runtime->context.changes = g_runtime->changes.get();
     g_runtime->context.bus = &g_runtime->bus;
-    g_runtime->context.image = exe;
+    g_runtime->context.image = exe.module;
     if (settings.profile) {
         g_runtime->profile = true;
         g_runtime->changes->set_profile(true);
@@ -486,11 +507,21 @@ void startup_impl(const std::filesystem::path& game_dir) {
         // On the game's thread, e.g. the first mid hook per address that changes rip.
         Log::instance().write(ANVIL_LOG_INFO, owner_name(owner), message);
     });
+    return exe;
+}
 
-    // The start journal (design §10): this start goes in before anything can
-    // crash, and the earlier ones decide whether it is a safe start.
-    const std::string this_start = current_start_id();
-    const StartRecord record = g_runtime->journal.begin(g_runtime->anvil_dir, this_start);
+// The start journal (design §10): this start goes in before anything can
+// crash, and the earlier ones decide whether it is a safe start.
+struct JournalStart {
+    std::string id;  // this start's (current_start_id)
+    StartRecord record;
+};
+
+JournalStart begin_journal() {
+    JournalStart start;
+    start.id = current_start_id();
+    start.record = g_runtime->journal.begin(g_runtime->anvil_dir, start.id);
+    const StartRecord& record = start.record;
     const std::string failed_starts = "the last " + std::to_string(record.unfinished) +
                                       " starts failed (a crash before a game was running, or an end before the "
                                       "main menu that nothing saw)";
@@ -506,29 +537,32 @@ void startup_impl(const std::filesystem::path& game_dir) {
         log_warning(std::to_string(record.unfinished) + " previous start(s) failed; a safe start after " +
                     std::to_string(kSafeModeAfter) + " (data/anvil/start-journal.txt)");
     }
-    // The newest crash report of an earlier start, for the overlay; and for
-    // a safe start the reports of the failed starts that led to it: a plugin
-    // a crash was in is left out, so the safe start cannot end the same way.
+    return start;
+}
+
+// Crash capture (design §12): the vectored handler, the filter ahead of the
+// game's and the helper thread, before any plugin code runs. Returns the
+// names of the crash reports of earlier starts, newest first: the newest is
+// the overlay's.
+std::vector<std::string> install_crash_capture(const GameExe& exe, const JournalStart& start) {
     const std::filesystem::path crash_dir = g_runtime->anvil_dir / "crashes";
-    const std::vector<std::string> crash_names = crash_report_names(crash_dir);
-    // Crash capture (design §12): the vectored handler, the filter ahead of
-    // the game's and the helper thread, before any plugin code runs.
+    std::vector<std::string> crash_names = crash_report_names(crash_dir);
     crash::Setup capture;
     capture.crash_dir = crash_dir;
     capture.log_file = g_runtime->anvil_dir / "anvil.log";
-    capture.image = exe;
+    capture.image = exe.module;
     capture.sources.changes = g_runtime->changes.get();
-    capture.sources.image_base = identity->image_base;
-    capture.sources.image_size = identity->size_of_image;
+    capture.sources.image_base = exe.identity.image_base;
+    capture.sources.image_size = exe.identity.size_of_image;
     g_runtime->exe_name = narrow(g_runtime->exe_path.filename().wstring());
     capture.sources.image_name = g_runtime->exe_name.c_str();
     capture.sources.build_id = g_runtime->build ? g_runtime->build->id : nullptr;
     capture.sources.anvil_base = reinterpret_cast<uintptr_t>(&__ImageBase);
     capture.anvil_version = kAnvilVersion;
     capture.start = g_runtime->start;
-    capture.unfinished_starts = record.unfinished;
-    capture.safe_mode = record.safe_mode;
-    capture.start_id = this_start;
+    capture.unfinished_starts = start.record.unfinished;
+    capture.safe_mode = start.record.safe_mode;
+    capture.start_id = start.id;
     capture.helper = g_runtime->anvil_dir / "anvil-crash.exe";
     capture.anvil_dir = g_runtime->anvil_dir;
     if (std::string error; !crash::install(capture, error)) log_warning("crash capture: " + error);
@@ -537,16 +571,23 @@ void startup_impl(const std::filesystem::path& game_dir) {
                  "guarantee (AMX); new threads with 256 KB of stack or more get " +
                  std::to_string(guarantee / 1024) + " KB");
     }
+    return crash_names;
+}
+
+// The game as plugins see it (AnvilGameInfo, the host table) and the core's
+// listeners on anvil-game: the game's readiness and its sessions come from
+// anvil-game (design §4, §13), the core only listens. Its subscriptions come
+// first, so the policy acts before any plugin hears of a session. Then the
+// build in the log. Returns why the build is not known; empty when it is.
+i18n::Message set_up_game(const AnvilSettings& settings, const GameExe& exe) {
+    const PeIdentity& identity = exe.identity;
     AnvilGameInfo& game = g_runtime->game;
     game.size = sizeof(AnvilGameInfo);
     game.build_id = g_runtime->build ? g_runtime->build->id : nullptr;
-    game.image_base = identity->image_base;
-    game.image_size = identity->size_of_image;
+    game.image_base = identity.image_base;
+    game.image_size = identity.size_of_image;
     game.sha256 = nullptr;  // set when the file hash is verified, after loading
     g_runtime->host = make_host(&game);
-    // The game's readiness and its sessions come from anvil-game (design §4,
-    // §13); the core only listens. Its subscriptions come first, so the
-    // policy acts before any plugin hears of a session.
     g_runtime->policy = std::make_unique<GameplayPolicy>(
         *g_runtime->changes, g_runtime->bus, GameplayOptIns{settings.allow_ironman, settings.allow_multiplayer},
         [](AnvilLogLevel level, const std::string& id, const std::string& message) {
@@ -558,78 +599,72 @@ void startup_impl(const std::filesystem::path& game_dir) {
     g_runtime->bus.subscribe("anvil", ANVIL_GAME_EVENT_MAIN_MENU, on_main_menu, nullptr);
     char header[160];
     std::snprintf(header, sizeof(header), "timestamp 0x%08X, image 0x%X, checksum 0x%08X, entry 0x%X",
-                  identity->pe_timestamp, identity->size_of_image, identity->pe_checksum, identity->entry_point_rva);
+                  identity.pe_timestamp, identity.size_of_image, identity.pe_checksum, identity.entry_point_rva);
     log_info(std::string("game build: ") + (game.build_id ? game.build_id : "unknown") + " (" + header + ")");
     // For reports from Linux: the Wine and the Direct3D 9 the game runs on
     // (eu4.exe imports d3d9.dll, so it is loaded by now). Log only.
     log_info(wine_log_line(detect_wine()));
-    log_info(d3d9_log_line(GetModuleHandleW(L"d3d9.dll"), game_dir));
-    const i18n::Message unknown_build = game.build_id ? i18n::Message() : unknown_build_reason(game_dir);
+    log_info(d3d9_log_line(GetModuleHandleW(L"d3d9.dll"), g_runtime->game_dir));
+    i18n::Message unknown_build = game.build_id ? i18n::Message() : unknown_build_reason(g_runtime->game_dir);
     if (unknown_build.code == "build_unknown_gog") log_warning(i18n::english(unknown_build));
+    return unknown_build;
+}
 
-    // The plugin inventory (ADR 0014): every plugin of anvil/plugins and of
-    // the playset's mods with its check against the game. The image is read
-    // through the registry, so bytes a plugin has already changed read in
-    // their original form (design §7). The game's own choice of user folder:
-    // -userdir first (a private profile, as Etch's live game has).
-    // A -userdir folder that does not exist yet is this start's, with an empty playset (T2, #542).
-    const StartUserDir start_dir = start_user_dir(game_dir, GetCommandLineW());
-    const std::filesystem::path user_dir = start_dir.dir;
+// The plugin inventory (ADR 0014): every plugin of anvil/plugins and of the
+// playset's mods with its check against the game. The image is read through
+// the registry, so bytes a plugin has already changed read in their original
+// form (design §7). The game's own choice of user folder: -userdir first (a
+// private profile, as Etch's live game has). A -userdir folder that does not
+// exist yet is this start's, with an empty playset (T2, #542). Returns the
+// user folder.
+std::filesystem::path take_plugin_inventory(const GameExe& exe, const i18n::Message& unknown_build) {
+    const StartUserDir start_dir = start_user_dir(g_runtime->game_dir, GetCommandLineW());
     if (!start_dir.line.empty()) log_info(start_dir.line);
     {
-        const OriginalImageReader image(*g_runtime->changes, identity->image_base);
-        g_runtime->inventory = std::make_unique<PluginInventory>(
-            take_inventory(g_runtime->anvil_dir, user_dir, game_image(image, game.build_id, unknown_build)));
+        const OriginalImageReader image(*g_runtime->changes, exe.identity.image_base);
+        g_runtime->inventory = std::make_unique<PluginInventory>(take_inventory(
+            g_runtime->anvil_dir, start_dir.dir, game_image(image, g_runtime->game.build_id, unknown_build)));
     }
     const PluginInventory& inventory = *g_runtime->inventory;
     log_info("discovered " + std::to_string(inventory.local.size()) + " plugin folder(s) in " +
              narrow(inventory.plugins_dir.wstring()));
     for (const auto& w : inventory.mod_warnings) log_warning(w);
+    return start_dir.dir;
+}
 
-    // The start plan: what loads, in which order, with which modules, what
-    // does not and why, and what this start writes first.
-    const PlayerChoices choices = read_player_choices(inventory, settings);
-    StartConditions conditions;
-    conditions.safe_mode = record.safe_mode;
-    conditions.plugins_off = record.plugins_off;
-    conditions.crashes = record.crashes;
-    conditions.benchmark = arm;
-    conditions.host_version = Version::parse(kAnvilVersion);
-    // ADR 0015: ANVIL_<ID>_<NAME> of a profile selector chooses the profile for this start.
-    for (const InventoryPlugin& p : inventory.local) {
-        if (!p.check.settings_fit || !p.check.settings) continue;
-        if (const Setting* selector = p.check.settings->selector()) {
-            if (auto value = environment_text(setting_environment_name(p.id, selector->name))) {
-                conditions.profiles.emplace(p.id, std::move(*value));
-            }
-        }
-    }
-    for (const InventoryModPlugin& p : inventory.mods) {
-        if (!p.check.settings_fit || !p.check.settings) continue;
-        if (const Setting* selector = p.check.settings->selector()) {
-            if (auto value = environment_text(setting_environment_name(p.found.id, selector->name))) {
-                conditions.profiles.emplace(p.found.id, std::move(*value));
-            }
-        }
-    }
-    const StartPlan plan = plan_start(inventory, choices, conditions);
+// The start plan with the choices it was made from.
+struct PlannedStart {
+    PlayerChoices choices;
+    StartPlan plan;
+};
+
+// The start plan: what loads, in which order, with which modules, what does
+// not and why, and what this start writes first. The playset's plugins as the
+// plan decided them go into g_runtime->mods.
+PlannedStart plan_this_start(const AnvilSettings& settings, const StartRecord& record) {
+    const PluginInventory& inventory = *g_runtime->inventory;
+    PlannedStart planned{read_player_choices(inventory, settings), {}};
+    const StartConditions conditions = start_conditions(record, g_runtime->arm, inventory, environment_text);
+    planned.plan = plan_start(inventory, planned.choices, conditions);
+    const StartPlan& plan = planned.plan;
     for (const auto& w : plan.warnings) log_warning(w);
     g_runtime->mods.playset = inventory.playset;
-    g_runtime->mods.trust = choices.trust;
+    g_runtime->mods.trust = planned.choices.trust;
     g_runtime->mods.plugins = plan.mods;
     g_runtime->mods.warnings = inventory.mod_warnings;
     g_runtime->mods.warnings.insert(g_runtime->mods.warnings.end(), plan.warnings.begin(), plan.warnings.end());
-    const auto label_of = [](const ModPlugin& p) {
-        return p.id + " from mod '" + p.mod.name + "' (" +
-               (p.mod.workshop_id.empty() ? std::string("local mod") : "Workshop " + p.mod.workshop_id) + ")";
-    };
+    return planned;
+}
 
-    // The plan's writes, before any plugin loads: the approved copies
-    // trust.toml no longer names, the copies to make, the retired settings.
+// The plan's writes, before any plugin loads: the approved copies trust.toml
+// no longer names, the copies to make, the retired settings. Returns the
+// copies that could not be made.
+CopyErrors carry_out_writes(const PlannedStart& planned) {
+    const StartPlan& plan = planned.plan;
     for (const std::filesystem::path& gone : plan.writes.remove) remove_tree(gone);
-    std::map<int, std::string> copy_errors;  // by mod plugin
+    CopyErrors copy_errors;
     for (const PlannedCopy& c : plan.writes.copies) {
-        const std::string label = label_of(plan.mods[static_cast<size_t>(c.mod)]);
+        const std::string label = mod_plugin_label(plan.mods[static_cast<size_t>(c.mod)]);
         if (std::string error; !copy_approved(g_runtime->anvil_dir, c.id, c.from, c.hash, error)) {
             log_warning(label + ": cannot make its approved copy: " + error);
             copy_errors[c.mod] = error;
@@ -640,7 +675,7 @@ void startup_impl(const std::filesystem::path& game_dir) {
     // A retired value whose player's file cannot be written once anvil.toml has its move
     // goes into the record of moved retired settings, so the next start does not move it
     // again over a switch the player makes meanwhile; it leaves once its file lost it.
-    MovedRetiredRecord moved_retired = choices.moved_retired;
+    MovedRetiredRecord moved_retired = planned.choices.moved_retired;
     for (const PlannedRetiredMove& m : plan.writes.retired) {
         for (const RetiredMoveNote& note : carry_out_retired_move(m.move, m.player_file, g_runtime->anvil_dir / "anvil.toml",
                                                                   nullptr, &moved_retired[m.plugin])) {
@@ -648,20 +683,26 @@ void startup_impl(const std::filesystem::path& game_dir) {
         }
     }
     for (const std::string& id : plan.writes.forget_moved) moved_retired.erase(id);
-    if (moved_retired_text(moved_retired) != moved_retired_text(choices.moved_retired)) {
+    if (moved_retired_text(moved_retired) != moved_retired_text(planned.choices.moved_retired)) {
         if (std::string error; !write_moved_retired(moved_retired_file(g_runtime->anvil_dir), moved_retired, error)) {
             log_warning("cannot write data/anvil/retired-moved.toml: " + error +
                         "; the next start moves the retired values still in a player's settings.toml again");
         }
     }
     for (const auto& [id, note] : plan.notes) Log::instance().write(note.level, id, note.message);
+    return copy_errors;
+}
 
+// The plan in the log: the mods' plugins, what is skipped and why, the
+// settings profiles of the plugins that load, and how many load.
+void log_plan(const StartPlan& plan) {
+    const PluginInventory& inventory = *g_runtime->inventory;
     std::map<std::string, std::vector<std::string>> shadowed;  // id -> the mods' names
     for (const ModPlugin& p : plan.mods) {
         if (p.state == ModPluginState::Shadowed) {
             shadowed[p.id].push_back(p.mod.name);
         } else if (p.loads() && !plan.safe_mode) {
-            log_info(label_of(p) + ": " + p.reason + "; loads from " + narrow(p.load_folder.wstring()));
+            log_info(mod_plugin_label(p) + ": " + p.reason + "; loads from " + narrow(p.load_folder.wstring()));
         }
     }
     for (const auto& [id, names] : shadowed) {
@@ -693,64 +734,26 @@ void startup_impl(const std::filesystem::path& game_dir) {
         }
     }
     log_info("resolved " + std::to_string(plan.load.size()) + " plugin(s) to load at " + fmt_ms(elapsed_ms()));
-    // The overlay speaks the language of EU4's settings, or with Mei, which
-    // shows a translation mod's Chinese, Japanese or Korean, Steam's or
-    // Windows' (#158).
+}
+
+// The overlay speaks the language of EU4's settings, or with Mei, which shows
+// a translation mod's Chinese, Japanese or Korean, Steam's or Windows' (#158).
+// Returns its code ("en", "pl", ...).
+std::string choose_player_language(const StartPlan& plan, const std::filesystem::path& user_dir) {
     const bool cjk_text = std::any_of(plan.load.begin(), plan.load.end(),
                                       [](const PlannedPlugin& p) { return p.id == i18n::kCjkTextPlugin; });
     const i18n::LanguageChoice language = i18n::choose_language(user_dir, cjk_text);
-    const std::string player_language = i18n::language_code(language.language);
-    log_info("the player's language: " + player_language + " (" + language.source + ")");
-    // The plugin set: what the plan says of each plugin, in load order, then
-    // the skipped ones. It adds the owners (the core's own last) and the
-    // gameplay policy entries, before any plugin's code runs.
-    std::vector<ResolvedPlugin> to_load;
-    to_load.reserve(plan.load.size());
-    for (const PlannedPlugin& p : plan.load) {
-        ResolvedPlugin r;
-        const PluginCheck* check = check_of(inventory, plan, p);
-        if (check != nullptr && check->symbols && check->verified) {
-            SymbolFile declared = *check->symbols;
-            adopt_verified_bytes(declared, check->verification);
-            r.symbols = PluginSymbols(declared, check->verification, identity->image_base);
-            log_info(p.id + ": " + std::to_string(check->verification.symbols.size()) + " symbol(s) verified");
-        }
-        if (check != nullptr && check->settings_fit) r.settings = check->settings;
-        r.approved_hash = p.approved_hash;
-        r.data_dir = g_runtime->anvil_dir / "data" / p.id;
-        r.modules_on = p.modules_on;
-        r.profile = p.profile;
-        if (const auto failed = copy_errors.find(p.mod); failed != copy_errors.end()) {
-            r.cannot_load = i18n::Message("copy_failed", {failed->second});
-        }
-        r.manifest = *p.manifest;
-        to_load.push_back(std::move(r));
-    }
-    // A local plugin that is off at this start keeps what its plugin.toml and
-    // settings.toml declare, so anvil.control shows its modules, settings and
-    // dependencies (ADR 0013).
-    std::vector<Skipped> skipped;
-    skipped.reserve(plan.skipped.size());
-    for (const PlannedPlugin& p : plan.skipped) {
-        Skipped s;
-        s.id = p.id;
-        s.reason = p.reason;
-        s.why = p.why;
-        s.folder = p.folder;
-        s.disabled = p.disabled;
-        s.benchmark_arm = p.benchmark_arm;
-        s.mod = p.mod_name;
-        s.awaiting_approval = p.awaiting_approval;
-        s.kind = p.kind;
-        if (p.local >= 0 && p.manifest) {
-            s.manifest = p.manifest;
-            s.data_dir = g_runtime->anvil_dir / "data" / p.id;
-            const PluginCheck& check = inventory.local[static_cast<size_t>(p.local)].check;
-            if (check.settings_fit) s.settings = check.settings;
-            s.profile = p.profile;
-        }
-        skipped.push_back(std::move(s));
-    }
+    std::string code = i18n::language_code(language.language);
+    log_info("the player's language: " + code + " (" + language.source + ")");
+    return code;
+}
+
+// The plugin set: what the plan says of each plugin, in load order, then the
+// skipped ones. It adds the owners (the core's own last) and the gameplay
+// policy entries, before any plugin's code runs.
+void make_plugin_set(const StartPlan& plan, const CopyErrors& copy_errors, uintptr_t image_base) {
+    PluginSetInput input = plugin_set_input(*g_runtime->inventory, plan, g_runtime->anvil_dir, image_base, copy_errors);
+    for (const auto& [id, count] : input.verified) log_info(id + ": " + std::to_string(count) + " symbol(s) verified");
     // The opt-ins as the retired settings left them, before the plugin set
     // gives the policy its plugins.
     g_runtime->policy->set_opt_ins(GameplayOptIns{plan.lists.allow_ironman, plan.lists.allow_multiplayer});
@@ -758,66 +761,67 @@ void startup_impl(const std::filesystem::path& game_dir) {
     deps.context = &g_runtime->context;
     deps.policy = g_runtime->policy.get();
     deps.host = &g_runtime->host;
-    g_runtime->plugins = std::make_unique<PluginSet>(std::move(to_load), std::move(skipped), std::move(deps));
+    g_runtime->plugins = std::make_unique<PluginSet>(std::move(input.load), std::move(input.skipped), std::move(deps));
     // The plugin set has its own symbols now; the inventory keeps only what
     // the next start's plan reads (#461).
     release_symbols(*g_runtime->inventory);
     crash::attach_plugins(g_runtime->plugins.get());
-    // What this start used (ADR 0013, point 8), now that the retired settings
-    // moved and every plugin's settings were read: the Manager marks what
-    // changes at the next start from it.
-    {
-        LastStart last;
-        last.anvil_version = kAnvilVersion;
-        last.written = utc_now();
-        last.safe_mode = record.safe_mode;
-        last.disabled_plugins = plan.lists.disabled_plugins;
-        last.allow_ironman = plan.lists.allow_ironman;
-        last.allow_multiplayer = plan.lists.allow_multiplayer;
-        last.enabled_modules = plan.lists.enabled_modules;
-        last.disabled_modules = plan.lists.disabled_modules;
-        for (const TrustEntry& e : choices.trust.entries) last.approvals.push_back({e.id, e.mod, e.version, e.hash});
-        for (size_t i = 0; i < g_runtime->plugins->resolved_count(); ++i) {
-            const PluginRecord& p = g_runtime->plugins->at(i);
-            const PluginSettings& values = p.settings();
-            if (values.size() == 0) continue;
-            auto& out = last.settings[p.id()];
-            for (const Setting& s : values.schema().settings) {
-                if (const auto v = values.saved(s.id)) out[s.name] = setting_toml(s, *v);
-            }
-            if (const auto& profile = values.profile()) last.profiles[p.id()] = {profile->selected, profile->resolved};
-        }
-        g_runtime->last_start = last_start_text(last);
-        std::string error;
-        if (!replace_text_file(g_runtime->anvil_dir / "data" / "anvil" / "last-start.toml", g_runtime->last_start, error)) {
-            log_warning("cannot write data/anvil/last-start.toml: " + error);
-            g_runtime->last_start.clear();
-        }
+}
+
+// What this start used (ADR 0013, point 8), now that the retired settings
+// moved and every plugin's settings were read: the Manager marks what changes
+// at the next start from it.
+void write_last_start(const PlannedStart& planned, const StartRecord& record) {
+    const LastStart last =
+        last_start_of(planned.plan, planned.choices.trust, record.safe_mode, *g_runtime->plugins, kAnvilVersion, utc_now());
+    g_runtime->last_start = last_start_text(last);
+    std::string error;
+    if (!replace_text_file(g_runtime->anvil_dir / "data" / "anvil" / "last-start.toml", g_runtime->last_start, error)) {
+        log_warning("cannot write data/anvil/last-start.toml: " + error);
+        g_runtime->last_start.clear();
     }
+}
+
+// The core's own changes to the game: its ExitProcess, where the exit work
+// runs, and in a benchmark start the timing of the game's first opens of its
+// files until ready (the innermost link times the call itself).
+void install_core_changes(const GameExe& exe) {
     const OwnerId core = g_runtime->plugins->core_owner();
-    if (const ChangeStatus s = g_runtime->changes->replace_import(core, exe, "KERNEL32.dll", "ExitProcess",
+    if (const ChangeStatus s = g_runtime->changes->replace_import(core, exe.module, "KERNEL32.dll", "ExitProcess",
                                                                   reinterpret_cast<void*>(&exit_process), &g_exit_next);
         s != ChangeStatus::Ok) {
         log_warning(std::string("cannot replace the game's ExitProcess (") + result_name(to_result(s)) +
                     "); the exit work waits for DLL_PROCESS_DETACH, which a normal exit may skip");
     }
-    // A benchmark start times the game's first opens of its files until
-    // ready; the innermost link times the call itself.
-    if (arm) {
-        const ChangeStatus s = install_first_open_meter(*g_runtime->changes, core, exe, g_runtime->first_opens);
+    if (g_runtime->arm) {
+        const ChangeStatus s = install_first_open_meter(*g_runtime->changes, core, exe.module, g_runtime->first_opens);
         g_runtime->first_opens_metered = s == ChangeStatus::Ok;
         if (!g_runtime->first_opens_metered) {
             log_warning(std::string("benchmark: cannot time the game's first opens (CreateFileW): ") +
                         result_name(to_result(s)));
         }
     }
+}
 
-    // anvil.control (src/control/anvil_control.h): what the overlay shows and
-    // changes. Registered before any plugin loads; the overlay is early.
+// What anvil.control needs besides the plugin set.
+struct ControlStart {
+    const StartPlan* plan = nullptr;
+    const StartRecord* record = nullptr;
+    const std::vector<std::string>* crash_names = nullptr;
+    std::string language;
+};
+
+// The core's services, registered before any plugin loads (the overlay is
+// early): anvil.control (src/control/anvil_control.h), what the overlay shows
+// and changes; anvil.benchmark, where plugins declare their fields inside
+// anvil_plugin_load; anvil.modset (ADR 0015), the mod set this start read and
+// each plugin's settings profile.
+void register_core_services(const ControlStart& start) {
+    const StartPlan& plan = *start.plan;
     ControlSources sources;
     sources.anvil_dir = g_runtime->anvil_dir;
     sources.anvil_version = kAnvilVersion;
-    sources.game_build = game.build_id;
+    sources.game_build = g_runtime->game.build_id;
     sources.plugins = g_runtime->plugins.get();
     // Only the overlay Anvil ships writes (design §15, "Who writes").
     if (g_runtime->plugins) sources.overlay = shipped_overlay(*g_runtime->plugins, g_runtime->anvil_dir / "plugins");
@@ -829,22 +833,22 @@ void startup_impl(const std::filesystem::path& game_dir) {
     sources.disabled_modules = plan.lists.disabled_modules;
     sources.inventory = g_runtime->inventory.get();
     sources.last_start = g_runtime->last_start;
-    sources.safe_mode = record.safe_mode;
-    sources.unfinished_starts = record.unfinished;
-    if (!crash_names.empty()) sources.previous_crash = crash_names.front();
+    sources.safe_mode = start.record->safe_mode;
+    sources.unfinished_starts = start.record->unfinished;
+    if (!start.crash_names->empty()) sources.previous_crash = start.crash_names->front();
     sources.mods = &g_runtime->mods;
-    sources.language = player_language;
+    sources.language = start.language;
     // The plugins' own texts in that language (design §5.4). A file that
     // does not parse is left out with a warning; the plugin loads as before.
     const auto translation = [&](const std::filesystem::path& folder, const std::string& id) {
-        PluginTranslationResult t = load_plugin_translation(folder, player_language);
+        PluginTranslationResult t = load_plugin_translation(folder, start.language);
         if (!t.error.empty()) {
-            log_warning(id + ": " + kTranslationsFolder + "/" + player_language + ".toml" +
+            log_warning(id + ": " + kTranslationsFolder + "/" + start.language + ".toml" +
                         (t.line != 0 ? ":" + std::to_string(t.line) : std::string()) + " ignored: " + t.error);
         }
         return t.translation;
     };
-    if (player_language != "en") {
+    if (start.language != "en") {
         // Also of a plugin that is off, whose plugin.toml parses (ADR 0013).
         for (const PluginRecord& p : *g_runtime->plugins) {
             if (!p.declared()) continue;
@@ -865,16 +869,13 @@ void startup_impl(const std::filesystem::path& game_dir) {
                                         g_runtime->control->service()) != ANVIL_OK) {
         log_warning("cannot register " ANVIL_CONTROL_SERVICE);
     }
-    // anvil.benchmark: plugins declare their fields inside anvil_plugin_load,
-    // so it is there before any plugin loads too.
-    g_runtime->benchmark = std::make_unique<Benchmark>(arm.has_value(), [](const AnvilPlugin& plugin, const std::string& message) {
+    g_runtime->benchmark = std::make_unique<Benchmark>(g_runtime->arm.has_value(), [](const AnvilPlugin& plugin, const std::string& message) {
         Log::instance().write(ANVIL_LOG_WARNING, plugin.name, message);
     });
     if (g_runtime->bus.register_service("anvil", ANVIL_BENCHMARK_SERVICE, ANVIL_BENCHMARK_SERVICE_VERSION,
                                         g_runtime->benchmark->service()) != ANVIL_OK) {
         log_warning("cannot register " ANVIL_BENCHMARK_SERVICE);
     }
-    // anvil.modset (ADR 0015): the mod set this start read, and each plugin's settings profile.
     g_runtime->modset = std::make_unique<Modset>(g_runtime->inventory->playset.mods, [](AnvilPlugin* self) {
         return self->record != nullptr ? self->record->settings().profile() ? &*self->record->settings().profile() : nullptr
                                        : nullptr;
@@ -883,17 +884,50 @@ void startup_impl(const std::filesystem::path& game_dir) {
                                         g_runtime->modset->service()) != ANVIL_OK) {
         log_warning("cannot register " ANVIL_MODSET_SERVICE);
     }
+}
 
-    // Early plugins: here, before the game's runtime starts.
+// Early plugins here, before the game's runtime starts; main plugins on a
+// thread of their own (main_phase).
+void load_plugins() {
     at_stage(StartStage::early_plugins);
     load_phase(Phase::Early);
     log_info("early phase done at " + fmt_ms(elapsed_ms()));
-
     if (HANDLE t = CreateThread(nullptr, 0, main_phase, nullptr, 0, nullptr)) {
         CloseHandle(t);
     } else {
         log_error("cannot start the main-phase thread; main plugins not loaded");
     }
+}
+
+// A start (design §10): each step in order. One that returns nothing ends the
+// start there with its line in the log, and no plugin loads. Before the log
+// opens, a game folder without anvil/ makes this a pure proxy: no files.
+void startup_impl(const std::filesystem::path& game_dir) {
+    begin_runtime(game_dir);
+    if (!std::filesystem::is_directory(g_runtime->anvil_dir)) return;
+    Log::instance().open(g_runtime->anvil_dir / "anvil.log");
+    log_info(std::string("Anvil ") + kAnvilVersion + " (plugin API " + std::to_string(kManifestApi) + ")");
+
+    const std::optional<AnvilSettings> settings = read_start_settings();
+    if (!settings) return;
+    g_runtime->arm = read_benchmark_arm();
+    const std::optional<GameExe> exe = identify_game(*settings);
+    if (!exe) return;
+    const JournalStart journal = begin_journal();
+    const std::vector<std::string> crash_names = install_crash_capture(*exe, journal);
+    const i18n::Message unknown_build = set_up_game(*settings, *exe);
+
+    const std::filesystem::path user_dir = take_plugin_inventory(*exe, unknown_build);
+    const PlannedStart planned = plan_this_start(*settings, journal.record);
+    const CopyErrors copy_errors = carry_out_writes(planned);
+    log_plan(planned.plan);
+    const std::string language = choose_player_language(planned.plan, user_dir);
+
+    make_plugin_set(planned.plan, copy_errors, exe->identity.image_base);
+    write_last_start(planned, journal.record);
+    install_core_changes(*exe);
+    register_core_services({&planned.plan, &journal.record, &crash_names, language});
+    load_plugins();
 }
 
 // The call counters (profile = true), one line per change under its plugin.

@@ -555,6 +555,8 @@ The C ABI is [`include/anvil/anvil_plugin.h`](../include/anvil/anvil_plugin.h) (
 7. The plugin set is made from the plan (§8.4). `early` plugins are loaded at the entry point, then `main` plugins on an Anvil thread. Each plugin's staged changes are enabled when its load returns. A plugin whose required dependency failed to load is not loaded either ("requires plugin '<id>', which failed to load"). Every way a load fails (that dependency, an approved copy the start could not make ("cannot make its approved copy: …"), a changed approved copy, a DLL that does not load or has no `anvil_plugin_load`, a DLL built from another `symbols.toml` (its symbols fingerprint, §5.2), a load that fails) gives the plugin the outcome failed with its reason and one line in the log, rolls back its changes and takes its handles out of the gameplay policy; a module shares its plugin's outcome.
 8. `anvil.plugins_loaded` is published and the status is recorded.
 
+The loader's start-up (`startup_impl` in `src/core/runtime.cpp`) is these steps in this order, one named function each with its inputs and results; a step that returns nothing ends the start there, with its line in the log, before any plugin loads. The steps that decide without acting on the game (the start's conditions, the plugin set's input from the plan, the record of what the start used) are in `src/core/start_steps.hpp` and tested on their own.
+
 ## 11. Settings
 
 - Defaults live in `settings.toml` in the plugin folder, read-only (§5.3). A plugin whose `settings.toml` does not parse is skipped with the parser's reason, like a broken `symbols.toml` (§7); `anvil check` reports it at its line.

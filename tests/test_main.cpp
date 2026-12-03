@@ -162,6 +162,7 @@ int main(int argc, char** argv) {
     profile_tests();
     player_state_tests();
     player_save_tests();
+    start_steps_tests();
 
     run("resolver: a failed check skips the plugin and its dependents", [] {
         ResolveInput in;

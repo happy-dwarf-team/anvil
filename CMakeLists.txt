@@ -192,6 +192,7 @@ add_library(anvil_loader STATIC
     src/core/plugin_settings.cpp
     src/core/plugin_symbols.cpp
     src/core/runtime.cpp
+    src/core/start_steps.cpp
     src/core/seh_guard.cpp
     src/core/services.cpp
     src/core/suspension.cpp)
@@ -389,7 +390,7 @@ if(ANVIL_BUILD_TESTS)
         tests/change_tests.cpp tests/gameplay_tests.cpp tests/settings_tests.cpp tests/control_tests.cpp
         tests/benchmark_tests.cpp tests/translation_tests.cpp tests/plugin_set_tests.cpp
         tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp tests/profile_tests.cpp
-        tests/player_state_tests.cpp)
+        tests/player_state_tests.cpp tests/start_steps_tests.cpp)
     target_link_libraries(anvil_tests PRIVATE anvil_loader anvil_i18n_files)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_tests version_dll)

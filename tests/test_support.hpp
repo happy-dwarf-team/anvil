@@ -86,6 +86,7 @@ void plugin_inventory_tests();  // plugin_inventory_tests.cpp
 void profile_tests();           // profile_tests.cpp
 void player_state_tests();      // player_state_tests.cpp
 void player_save_tests();       // player_state_tests.cpp
+void start_steps_tests();       // start_steps_tests.cpp
 void manager_benchmark_tests();  // manager_benchmark_tests.cpp, in anvil_manager_tests
 void manager_runner_tests();     // the same file: the series runner, with
 int fake_benchmark_game();       // anvil_manager_tests --bench-game as the game
