@@ -129,6 +129,14 @@ fn raw_ref(unit: &UnitRef) -> AnvilGameUnitRef {
     unit.to_raw()
 }
 
+/// The fields after `units` that a command reads, by its type.
+#[derive(Clone, Copy, Default)]
+struct Fields {
+    explore: i32,
+    province: i32,
+    region: i32,
+}
+
 impl Commands {
     /// The service, posting for this plugin: the newest version anvil-game
     /// has (3, 2, then 1); `None` without anvil-game 1.17.0 or on a game build
@@ -200,7 +208,7 @@ impl Commands {
     }
 
     fn post(&self, kind: u32, flags: u32, units: &[UnitRef], what: &str) -> Result<Posted> {
-        self.post_with(kind, flags, units, 0, 0, 0, what)
+        self.post_with(kind, flags, units, Fields::default(), what)
     }
 
     fn post_with(
@@ -208,9 +216,7 @@ impl Commands {
         kind: u32,
         flags: u32,
         units: &[UnitRef],
-        explore: i32,
-        province: i32,
-        region: i32,
+        fields: Fields,
         what: &str,
     ) -> Result<Posted> {
         let raw: Vec<AnvilGameUnitRef> = units.iter().map(raw_ref).collect();
@@ -233,9 +239,9 @@ impl Commands {
             pending_event_id: 0,
             option_index: 0,
             speed: 0,
-            explore,
-            province,
-            region,
+            explore: fields.explore,
+            province: fields.province,
+            region: fields.region,
         };
         self.send(&command, what, units.len())
     }
@@ -368,9 +374,11 @@ impl Commands {
             ANVIL_GAME_COMMAND_EXPLORE,
             0,
             units,
-            mission as i32,
-            0,
-            region,
+            Fields {
+                explore: mission as i32,
+                region,
+                ..Fields::default()
+            },
             "explore",
         )
     }
@@ -386,9 +394,10 @@ impl Commands {
             ANVIL_GAME_COMMAND_MOVE,
             flags,
             units,
-            0,
-            province,
-            0,
+            Fields {
+                province,
+                ..Fields::default()
+            },
             "move",
         )
     }
@@ -404,9 +413,10 @@ impl Commands {
             ANVIL_GAME_COMMAND_SIEGE_AREA,
             0,
             armies,
-            0,
-            province,
-            0,
+            Fields {
+                province,
+                ..Fields::default()
+            },
             "siege area",
         )
     }
@@ -419,9 +429,10 @@ impl Commands {
             ANVIL_GAME_COMMAND_SUPPRESS_AREA,
             0,
             armies,
-            0,
-            province,
-            0,
+            Fields {
+                province,
+                ..Fields::default()
+            },
             "suppress area",
         )
     }
