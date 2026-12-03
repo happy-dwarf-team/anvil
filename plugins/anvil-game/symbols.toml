@@ -1258,8 +1258,10 @@ build."eu4-1.37.5.0-gog-win64" = { rva = 0xBBCBF0 }
 
 # --- variables (anvil-game.world) ---------------------------------------------------
 # A set of variables: an unordered_map from the name, a std::string, to a fixed point;
-# read as its list of nodes (next, previous, then the pair), never by hash. All
-# of these may be declared absent together.
+# read as its list of nodes (next, previous, then the pair). All of these may be
+# declared absent together. One variable by name is found as the game's getter
+# finds it, in the bucket of the name's hash (variable_hash, variable_bucket);
+# those two may be declared absent together, and the list is walked instead.
 
 [symbol.country_variables]
 sha256 = "0DF45699849FFAB5C5E3C866BFF5DC4C00CBF9EB4F3372BFC9AEDE0FD30D9D80"
@@ -1293,6 +1295,36 @@ note = "the variable getter: the map's list head (the end of a lookup) at +0x18,
 build."eu4-1.37.5-steam-win64" = { rva = 0xD7C407 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0xD7ABB7 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0xD7ABB7 }
+
+[symbol.variable_hash]
+sha256 = "4C88474F8BDA6FEF20B18054834F86C9D7B4A137349F0CFE9AC88A99CF37320E"
+size = 49
+any = [45, 46, 47, 48]
+memory = "code"
+values.basis = { at = 2, size = 4, is = 0x811C9DC5 }
+values.prime = { at = 13, size = 4, is = 0x1000193 }
+values.map = { at = 43, size = 1, is = 0x10 }
+note = "the variable getter, right before variable_list: the name's hash, 32 bits, from the basis, each byte up to the NUL multiplied in by the prime and then xored in sign-extended; the map at +0x10 of the variables, handed to the bucket search"
+build."eu4-1.37.5-steam-win64" = { rva = 0xD7C3D6 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xD7AB86 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xD7AB86 }
+
+[symbol.variable_bucket]
+sha256 = "A97CA3A7491BC746C00F9DA0B191B24B82D1C5FA2E90D8552C4512BDD3040E4E"
+size = 141
+any = [122, 123, 124, 125]
+memory = "code"
+values.mask = { at = 3, size = 1, is = 0x30 }
+values.list = { at = 10, size = 1, is = 0x8 }
+values.bucket_shift = { at = 17, size = 1, is = 0x4 }
+values.buckets = { at = 24, size = 1, is = 0x18 }
+values.bucket_last = { at = 28, size = 1, is = 0x8 }
+values.key = { at = 91, size = 1, is = 0x10 }
+values.previous = { at = 138, size = 1, is = 0x8 }
+note = "the variable map's bucket search: the hash and the mask at +0x30 pick a 16-byte bucket in the array at +0x18, its first node and its last at +8; an empty bucket's last is the list's sentinel at +8; from the last node back to the first by previous (+8), each node's name (+0x10) compared by size and bytes"
+build."eu4-1.37.5-steam-win64" = { rva = 0x1FD1AD }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x1FD17D }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x1FD17D }
 
 # --- pending events (anvil-game.world) ----------------------------------------------
 # The pending events: an array in the root that holds

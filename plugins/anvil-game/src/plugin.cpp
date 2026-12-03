@@ -1276,22 +1276,16 @@ AnvilResult world_global_flags(AnvilGameFlag* out, std::uint32_t capacity, std::
     return give_flags([&](auto& e) { return anvil_game::read_global_flags(g_world, e); }, out, capacity, count);
 }
 
-// One variable by its name, from the scope's list.
-template <class Read>
-AnvilResult give_variable(Read read, const char* name, std::int32_t* value) {
+// One variable by its name, as the scope's find gives it.
+template <class Find>
+AnvilResult give_variable(Find find, const char* name, std::int32_t* value) {
     if (name == nullptr || name[0] == '\0' || value == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
     if (!world_open()) return ANVIL_ERROR_WRONG_PHASE;
     try {
-        std::vector<anvil_game::VariableEntry> variables;
-        const AnvilResult r = read(variables);
-        if (r != ANVIL_OK) return r;
-        for (const auto& v : variables) {
-            if (anvil_game::game_text_is(v.name, name)) {  // as the names' call gives it
-                *value = v.value;
-                return ANVIL_OK;
-            }
-        }
-        return ANVIL_ERROR_NOT_FOUND;
+        std::int32_t found = 0;
+        const AnvilResult r = find(std::string_view(name), found);
+        if (r == ANVIL_OK) *value = found;
+        return r;
     } catch (const std::bad_alloc&) {
         return ANVIL_ERROR_OUT_OF_MEMORY;
     }
@@ -1327,12 +1321,15 @@ AnvilResult give_variable_names(Read read, char* names, std::uint32_t capacity, 
 
 AnvilResult world_country_variable(const char* tag, const char* name, std::int32_t* value) {
     if (tag == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    return give_variable([&](auto& v) { return anvil_game::read_country_variables(g_world, tag, v); }, name, value);
+    return give_variable(
+        [&](std::string_view n, std::int32_t& v) { return anvil_game::find_country_variable(g_world, tag, n, v); }, name,
+        value);
 }
 
 AnvilResult world_province_variable(std::int32_t province, const char* name, std::int32_t* value) {
-    return give_variable([&](auto& v) { return anvil_game::read_province_variables(g_world, province, v); }, name,
-                         value);
+    return give_variable(
+        [&](std::string_view n, std::int32_t& v) { return anvil_game::find_province_variable(g_world, province, n, v); },
+        name, value);
 }
 
 AnvilResult world_country_variable_names(const char* tag, char* names, std::uint32_t capacity, std::uint32_t* length) {
@@ -1966,6 +1963,18 @@ void load_world(anvil::Host& host) {
         l.province_variables = sym::province_variables.variables;
         l.variable_head = sym::variable_list.head;
         l.variable_value = sym::variable_list.fixed_point;
+        if (host.present(sym::variable_hash) && host.present(sym::variable_bucket)) {
+            // variable_name_hash computes this hash; the bucket search walks list nodes.
+            static_assert(sym::variable_hash.basis == 0x811C9DC5u && sym::variable_hash.prime == 0x1000193u &&
+                              sym::variable_hash.map + sym::variable_bucket.list == sym::variable_list.head &&
+                              sym::variable_bucket.bucket_shift == 4 && sym::variable_bucket.bucket_last == 8 &&
+                              sym::variable_bucket.previous == 8 &&
+                              sym::variable_bucket.key + 0x20 == sym::variable_list.fixed_point,
+                          "the variable lookup symbols disagree on the game's map");
+            l.variable_map = sym::variable_hash.map;
+            l.variable_buckets = sym::variable_bucket.buckets;
+            l.variable_mask = sym::variable_bucket.mask;
+        }
     }
     if (host.present(sym::country_timed_modifiers) && host.present(sym::province_timed_modifiers) &&
         host.present(sym::timed_modifier_key) && host.present(sym::timed_modifier_dates) &&

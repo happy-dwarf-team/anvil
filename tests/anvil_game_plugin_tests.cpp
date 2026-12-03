@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1042,6 +1043,62 @@ struct FakeWorld {
         set(root, 0x1E30, reinterpret_cast<uintptr_t>(wars));
         set(root, 0x1E3C, int32_t{1});
     }
+};
+
+// A variable map laid out as the game keeps one (symbols variable_hash and
+// variable_bucket): a list whose nodes of one bucket stand together, and per
+// bucket its first and last node, the list's sentinel for both when empty.
+struct FakeVariableMap {
+    static constexpr size_t kBuckets = 64;
+    struct alignas(8) Node {
+        uint8_t bytes[0x40] = {};
+    };
+    std::vector<std::string> names;
+    std::vector<int32_t> values;
+    std::vector<Node> nodes;
+    std::vector<size_t> order;  // the list: indices into nodes
+    Node sentinel;
+    std::vector<uintptr_t> buckets = std::vector<uintptr_t>(kBuckets * 2);
+
+    static size_t bucket_of(const std::string& name) { return anvil_game::variable_name_hash(name) & (kBuckets - 1); }
+    uintptr_t at(size_t i) { return reinterpret_cast<uintptr_t>(nodes[i].bytes); }
+
+    // Installs the map at `variables` (a scope's variable set): the map at +0x10,
+    // its list at +0x18, its count, its bucket array at +0x28, its mask at +0x40.
+    void install(uint8_t* variables) {
+        nodes.assign(names.size(), Node{});
+        order.clear();
+        const uintptr_t end = reinterpret_cast<uintptr_t>(sentinel.bytes);
+        for (size_t b = 0; b < kBuckets; ++b) {
+            buckets[b * 2] = buckets[b * 2 + 1] = end;
+            for (size_t i = 0; i < names.size(); ++i) {
+                if (bucket_of(names[i]) != b) continue;
+                if (buckets[b * 2 + 1] == end) buckets[b * 2] = at(i);
+                buckets[b * 2 + 1] = at(i);
+                order.push_back(i);
+            }
+        }
+        uintptr_t previous = end;
+        for (const size_t i : order) {
+            FakeWorld::set(reinterpret_cast<uint8_t*>(previous), 0, at(i));
+            FakeWorld::set(nodes[i].bytes, 8, previous);
+            FakeWorld::set_key(nodes[i].bytes + 0x10, names[i]);
+            FakeWorld::set(nodes[i].bytes, 0x30, values[i]);
+            previous = at(i);
+        }
+        FakeWorld::set(reinterpret_cast<uint8_t*>(previous), 0, end);
+        FakeWorld::set(sentinel.bytes, 8, previous);
+        FakeWorld::set(variables, 0x18, end);
+        FakeWorld::set(variables, 0x20, uint64_t{names.size()});
+        const uintptr_t begin = reinterpret_cast<uintptr_t>(buckets.data());
+        FakeWorld::set(variables, 0x28, begin);
+        FakeWorld::set(variables, 0x30, begin + kBuckets * 16);
+        FakeWorld::set(variables, 0x38, begin + kBuckets * 16);
+        FakeWorld::set(variables, 0x40, uint64_t{kBuckets - 1});
+    }
+    // A name the list cannot read: its heap pointer into the null page.
+    void poison(size_t i) { FakeWorld::set(nodes[i].bytes, 0x10, uintptr_t{0x10}); }
+    void heal(size_t i) { FakeWorld::set_key(nodes[i].bytes + 0x10, names[i]); }
 };
 
 // What a plugin hears of the campaign: "day 1 1719.3.18", "player RUS TUR".
@@ -2335,7 +2392,7 @@ int main(int argc, char** argv) {
         start.add(gp_toml);
         start.add(plugin_toml("other"));
         start.make();
-        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 212);
+        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 214);
         AnvilPlugin* p = start.load(ANVIL_GAME_ID);
         CHECK(p != nullptr);
         if (p == nullptr) return;
@@ -3495,6 +3552,113 @@ int main(int argc, char** argv) {
         CHECK(anvil_game::decode_bool_getter(no, sizeof no, flag) && !flag);
         CHECK(anvil_game::decode_bool_getter(yes, sizeof yes, flag) && flag);
         CHECK(!anvil_game::decode_bool_getter(other, sizeof other, flag) && !anvil_game::decode_bool_getter(no, 2, flag));
+    });
+
+    run("anvil-game.world: a variable by its name, from its bucket", [&] {
+        const auto* world = static_cast<const AnvilGameWorldService*>(
+            bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
+        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_variable_names));
+        if (world == nullptr) return;
+        // The game's hash: 32-bit FNV-1, the bytes sign-extended (values from an independent computation).
+        CHECK(anvil_game::variable_name_hash("") == 0x811C9DC5u &&
+              anvil_game::variable_name_hash("treasury_plan") == 0x802BEA24u &&
+              anvil_game::variable_name_hash("pr\xEAt_plan") == 0xC3A55CCDu &&
+              anvil_game::variable_name_hash(std::string_view("treasury_plan\0x", 15)) == 0x802BEA24u);
+        FakeWorld& fake = *new FakeWorld;
+        fake.install(game.root, image);
+        fake.install_rulers(game.root, image);
+        game.set_session(game.session);
+        frame(game.app, 1);
+
+        // Kazan (province 2): 300 variables over 64 buckets, names on the heap, one in Windows-1252.
+        FakeVariableMap& map = *new FakeVariableMap;
+        for (int i = 0; i < 300; ++i) {
+            char name[32];
+            std::snprintf(name, sizeof name, "variable_number_%03d", i);
+            map.names.emplace_back(name);
+            map.values.push_back((i - 150) * 1000 + i);
+        }
+        map.names[7] = "pr\xEAt_variable_number_007";
+        map.install(fake.province(2) + 0x238);
+        CHECK(map.order.size() == 300);
+        size_t largest = 0;
+        for (size_t b = 0; b < FakeVariableMap::kBuckets; ++b) {
+            largest = std::max<size_t>(largest, std::count_if(map.names.begin(), map.names.end(), [&](const std::string& n) {
+                                                    return FakeVariableMap::bucket_of(n) == b;
+                                                }));
+        }
+        CHECK(largest >= 3);  // buckets of several names: the search walks a bucket
+
+        bool ran = false;
+        g_in_frame_handler = [&] {
+            ran = true;
+            // Every variable gives the value the names' call and the game hold.
+            std::vector<char> names(16384);
+            uint32_t length = 0;
+            CHECK(world->province_variable_names(2, names.data(), static_cast<uint32_t>(names.size()), &length) ==
+                      ANVIL_OK &&
+                  length < names.size());
+            size_t listed = 0;
+            for (size_t at = 0; at < length; ++listed) {
+                const std::string name(names.data() + at);
+                at += name.size() + 1;
+                const size_t i = map.order[listed];
+                int32_t value = 0;
+                CHECK(world->province_variable(2, name.c_str(), &value) == ANVIL_OK && value == map.values[i]);
+            }
+            CHECK(listed == 300);
+            for (size_t i = 0; i < map.names.size(); ++i) {
+                int32_t value = 0;
+                CHECK(world->province_variable(2, map.names[i].c_str(), &value) == ANVIL_OK && value == map.values[i]);
+            }
+            int32_t value = 0;
+            CHECK(world->province_variable(2, "variable_number_300", &value) == ANVIL_ERROR_NOT_FOUND &&
+                  world->province_variable(2, "variable_number_00", &value) == ANVIL_ERROR_NOT_FOUND);
+            // The UTF-8 of the Windows-1252 name, which no bucket holds, from the list.
+            value = 0;
+            CHECK(world->province_variable(2, "pr\xC3\xAAt_variable_number_007", &value) == ANVIL_OK &&
+                  value == map.values[7]);
+
+            // The lookup reads its bucket, not the map: with every other name unreadable it still
+            // answers, while a read of the whole list (the names' call) fails.
+            for (const size_t target : {size_t{0}, size_t{150}, size_t{299}}) {
+                const size_t bucket = FakeVariableMap::bucket_of(map.names[target]);
+                for (size_t i = 0; i < map.names.size(); ++i) {
+                    if (FakeVariableMap::bucket_of(map.names[i]) != bucket) map.poison(i);
+                }
+                value = 0;
+                CHECK(world->province_variable(2, map.names[target].c_str(), &value) == ANVIL_OK &&
+                      value == map.values[target]);
+                CHECK(world->province_variable_names(2, names.data(), static_cast<uint32_t>(names.size()), &length) ==
+                      ANVIL_ERROR_INTERNAL);
+                for (size_t i = 0; i < map.names.size(); ++i) map.heal(i);
+            }
+
+            // A value changed in place is the one read, as the game's getter reads it.
+            FakeWorld::set(map.nodes[42].bytes, 0x30, int32_t{123456});
+            CHECK(world->province_variable(2, map.names[42].c_str(), &value) == ANVIL_OK && value == 123456);
+            FakeWorld::set(map.nodes[42].bytes, 0x30, map.values[42]);
+
+            // A bucket array that does not read as one: the list answers alone.
+            FakeWorld::set(fake.province(2), 0x238 + 0x40, uint64_t{62});  // not a power of two less one
+            const size_t last = map.order.back(), first = map.order.front();
+            value = 0;
+            CHECK(world->province_variable(2, map.names[last].c_str(), &value) == ANVIL_OK && value == map.values[last]);
+            map.poison(first);  // and the list is read then
+            CHECK(world->province_variable(2, map.names[last].c_str(), &value) == ANVIL_ERROR_INTERNAL);
+            map.heal(first);
+            FakeWorld::set(fake.province(2), 0x238 + 0x40, uint64_t{FakeVariableMap::kBuckets - 1});
+            FakeWorld::set(fake.province(2), 0x238 + 0x28, uintptr_t{0x10});  // an unreadable array
+            FakeWorld::set(fake.province(2), 0x238 + 0x30, uintptr_t{0x10 + FakeVariableMap::kBuckets * 16});
+            CHECK(world->province_variable(2, map.names[150].c_str(), &value) == ANVIL_OK && value == map.values[150]);
+            FakeWorld::set(fake.province(2), 0x238 + 0x28, reinterpret_cast<uintptr_t>(map.buckets.data()));
+            FakeWorld::set(fake.province(2), 0x238 + 0x30,
+                           reinterpret_cast<uintptr_t>(map.buckets.data()) + FakeVariableMap::kBuckets * 16);
+        };
+        frame(game.app, 1);
+        CHECK(ran);
+        g_in_frame_handler = nullptr;
+        FakeWorld::set(fake.province(2), 0x238 + 0x18, uintptr_t{0});
     });
 
     run("anvil-game.world: pending events and statistics", [&] {

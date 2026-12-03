@@ -873,7 +873,88 @@ bool read_variables(const WorldLayout& l, std::uintptr_t variables, std::vector<
     return true;
 }
 
+// Whether the std::string at `address` holds exactly `name`; `text` is scratch
+// space whose capacity is kept between calls. False with `ok` false when it
+// does not read as a string.
+bool key_is(std::uintptr_t address, std::string_view name, std::string& text, bool& ok) {
+    unsigned char raw[0x20];
+    ok = read_raw(address, raw, sizeof raw);
+    if (!ok) return false;
+    std::uint64_t size = 0, capacity = 0;
+    std::memcpy(&size, raw + 0x10, 8);
+    std::memcpy(&capacity, raw + 0x18, 8);
+    ok = size <= capacity && size <= kMaxText;
+    if (!ok || size != name.size()) return false;
+    if (capacity < 16) return std::memcmp(raw, name.data(), name.size()) == 0;
+    std::uintptr_t data = 0;
+    std::memcpy(&data, raw, 8);
+    text.resize(name.size());
+    ok = name.empty() || read_raw(data, text.data(), text.size());
+    return ok && text == name;
+}
+
+enum class Bucket { found, absent, unreadable };
+
+// The game's own lookup (symbols variable_hash and variable_bucket): the
+// bucket the name's hash picks, from its last node back to its first.
+Bucket find_in_bucket(const WorldLayout& l, std::uintptr_t variables, std::string_view name, std::int32_t& value) {
+    constexpr std::uint32_t kPrevious = 8;  // a list node: next, then previous
+    const std::uintptr_t map = variables + l.variable_map;
+    std::uintptr_t sentinel = 0, begin = 0, last = 0;
+    std::uint64_t count = 0, mask = 0;
+    if (!read(variables + l.variable_head, sentinel) || !read(variables + l.variable_head + 8, count) ||
+        !read(map + l.variable_buckets, begin) || !read(map + l.variable_buckets + 8, last) ||
+        !read(map + l.variable_mask, mask) || sentinel == 0 || count > kMaxVariables || mask > kMaxVariables * 8 ||
+        (mask & (mask + 1)) != 0 || last < begin || last - begin != (mask + 1) * 16) {
+        return Bucket::unreadable;
+    }
+    const std::uintptr_t bucket = begin + (variable_name_hash(name) & mask) * 16;
+    std::uintptr_t first = 0, node = 0;
+    if (!read(bucket + 8, node)) return Bucket::unreadable;
+    if (node == sentinel) return Bucket::absent;  // an empty bucket
+    if (!read(bucket, first)) return Bucket::unreadable;
+    std::string text;
+    for (std::uint64_t seen = 0; seen < count; ++seen) {
+        if (node == 0 || node == sentinel) return Bucket::unreadable;
+        bool ok = false;
+        if (key_is(node + l.variable_value - 0x20, name, text, ok)) {
+            return read(node + l.variable_value, value) ? Bucket::found : Bucket::unreadable;
+        }
+        if (!ok) return Bucket::unreadable;
+        if (node == first) return Bucket::absent;
+        if (!read(node + kPrevious, node)) return Bucket::unreadable;
+    }
+    return Bucket::unreadable;  // more nodes than the map holds: a loop
+}
+
+// One variable by name: its bucket, then the list, one name at a time.
+AnvilResult find_variable(const WorldLayout& l, std::uintptr_t variables, std::string_view name, std::int32_t& value) {
+    if (l.variable_map != 0 && find_in_bucket(l, variables, name, value) == Bucket::found) return ANVIL_OK;
+    // Not there by its bytes: a name in Windows-1252 asked for in UTF-8, a build
+    // without the buckets, or no such variable.
+    std::vector<std::uintptr_t> nodes;
+    if (!read_map_nodes(variables + l.variable_head, kMaxVariables, nodes)) return ANVIL_ERROR_INTERNAL;
+    std::string key;
+    for (const std::uintptr_t node : nodes) {
+        if (!read_string(node + l.variable_value - 0x20, key)) return ANVIL_ERROR_INTERNAL;
+        if (game_text_is(key, name)) {  // as the names' call gives it
+            return read(node + l.variable_value, value) ? ANVIL_OK : ANVIL_ERROR_INTERNAL;
+        }
+    }
+    return ANVIL_ERROR_NOT_FOUND;
+}
+
 }  // namespace
+
+std::uint32_t variable_name_hash(std::string_view name) {
+    std::uint32_t hash = 0x811C9DC5u;
+    for (const char c : name) {
+        if (c == '\0') break;
+        hash *= 0x1000193u;
+        hash ^= static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<signed char>(c)));
+    }
+    return hash;
+}
 
 AnvilResult read_monarch(const WorldLayout& l, std::string_view tag, std::uint32_t kind, AnvilGameMonarch& out) {
     std::uintptr_t country = 0, monarch = 0;
@@ -998,6 +1079,23 @@ AnvilResult read_province_variables(const WorldLayout& l, std::int32_t province,
     std::uintptr_t p = 0;
     if (const AnvilResult r = province_at(l, province, p); r != ANVIL_OK) return r;
     return read_variables(l, p + l.province_variables, out) ? ANVIL_OK : ANVIL_ERROR_INTERNAL;
+}
+
+AnvilResult find_country_variable(const WorldLayout& l, std::string_view tag, std::string_view name,
+                                  std::int32_t& value) {
+    if (l.variable_head == 0) return ANVIL_ERROR_NOT_DECLARED;
+    std::uintptr_t country = 0;
+    std::uint64_t own = 0;
+    if (const AnvilResult r = country_at(l, tag, country, own); r != ANVIL_OK) return r;
+    return find_variable(l, country + l.country_variables, name, value);
+}
+
+AnvilResult find_province_variable(const WorldLayout& l, std::int32_t province, std::string_view name,
+                                   std::int32_t& value) {
+    if (l.variable_head == 0) return ANVIL_ERROR_NOT_DECLARED;
+    std::uintptr_t p = 0;
+    if (const AnvilResult r = province_at(l, province, p); r != ANVIL_OK) return r;
+    return find_variable(l, p + l.province_variables, name, value);
 }
 
 // ---- pending events -------------------------------------------------------------
