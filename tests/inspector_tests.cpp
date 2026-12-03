@@ -253,6 +253,19 @@ const ai::Row* find(const std::vector<ai::Row>& rows, const std::string& label) 
     return nullptr;
 }
 
+// A row with this label at this indent (and of this kind, open or not for a heading).
+bool has(const std::vector<ai::Row>& rows, const std::string& label, std::uint32_t indent) {
+    for (const ai::Row& r : rows) {
+        if (r.label == label && r.indent == indent && r.kind == ai::kText) return true;
+    }
+    return false;
+}
+bool heading(const std::vector<ai::Row>& rows, const std::string& label, std::uint32_t indent, bool open) {
+    const ai::Row* r = find(rows, label);
+    return r != nullptr && r->indent == indent && r->kind == ai::kHeading && r->open == open &&
+           ai::action_of(r->id) == ai::Action::toggle;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -333,32 +346,37 @@ int main(int argc, char** argv) {
         CHECK(d != nullptr && d->value == "1719.3.17");
         const ai::Row* refresh = find(rows, "Refresh");
         CHECK(refresh != nullptr && refresh->kind == ai::kButton && ai::action_of(refresh->id) == ai::Action::refresh);
-        const ai::Row* province = find(rows, "v Province: Moskva (295)");
-        CHECK(province != nullptr && province->kind == ai::kButton);
-        CHECK(find(rows, "    v Timed modifiers (-)") != nullptr && find(rows, "        Not available on this game build.") != nullptr);
-        const ai::Row* plan = find(rows, "        treasury_plan");
-        CHECK(plan != nullptr && plan->value == "2.5");
-        const ai::Row* debt = find(rows, "        debt");
+        CHECK(heading(rows, "Province: Moskva (295)", 0, true));
+        const std::uint64_t province = find(rows, "Province: Moskva (295)")->id;
+        CHECK(heading(rows, "Timed modifiers (-)", 1, true) && has(rows, "Not available on this game build.", 2));
+        const ai::Row* plan = find(rows, "treasury_plan");
+        CHECK(plan != nullptr && plan->value == "2.5" && plan->indent == 2);
+        const ai::Row* debt = find(rows, "debt");
         CHECK(debt != nullptr && debt->value == "-1.25");
-        const ai::Row* hidden = find(rows, "        obstacle_shipbuilding (hidden)");
+        const ai::Row* hidden = find(rows, "obstacle_shipbuilding (hidden)");
         CHECK(hidden != nullptr && hidden->value == "until 1725.1.1");
-        const ai::Row* reforms = find(rows, "        tsars_reforms (ruler modifier)");
+        const ai::Row* reforms = find(rows, "tsars_reforms (ruler modifier)");
         CHECK(reforms != nullptr && reforms->value == "no end date");
-        const ai::Row* ruler = find(rows, "        Ruler");
-        CHECK(ruler != nullptr && ruler->value == "Pyotr I Romanov (6/4/5)");
-        const ai::Row* heir = find(rows, "        Heir");
+        CHECK(heading(rows, "Ruler, heir and consort", 1, true));
+        const ai::Row* ruler = find(rows, "Ruler");
+        CHECK(ruler != nullptr && ruler->value == "Pyotr I Romanov (6/4/5)" && ruler->indent == 2);
+        const ai::Row* heir = find(rows, "Heir");
         CHECK(heir != nullptr && heir->value == "none");
-        CHECK(find(rows, "            met_the_tsar") != nullptr && find(rows, "v Your country: SWE") != nullptr);
-        for (const ai::Row& r : rows) CHECK(r.label.size() <= 4096 && r.value.size() <= 4096 && r.has_value == !r.value.empty());
+        CHECK(has(rows, "met_the_tsar", 3) && heading(rows, "Your country: SWE", 0, true));
+        for (const ai::Row& r : rows) {
+            CHECK(r.label.size() <= 4096 && r.value.size() <= 4096 && r.has_value == !r.value.empty() && r.indent <= 8);
+            CHECK(r.kind != ai::kButton || ai::action_of(r.id) == ai::Action::refresh);  // no heading as a button
+        }
 
-        // A click on the province's heading folds it, and its rows go.
-        CHECK(ai::apply_click(view, province->id));
+        // The panel folds the province's heading (CHANGED, state 0): its rows go.
+        CHECK(ai::apply_change(view, province, false));
+        CHECK(!ai::apply_change(view, province, false));  // already folded
         rows = ai::rows(s, view, en);
-        CHECK(find(rows, "> Province: Moskva (295)") != nullptr && find(rows, "    v Flags (2)") != nullptr);
-        CHECK(find(rows, "        moskva_burnt") == nullptr);
-        CHECK(!ai::apply_click(view, ai::make_id(ai::Action::refresh, 0)));
-        CHECK(ai::apply_click(view, ai::make_id(ai::Action::toggle, ai::heading_key(ai::Role::province, ai::Part::all))));
-        CHECK(find(ai::rows(s, view, en), "        moskva_burnt") != nullptr);
+        CHECK(heading(rows, "Province: Moskva (295)", 0, false) && heading(rows, "Flags (2)", 1, true));
+        CHECK(find(rows, "moskva_burnt") == nullptr);
+        CHECK(!ai::apply_change(view, ai::make_id(ai::Action::refresh, 0), true));
+        CHECK(ai::apply_change(view, ai::make_id(ai::Action::toggle, ai::heading_key(ai::Role::province, ai::Part::all)), true));
+        CHECK(has(ai::rows(s, view, en), "moskva_burnt", 2));
     });
 
     run("rows: a name longer than a row takes is cut, so the panel takes the set", [&] {
@@ -382,8 +400,8 @@ int main(int argc, char** argv) {
         bool flag = false, variable = false, fits = true;
         for (const ai::Row& r : rows) {
             if (r.label.size() > ai::kMaxRowText || r.value.size() > ai::kMaxRowText) fits = false;
-            if (r.label.starts_with("        \xC3\xA9") && r.label.ends_with("\xC3\xA9...")) flag = true;
-            if (r.label.starts_with("        vvv") && r.label.ends_with("v...") && r.value == "1") variable = true;
+            if (r.indent == 2 && r.label.starts_with("\xC3\xA9") && r.label.ends_with("\xC3\xA9...")) flag = true;
+            if (r.indent == 2 && r.label.starts_with("vvv") && r.label.ends_with("v...") && r.value == "1") variable = true;
         }
         CHECK(fits && flag && variable);
     });
@@ -402,9 +420,9 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 3; ++k) c.monarchs[k].result = ANVIL_ERROR_NOT_DECLARED;
         s.scopes = {c, c, c};
         const std::vector<ai::Row> rows = ai::rows(s, ai::View{}, en);
-        CHECK(rows.size() <= ai::kMaxRows && find(rows, "        440 more") != nullptr);
+        CHECK(rows.size() <= ai::kMaxRows && has(rows, "440 more", 2));
         CHECK(find(rows, "Open a province's view to see it and its owner here.") != nullptr);
-        CHECK(find(rows, "        Could not be read (" + std::to_string(static_cast<int>(ANVIL_ERROR_INTERNAL)) + ").") != nullptr);
+        CHECK(has(rows, "Could not be read (" + std::to_string(static_cast<int>(ANVIL_ERROR_INTERNAL)) + ").", 2));
         ai::Snapshot none;
         CHECK(ai::rows(none, ai::View{}, en).size() == 1 && ai::rows(none, ai::View{}, en)[0].label == "No game is running.");
         CHECK(ai::milli_text(0) == "0" && ai::milli_text(1) == "0.001" && ai::milli_text(-1000) == "-1" &&

@@ -1,5 +1,5 @@
 // The inspector's window, drawn by anvil-overlay.panel. Off by default (the
-// `window` setting): then it creates no panel, starts no thread and asks the
+// `window` setting): then it creates no panel, queues no work and asks the
 // game for nothing.
 #pragma once
 

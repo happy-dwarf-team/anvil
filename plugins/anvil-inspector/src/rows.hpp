@@ -1,7 +1,8 @@
 // The window's rows from a snapshot, within the limits of anvil-overlay.panel
-// v1 (1024 rows, each text at most 4096 bytes): headings that fold, the items
-// of a list as far as kItemsShown, and a Refresh button. No filter and no
-// choice of a tag in v1 (eu4-engine-lab#65).
+// (1024 rows, each text at most 4096 bytes): headings that fold (the panel's
+// heading rows of 1.29, ADR 0019), the items of a list as far as kItemsShown,
+// indented under their heading, and a Refresh button. No filter and no choice
+// of a tag (eu4-engine-lab#65).
 #pragma once
 
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace anvil_inspector {
 inline constexpr std::uint32_t kText = 1;       // ANVIL_PANEL_TEXT
 inline constexpr std::uint32_t kButton = 2;     // ANVIL_PANEL_BUTTON
 inline constexpr std::uint32_t kSeparator = 3;  // ANVIL_PANEL_SEPARATOR
+inline constexpr std::uint32_t kHeading = 5;    // ANVIL_PANEL_HEADING
 inline constexpr std::size_t kMaxRows = 1024;
 // A row's label or value at most this many bytes, cut with "...": the panel takes
 // 4096 and refuses the whole set for one longer text (a name the game holds can be
@@ -30,6 +32,8 @@ struct Row {
     std::string value;
     bool has_value = false;
     std::uint64_t id = 0;
+    std::uint32_t indent = 0;  // steps, at most 3 here (the panel takes 8)
+    bool open = false;         // a heading's state
 };
 
 // A heading: a role and one of its parts, or the role itself.
@@ -46,8 +50,9 @@ std::uint64_t make_id(Action action, std::uint32_t key);
 Action action_of(std::uint64_t id);
 std::uint32_t heading_key(Role role, Part part);
 
-// A click on a heading folds or opens it: true when the view changed.
-bool apply_click(View& view, std::uint64_t id);
+// The panel folded or opened a heading (its CHANGED event): true when the
+// view changed.
+bool apply_change(View& view, std::uint64_t id, bool open);
 
 std::vector<Row> rows(const Snapshot& snapshot, const View& view, const Texts& t);
 
