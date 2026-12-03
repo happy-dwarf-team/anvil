@@ -136,6 +136,7 @@ WorkQueue g_work;
 SessionTracker g_tracker;  // main thread only
 DateTracker g_dates;       // main thread only
 WarTracker g_wars;         // main thread only
+anvil_game::OwnerTracker g_owners;  // main thread only
 PendingTracker g_pending;  // main thread only
 OosTracker g_oos;          // main thread only
 // The flags as the service reports them to any thread.
@@ -313,6 +314,22 @@ void publish_wars(std::uint64_t session) {
     for (const WarSeen& w : changes.started) tell(w, ANVIL_GAME_WAR_STARTED);
 }
 
+// The provinces' owners of this day against the last day's. A read that fails
+// skips the day, so nothing looks changed.
+void publish_owners(std::uint64_t session) {
+    std::vector<std::uint64_t> owners;
+    if (anvil_game::read_province_owners(g_world, owners) != ANVIL_OK) return;
+    for (const anvil_game::OwnerTracker::Change& c : g_owners.update(session, std::move(owners))) {
+        AnvilGameProvinceOwnerChange event{};
+        event.size = sizeof(event);
+        event.province = c.province;
+        event.owner = anvil_game::owner_text(g_world, c.owner);
+        event.previous = anvil_game::owner_text(g_world, c.previous);
+        event.session = session;
+        if (!same_tag(event.owner, event.previous)) publish(ANVIL_GAME_EVENT_PROVINCE_OWNER, &event);
+    }
+}
+
 // The pending list of this outer frame, before anything is published in it,
 // so every handler of the frame sees which entries count. A read that fails
 // skips the frame.
@@ -432,6 +449,7 @@ void after_frame_body(std::uint8_t* app, std::uint64_t number) {
         publish_player(g_tracker.current().number);
         // The first frame of a session has no day yet: that is the wars' baseline.
         if (dates.day || !g_wars.known(g_tracker.current().number)) publish_wars(g_tracker.current().number);
+        if (dates.day || !g_owners.known(g_tracker.current().number)) publish_owners(g_tracker.current().number);
         publish_pending(g_tracker.current().number);
     }
     // A view that faulted says nothing, so the flags stay.
@@ -2274,10 +2292,10 @@ void load_world(anvil::Host& host) {
     host.register_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION, kWorldService);
     host.register_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION_2, kWorldService);
     host.register_service(ANVIL_GAME_WORLD_WINDOW_SERVICE, ANVIL_GAME_WORLD_WINDOW_SERVICE_VERSION, kWorldWindowService);
-    host.info("service {} v{} to v{}; events {}, {}, {}, {}, {}{}{}", ANVIL_GAME_WORLD_SERVICE,
+    host.info("service {} v{} to v{}; events {}, {}, {}, {}, {}, {}{}{}", ANVIL_GAME_WORLD_SERVICE,
               ANVIL_GAME_WORLD_SERVICE_VERSION, ANVIL_GAME_WORLD_SERVICE_VERSION_2,
               ANVIL_GAME_EVENT_DAY, ANVIL_GAME_EVENT_MONTH, ANVIL_GAME_EVENT_YEAR, ANVIL_GAME_EVENT_PLAYER,
-              ANVIL_GAME_EVENT_WAR, l.pending_list != 0 ? ", " : "", l.pending_list != 0 ? ANVIL_GAME_EVENT_PENDING : "");
+              ANVIL_GAME_EVENT_WAR, ANVIL_GAME_EVENT_PROVINCE_OWNER, l.pending_list != 0 ? ", " : "", l.pending_list != 0 ? ANVIL_GAME_EVENT_PENDING : "");
 }
 
 // ---- the commands service ---------------------------------------------------

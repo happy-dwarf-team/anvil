@@ -16,6 +16,7 @@ constexpr std::size_t kMaxCores = 1024;        // a longer core vector is taken 
 constexpr std::int32_t kMaxBucketTags = 4096;  // likewise a bucket
 constexpr std::size_t kMaxText = 65536;        // likewise a string
 constexpr std::int32_t kMaxWars = 4096;        // likewise the running wars
+constexpr std::int64_t kMaxProvinces = 65536;  // likewise the province array
 constexpr std::size_t kMaxWarSide = 1024;      // likewise one side of a war
 constexpr std::int32_t kMaxWarHistory = 100000;  // likewise a war's history list
 constexpr std::int64_t kMaxModifiers = 65536;  // likewise the definitions
@@ -508,6 +509,47 @@ AnvilResult read_countries(const WorldLayout& l, std::uint32_t which, std::vecto
         out.push_back(tag_text(own, l));
     }
     return ANVIL_OK;
+}
+
+// ---- province owners (1.29.0) -------------------------------------------------------
+
+AnvilResult read_province_owners(const WorldLayout& l, std::vector<std::uint64_t>& owners) {
+    std::uintptr_t root = 0, array = 0;
+    std::int64_t count = 0;
+    if (!read_root(l, root) || !province_count(root, l, count) || count < 2 || count > kMaxProvinces ||
+        !read(root + l.province_array, array) || array == 0) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+    for (const std::int64_t id : {std::int64_t{1}, count / 2, count - 1}) {
+        std::int32_t own_id = 0;
+        if (!read(array + static_cast<std::uintptr_t>(id) * l.province_size + l.province_id, own_id) || own_id != id) {
+            return ANVIL_ERROR_INTERNAL;
+        }
+    }
+    owners.assign(static_cast<std::size_t>(count), 0);
+    for (std::int64_t id = 1; id < count; ++id) {
+        if (!read(array + static_cast<std::uintptr_t>(id) * l.province_size + l.owner, owners[id])) {
+            return ANVIL_ERROR_INTERNAL;
+        }
+    }
+    return ANVIL_OK;
+}
+
+AnvilGameTag owner_text(const WorldLayout& l, std::uint64_t owner) { return tag_text(owner, l); }
+
+std::vector<OwnerTracker::Change> OwnerTracker::update(std::uint64_t session, std::vector<std::uint64_t> owners) {
+    std::vector<Change> changes;
+    if (known(session) && owners.size() == owners_.size()) {
+        for (std::size_t id = 1; id < owners.size(); ++id) {
+            if (owners[id] != owners_[id]) {
+                changes.push_back({static_cast<std::int32_t>(id), owners[id], owners_[id]});
+            }
+        }
+    }
+    known_ = true;
+    session_ = session;
+    owners_ = std::move(owners);
+    return changes;
 }
 
 AnvilResult read_war_ids(const WorldLayout& l, std::vector<std::uint64_t>& out) {

@@ -373,6 +373,34 @@ AnvilResult read_player(const WorldLayout& l, AnvilGameTag& out);
 // observer flag, from one read of the root.
 AnvilResult read_player_tags(const WorldLayout& l, AnvilGamePlayer& out);
 
+// Every province's owner for anvil-game.province_owner (1.29.0): `owners[id]`
+// is the owner tag province `id` holds, as the game stores it; entry 0, the
+// array's dummy, is 0. The first, the middle and the last province are checked
+// by the ID they hold, the rest only read, one guarded read each.
+AnvilResult read_province_owners(const WorldLayout& l, std::vector<std::uint64_t>& owners);
+// The text of an owner tag as read_province_owners gives it ("" when none).
+AnvilGameTag owner_text(const WorldLayout& l, std::uint64_t owner);
+
+// Compares the provinces' owners day by day. The first list of a session is the
+// baseline; so is a list of another length, which a session never has. Pure:
+// it holds no game memory.
+class OwnerTracker {
+public:
+    struct Change {
+        std::int32_t province = 0;
+        std::uint64_t owner = 0;     // as read_province_owners gives it
+        std::uint64_t previous = 0;
+    };
+    std::vector<Change> update(std::uint64_t session, std::vector<std::uint64_t> owners);
+    // Whether this session has its baseline.
+    bool known(std::uint64_t session) const { return known_ && session == session_; }
+
+private:
+    bool known_ = false;
+    std::uint64_t session_ = 0;
+    std::vector<std::uint64_t> owners_;
+};
+
 AnvilResult read_war_ids(const WorldLayout& l, std::vector<std::uint64_t>& out);
 AnvilResult read_war(const WorldLayout& l, std::uint64_t id, AnvilGameWar& out);
 AnvilResult read_war_name(const WorldLayout& l, std::uint64_t id, std::string& utf8);
