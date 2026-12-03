@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anvil 1.29: approval and the team's list, six questions</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./forge.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="af" style="width: 1780px; min-height: 1440px; background: var(--bg0); display: grid; grid-template-columns: repeat(3, 520px); gap: 44px 54px; padding: 48px 56px; align-items: start; align-content: start">
+
+<div class="col" style="gap: 14px">
+<p class="weak">1 · A plugin from a mod that isn't on the team's list</p>
+<section class="dlg" role="dialog" aria-labelledby="dlg-a">
+<p class="meta">New plugin from a mod</p>
+<div><h2 class="t2" id="dlg-a">Province Tooltips 2.1.0</h2><p class="weak">by mapstaring · from the mod Better Tooltips</p></div>
+<div class="pane col" style="background: var(--raised); padding: 12px 14px; gap: 10px">
+<div class="row top" style="gap: 12px"><span class="bi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.link }}"></path></svg></span><div class="grow"><p class="b">Not on the team's list</p><p class="weak">The author links to github.com/mapstaring/province-tooltips, but nobody has checked it.</p></div></div>
+</div>
+<div class="row wrap"><span class="tag info"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.pencil }}"></path></svg>its own claim: changes the game</span><span class="tag"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg>kept out of ironman and multiplayer unless you allow it there</span></div>
+<p class="row top weak"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.monitor }}"></path></svg><span>Plugins run inside the game with full access to your PC. You approve these exact files; a new version waits for you again.</span></p>
+<button class="lnk" aria-expanded="false"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.right }}"></path></svg>Details</button>
+<div class="row" style="justify-content: flex-end; margin-top: 4px"><button class="btn">Cancel</button><button class="btn solid">Approve</button></div>
+</section>
+<p class="meta">1.29's own words and order: where it comes from, what it claims, what approving means. New here: the icon square, the claim labelled as a claim, one solid button.</p>
+</div>
+
+<div class="col" style="gap: 14px">
+<p class="weak">2 · A version on the team's list, while the list approves nothing yet</p>
+<section class="dlg" role="dialog" aria-labelledby="dlg-b">
+<p class="meta">New plugin from a mod</p>
+<div><h2 class="t2" id="dlg-b">Siege Overview 2.1.0</h2><p class="weak">by fieldworks · from the mod Extended Sieges</p></div>
+<div class="pane col" style="background: var(--raised); padding: 12px 14px; gap: 10px">
+<div class="row top" style="gap: 12px"><span class="bi good"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg></span><div class="grow"><p class="b">On the Anvil team's list</p><p class="weak">The team read the code of this exact version. <button class="lnk">Code: fieldworks/siege-overview @0123456<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button></p></div></div>
+</div>
+<div class="row wrap"><span class="tag"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.eye }}"></path></svg>doesn't change the game</span></div>
+<p class="row top weak"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.monitor }}"></path></svg><span>Plugins run inside the game with full access to your PC. You approve these exact files; a new version waits for you again.</span></p>
+<button class="lnk" aria-expanded="false"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.right }}"></path></svg>Details</button>
+<div class="row" style="justify-content: flex-end; margin-top: 4px"><button class="btn">Cancel</button><button class="btn solid">Approve</button></div>
+</section>
+<p class="meta">After this approval, once, on the plugin's page:</p>
+<div class="ban info">
+<span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg></span>
+<div class="grow col">
+<p class="b">Next time, skip this?</p>
+<p class="weak">Siege Overview is on the Anvil team's list. Anvil can approve listed versions like this one for you.</p>
+<div class="row wrap" style="margin-top: 4px"><button class="btn tonal">Turn it on...</button><button class="btn ghost">Not now</button></div>
+</div>
+</div>
+</div>
+
+<div class="col" style="gap: 14px">
+<p class="weak">3 · A plugin the team knows to be harmful</p>
+<section class="dlg bad" role="dialog" aria-labelledby="dlg-c">
+<p class="meta">New plugin from a mod</p>
+<div><h2 class="t2" id="dlg-c">Session Sync 0.9.0</h2><p class="weak">by an unnamed author · from the mod MP Helper</p></div>
+<div class="pane col" style="background: var(--raised); padding: 12px 14px; gap: 10px; border-color: rgba(240,119,107,.45)">
+<div class="row top" style="gap: 12px"><span class="bi bad"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ban }}"></path></svg></span><div class="grow"><p class="b">Known to be harmful</p><p class="weak">Never on the Anvil team's list. Flagged on 30 November.</p></div></div>
+<p class="quote">Sends Steam session files to a remote server.</p>
+<p class="row"><span class="box"></span><span>I know it's harmful and want to approve it anyway</span></p>
+</div>
+<div class="row wrap"><span class="tag"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.eye }}"></path></svg>its own claim: doesn't change the game</span></div>
+<p class="row top weak"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.monitor }}"></path></svg><span>Plugins run inside the game with full access to your PC.</span></p>
+<div class="row" style="justify-content: flex-end; margin-top: 4px"><button class="btn" style="outline: 2px solid var(--ember); outline-offset: 2px">Cancel</button><button class="btn" disabled>Approve anyway</button></div>
+</section>
+<p class="meta">As in 1.29: Cancel has the focus and the danger button wakes only after the box is ticked. New here: the team's reason stands as a quote, apart from the plugin's own claim.</p>
+</div>
+
+<div class="col" style="gap: 14px">
+<p class="weak">4 · Turning the list's approvals on, and off</p>
+<section class="dlg" role="dialog" aria-labelledby="dlg-d">
+<div class="row top" style="gap: 12px"><span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg></span><div class="grow"><h2 class="t2" id="dlg-d">Approve from the team's list?</h2><p class="weak">Plugin versions on the Anvil team's list load without asking you.</p></div></div>
+<div class="col" style="gap: 8px">
+<p class="row top"><svg class="ic info" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.shieldCheck }}"></path></svg><span>The team reads a version's code before it lists it.</span></p>
+<p class="row top"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.folder }}"></path></svg><span>It covers the plugin's own folder, not the rest of its mod.</span></p>
+<p class="row top"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.clock }}"></path></svg><span>New versions still wait for you until they're listed.</span></p>
+<p class="row top"><svg class="ic warn" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.monitor }}"></path></svg><span>It's not a safety guarantee: plugins run with full access to your PC.</span></p>
+</div>
+<p class="row top" style="padding: 8px 10px; border-radius: 8px; background: var(--raised)"><svg class="ic info" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.clock }}"></path></svg><span>Turning it on approves Siege Overview 2.1.0 now.</span></p>
+<p class="meta">Anvil downloads the list from GitHub each time the game or Manager starts. GitHub sees your address and when you start, not which plugins or mods you have. If you revoke a plugin yourself, the list won't bring it back.</p>
+<div class="row" style="justify-content: flex-end"><button class="btn">Cancel</button><button class="btn solid">Turn on</button></div>
+</section>
+<p class="meta">1.29's four points and its note about GitHub. New here: the line that names what the switch approves at once.</p>
+<section class="dlg" role="dialog" aria-labelledby="dlg-e">
+<div><h2 class="t2" id="dlg-e">Stop approving from the list?</h2><p class="weak">The 1 plugin it approved stays approved. You can revoke it in Plugins.</p></div>
+<div class="row" style="justify-content: flex-end"><button class="btn">Cancel</button><button class="btn solid">Turn off</button></div>
+</section>
+</div>
+
+<div class="col" style="gap: 14px">
+<p class="weak">5 · The catalog refuses a withdrawn version</p>
+<section class="dlg" role="dialog" aria-labelledby="dlg-f">
+<div class="row top" style="gap: 12px"><span class="bi warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldAlert }}"></path></svg></span><div class="grow"><h2 class="t2" id="dlg-f">Can't install Hamweard 1.7.1</h2><p class="weak">The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one.</p></div></div>
+<div class="row" style="justify-content: flex-end"><button class="btn">Close</button><button class="btn solid"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.refresh }}"></path></svg>Get the current list</button></div>
+</section>
+<p class="meta">In 1.29 the title is "Install Hamweard" and the refusal is the first line. Here the title says what happened, and the way out is the solid button. The withdrawal is made up for the sample.</p>
+</div>
+
+<div class="col" style="gap: 14px">
+<p class="weak">6 · The question about GitHub, asked once</p>
+<section class="card col" style="gap: 12px; border-color: rgba(138,180,234,.35)">
+<div class="row top" style="gap: 12px"><span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.up }}"></path></svg></span><div class="grow"><h2 class="t2">Check GitHub for updates?</h2><p class="weak">Anvil would look for:</p></div></div>
+<div class="col" style="gap: 8px">
+<p class="row top"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.anvil }}"></path></svg><span>A newer Anvil, when the game or Manager starts.</span></p>
+<p class="row top"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.shieldAlert }}"></path></svg><span>Plugin updates and withdrawn versions, in the Manager.</span></p>
+</div>
+<p class="meta">Nothing is downloaded, installed or approved until you click. Change it later in About.</p>
+<div class="row" style="justify-content: flex-end"><button class="btn">No</button><button class="btn solid">Yes</button></div>
+</section>
+<p class="meta">A card at the top of Overview on the first start, as in 1.29, not a dialog over the window. Both answers are equal in 1.29; here Yes is solid, because without it withdrawals never reach the player.</p>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1780,"height":1440}}'>
+class Component extends DCLogic {
+renderVals() {
+return { I: {
+shieldCheck: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM9 12l2.2 2.2L15.2 10',
+shieldAlert: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM12 8.5v4M12 15.5v.5',
+ban: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+monitor: 'M3 5h18v11H3zM9 20h6M12 16v4',
+folder: 'M3 6h6l2 2.5h10V19H3z',
+clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 7.5V12l3 2',
+pencil: 'M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19zM14 6.5l3.5 3.5',
+eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z',
+right: 'M9 6l6 6-6 6',
+ext: 'M14 4h6v6M20 4l-9 9M18 13.5V20H4V6h6.5',
+refresh: 'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5',
+up: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 16.5V8M8.5 11.5L12 8l3.5 3.5',
+anvil: 'M3 8h17v2a3 3 0 0 1-3 3h-2v2l2 3v1H8v-1l2-3v-2H9a6 6 0 0 1-6-5z'
+} };
+}
+}
+</script>
+</body>
+</html>

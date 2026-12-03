@@ -7,6 +7,10 @@ was tried as "Skin: Forge" on the throwaway page `tools/manager/prototype/module
 colours and Forge). It changes how things look, not the rules: [ui-guidelines.md](ui-guidelines.md)
 still says what is shown and when.
 
+A second round, Forge 2, was accepted on 2026-12-03 and is not built yet:
+[ui-forge-2.md](ui-forge-2.md). This document describes what ships until its pull requests
+change the sections below.
+
 ## Why
 
 - **Nothing says Anvil.** Both apps use ImGui's dark style with a few colours changed
@@ -366,3 +370,11 @@ Each step's pull request has screenshots before and after (ui-guidelines §7).
   Cancel first. They ship with the team's list's implementation
   ([#662](https://github.com/happy-dwarf-team/anvil/issues/662)); design §14 and §15 say
   which screens use them and with what words.
+- Forge 2 (2026-12-03, prototyped on the boards of
+  [ui-prototype/forge-2/](ui-prototype/forge-2/README.md)): a wider ramp of surfaces and a
+  type scale of four sizes, three weights of button, pills for filters and filled tags for
+  facts, the Overview page with the Anvil update as a card, a modules view with a profile
+  card, filters and settings under their module, the same view in the overlay, notices with a
+  limit and a history, and a title bar that follows the window's activity.
+  [ui-forge-2.md](ui-forge-2.md) holds the decisions, the changes to each view and the order
+  to build them in. Not chosen: a title bar drawn by the app (shell B1 of 2026-11-14 stands).

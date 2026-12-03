@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anvil Manager 1.29: Bellows, modules: your own changes</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./forge.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win1280" style="height: 1100px; --app-h: 1100px">
+<dc-import name="Main" start-page="plugins" start-open="{{ true }}" start-plugin="bellows" start-tab="modules" start-cfg="custom" hint-size="1280px,1100px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1100}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

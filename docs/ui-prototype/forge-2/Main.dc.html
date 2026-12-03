@@ -1,0 +1,1119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anvil Manager 1.29: proposal</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./forge.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="af app">
+
+<header class="tbar" aria-label="Title bar of the window">
+<svg class="appic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg>
+<span>{{ win.title }}</span>
+<span class="grow"></span>
+<button class="cb" aria-label="Minimize" tabindex="-1"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"></path></svg></button>
+<button class="cb" aria-label="Maximize" tabindex="-1"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5 .5h9v9h-9z"></path></svg></button>
+<button class="cb x" aria-label="Close" tabindex="-1"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"></path></svg></button>
+</header>
+<div class="shell">
+
+<nav class="side" aria-label="Sections">
+<button class="btn {{ ov.playCls }} play" aria-label="{{ ov.playWord }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.play }}"></path></svg><span class="lbl">{{ ov.playWord }}</span></button>
+<p class="lbl meta state"><svg class="ic s {{ ov.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ ov.icon }}"></path></svg>{{ ov.side }}</p>
+<sc-for list="{{ nav }}" as="n" hint-placeholder-count="7">
+<button class="nav {{ n.cls }}" onClick="{{ n.go }}" aria-label="{{ n.label }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ n.icon }}"></path></svg><span class="lbl grow">{{ n.label }}</span><sc-if value="{{ n.hasCount }}" hint-placeholder-val="{{ false }}"><span class="count {{ n.tone }}">{{ n.count }}</span></sc-if></button>
+</sc-for>
+<span class="grow"></span>
+<p class="lbl meta foot">EU4 1.37.5, Steam<br>{{ ov.foot }}</p>
+</nav>
+
+<sc-if value="{{ is.start }}" hint-placeholder-val="{{ true }}">
+<main class="page">
+<header class="row top" style="gap:16px">
+<span class="bi big {{ ov.tone }}"><svg class="ic xl" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ ov.icon }}"></path></svg></span>
+<div class="grow">
+<h1 class="t1">{{ ov.title }}</h1>
+<p class="weak">{{ ov.line }}</p>
+</div>
+</header>
+<sc-if value="{{ up.card }}" hint-placeholder-val="{{ false }}">
+<section class="card col hero {{ up.cls }}" style="gap:14px" aria-label="Anvil update">
+<div class="row top wrap" style="gap:14px">
+<span class="bi big {{ up.tone }}"><svg class="ic xl {{ up.spin }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ up.icon }}"></path></svg></span>
+<div class="grow" style="flex-basis:260px"><h2 class="t1">{{ up.title }}</h2><p class="weak">{{ up.line }}</p></div>
+<span class="tag num">{{ up.badge }}</span>
+</div>
+<sc-if value="{{ up.hasWarn }}" hint-placeholder-val="{{ false }}">
+<p class="row top" style="padding:8px 10px;border-radius:8px;background:var(--raised)"><svg class="ic warn" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ I.alert }}"></path></svg><span>{{ up.warn }}</span></p>
+</sc-if>
+<sc-if value="{{ up.isReady }}" hint-placeholder-val="{{ false }}">
+<div class="two">
+<div class="col" style="gap:7px">
+<p class="b">New in 1.29.0</p>
+<sc-for list="{{ up.news }}" as="n" hint-placeholder-count="3">
+<p class="row top"><svg class="ic info" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ n.icon }}"></path></svg><span>{{ n.text }}</span></p>
+</sc-for>
+<button class="lnk" style="align-self:flex-start">All changes<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button>
+</div>
+<div class="col" style="gap:7px">
+<p class="b">What the update does</p>
+<sc-for list="{{ up.does }}" as="n" hint-placeholder-count="3">
+<p class="row top"><svg class="ic {{ n.tone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ n.icon }}"></path></svg><span>{{ n.text }}</span></p>
+</sc-for>
+</div>
+</div>
+<div class="row wrap">
+<sc-if value="{{ up.canGo }}" hint-placeholder-val="{{ true }}"><button class="btn solid" onClick="{{ up.go }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.up }}"></path></svg>Update to 1.29.0</button></sc-if>
+<sc-if value="{{ up.held }}" hint-placeholder-val="{{ false }}"><button class="btn" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.up }}"></path></svg>Update to 1.29.0</button></sc-if>
+<button class="btn ghost" onClick="{{ up.later }}">Not now</button>
+<span class="meta grow" style="flex-basis:200px">{{ up.hint }}</span>
+<button class="lnk" onClick="{{ up.toggleFiles }}" aria-expanded="{{ up.files }}">{{ up.filesWord }}</button>
+</div>
+<sc-if value="{{ up.files }}" hint-placeholder-val="{{ false }}">
+<pre class="code">{{ up.fileList }}</pre>
+</sc-if>
+</sc-if>
+<sc-if value="{{ up.isRunning }}" hint-placeholder-val="{{ false }}">
+<div class="prog" role="progressbar" aria-label="Update progress" aria-valuenow="55" aria-valuemin="0" aria-valuemax="100"><span style="width:55%"></span></div>
+<div class="steps">
+<sc-for list="{{ up.steps }}" as="t" hint-placeholder-count="5">
+<p class="st {{ t.cls }}"><svg class="ic {{ t.tone }} {{ t.spin }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ t.icon }}"></path></svg><span>{{ t.text }}</span></p>
+</sc-for>
+</div>
+<p class="meta">Don't close this window. The Manager's button on the taskbar shows the progress too.</p>
+</sc-if>
+<sc-if value="{{ up.isDone }}" hint-placeholder-val="{{ false }}">
+<div class="col" style="gap:7px">
+<sc-for list="{{ up.after }}" as="n" hint-placeholder-count="3">
+<p class="row top"><svg class="ic {{ n.tone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ n.icon }}"></path></svg><span>{{ n.text }}</span></p>
+</sc-for>
+</div>
+<div class="row wrap">
+<button class="btn tonal" onClick="{{ go.mods }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg>See the team's list</button>
+<button class="btn">What's new in 1.29.0<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button>
+<span class="grow"></span>
+<button class="btn ghost" onClick="{{ up.close }}">Close</button>
+</div>
+<p class="meta">You started this Manager from Downloads. The copy in the game folder is 1.29.0 now and the Start menu opens that one, so you can delete the download.</p>
+</sc-if>
+<sc-if value="{{ up.isNewer }}" hint-placeholder-val="{{ false }}">
+<div class="col" style="gap:7px">
+<sc-for list="{{ up.after }}" as="n" hint-placeholder-count="2">
+<p class="row top"><svg class="ic {{ n.tone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ n.icon }}"></path></svg><span>{{ n.text }}</span></p>
+</sc-for>
+</div>
+<div class="row wrap">
+<button class="btn tonal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg>Open the Manager in the game folder</button>
+<span class="grow"></span>
+<button class="btn ghost bad">Go back to 1.29.0...</button>
+</div>
+</sc-if>
+</section>
+</sc-if>
+<div class="stats">
+<sc-for list="{{ stats }}" as="st" hint-placeholder-count="3">
+<div class="pane stat row" style="gap:12px"><span class="bi {{ st.tone }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ st.icon }}"></path></svg></span><div><p class="t1 num">{{ st.n }}</p><p class="weak">{{ st.label }}</p></div></div>
+</sc-for>
+</div>
+<sc-if value="{{ ov.hasLooks }}" hint-placeholder-val="{{ true }}">
+<h2 class="sec">Needs a look</h2>
+<div class="pane rows">
+<sc-for list="{{ looks }}" as="a" hint-placeholder-count="3">
+<div class="arow"><span class="bi {{ a.tone }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ a.icon }}"></path></svg></span><div class="grow"><p class="b">{{ a.title }}</p><p class="weak">{{ a.line }}</p></div><button class="btn {{ a.btn }}" onClick="{{ a.go }}">{{ a.action }}</button></div>
+</sc-for>
+</div>
+</sc-if>
+<h2 class="sec">Since last time</h2>
+<div class="pane rows">
+<sc-for list="{{ news }}" as="a" hint-placeholder-count="3">
+<div class="arow"><span class="bi {{ a.tone }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ a.icon }}"></path></svg></span><div class="grow"><p class="b">{{ a.title }}</p><p class="weak">{{ a.line }}</p></div><button class="btn {{ a.btn }}" onClick="{{ a.go }}">{{ a.action }}</button></div>
+</sc-for>
+</div>
+<div class="two">
+<section class="card col" style="gap:10px">
+<h2 class="t2">At the next start</h2>
+<sc-for list="{{ nextRows }}" as="r" hint-placeholder-count="5">
+<p class="row top"><svg class="ic {{ r.tone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ r.icon }}"></path></svg><span>{{ r.text }}</span></p>
+</sc-for>
+<p class="meta">In multiplayer every player needs the same plugins that change the game.</p>
+<button class="lnk" onClick="{{ go.plugins }}">Open Plugins</button>
+</section>
+<section class="card col" style="gap:10px">
+<h2 class="t2">Installation</h2>
+<dl>
+<div class="fact"><dt>Game</dt><dd class="row wrap"><span>EU4 1.37.5, Steam</span><button class="btn sm">Change...</button></dd></div>
+<div class="fact"><dt>Folder</dt><dd>D:\Steam\steamapps\common\Europa Universalis IV</dd></div>
+<div class="fact"><dt>Anvil</dt><dd>{{ ov.anvilFact }}</dd></div>
+<div class="fact"><dt>Loader</dt><dd>version.dll is in place</dd></div>
+<div class="fact"><dt>Team's list</dt><dd class="row wrap"><span>from GitHub, today 18:02</span><button class="lnk" onClick="{{ go.mods }}">{{ ov.listWord }}</button></dd></div>
+</dl>
+<div class="row wrap">
+<button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.refresh }}"></path></svg>Repair...</button>
+<button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.folder }}"></path></svg>Open the folder</button>
+<button class="btn ghost right bad">Uninstall...</button>
+</div>
+</section>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ is.plugins }}" hint-placeholder-val="{{ false }}">
+<main class="page">
+<header class="row wrap">
+<h1 class="t1 grow">Plugins</h1>
+<button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.plus }}"></path></svg>Add from a zip...</button>
+</header>
+<sc-if value="{{ strip.any }}" hint-placeholder-val="{{ true }}">
+<div class="ban {{ strip.tone }}" style="align-items:center;padding:8px 12px;gap:10px">
+<svg class="ic {{ strip.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.alert }}"></path></svg>
+<span class="b">{{ strip.title }}</span>
+<div class="row wrap grow" style="gap:6px">
+<sc-for list="{{ strip.items }}" as="k" hint-placeholder-count="3">
+<button class="pill {{ k.cls }}" onClick="{{ k.pick }}"><svg class="ic s {{ k.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ k.icon }}"></path></svg>{{ k.name }}<span class="k">{{ k.word }}</span></button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ note.any }}" hint-placeholder-val="{{ false }}">
+<div class="ban {{ note.tone }}" style="align-items:center;padding:8px 12px;gap:10px">
+<svg class="ic {{ note.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ note.icon }}"></path></svg>
+<span class="grow" style="flex-basis:260px">{{ note.text }}</span>
+<sc-if value="{{ note.hasAction }}" hint-placeholder-val="{{ false }}"><button class="btn sm tonal" onClick="{{ note.act }}">{{ note.action }}</button></sc-if>
+<button class="btn ghost sm sq" aria-label="Close this line" onClick="{{ note.close }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button>
+</div>
+</sc-if>
+<div class="row wrap">
+<label class="inp" style="flex:1 1 200px;max-width:320px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.search }}"></path></svg><input type="text" placeholder="Search plugins" aria-label="Search plugins"></label>
+<sc-for list="{{ chips }}" as="c" hint-placeholder-count="4">
+<button class="chip {{ c.cls }}" onClick="{{ c.pick }}" aria-pressed="{{ c.pressed }}">{{ c.label }}<span class="n">{{ c.n }}</span></button>
+</sc-for>
+</div>
+<div class="split {{ splitCls }}">
+<div class="pane listpane scroll">
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="3">
+<div class="ghd"><span class="grow">{{ g.title }}<span class="n">{{ g.n }}</span></span>
+<sc-if value="{{ g.isMods }}" hint-placeholder-val="{{ false }}"><button class="pill sm {{ g.pillCls }}" onClick="{{ g.open }}" aria-label="From mods: approvals and the team's list"><svg class="ic s {{ g.listTone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg>{{ g.listWord }}<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.right }}"></path></svg></button></sc-if>
+<sc-if value="{{ g.canFold }}" hint-placeholder-val="{{ false }}"><button class="pill sm" onClick="{{ g.toggleFold }}" aria-expanded="{{ g.unfolded }}">{{ g.foldWord }}</button></sc-if>
+</div>
+<sc-for list="{{ g.items }}" as="p" hint-placeholder-count="3">
+<button class="lrow {{ p.rowCls }}" onClick="{{ p.pick }}"><svg class="ic {{ p.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ p.icon }}"></path></svg><span class="grow"><span class="n b clip">{{ p.name }}</span><span class="l2 clip">{{ p.line }}</span></span><sc-if value="{{ p.byList }}" hint-placeholder-val="{{ false }}"><svg class="ic s info" viewBox="0 0 24 24" role="img" aria-label="Approved by the team's list" style="margin-top:3px"><path d="{{ I.shieldCheck }}"></path></svg></sc-if><span class="meta" style="margin-top:2px">{{ p.word }}</span></button>
+</sc-for>
+</sc-for>
+</div>
+<div class="pane detailpane scroll">
+<button class="btn ghost sm back" onClick="{{ closeDetail }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.left }}"></path></svg>All plugins</button>
+
+<sc-if value="{{ view.mods }}" hint-placeholder-val="{{ false }}">
+<div class="row top wrap" style="gap:14px">
+<span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.box }}"></path></svg></span>
+<div class="grow" style="flex-basis:200px"><h2 class="t1">From mods</h2><p class="weak">{{ mp.count }}</p></div>
+</div>
+<p>You approve a plugin from a mod for its exact files. An update waits for you again, unless it's on the team's list and the switch below is on.</p>
+<section class="card col" style="gap:12px">
+<div class="row top wrap" style="gap:12px">
+<span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg></span>
+<div class="grow" style="flex-basis:240px"><p class="t2">Approve from the team's list</p><p class="weak">Versions the Anvil team has listed load without asking you.</p></div>
+<button class="tog big {{ mp.cls }}" role="switch" aria-checked="{{ mp.on }}" aria-label="Approve from the team's list" onClick="{{ mp.toggle }}"><span>{{ mp.word }}</span><i></i></button>
+</div>
+<div class="col" style="gap:6px">
+<sc-for list="{{ mp.covers }}" as="c" hint-placeholder-count="4">
+<p class="row top weak"><svg class="ic {{ c.tone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ c.icon }}"></path></svg><span>{{ c.text }}</span></p>
+</sc-for>
+</div>
+<div class="row wrap" style="padding-top:10px;border-top:1px solid var(--line)">
+<svg class="ic good" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg>
+<span class="grow" style="flex-basis:220px"><span class="b">The team's list: from GitHub, today 18:02</span><br><span class="meta">41 versions of 12 plugins, 1 known to be harmful</span></span>
+<button class="btn sm"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.refresh }}"></path></svg>Get the current list</button>
+</div>
+</section>
+<h3 class="sec">Plugins from mods</h3>
+<div class="pane rows" style="background:var(--raised)">
+<sc-for list="{{ mp.rows }}" as="r" hint-placeholder-count="3">
+<div class="arow"><svg class="ic {{ r.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ r.icon }}"></path></svg><div class="grow"><p class="b">{{ r.name }}</p><p class="weak">{{ r.line }}</p></div><span class="tag {{ r.tagTone }}">{{ r.state }}</span><button class="btn sm" onClick="{{ r.pick }}">Open</button></div>
+</sc-for>
+</div>
+<p class="meta">Anvil never revokes a plugin by itself. If you revoke one yourself, the list won't bring it back.</p>
+</sc-if>
+
+<sc-if value="{{ view.plugin }}" hint-placeholder-val="{{ true }}">
+<div class="row top wrap" style="gap:14px">
+<span class="tile">{{ d.initials }}</span>
+<div class="grow" style="flex-basis:200px"><h2 class="t1">{{ d.name }}</h2><p class="weak">{{ d.byline }}</p></div>
+<sc-if value="{{ d.canToggle }}" hint-placeholder-val="{{ true }}">
+<button class="tog big {{ d.togCls }}" role="switch" aria-checked="{{ d.isOn }}" aria-label="{{ d.name }}" onClick="{{ d.toggle }}"><span>{{ d.togWord }}</span><i></i></button>
+</sc-if>
+</div>
+<sc-if value="{{ d.tabbed }}" hint-placeholder-val="{{ false }}">
+<div class="row wrap"><div class="seg" role="tablist" aria-label="Parts of this plugin"><sc-for list="{{ d.tabs }}" as="o" hint-placeholder-count="2"><button class="{{ o.cls }}" role="tab" aria-selected="{{ o.on }}" onClick="{{ o.pick }}">{{ o.label }}<span class="meta" style="margin-left:6px">{{ o.n }}</span></button></sc-for></div></div>
+</sc-if>
+<sc-if value="{{ d.showAbout }}" hint-placeholder-val="{{ true }}">
+<p>{{ d.desc }}</p>
+<div class="row wrap">
+<sc-for list="{{ d.tags }}" as="t" hint-placeholder-count="2">
+<span class="tag {{ t.tone }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ t.icon }}"></path></svg>{{ t.label }}</span>
+</sc-for>
+</div>
+<sc-if value="{{ d.tabbed }}" hint-placeholder-val="{{ false }}">
+<div class="ban" style="align-items:center">
+<span class="bi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.blocks }}"></path></svg></span>
+<div class="grow" style="flex-basis:240px"><p class="b">{{ cfg.sumTitle }}</p><p class="weak">{{ cfg.sumLine }}</p></div>
+<button class="btn" onClick="{{ d.toModules }}">Open modules<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.right }}"></path></svg></button>
+</div>
+</sc-if>
+<section class="card col {{ d.cardCls }}" style="gap:12px">
+<div class="row top" style="gap:12px"><span class="bi {{ d.origin.tone }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ d.origin.icon }}"></path></svg></span><div class="grow"><p class="b">{{ d.origin.title }}</p><p class="weak">{{ d.origin.line }} <sc-if value="{{ d.origin.hasCode }}" hint-placeholder-val="{{ false }}"><button class="lnk">Code: {{ d.origin.code }}<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button></sc-if></p></div></div>
+<sc-if value="{{ d.origin.hasReason }}" hint-placeholder-val="{{ false }}">
+<p class="quote">{{ d.origin.reason }}</p>
+</sc-if>
+<sc-if value="{{ d.w.act }}" hint-placeholder-val="{{ false }}">
+<div class="row wrap">
+<button class="btn tonal" onClick="{{ d.toggle }}">Disable</button>
+<button class="btn">Remove...</button>
+<button class="btn ghost" onClick="{{ d.w.keep }}">Keep using it</button>
+<span class="meta grow" style="flex-basis:200px">Anvil never revokes a plugin by itself.</span>
+</div>
+</sc-if>
+<sc-if value="{{ d.w.kept }}" hint-placeholder-val="{{ false }}">
+<p class="row wrap weak"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg>You kept it. No more reminders at start.<button class="lnk" onClick="{{ d.w.unkeep }}">Undo</button></p>
+</sc-if>
+<sc-if value="{{ d.ap.show }}" hint-placeholder-val="{{ false }}">
+<div class="row wrap" style="padding-top:12px;border-top:1px solid var(--line)">
+<svg class="ic {{ d.ap.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ d.ap.icon }}"></path></svg>
+<span class="grow" style="flex-basis:220px"><span class="b">{{ d.ap.title }}</span> <span class="weak">{{ d.ap.line }}</span></span>
+<sc-if value="{{ d.ap.canApprove }}" hint-placeholder-val="{{ false }}"><button class="btn {{ d.ap.btn }}" onClick="{{ d.ap.approve }}">{{ d.ap.btnWord }}</button></sc-if>
+<sc-if value="{{ d.ap.canRevoke }}" hint-placeholder-val="{{ false }}"><button class="btn ghost sm" onClick="{{ d.ap.revoke }}">Revoke approval...</button></sc-if>
+</div>
+</sc-if>
+<dl style="padding-top:10px;border-top:1px solid var(--line)">
+<sc-for list="{{ d.facts }}" as="f" hint-placeholder-count="2">
+<div class="fact"><dt>{{ f.k }}</dt><dd>{{ f.v }}</dd></div>
+</sc-for>
+</dl>
+</section>
+<sc-if value="{{ d.offer }}" hint-placeholder-val="{{ false }}">
+<div class="ban info">
+<span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg></span>
+<div class="grow col">
+<p class="b">Next time, skip this?</p>
+<p class="weak">{{ d.name }} is on the Anvil team's list. Anvil can approve listed versions like this one for you.</p>
+<div class="row wrap" style="margin-top:4px"><button class="btn tonal" onClick="{{ dlg.openListOn }}">Turn it on...</button><button class="btn ghost" onClick="{{ d.skipOffer }}">Not now</button></div>
+</div>
+</div>
+</sc-if>
+</sc-if>
+<sc-if value="{{ d.showCfg }}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{ cfg.hasProfile }}" hint-placeholder-val="{{ false }}">
+<section class="card col" style="gap:10px;background:var(--raised)">
+<div class="row wrap"><p class="t2 grow" style="flex-basis:160px">Settings profile</p>
+<div class="seg" role="group" aria-label="Settings profile"><sc-for list="{{ cfg.profiles }}" as="o" hint-placeholder-count="4"><button class="{{ o.cls }}" onClick="{{ o.pick }}">{{ o.label }}</button></sc-for></div></div>
+<p class="row top weak"><svg class="ic {{ cfg.profTone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ cfg.profIcon }}"></path></svg><span>{{ cfg.profLine }}</span></p>
+<sc-if value="{{ cfg.hasDiff }}" hint-placeholder-val="{{ false }}">
+<div class="row wrap" style="gap:6px"><span class="meta">Yours differs in</span>
+<sc-for list="{{ cfg.diff }}" as="x" hint-placeholder-count="3"><button class="pill sm" onClick="{{ x.reset }}" aria-label="{{ x.aria }}">{{ x.label }}<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></sc-for>
+<button class="lnk" onClick="{{ cfg.toAuto }}">Back to Automatic</button></div>
+</sc-if>
+</section>
+</sc-if>
+<sc-if value="{{ cfg.hasFilters }}" hint-placeholder-val="{{ false }}">
+<div class="row wrap">
+<label class="inp" style="flex:1 1 180px;max-width:260px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.search }}"></path></svg><input type="text" placeholder="Find a module or a setting" aria-label="Find a module or a setting"></label>
+<sc-for list="{{ cfg.chips }}" as="c" hint-placeholder-count="5">
+<button class="chip {{ c.cls }}" onClick="{{ c.pick }}" aria-pressed="{{ c.pressed }}">{{ c.label }}<span class="n">{{ c.n }}</span></button>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ cfg.none }}" hint-placeholder-val="{{ false }}">
+<p class="row weak"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.info }}"></path></svg><span>{{ cfg.noneLine }}</span><button class="lnk" onClick="{{ cfg.clear }}">Show all</button></p>
+</sc-if>
+<sc-if value="{{ cfg.hasPlain }}" hint-placeholder-val="{{ false }}">
+<h3 class="sec">Modules<span class="meta">{{ cfg.plainCount }}</span></h3>
+</sc-if>
+<sc-for list="{{ cfg.groups }}" as="g" hint-placeholder-count="3">
+<section class="mgrp">
+<sc-if value="{{ g.hasHead }}" hint-placeholder-val="{{ true }}">
+<button class="mghd" onClick="{{ g.toggle }}" aria-expanded="{{ g.open }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ g.chev }}"></path></svg><span class="b">{{ g.title }}</span><span class="meta grow clip">{{ g.note }}</span><span class="cnt">{{ g.count }}</span></button>
+</sc-if>
+<sc-if value="{{ g.open }}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{ g.rows }}" as="m" hint-placeholder-count="3">
+<div class="mrow2 {{ m.rowCls }}">
+<div class="row top" style="gap:12px">
+<div class="grow"><p><span class="b nm">{{ m.name }}</span><sc-for list="{{ m.tags }}" as="t" hint-placeholder-count="1"><span class="tag {{ t.tone }}">{{ t.label }}</span></sc-for></p><p class="d">{{ m.desc }}</p></div>
+<button class="tog {{ m.cls }}" role="switch" aria-checked="{{ m.on }}" aria-label="{{ m.name }}" onClick="{{ m.toggle }}"><span>{{ m.word }}</span><i></i></button>
+</div>
+<sc-if value="{{ m.hasNote }}" hint-placeholder-val="{{ false }}">
+<p class="row top meta"><svg class="ic s {{ m.noteTone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ m.noteIcon }}"></path></svg><span>{{ m.note }}</span></p>
+</sc-if>
+<sc-if value="{{ m.showSets }}" hint-placeholder-val="{{ false }}">
+<div class="sets">
+<sc-for list="{{ m.sets }}" as="st" hint-placeholder-count="2">
+<div class="srow"><div class="grow"><p><span class="b">{{ st.label }}</span><sc-if value="{{ st.changed }}" hint-placeholder-val="{{ false }}"><span class="dot" title="Changed by you"></span></sc-if><sc-for list="{{ st.tags }}" as="t" hint-placeholder-count="1"><span class="tag {{ t.tone }}">{{ t.label }}</span></sc-for></p><p class="d">{{ st.desc }}</p></div>
+<sc-if value="{{ st.changed }}" hint-placeholder-val="{{ false }}"><button class="btn ghost sm" onClick="{{ st.reset }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.undo }}"></path></svg>Reset</button></sc-if>
+<sc-if value="{{ st.isSeg }}" hint-placeholder-val="{{ true }}"><div class="seg" role="group" aria-label="{{ st.label }}"><sc-for list="{{ st.opts }}" as="o" hint-placeholder-count="2"><button class="{{ o.cls }}" onClick="{{ o.pick }}">{{ o.label }}</button></sc-for></div></sc-if>
+<sc-if value="{{ st.isTog }}" hint-placeholder-val="{{ false }}"><button class="tog {{ st.cls }}" role="switch" aria-checked="{{ st.on }}" aria-label="{{ st.label }}" onClick="{{ st.toggle }}"><span>{{ st.word }}</span><i></i></button></sc-if>
+<sc-if value="{{ st.isNum }}" hint-placeholder-val="{{ false }}"><div class="numf" role="group" aria-label="{{ st.label }}"><button aria-label="Less" onClick="{{ st.less }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.minus }}"></path></svg></button><span class="v">{{ st.shown }}</span><button aria-label="More" onClick="{{ st.more }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.plus }}"></path></svg></button></div></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-for list="{{ m.blocks }}" as="b" hint-placeholder-count="1">
+<div class="sets">
+<button class="fold" onClick="{{ b.toggle }}" aria-expanded="{{ b.open }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ b.chev }}"></path></svg><span class="b">{{ b.title }}</span><span class="meta grow">{{ b.note }}</span><span class="meta num">{{ b.count }}</span></button>
+<sc-if value="{{ b.open }}" hint-placeholder-val="{{ true }}">
+<div class="ckg">
+<sc-for list="{{ b.items }}" as="k" hint-placeholder-count="6">
+<button class="ck {{ k.cls }}" role="checkbox" aria-checked="{{ k.on }}" onClick="{{ k.toggle }}"><span class="box {{ k.cls }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ k.icon }}"></path></svg></span><span>{{ k.label }}</span></button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</sc-if>
+</section>
+</sc-for>
+<sc-if value="{{ cfg.hasOwn }}" hint-placeholder-val="{{ false }}">
+<h3 class="sec">Settings</h3>
+<div class="sets" style="background:var(--raised)">
+<sc-for list="{{ cfg.own }}" as="st" hint-placeholder-count="2">
+<div class="srow"><div class="grow"><p><span class="b">{{ st.label }}</span><sc-if value="{{ st.changed }}" hint-placeholder-val="{{ false }}"><span class="dot" title="Changed by you"></span></sc-if><sc-for list="{{ st.tags }}" as="t" hint-placeholder-count="1"><span class="tag {{ t.tone }}">{{ t.label }}</span></sc-for></p><p class="d">{{ st.desc }}</p></div>
+<sc-if value="{{ st.changed }}" hint-placeholder-val="{{ false }}"><button class="btn ghost sm" onClick="{{ st.reset }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.undo }}"></path></svg>Reset</button></sc-if>
+<sc-if value="{{ st.isSeg }}" hint-placeholder-val="{{ true }}"><div class="seg" role="group" aria-label="{{ st.label }}"><sc-for list="{{ st.opts }}" as="o" hint-placeholder-count="3"><button class="{{ o.cls }}" onClick="{{ o.pick }}">{{ o.label }}</button></sc-for></div></sc-if>
+<sc-if value="{{ st.isTog }}" hint-placeholder-val="{{ false }}"><button class="tog {{ st.cls }}" role="switch" aria-checked="{{ st.on }}" aria-label="{{ st.label }}" onClick="{{ st.toggle }}"><span>{{ st.word }}</span><i></i></button></sc-if>
+<sc-if value="{{ st.isNum }}" hint-placeholder-val="{{ false }}"><div class="numf" role="group" aria-label="{{ st.label }}"><button aria-label="Less" onClick="{{ st.less }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.minus }}"></path></svg></button><span class="v">{{ st.shown }}</span><button aria-label="More" onClick="{{ st.more }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.plus }}"></path></svg></button></div></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<p class="meta">{{ cfg.applies }}</p>
+</sc-if>
+<div class="row wrap" style="margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line)">
+<button class="btn ghost sm"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.undo }}"></path></svg>Reset to defaults...</button>
+<button class="btn ghost sm"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.folder }}"></path></svg>Open its folder</button>
+<span class="grow"></span>
+<sc-if value="{{ d.canRemove }}" hint-placeholder-val="{{ true }}"><button class="btn ghost sm bad">Remove...</button></sc-if>
+</div>
+</sc-if>
+</div>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ is.catalog }}" hint-placeholder-val="{{ false }}">
+<main class="page">
+<header class="row wrap top">
+<div class="grow" style="flex-basis:300px"><h1 class="t1">Catalog</h1><p class="weak">Plugins of the Anvil team. Install puts one in anvil/plugins; a plugin from the Steam Workshop comes with its mod instead.</p></div>
+<p class="row meta"><svg class="ic s good" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg>The list: from GitHub, today 18:02</p>
+<button class="btn sm"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.refresh }}"></path></svg>Get the current list</button>
+</header>
+<div class="row wrap">
+<sc-for list="{{ catChips }}" as="c" hint-placeholder-count="3">
+<button class="chip {{ c.cls }}" onClick="{{ c.pick }}" aria-pressed="{{ c.pressed }}">{{ c.label }}<span class="n">{{ c.n }}</span></button>
+</sc-for>
+</div>
+<div class="cards">
+<sc-for list="{{ cat }}" as="k" hint-placeholder-count="4">
+<article class="card col" style="gap:10px">
+<div class="row" style="gap:12px"><span class="tile">{{ k.initials }}</span><div class="grow"><p class="b clip">{{ k.name }}</p><p class="meta clip">Happy Dwarf · {{ k.ver }}</p></div></div>
+<p class="weak" style="min-height:4.3em">{{ k.desc }}</p>
+<div class="row wrap"><span class="tag {{ k.tagTone }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ k.tagIcon }}"></path></svg>{{ k.tag }}</span></div>
+<div class="row wrap" style="min-height:32px">
+<sc-if value="{{ k.isInstall }}" hint-placeholder-val="{{ true }}"><button class="btn" onClick="{{ k.install }}">Install...</button></sc-if>
+<sc-if value="{{ k.isInstalled }}" hint-placeholder-val="{{ false }}"><span class="row good"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg>Installed</span></sc-if>
+<sc-if value="{{ k.isUpdate }}" hint-placeholder-val="{{ false }}"><button class="btn tonal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.up }}"></path></svg>Update to {{ k.ver }}...</button><span class="meta">You have {{ k.have }}</span></sc-if>
+</div>
+<div class="row wrap" style="gap:14px"><button class="lnk">Its page<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button><button class="lnk">On Steam Workshop<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button></div>
+</article>
+</sc-for>
+</div>
+<p class="meta">Nothing is downloaded until you click. A zip installs only if its SHA-256 equals the list's, and never when the team's list withdrew that version.</p>
+</main>
+</sc-if>
+
+<sc-if value="{{ is.crashes }}" hint-placeholder-val="{{ false }}">
+<main class="page">
+<header><h1 class="t1">Crashes</h1><p class="weak">A report of each crash of the game that Anvil saw.</p></header>
+<div class="split {{ splitCls }}">
+<div class="pane listpane scroll">
+<sc-for list="{{ crashes }}" as="c" hint-placeholder-count="2">
+<button class="lrow {{ c.rowCls }}" onClick="{{ c.pick }}"><svg class="ic {{ c.tone }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ c.icon }}"></path></svg><span class="grow"><span class="n b clip">{{ c.when }}</span><span class="l2 clip">{{ c.where }}</span></span><sc-if value="{{ c.isNew }}" hint-placeholder-val="{{ false }}"><span class="tag info">new</span></sc-if></button>
+</sc-for>
+</div>
+<div class="pane detailpane scroll">
+<button class="btn ghost sm back" onClick="{{ closeDetail }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.left }}"></path></svg>All crashes</button>
+<h2 class="t1">{{ cr.title }}</h2>
+<div class="ban {{ cr.tone }}"><span class="bi {{ cr.tone }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ cr.icon }}"></path></svg></span><div class="grow"><p class="b">{{ cr.head }}</p><p class="weak">{{ cr.line }}</p></div></div>
+<div class="row wrap">
+<sc-if value="{{ cr.named }}" hint-placeholder-val="{{ false }}"><button class="btn tonal">Report it to the author...</button><button class="btn">Disable Trade Fix</button></sc-if>
+<button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.copy }}"></path></svg>Copy the report</button>
+<button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.folder }}"></path></svg>Open the folder</button>
+</div>
+<dl>
+<sc-for list="{{ cr.facts }}" as="f" hint-placeholder-count="4">
+<div class="fact"><dt>{{ f.k }}</dt><dd>{{ f.v }}</dd></div>
+</sc-for>
+</dl>
+<h3 class="sec">Top of the stack</h3>
+<pre class="code">{{ cr.stack }}</pre>
+</div>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ is.benchmark }}" hint-placeholder-val="{{ false }}">
+<main class="page">
+<header><h1 class="t1">Benchmark</h1><p class="weak">Runs one save with and without your plugins and compares the time.</p></header>
+<div class="two">
+<section class="card col" style="gap:14px">
+<h2 class="t2">New series</h2>
+<div class="row wrap"><span class="stepn">1</span><span class="grow b" style="flex-basis:120px">Save</span><button class="sel" onClick="{{ bench.pickSave }}"><span class="{{ bench.saveCls }}">{{ bench.save }}</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.down }}"></path></svg></button></div>
+<div class="row wrap"><span class="stepn">2</span><span class="grow b" style="flex-basis:120px">Game time</span><div class="seg" role="group" aria-label="Game time"><sc-for list="{{ bench.len }}" as="o" hint-placeholder-count="3"><button class="{{ o.cls }}" onClick="{{ o.pick }}">{{ o.label }}</button></sc-for></div></div>
+<div class="row wrap"><span class="stepn">3</span><span class="grow b" style="flex-basis:120px">Runs of each</span><div class="seg" role="group" aria-label="Runs of each"><sc-for list="{{ bench.runs }}" as="o" hint-placeholder-count="3"><button class="{{ o.cls }}" onClick="{{ o.pick }}">{{ o.label }}</button></sc-for></div></div>
+<div class="row wrap" style="margin-top:4px">
+<sc-if value="{{ bench.ready }}" hint-placeholder-val="{{ false }}"><button class="btn tonal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.play }}"></path></svg>Start the series</button></sc-if>
+<sc-if value="{{ bench.notReady }}" hint-placeholder-val="{{ true }}"><button class="btn" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.play }}"></path></svg>Start the series</button></sc-if>
+<p class="weak grow" style="flex-basis:200px">{{ bench.hint }}</p>
+</div>
+</section>
+<section class="card col" style="gap:12px">
+<div class="row"><h2 class="t2 grow">Last series</h2><span class="tag">sample data</span></div>
+<p class="row"><svg class="ic good" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg><span><span class="b">Faster with your plugins: 11 %</span> <span class="weak">(between 9 and 14 %)</span></span></p>
+<div class="col" style="gap:6px"><div class="row"><span class="grow">Without plugins</span><span class="num">412 ms</span></div><div class="bar"><span style="width:100%"></span></div></div>
+<div class="col" style="gap:6px"><div class="row"><span class="grow">With your plugins</span><span class="num">366 ms</span></div><div class="bar em"><span style="width:89%"></span></div></div>
+<p class="meta">Month end, median of 4 runs of each, 1 year of game time, no run rejected.</p>
+</section>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ is.log }}" hint-placeholder-val="{{ false }}">
+<main class="page">
+<header class="row wrap">
+<h1 class="t1 grow">Log</h1>
+<button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.copy }}"></path></svg>Copy</button>
+<button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.folder }}"></path></svg>Open the file</button>
+</header>
+<div class="row wrap">
+<div class="seg" role="group" aria-label="Lines to show"><sc-for list="{{ logLevels }}" as="o" hint-placeholder-count="3"><button class="{{ o.cls }}" onClick="{{ o.pick }}">{{ o.label }}</button></sc-for></div>
+<label class="inp" style="flex:1 1 200px;max-width:320px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.search }}"></path></svg><input type="text" placeholder="Search the log" aria-label="Search the log"></label>
+<span class="meta right">anvil.log, this start</span>
+</div>
+<div class="code scroll" style="flex:1;padding:8px 0;white-space:normal">
+<sc-for list="{{ logLines }}" as="l" hint-placeholder-count="8">
+<div class="logrow {{ l.tone }}"><span class="dim num">{{ l.t }}</span><span class="lv {{ l.tone }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ l.icon }}"></path></svg>{{ l.word }}</span><span class="weak src">{{ l.src }}</span><span>{{ l.msg }}</span></div>
+</sc-for>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ is.about }}" hint-placeholder-val="{{ false }}">
+<main class="page">
+<header class="row" style="gap:14px">
+<span class="bi big" style="color:var(--ember)"><svg class="ic xl" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg></span>
+<div><h1 class="t1">Anvil Manager</h1><p class="weak">Version 1.29.0. Not affiliated with Paradox Interactive.</p></div>
+</header>
+<div class="pane rows" style="max-width:820px">
+<div class="mrow"><div class="grow"><p class="b">Check GitHub for updates</p><p class="d">A newer Anvil, when the game or Manager starts. Plugin updates and withdrawn versions, in the Manager. Nothing is downloaded, installed or approved until you click.</p></div><button class="tog {{ about.cls }}" role="switch" aria-checked="{{ about.on }}" aria-label="Check GitHub for updates" onClick="{{ about.toggle }}"><span>{{ about.word }}</span><i></i></button></div>
+<div class="mrow"><div class="grow"><p class="b">Approve from the team's list</p><p class="d">For plugins that come with mods. The switch and what it covers are on the From mods page.</p></div><button class="btn sm" onClick="{{ go.mods }}">{{ ov.listWord }}</button></div>
+<div class="mrow"><div class="grow"><p class="b">Language</p><p class="d">For the Manager and for the panel in the game.</p></div><button class="sel"><span>English</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.down }}"></path></svg></button></div>
+<div class="mrow"><div class="grow"><p class="b">Text size</p><p class="d">Automatic follows the display scale of Windows.</p></div><div class="seg" role="group" aria-label="Text size"><sc-for list="{{ about.sizes }}" as="o" hint-placeholder-count="4"><button class="{{ o.cls }}" onClick="{{ o.pick }}">{{ o.label }}</button></sc-for></div></div>
+</div>
+<div class="row wrap">
+<a class="btn" href="https://github.com/happy-dwarf-team/anvil">Source code<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></a>
+<a class="btn" href="https://github.com/happy-dwarf-team/anvil/issues">Report a problem<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></a>
+<button class="btn ghost">Licenses</button>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ dlg.approve }}" hint-placeholder-val="{{ false }}">
+<div class="scrim">
+<section class="dlg {{ d.dlgCls }}" role="dialog" aria-labelledby="dlg-ap">
+<p class="meta">New plugin from a mod</p>
+<div><h2 class="t2" id="dlg-ap">{{ d.name }} {{ d.ver }}</h2><p class="weak">{{ d.byline }}</p></div>
+<div class="pane col" style="background:var(--raised);padding:12px 14px;gap:10px">
+<div class="row top" style="gap:12px"><span class="bi {{ d.origin.tone }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ d.origin.icon }}"></path></svg></span><div class="grow"><p class="b">{{ d.origin.title }}</p><p class="weak">{{ d.origin.line }} <sc-if value="{{ d.origin.hasCode }}" hint-placeholder-val="{{ false }}"><button class="lnk">Code: {{ d.origin.code }}<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button></sc-if></p></div></div>
+<sc-if value="{{ d.origin.hasReason }}" hint-placeholder-val="{{ false }}">
+<p class="quote">{{ d.origin.reason }}</p>
+</sc-if>
+<sc-if value="{{ d.harmful }}" hint-placeholder-val="{{ false }}">
+<button class="row" style="background:none;border:0;padding:0;text-align:left" role="checkbox" aria-checked="{{ dlg.ack }}" onClick="{{ dlg.toggleAck }}"><span class="box {{ dlg.ackCls }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ dlg.ackIcon }}"></path></svg></span><span>I know it's harmful and want to approve it anyway</span></button>
+</sc-if>
+</div>
+<div class="row wrap">
+<sc-for list="{{ d.tags }}" as="t" hint-placeholder-count="2">
+<span class="tag {{ t.tone }}"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ t.icon }}"></path></svg>{{ t.label }}</span>
+</sc-for>
+</div>
+<p class="row top weak"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ I.monitor }}"></path></svg><span>Plugins run inside the game with full access to your PC. You approve these exact files; a new version waits for you again.</span></p>
+<dl>
+<sc-for list="{{ d.facts }}" as="f" hint-placeholder-count="2">
+<div class="fact"><dt>{{ f.k }}</dt><dd>{{ f.v }}</dd></div>
+</sc-for>
+</dl>
+<div class="row wrap" style="justify-content:flex-end;margin-top:4px">
+<button class="btn" onClick="{{ dlg.close }}">Cancel</button>
+<sc-if value="{{ dlg.plainApprove }}" hint-placeholder-val="{{ true }}"><button class="btn solid" onClick="{{ dlg.doApprove }}">Approve</button></sc-if>
+<sc-if value="{{ dlg.dangerReady }}" hint-placeholder-val="{{ false }}"><button class="btn danger" onClick="{{ dlg.doApprove }}">Approve anyway</button></sc-if>
+<sc-if value="{{ dlg.dangerHeld }}" hint-placeholder-val="{{ false }}"><button class="btn" disabled>Approve anyway</button></sc-if>
+</div>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{ dlg.listOn }}" hint-placeholder-val="{{ false }}">
+<div class="scrim">
+<section class="dlg" role="dialog" aria-labelledby="dlg-on">
+<div class="row top" style="gap:12px"><span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg></span><div class="grow"><h2 class="t2" id="dlg-on">Approve from the team's list?</h2><p class="weak">Plugin versions on the Anvil team's list load without asking you.</p></div></div>
+<div class="col" style="gap:8px">
+<sc-for list="{{ mp.covers }}" as="c" hint-placeholder-count="4">
+<p class="row top"><svg class="ic {{ c.tone }}" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ c.icon }}"></path></svg><span>{{ c.text }}</span></p>
+</sc-for>
+</div>
+<sc-if value="{{ mp.willApprove }}" hint-placeholder-val="{{ true }}">
+<p class="row top" style="padding:8px 10px;border-radius:8px;background:var(--raised)"><svg class="ic info" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:1px"><path d="{{ I.clock }}"></path></svg><span>{{ mp.willLine }}</span></p>
+</sc-if>
+<p class="meta">Anvil downloads the list from GitHub each time the game or Manager starts. GitHub sees your address and when you start, not which plugins or mods you have. If you revoke a plugin yourself, the list won't bring it back.</p>
+<div class="row wrap" style="justify-content:flex-end"><button class="btn" onClick="{{ dlg.close }}">Cancel</button><button class="btn solid" onClick="{{ dlg.doListOn }}">Turn on</button></div>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{ dlg.listOff }}" hint-placeholder-val="{{ false }}">
+<div class="scrim">
+<section class="dlg" role="dialog" aria-labelledby="dlg-off">
+<div><h2 class="t2" id="dlg-off">Stop approving from the list?</h2><p class="weak">{{ mp.offLine }}</p></div>
+<div class="row wrap" style="justify-content:flex-end"><button class="btn" onClick="{{ dlg.close }}">Cancel</button><button class="btn solid" onClick="{{ dlg.doListOff }}">Turn off</button></div>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{ dlg.refuse }}" hint-placeholder-val="{{ false }}">
+<div class="scrim">
+<section class="dlg" role="dialog" aria-labelledby="dlg-no">
+<div class="row top" style="gap:12px"><span class="bi warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldAlert }}"></path></svg></span><div class="grow"><h2 class="t2" id="dlg-no">Can't install Hamweard 1.7.1</h2><p class="weak">The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one.</p></div></div>
+<p class="row meta"><span class="tag">sample data</span>This withdrawal is made up for the prototype.</p>
+<div class="row wrap" style="justify-content:flex-end"><button class="btn" onClick="{{ dlg.close }}">Close</button><button class="btn solid" onClick="{{ dlg.close }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.refresh }}"></path></svg>Get the current list</button></div>
+</section>
+</div>
+</sc-if>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"startPage":{"editor":"enum","options":["start","plugins","catalog","crashes","benchmark","log","about"],"default":"start"},"startOpen":{"editor":"boolean","default":false},"startPlugin":{"editor":"enum","options":["bellows","tradefix","tooltips","siege","sync","tongs","overlay","mods"],"default":"bellows"},"startListOn":{"editor":"boolean","default":false},"startUpdate":{"editor":"enum","options":["none","ready","blocked","running","done","newer"],"default":"none"},"startTab":{"editor":"enum","options":["about","modules"],"default":"about"},"startCfg":{"editor":"enum","options":["folded","open","custom","testing"],"default":"folded"},"$preview":{"width":1280,"height":840}}'>
+class Component extends DCLogic {
+icons() {
+return {
+play: 'M7 4.5v15l12-7.5z',
+home: 'M4 11l8-7 8 7M6 10v9h12v-9M10 19v-5h4v5',
+blocks: 'M4 4h7v7H4zM13 13h7v7h-7zM4 13h7v7H4zM16.5 4v6M13.5 7h6',
+box: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
+timer: 'M12 8a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM12 11v3.5l2 1.5M10 3h4M12 3v5',
+bolt: 'M13 3L5 13.5h6l-1 7.5 8-10.5h-6z',
+file: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7',
+info: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 11v6M12 7.5v.5',
+search: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l4.5 4.5',
+check: 'M5 12.5l4.5 4.5L19 7.5',
+alert: 'M12 4L2.5 20h19zM12 10v4.5M12 17.5v.5',
+cross: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6',
+x: 'M6 6l12 12M18 6L6 18',
+clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 7.5V12l3 2',
+shieldCheck: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM9 12l2.2 2.2L15.2 10',
+shieldAlert: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM12 8.5v4M12 15.5v.5',
+ban: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+monitor: 'M3 5h18v11H3zM9 20h6M12 16v4',
+minus: 'M5 12h14',
+plus: 'M12 5v14M5 12h14',
+left: 'M15 6l-6 6 6 6',
+right: 'M9 6l6 6-6 6',
+down: 'M6 9l6 6 6-6',
+ext: 'M14 4h6v6M20 4l-9 9M18 13.5V20H4V6h6.5',
+folder: 'M3 6h6l2 2.5h10V19H3z',
+copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+refresh: 'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5',
+undo: 'M8 6L3.5 10.5 8 15M3.5 10.5H14a5.5 5.5 0 0 1 0 11h-3',
+up: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 16.5V8M8.5 11.5L12 8l3.5 3.5',
+pencil: 'M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19zM14 6.5l3.5 3.5',
+eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z',
+anvil: 'M3 8h17v2a3 3 0 0 1-3 3h-2v2l2 3v1H8v-1l2-3v-2H9a6 6 0 0 1-6-5z'
+};
+}
+bellows() {
+// Bellows 2.2.0 as its manifest declares it: modules, their groups, settings and settings profiles. "Prototype:" and
+// "Needs Path check cache." are sentences of the descriptions there; here they are fields (proto, needs).
+const M = (group, id, name, desc, o) => ({ group, id, name, desc, def: true, ...(o || {}) });
+const off = { def: false };
+const proto = { def: false, proto: true };
+const tog = (id, label, desc) => ({ id, label, desc, kind: 'tog', def: false, proto: true });
+const mods = [
+M('startup', 'mimalloc', 'Faster memory allocator', 'A faster allocator (mimalloc) for the game, until the main menu or for the whole session.', { sets: [
+{ id: 'mimalloc_scope', label: 'Used for', desc: 'Until the main menu, later allocations use the Windows heap again; or for the whole session.', kind: 'seg', opts: ['Until the main menu', 'Whole session'], def: 'Until the main menu' }] }),
+M('startup', 'open_warmup', 'File warm-up', 'Opens the files the game needs ahead of it. Helps most on the first start after a reboot.'),
+M('startup', 'ram_prefetch', 'RAM prefetch', 'Unpacks the DLC archives the game needs into RAM in the background.', { sets: [
+{ id: 'ram_prefetch_budget_mb', label: 'Memory budget', desc: 'RAM for unpacked files the game has not taken yet; a start uses at most a quarter of free memory.', kind: 'num', def: 1024, min: 64, max: 8192, step: 64, unit: 'MB' }] }),
+M('startup', 'verifypath_listing', 'Path check cache', "Answers the game's file path checks from folder listings."),
+M('startup', 'listing_lookup', 'Lookups from listings', 'Answers "is this file here?" from folder listings, for big mod sets such as Anbennar.', { needs: 'verifypath_listing' }),
+M('startup', 'exists_index', 'File existence index', 'Answers the modifier icons\' "does this file exist" check faster.'),
+M('startup', 'trigger_intern', 'Trigger profile lookup', 'Faster trigger lookups at the end of loading.'),
+M('startup', 'metascript_subst', 'Parameter substitution', 'Fills $parameters$ in scripted effects and triggers in one pass.'),
+M('startup', 'metascript_blocks', 'Conditional blocks', 'Resolves [[parameter]] blocks in one pass. Big gain on mods with large scripted effects.'),
+M('startup', 'attr_cache', 'Missing-file cache', 'Remembers missing files during start-up. A small gain, about 0.1 s.', off),
+M('startup', 'token_dict_cache', 'Keyword cache', "Caches the script reader's keyword lookups."),
+M('startup', 'text_lexer', 'Script reader', 'Reads script files and saves straight from memory. Same tokens.', off),
+M('startup', 'loc_index', 'Localisation index', 'Stores localisation keys that mods define again without rescanning the whole table. Same table.', off),
+M('loading', 'history_add', 'Dated lists while loading', 'Adds dated history entries without rescanning the list. Same list.'),
+M('loading', 'fixed_read', 'Number reading', "Reads plain decimal numbers in scripts and saves without the C runtime's slow parser. Same values.", off),
+M('loading', 'checksum_defer', 'Checksum after the databases', "Starts the game's checksum after the databases load; about 1 s off a big mod set's start.", off),
+M('loading', 'verifypath_session', 'Path checks after start-up', 'Keeps the path check cache after the main menu, so a save loads about 1.8 s sooner.', { needs: 'verifypath_listing' }),
+M('sim', 'range_witness', 'Country range check', 'Answers the country range check from the last province in range. Same answers.'),
+M('sim', 'frame_pacing', 'Frame pacing at speed 5', 'Draws fewer frames at speed 5 while you do nothing; a year passes about 10% sooner.', { sets: [
+{ id: 'frame_pacing_interval_ms', label: 'Interval', desc: "Shortest time between frames at speed 5 while you do nothing (the game's is 50 ms); 0 keeps the game's.", kind: 'num', def: 100, min: 0, max: 1000, step: 10, unit: 'ms', live: true },
+{ id: 'frame_pacing_input', label: 'When you press a key or click', desc: 'React at once draws a frame for every input; waiting skips more frames.', kind: 'seg', opts: ['React at once', 'Wait for the interval'], def: 'React at once', live: true }] }),
+M('sim', 'pops_pacing', 'Online service pacing', 'Runs the Paradox online-service checks less often at speed 5. Not in multiplayer.'),
+M('sim', 'never_throttle', 'Full speed while minimized', 'Keeps speed 5 at full pace while the game is minimized. Single player; uses more CPU.', off),
+M('sim', 'modifier_merge', 'Modifier merge index', 'Merges large modifier lists with an index; a year at speed 5 passes about 5% sooner.', { sets: [
+tog('modifier_value_scan', 'Modifier value scan', 'Reads one value of a modifier list eight entries at a time. Same values.'),
+tog('modifier_merge_dense', 'Dense modifier merge', 'Adds whole modifier lists eight entries at a time (provinces into their country). Same values.')] }),
+M('sim', 'port_table', 'Port table', "Builds each country's nearest-port table from its list of ports. Same table.", { sets: [
+tog('border_distance_pairs', 'Border distances once per pair', "Works out each pair of countries' border distance once when a save loads. Same values.")] }),
+M('sim', 'province_modifier_view', 'Province modifier view', 'Reads province modifiers in place instead of copying them. Same values.'),
+M('sim', 'army_search_memo', 'AI army search memo', "Remembers each army's facts in the AI's daily army search. Same answers."),
+M('sim', 'conquer_scan', 'AI conquest list scan', "Builds the AI's conquest list from land provinces only. Same list.", proto),
+M('sim', 'diplo_scan', 'Diplomacy change scan', "Skips a country's daily diplomacy change check when nothing in it changed. Same answers.", proto),
+M('sim', 'relation_month', 'Monthly relation updates', 'Skips the monthly relation updates that would change nothing. Same answers.', proto),
+M('sim', 'modifier_reset_once', 'Single modifier reset', "Resets a country's modifier list once per recalculation instead of twice. Same answers.", proto),
+M('sim', 'province_flag_index', 'Province flag index', 'Province walks led by a flag test visit only the provinces that may hold it. Same results.', proto),
+M('sim', 'variable_read', 'Script variable read', "Reads a script variable for a scope without the game's two heap allocations per read. Same values.", proto),
+M('sim', 'ets_lookup', 'Per-thread slot lookup', "Finds a thread's slot without calling tbb.dll; reads country modifiers without it. Same values.", proto),
+M('sim', 'province_view_leak', 'Province view icon leak', 'Deletes the hidden modifier icons the province view drops every update; paused frames stop slowing down.', off),
+M('sim', 'knowledge_index', 'Knowledge refresh index', 'The daily knowledge refresh reads cores, claims and culture from indexes, not every province.', proto),
+M('saving', 'save_compress', 'Save compression', "Compresses saves faster. The file is the game's, byte for byte, unless you choose several threads.", { sets: [
+{ id: 'save_compress_threads', label: 'Compress on several threads', desc: "Faster for large saves; the file is a valid save, but its bytes differ from the game's.", kind: 'tog', def: false }] }),
+M('saving', 'variable_write', 'Script variable save', "Writes a save's script variable blocks in one piece each. The file is the game's, byte for byte.", proto),
+M('saving', 'transfer_skip', 'Skip transfer compression', 'In single player, skips compressing a save for a multiplayer transfer nobody receives.')];
+const noCheck = ['mimalloc', 'open_warmup', 'verifypath_session', 'frame_pacing', 'never_throttle'];
+const profiles = ['Daily tick profile', 'AI army search profile', 'AI scoring probe', 'Monthly tick probe', 'Province loop probe', 'Heap allocation probe', 'File attribute probe', 'ZIP read profile', 'Keyword lookup profile', 'Range check profile'];
+const checks = mods.filter((m) => !noCheck.includes(m.id)).map((m) => ({ id: 'c.' + m.id, label: m.name }));
+mods.push(M('testing', 'diagnostics', 'Diagnostics', "Lab tools: timing profiles and checks against the game's own code. Slower; for testing Bellows.", { def: false, blocks: [
+{ id: 'profiles', title: 'Profiles', note: 'Each writes a table of timings next to the Anvil log.', open: true, items: profiles.map((label, i) => ({ id: 'p' + i, label })) },
+{ id: 'checks', title: 'Checks', note: "The module runs the game's own code as well and counts the differences.", open: false, items: checks }] }));
+const shared = ['text_lexer', 'fixed_read', 'conquer_scan', 'diplo_scan', 'relation_month', 'knowledge_index', 'loc_index', 'variable_write', 'province_view_leak', 'modifier_reset_once'];
+const vals = { border_distance_pairs: true, modifier_merge_dense: true };
+return { modules: mods,
+groups: [{ id: 'startup', title: 'Start-up', note: 'From the launcher to the main menu' }, { id: 'loading', title: 'Loading', note: 'Opening a save or a new game' },
+{ id: 'sim', title: 'Simulation', note: 'While the days pass' }, { id: 'saving', title: 'Saving', note: 'Writing a save' }, { id: 'testing', title: 'For testing', note: 'Lab tools, slower' }],
+profiles: { auto: 'def', order: ['def', 'mt3'], list: {
+def: { label: 'Default', desc: 'For the base game and any mod without a profile of its own.', miss: '', mods: shared, vals },
+mt3: { label: 'M&T 3.0', desc: 'For Meiou and Taxes 3.0: Default plus the modules for its script variables, province flags and modifier reads.', miss: 'That mod is not enabled, so Automatic would not choose it.', mods: [...shared, 'province_flag_index', 'variable_read', 'ets_lookup'], vals } } } };
+}
+plugins(I) {
+const own = (code) => ({ tone: 'good', icon: I.shieldCheck, title: "On the Anvil team's list", line: "One of the team's own plugins.", code });
+const read = (code) => ({ tone: 'good', icon: I.shieldCheck, title: "On the Anvil team's list", line: 'The team read the code of this exact version.', code });
+const linked = (repo) => ({ tone: '', icon: I.link, title: "Not on the team's list", line: 'The author links to ' + repo + ', but nobody has checked it.' });
+const part = { tone: '', icon: I.anvil, title: 'Part of Anvil', line: 'Comes with Anvil itself.' };
+const std = (id, name, desc) => ({ id, src: 'anvil', name, by: 'Happy Dwarf', ver: '1.29.0', def: true, desc, origin: part });
+return [
+{ id: 'bellows', src: 'own', name: 'Bellows', by: 'Happy Dwarf', ver: '2.2.0', def: true, where: 'from the catalog, on 1 December', hash: '77d0 ... a91e',
+desc: 'Faster Europa Universalis IV start-up, simulation and saves, with no change to game files or rules.', origin: own('happy-dwarf-team/bellows @4c1e9aa'), ...this.bellows() },
+{ id: 'tongs', src: 'own', name: 'Tongs', by: 'Happy Dwarf', ver: '0.38.0', def: true, where: 'from the catalog, on 1 December', hash: '0be4 ... 71c2',
+desc: 'Lets scripts and agents control a running game: read its state, take screenshots, use keyboard and mouse.', origin: own('happy-dwarf-team/tongs @b21f07d'),
+modules: [{ id: 'calls', name: 'Game calls', desc: 'Console commands and loading saves. In ironman and multiplayer it also needs your consent there.', game: true, def: true }] },
+{ id: 'tradefix', src: 'own', name: 'Trade Fix', by: 'oldmods', ver: '1.3.0', def: true, game: true, withdrawn: 'crashes the game', where: 'from a zip, on 2 November', hash: '51aa ... 0c3d',
+desc: 'Recalculates trade nodes at the month end.',
+origin: { tone: 'warn', icon: I.shieldAlert, title: "Withdrawn from the team's list · crashes the game", line: 'The Anvil team pulled this version on 28 November.', reason: 'Crashes at the month end when a trade node has no owner.' } },
+{ id: 'ledger', src: 'own', name: 'Ledger Export', by: 'quillworks', ver: '1.0.2', def: true, where: 'from a zip, on 30 November', hash: 'c309 ... 5e18',
+desc: 'Saves the ledger tables to CSV at the month end.', origin: linked('github.com/quillworks/ledger-export') },
+{ id: 'mei', src: 'own', name: 'Mei', by: 'Happy Dwarf', ver: '1.3.0', def: false, where: 'from the catalog, on 1 December', hash: 'a6f2 ... 9d40',
+desc: 'Shows, wraps, searches and types the text of a Chinese, Japanese or Korean translation mod.', origin: own('happy-dwarf-team/mei @77aa310') },
+{ id: 'tooltips', src: 'mod', modName: 'Better Tooltips', workshop: '2951104422', name: 'Province Tooltips', by: 'mapstaring', ver: '2.1.0', game: true, hash: '9c41 ... e07b',
+desc: 'Adds trade power and development to the province tooltip.', origin: linked('github.com/mapstaring/province-tooltips') },
+{ id: 'siege', src: 'mod', modName: 'Extended Sieges', workshop: '2877310956', name: 'Siege Overview', by: 'fieldworks', ver: '2.1.0', listed: true, hash: '3e75 ... b1c9',
+desc: "A list of every siege the player's armies hold.", origin: read('fieldworks/siege-overview @0123456') },
+{ id: 'sync', src: 'mod', modName: 'MP Helper', workshop: '3010447712', name: 'Session Sync', by: 'an unnamed author', ver: '0.9.0', harmful: true, hash: 'd4b8 ... 2f66',
+desc: 'Says it keeps multiplayer sessions in step.',
+origin: { tone: 'bad', icon: I.ban, title: 'Known to be harmful', line: "Never on the Anvil team's list. Flagged on 30 November.", reason: 'Sends Steam session files to a remote server.' } },
+{ ...std('overlay', 'Anvil Overlay', 'The Anvil panel and the notices in the game.'),
+settings: [
+{ id: 'notices', label: 'Show notices', desc: 'Withdrawals for security and harmful plugins show even when this is off.', kind: 'tog', def: true },
+{ id: 'seconds', label: 'Notices close after', desc: 'A notice that asks you something stays until you answer.', kind: 'seg', opts: ['8 s', '15 s', 'Never'], def: '15 s' }] },
+std('game', 'Anvil Game', 'Services other plugins use: dates, saves, restart.'),
+std('script', 'Anvil Script', 'Lets mods call effects and triggers of plugins from script.'),
+std('map', 'Anvil Map', 'Map modes written as files, without a DLL.'),
+std('inspector', 'Anvil Inspector', "Shows the game's own numbers for a province or a country."),
+std('throttle', 'Anvil Log Throttle', "Stops repeated lines from flooding the game's log."),
+std('reload', 'Anvil Model Reload', 'Reloads 3D models while the game runs, for modders.'),
+std('profiler', 'Anvil Script Profiler', 'Times effects and triggers, for modders.')
+];
+}
+renderVals() {
+const s = this.state || {};
+const I = this.icons();
+const set = (o) => () => this.setState(o);
+const page = s.page ?? this.props.startPage ?? 'start';
+const flags = s.flags || {};
+const vals = s.vals || {};
+const noop = () => {};
+const startCfg = this.props.startCfg ?? 'folded';
+const seed = startCfg === 'custom' ? { flags: { 'm.bellows.frame_pacing': false, 'm.bellows.never_throttle': true }, vals: { 'bellows.ram_prefetch_budget_mb': 2048 } }
+: startCfg === 'testing' ? { flags: { 'm.bellows.diagnostics': true, 'k.bellows.p0': true, 'k.bellows.c.modifier_merge': true, 'k.bellows.c.port_table': true, 'b.bellows.checks': true }, vals: {} }
+: { flags: {}, vals: {} };
+const flag = (k, def) => (k in flags ? flags[k] : k in seed.flags ? seed.flags[k] : def);
+const val = (k, def) => (k in vals ? vals[k] : k in seed.vals ? seed.vals[k] : def);
+const put = (o) => () => this.setState({ flags: { ...flags, ...o } });
+const flip = (k, def) => put({ [k]: !flag(k, !!def) });
+const seg = (key, opts, def) => { const v = s[key] ?? def; return opts.map((o) => ({ label: o, cls: o === v ? 'on' : '', pick: set({ [key]: o }) })); };
+const open = s.open ?? this.props.startOpen ?? false;
+const sp = this.props.startPlugin ?? 'bellows';
+const sel = s.sel ?? (sp === 'mods' ? '#mods' : sp);
+const startOn = !!this.props.startListOn;
+const optin = !!flag('optin', startOn);
+const names = (list) => list.map((p) => p.name + ' ' + p.ver).join(', ');
+
+const nav0 = [['start', 'Overview', I.home, false], ['plugins', 'Plugins', I.blocks, false], ['catalog', 'Catalog', I.box, false],
+['crashes', 'Crashes', I.bolt, true], ['benchmark', 'Benchmark', I.timer, false], ['log', 'Log', I.file, false], ['about', 'About', I.info, true]];
+const is = { start: page === 'start', plugins: page === 'plugins', catalog: page === 'catalog', crashes: page === 'crashes', benchmark: page === 'benchmark', log: page === 'log', about: page === 'about' };
+
+const plug = this.plugins(I).map((p) => {
+const mod = p.src === 'mod';
+const how = mod ? flag('ap.' + p.id, startOn && p.listed ? 'list' : '') : '';
+const byYou = how === 'you', byList = how === 'list';
+const declined = !!flag('dec.' + p.id, false);
+const waits = mod && !byYou && !byList;
+const on = waits ? false : !!flag('p.' + p.id, mod ? true : p.def);
+const kept = !!flag('keep.' + p.id, false);
+const wd = !!p.withdrawn;
+const look = p.harmful ? (waits || on) : wd ? (on && !kept) : waits;
+const who = p.by + (p.game ? ' · changes the game' : '');
+const st = p.harmful && look ? ['bad', I.ban, 'Harmful', 'known to be harmful']
+: wd && look ? ['warn', I.shieldAlert, 'Withdrawn', 'withdrawn · ' + p.withdrawn]
+: waits ? ['warn', I.clock, 'Waits', declined ? 'revoked by you' : 'waits for approval']
+: wd && on ? ['dim', I.check, 'On', 'withdrawn · kept by you']
+: on ? ['good', I.check, 'On', byList ? "approved by the team's list" : who]
+: ['dim', I.minus, 'Off', who];
+return { ...p, mod, modName: p.modName || '', byYou, byList, declined, waits, on, kept, wd, look, harmful: !!p.harmful, game: !!p.game, listed: !!p.listed,
+state: look ? 'look' : on ? 'on' : 'off', tone: st[0], icon: st[1], word: st[2], line: p.ver + ' · ' + st[3],
+rowCls: sel === p.id ? 'on' : '', pick: set({ sel: p.id, open: true, dlg: null, ack: false }) };
+});
+const tests = { all: () => true, look: (p) => p.look, game: (p) => p.game, off: (p) => p.state === 'off' };
+const filter = s.filter ?? 'all';
+const shown = plug.filter(tests[filter]);
+const unfolded = !!flag('open.anvil', false) || filter !== 'all';
+const groups = [['own', 'Your plugins'], ['mod', 'From mods'], ['anvil', 'Comes with Anvil']].map(([k, title]) => {
+const items = shown.filter((p) => p.src === k);
+return { title, n: items.length, items: k === 'anvil' && !unfolded ? [] : items, isMods: k === 'mod', canFold: k === 'anvil' && filter === 'all',
+open: set({ sel: '#mods', open: true, dlg: null }), pillCls: sel === '#mods' ? 'on' : '', listWord: optin ? "Team's list: on" : "Team's list: off", listTone: optin ? 'info' : 'dim',
+toggleFold: flip('open.anvil', false), unfolded, foldWord: unfolded ? 'Hide' : 'Show' };
+}).filter((g) => g.n > 0 || (g.isMods && filter === 'all'));
+const chips = [['all', 'All'], ['look', 'Needs a look'], ['game', 'Changes the game'], ['off', 'Off']]
+.map(([id, label]) => ({ label, n: plug.filter(tests[id]).length, cls: filter === id ? 'on' : '', pressed: filter === id, pick: set({ filter: id }) }));
+
+const lookers = plug.filter((p) => p.look);
+const nLook = lookers.length;
+const severe = lookers.some((p) => p.harmful || p.withdrawn === 'security problem');
+const strip = { any: nLook > 0, tone: severe ? 'bad' : 'warn', title: nLook === 1 ? '1 needs a look' : nLook + ' need a look',
+items: lookers.map((p) => ({ name: p.name, word: p.harmful ? 'harmful' : p.wd ? 'withdrawn' : 'waits', tone: p.tone, icon: p.icon, cls: sel === p.id ? 'on' : '', pick: p.pick })) };
+const listedWaiting = plug.filter((p) => p.mod && p.listed && p.waits && !p.declined && !p.harmful);
+const byListNow = plug.filter((p) => p.byList);
+const none = { any: false, tone: 'info', icon: I.info, text: '', hasAction: false, action: '', act: () => {}, close: () => {} };
+const note = s.justOn && byListNow.length ? { ...none, any: true, tone: 'good', icon: I.shieldCheck, text: "The team's list approved " + names(byListNow) + ' just now. It loads when you play.', close: set({ justOn: false }) }
+: !optin && listedWaiting.length && !flag('offerOff', false) ? { ...none, any: true, icon: I.shieldCheck, text: names(listedWaiting) + " is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?", hasAction: true, action: 'Turn it on...', act: set({ dlg: 'listOn' }), close: put({ offerOff: true }) }
+: none;
+
+const modPlugs = plug.filter((p) => p.mod);
+const listOnFlags = { optin: true };
+listedWaiting.forEach((p) => { listOnFlags['ap.' + p.id] = 'list'; });
+const mp = { count: modPlugs.length + ' plugins in ' + new Set(modPlugs.map((p) => p.modName)).size + ' mods', on: optin, cls: optin ? 'on' : '', word: optin ? 'On' : 'Off',
+toggle: optin ? (byListNow.length ? set({ dlg: 'listOff' }) : put({ optin: false })) : set({ dlg: 'listOn' }),
+covers: [
+{ tone: 'info', icon: I.shieldCheck, text: "The team reads a version's code before it lists it." },
+{ tone: '', icon: I.folder, text: "It covers the plugin's own folder, not the rest of its mod." },
+{ tone: '', icon: I.clock, text: "New versions still wait for you until they're listed." },
+{ tone: 'warn', icon: I.monitor, text: "It's not a safety guarantee: plugins run with full access to your PC." }],
+rows: modPlugs.map((p) => ({ name: p.name + ' ' + p.ver, line: 'from the mod ' + p.modName, tone: p.tone, icon: p.icon, pick: p.pick,
+state: p.harmful && p.waits ? 'known to be harmful' : p.waits ? (p.declined ? 'revoked by you' : 'waits for you') : p.byList ? "approved by the team's list" : 'approved by you',
+tagTone: p.harmful && p.waits ? 'bad' : p.waits ? 'warn' : p.byList ? 'info' : 'good' })),
+willApprove: listedWaiting.length > 0, willLine: listedWaiting.length ? 'Turning it on approves ' + names(listedWaiting) + ' now.' : '',
+offLine: byListNow.length === 1 ? 'The 1 plugin it approved stays approved. You can revoke it in Plugins.' : 'The ' + byListNow.length + ' plugins it approved stay approved. You can revoke them in Plugins.' };
+const view = { mods: sel === '#mods', plugin: sel !== '#mods' };
+
+const cur = plug.find((p) => p.id === sel) || plug[0];
+// The plugin's options. A settings profile (Bellows) gives the modules and values; "Custom" keeps the player's own,
+// and changing anything under a profile starts Custom from what was shown.
+const pc = cur.profiles || null;
+const prof = pc ? (s.prof ?? (startCfg === 'custom' || startCfg === 'testing' ? 'custom' : 'auto')) : 'custom';
+const autoP = pc ? pc.list[pc.auto] : null;
+const active = pc && prof !== 'custom' ? pc.list[prof === 'auto' ? pc.auto : prof] : null;
+const allMods = cur.modules || [];
+const modSets = (m) => m.sets || [];
+const mkey = (m) => 'm.' + cur.id + '.' + m.id;
+const skey = (st) => cur.id + '.' + st.id;
+const profOn = (P, m) => m.def || P.mods.includes(m.id);
+const profVal = (P, st) => (st.id in P.vals ? P.vals[st.id] : st.def);
+const modBase = (m) => (autoP ? profOn(autoP, m) : m.def);
+const setBase = (st) => (autoP ? profVal(autoP, st) : st.def);
+const eff = {};
+allMods.forEach((m) => { eff[m.id] = active ? profOn(active, m) : !!flag(mkey(m), modBase(m)); });
+const valOf = (st) => (active ? profVal(active, st) : val(skey(st), setBase(st)));
+const toCustom = (nf, nv) => () => {
+const f2 = { ...flags }; const v2 = { ...vals };
+if (active) allMods.forEach((m) => { f2[mkey(m)] = eff[m.id]; modSets(m).forEach((st) => { v2[skey(st)] = valOf(st); }); });
+this.setState({ flags: { ...f2, ...nf }, vals: { ...v2, ...nv }, ...(pc ? { prof: 'custom' } : {}) });
+};
+const modChanged = (m) => !active && eff[m.id] !== modBase(m);
+const setChanged = (st) => !active && valOf(st) !== setBase(st);
+const shownVal = (st) => (st.kind === 'num' ? valOf(st) + ' ' + st.unit : st.kind === 'tog' ? (valOf(st) ? 'on' : 'off') : valOf(st));
+const actLabel = active ? active.label : autoP ? autoP.label : '';
+const setRow = (st) => {
+const v = valOf(st); const b = setBase(st); const num = st.kind === 'num';
+const putv = (nv) => toCustom({}, { [skey(st)]: nv });
+const tags = [];
+if (st.proto) tags.push({ label: 'prototype', tone: '' });
+if (st.live) tags.push({ label: 'applies at once', tone: 'good' });
+if (pc && v !== st.def && (active ? profVal(active, st) : setBase(st)) === v) tags.push({ label: 'set by ' + actLabel, tone: 'info' });
+return { label: st.label, desc: st.desc, tags, changed: setChanged(st), reset: putv(b), isSeg: st.kind === 'seg', isTog: st.kind === 'tog', isNum: num,
+on: v === true, cls: v === true ? 'on' : '', word: v === true ? 'On' : 'Off', toggle: putv(!v),
+opts: (st.opts || []).map((o) => ({ label: o, cls: o === v ? 'on' : '', pick: putv(o) })),
+shown: num ? v + ' ' + st.unit : '', less: num ? putv(Math.max(st.min, v - st.step)) : noop, more: num ? putv(Math.min(st.max, v + st.step)) : noop };
+};
+const modRow = (m) => {
+const on = eff[m.id]; const sets = modSets(m).map(setRow);
+const dep = m.needs ? allMods.find((x) => x.id === m.needs) : null;
+const users = allMods.filter((x) => x.needs === m.id && eff[x.id]).map((x) => x.name);
+const tags = [];
+if (m.game) tags.push({ label: 'changes the game', tone: 'info' });
+if (m.proto) tags.push({ label: 'prototype', tone: '' });
+if (pc && on && !m.def && profOn(active || autoP, m)) tags.push({ label: 'on by ' + actLabel, tone: 'good' });
+if (modChanged(m)) tags.push({ label: 'changed by you', tone: 'em' });
+if (sets.length) tags.push({ label: sets.length === 1 ? '1 setting' : sets.length + ' settings', tone: '' });
+const note = dep && on && !eff[dep.id] ? ['warn', I.alert, 'Needs ' + dep.name + ', which is off, so it does nothing.']
+: sets.length && !on ? ['', I.info, (sets.length === 1 ? 'Its setting is' : 'Its ' + sets.length + ' settings are') + ' kept while it is off.']
+: on && users.length ? ['', I.link, 'Needed by ' + users.join(' and ') + '. Turning it off stops ' + (users.length === 1 ? 'it' : 'them') + ' too.']
+: dep ? ['', I.link, 'Needs ' + dep.name + '.'] : null;
+const blocks = on ? (m.blocks || []).map((b) => {
+const okey = 'b.' + cur.id + '.' + b.id; const bOpen = !!flag(okey, b.open);
+const items = b.items.map((it) => { const k = 'k.' + cur.id + '.' + it.id; const v = !!flag(k, false); return { label: it.label, on: v, cls: v ? 'on' : '', icon: v ? I.check : '', toggle: put({ [k]: !v }) }; });
+return { title: b.title, note: b.note, open: bOpen, chev: bOpen ? I.down : I.right, toggle: flip(okey, b.open), items, count: items.filter((x) => x.on).length + ' of ' + items.length + ' on' };
+}) : [];
+return { name: m.name, desc: m.desc, tags, on, cls: on ? 'on' : '', word: on ? 'On' : 'Off', rowCls: on ? '' : 'off', toggle: toCustom({ [mkey(m)]: !on }, {}),
+hasNote: !!note, noteTone: note ? note[0] : '', noteIcon: note ? note[1] : '', note: note ? note[2] : '', sets, showSets: sets.length > 0 && on, blocks };
+};
+const tabbed = allMods.length > 6;
+const mf = tabbed ? (s.mf ?? (pc && startCfg === 'custom' ? 'changed' : 'all')) : 'all';
+const mtests = { all: () => true, on: (m) => eff[m.id], off: (m) => !eff[m.id], changed: (m) => modChanged(m) || modSets(m).some(setChanged),
+sets: (m) => modSets(m).length > 0 || !!m.blocks, proto: (m) => !!m.proto || modSets(m).some((st) => st.proto) };
+// A chip takes its rows when it is chosen: a module switched under "Off" stays in view until the filter is chosen again.
+const mfIds = mf !== 'all' ? (s.mfIds || null) : null;
+const inFilter = (m) => (mfIds ? mfIds.includes(m.id) : mtests[mf](m));
+const grouped = !!cur.groups;
+const gdefs = cur.groups || [{ id: '', title: '', note: '' }];
+const inGroup = (g) => allMods.filter((m) => (m.group || '') === g.id);
+const onOf = (list) => list.filter((m) => eff[m.id]).length + ' of ' + list.length;
+const cgroups = gdefs.map((g) => {
+const all = inGroup(g);
+const defOpen = !grouped || allMods.length <= 12 || (startCfg === 'open' ? g.id !== 'testing' : startCfg === 'testing' ? g.id === 'testing' : false);
+const okey = 'g.' + cur.id + '.' + g.id;
+const gOpen = mf !== 'all' || !!flag(okey, defOpen);
+return { title: g.title, note: g.note, hasHead: grouped, open: gOpen, chev: gOpen ? I.down : I.right, toggle: mf !== 'all' ? noop : flip(okey, defOpen),
+count: onOf(all) + ' on', rows: all.filter(inFilter).map(modRow) };
+}).filter((g) => g.rows.length > 0);
+const diff = !pc || active ? [] : allMods.flatMap((m) => [
+...(modChanged(m) ? [{ label: m.name + ': ' + (eff[m.id] ? 'on' : 'off'), aria: 'Put ' + m.name + ' back', reset: toCustom({ [mkey(m)]: modBase(m) }, {}) }] : []),
+...modSets(m).filter(setChanged).map((st) => ({ label: st.label + ': ' + shownVal(st), aria: 'Put ' + st.label + ' back', reset: toCustom({}, { [skey(st)]: setBase(st) }) }))]);
+const profHow = !pc ? ['', I.info, '']
+: prof === 'auto' ? ['good', I.check, 'Automatic chose ' + autoP.label + ': none of your enabled mods has a profile of its own. On top of the plugin\'s own defaults it turns on ' + autoP.mods.length + ' modules and ' + Object.keys(autoP.vals).length + ' options that passed their checks on the base game.']
+: prof === 'custom' ? ['ember', I.pencil, diff.length ? 'Custom: your own choices. They differ from Automatic (' + autoP.label + ') in ' + diff.length + (diff.length === 1 ? ' place.' : ' places.') : 'Custom: your own choices. Right now they are the same as Automatic (' + autoP.label + ').']
+: prof === pc.auto ? ['', I.info, active.desc + ' Automatic would choose the same now.']
+: ['warn', I.alert, active.desc + ' ' + active.miss];
+const ownSets = (cur.settings || []).map(setRow);
+const hasLive = allMods.some((m) => modSets(m).some((st) => st.live));
+const nOn = allMods.filter((m) => eff[m.id]).length;
+const cfg = { hasProfile: !!pc, profTone: profHow[0], profIcon: profHow[1], profLine: profHow[2],
+profiles: pc ? [['auto', 'Automatic'], ...pc.order.map((id) => [id, pc.list[id].label]), ['custom', 'Custom']].map(([id, label]) => ({ label, cls: prof === id ? 'on' : '', pick: set({ prof: id }) })) : [],
+hasDiff: diff.length > 0, diff, toAuto: set({ prof: 'auto' }), hasFilters: tabbed,
+chips: [['all', 'All'], ['on', 'On'], ['off', 'Off'], ['changed', 'Changed'], ['sets', 'With settings'], ['proto', 'Prototypes']]
+.map(([id, label]) => ({ label, n: allMods.filter(mtests[id]).length, cls: mf === id ? 'on' : '', pressed: mf === id, pick: set({ mf: id, mfIds: id === 'all' ? null : allMods.filter(mtests[id]).map((m) => m.id) }) })),
+none: allMods.length > 0 && cgroups.length === 0, noneLine: 'No module matches this filter.', clear: set({ mf: 'all', mfIds: null }),
+hasPlain: !grouped && allMods.length > 0, plainCount: onOf(allMods) + ' on', groups: cgroups, hasOwn: ownSets.length > 0, own: ownSets,
+applies: 'Changes apply the next time the game starts' + (hasLive ? ', except settings marked "applies at once".' : '.'),
+sumTitle: nOn + ' of ' + allMods.length + ' modules on',
+sumLine: (pc ? 'Settings profile: ' + (prof === 'auto' ? 'Automatic (' + autoP.label + ')' : prof === 'custom' ? 'Custom' : active.label) + '. ' : '')
++ gdefs.filter((g) => g.title && g.id !== 'testing').map((g) => g.title + ' ' + onOf(inGroup(g))).join(', ') + '.' };
+const ptab = tabbed ? (s.ptab ?? this.props.startTab ?? 'about') : 'about';
+const checked = cur.src === 'anvil' || cur.origin.tone === 'good';
+const claim = cur.game ? 'changes the game' : "doesn't change the game";
+const tags = [{ label: checked ? claim : 'its own claim: ' + claim, tone: cur.game ? 'info' : '', icon: cur.game ? I.pencil : I.eye }];
+if (cur.game) tags.push({ label: 'kept out of ironman and multiplayer unless you allow it there', tone: '', icon: I.shieldCheck });
+const noAp = { show: false, tone: '', icon: I.check, title: '', line: '', canApprove: false, btn: '', btnWord: '', approve: () => {}, canRevoke: false, revoke: () => {} };
+const ap = !cur.mod ? noAp
+: cur.waits ? { ...noAp, show: true, tone: cur.harmful ? 'bad' : 'warn', icon: I.clock, title: cur.declined ? 'You revoked it.' : 'Waits for your approval.',
+line: cur.declined && cur.listed && optin ? "It doesn't load. The team's list won't approve it again until you do." : "It doesn't load yet.",
+canApprove: true, btn: cur.harmful ? 'danger' : 'tonal', btnWord: cur.harmful ? 'Approve anyway...' : 'Approve...', approve: set({ dlg: 'approve', ack: false }) }
+: { ...noAp, show: true, tone: cur.byList ? 'info' : 'good', icon: cur.byList ? I.shieldCheck : I.check, title: cur.byList ? "Approved by the team's list" : 'Approved by you',
+line: '· 3 December · loads at the next start', canRevoke: true, revoke: put({ ['ap.' + cur.id]: '', ['dec.' + cur.id]: true }) };
+const facts = (cur.mod ? [['Mod', cur.modName + ' (Workshop ' + cur.workshop + ')'], ['These files', 'folder hash ' + cur.hash]]
+: cur.src === 'anvil' ? [['Installed', 'with Anvil 1.29.0']] : [['Installed', cur.where], ['These files', 'folder hash ' + cur.hash]]).map(([k, v]) => ({ k, v }));
+const d = { ...cur, initials: cur.name.split(' ').map((w) => w[0]).join('').slice(0, 2),
+byline: 'by ' + cur.by + (cur.mod ? ' · from the mod ' + cur.modName : '') + ' · version ' + cur.ver,
+canToggle: !cur.waits, canRemove: cur.src === 'own', togCls: cur.on ? 'on' : '', togWord: cur.on ? 'On' : 'Off', isOn: cur.on, toggle: flip('p.' + cur.id, cur.mod ? true : cur.def), tags,
+cardCls: '', dlgCls: cur.harmful ? 'bad' : '',
+origin: { ...cur.origin, hasCode: !!cur.origin.code, code: cur.origin.code || '', hasReason: !!cur.origin.reason, reason: cur.origin.reason || '' },
+w: { act: cur.wd && cur.on && !cur.kept, keep: put({ ['keep.' + cur.id]: true }), kept: cur.wd && cur.on && cur.kept, unkeep: put({ ['keep.' + cur.id]: false }) },
+ap, facts, offer: cur.byYou && cur.listed && !optin && !flag('skipOffer', false), skipOffer: put({ skipOffer: true }),
+tabbed, toModules: set({ ptab: 'modules' }), showAbout: !tabbed || ptab === 'about', showCfg: (allMods.length > 0 || ownSets.length > 0) && (!tabbed || ptab === 'modules'),
+tabs: [['about', 'About', ''], ['modules', 'Modules', onOf(allMods)]].map(([id, label, n]) => ({ label, n, on: ptab === id, cls: ptab === id ? 'on' : '', pick: set({ ptab: id }) })) };
+
+const ack = !!s.ack;
+const dlg = { approve: s.dlg === 'approve' && cur.waits, listOn: s.dlg === 'listOn', listOff: s.dlg === 'listOff', refuse: s.dlg === 'refuse', close: set({ dlg: null, ack: false }),
+ack, ackCls: ack ? 'on' : '', ackIcon: ack ? I.check : '', toggleAck: set({ ack: !ack }),
+plainApprove: !cur.harmful, dangerReady: cur.harmful && ack, dangerHeld: cur.harmful && !ack,
+doApprove: () => this.setState({ flags: { ...flags, ['ap.' + cur.id]: 'you', ['dec.' + cur.id]: false }, dlg: null, ack: false }),
+openListOn: set({ dlg: 'listOn' }), doListOn: () => this.setState({ flags: { ...flags, ...listOnFlags }, dlg: null, justOn: true }),
+doListOff: () => this.setState({ flags: { ...flags, optin: false }, dlg: null, justOn: false }), openRefuse: set({ dlg: 'refuse' }) };
+
+const toPlugin = (id) => set({ page: 'plugins', sel: id, open: true, dlg: null });
+const looks = lookers.map((p) => {
+const row = p.harmful ? ['bad', I.ban, p.name + ' is known to be harmful', p.origin.reason + (p.waits ? " It waits for your approval and doesn't load." : ' It loads until you revoke it.')]
+: p.wd ? ['warn', I.shieldAlert, p.name + ' ' + p.ver + ' was withdrawn', 'The Anvil team pulled it: it ' + p.withdrawn + '. It still loads until you disable it.']
+: p.listed ? ['warn', I.clock, p.name + ' waits for your approval', "It is on the Anvil team's list. Approve it, or let the list approve listed versions for you."]
+: ['warn', I.clock, p.name + ' waits for your approval', "It isn't on the team's list. It doesn't load until you approve it."];
+return { tone: row[0], icon: row[1], title: row[2], line: row[3], action: 'Review', btn: 'tonal', go: toPlugin(p.id) };
+});
+const loaded = plug.filter((p) => p.on);
+const gameOn = loaded.filter((p) => p.game);
+const waiting = plug.filter((p) => p.waits);
+// A newer Manager than the Anvil in the game folder: the update is the page's one solid action, and Play steps back.
+const upd = s.upd ?? this.props.startUpdate ?? 'none';
+const later = !!flag('upd.later', false);
+const pending = upd === 'ready' || upd === 'blocked';
+const inst = pending || upd === 'running' ? '1.28.0' : upd === 'newer' ? '1.30.0' : '1.29.0';
+const upShow = (pending && !later) || upd === 'running' || upd === 'done' || upd === 'newer';
+const yours = plug.filter((p) => p.src === 'own').length;
+const onList = plug.filter((p) => p.mod && p.listed);
+const folder = 'D:\\Steam\\steamapps\\common\\Europa Universalis IV';
+const fromTo = '1.28.0 \u2192 1.29.0';
+const carries = 'The game folder has Anvil 1.28.0. This Manager carries 1.29.0.';
+const upHead = { ready: ['ember', I.up, 'Update Anvil to 1.29.0', carries, fromTo, ''], blocked: ['ember', I.up, 'Update Anvil to 1.29.0', carries, fromTo, ''],
+running: ['info', I.refresh, 'Updating Anvil to 1.29.0', 'In ' + folder, fromTo, 'calm'],
+done: ['good', I.check, 'Anvil 1.29.0 is installed', 'The game starts with it from now on.', 'updated just now', 'calm'],
+newer: ['warn', I.alert, 'The game folder has a newer Anvil', 'Anvil 1.30.0 is installed. This Manager carries 1.29.0.', '1.30.0 installed', 'warn'] }[upd] || ['', I.up, '', '', '', ''];
+const filesOpen = !!flag('upd.files', false);
+const line3 = (tone, icon, text) => ({ tone, icon, text });
+const up = { card: upShow, tone: upHead[0], icon: upHead[1], title: upHead[2], line: upHead[3], badge: upHead[4], cls: upHead[5], spin: upd === 'running' ? 'spin' : '',
+hasWarn: upd === 'blocked', warn: 'EU4 is running from this folder. Close the game, then update.',
+isReady: pending, canGo: upd === 'ready', held: upd === 'blocked',
+hint: upd === 'blocked' ? 'The running game keeps Anvil 1.28.0 until you close it.' : 'Takes a few seconds. Until then the game starts with Anvil 1.28.0.',
+news: [line3('info', I.shieldCheck, "The team's list: plugin versions the Anvil team has read are marked, and it can approve them for you."),
+line3('info', I.shieldAlert, 'A warning when a version you use was withdrawn or is known to be harmful.'),
+line3('info', I.blocks, 'Plugins grouped by where they come from: yours, from mods, part of Anvil.')],
+does: [line3('good', I.check, 'Replaces version.dll, the 8 plugins that come with Anvil and the Manager in the game folder.'),
+line3('good', I.check, 'Keeps your ' + yours + ' plugins, their settings, your approvals and anvil.toml.'),
+line3('good', I.check, 'All ' + yours + ' of your plugins say they work with Anvil 1.29.0.')],
+go: () => { this.setState({ upd: 'running' }); if (typeof setTimeout === 'function') setTimeout(() => this.setState({ upd: 'done' }), 2600); },
+later: put({ 'upd.later': true }), files: filesOpen, toggleFiles: flip('upd.files', false), filesWord: filesOpen ? 'Hide the file changes' : 'Show the file changes',
+fileList: 'In ' + folder + '\nwrite version.dll\nwrite anvil/plugins/anvil-game/plugin.toml and anvil-game.dll (the same for the 7 other plugins that come with Anvil)\ncopy the Manager to AnvilManager.exe\nanvil/anvil.toml is yours and stays as it is.',
+isRunning: upd === 'running', steps: [['done', 'good', I.check, 'The game is not running'], ['done', 'good', I.check, 'version.dll'], ['now', 'info', I.refresh, 'Plugins that come with Anvil: 5 of 8'],
+['', 'dim', I.minus, 'Anvil Manager in the game folder'], ['', 'dim', I.minus, 'Check of the installed files']].map(([cls, tone, icon, text]) => ({ cls, tone, icon, text, spin: cls === 'now' ? 'spin' : '' })),
+isDone: upd === 'done', isNewer: upd === 'newer', close: set({ upd: 'none' }),
+after: upd === 'newer' ? [line3('warn', I.alert, 'Installing from this Manager would go back to 1.29.0.'), line3('', I.info, 'Use the Manager of 1.30.0 instead: its copy is in the game folder, and the Start menu opens that one.')]
+: [line3('good', I.check, 'Your ' + yours + ' plugins, their settings and your approvals are as they were.'),
+line3('info', I.shieldCheck, "New here: the team's list. " + (onList.length ? names(onList) + (onList.length === 1 ? ' is' : ' are') + ' on it.' : 'None of your plugins from mods is on it yet.')),
+line3('', I.info, 'Nothing changes in the game until you play.')] };
+if (pending && later) looks.unshift({ tone: 'info', icon: I.up, title: 'Anvil 1.29.0 is ready to install', line: 'This Manager carries it. The game still starts with 1.28.0.', action: 'Update...', btn: 'tonal', go: put({ 'upd.later': false }) });
+const win = { title: upd === 'running' ? 'Updating Anvil - Anvil Manager' : 'Anvil Manager' };
+const ov = { tone: nLook === 0 ? 'good' : severe ? 'bad' : 'warn', icon: nLook === 0 ? I.check : severe ? I.shieldAlert : I.alert,
+title: nLook === 0 ? 'Ready to play' : nLook === 1 ? 'Ready, with 1 thing to look at' : 'Ready, with ' + nLook + ' things to look at',
+line: 'Anvil ' + inst + ' is installed for EU4 1.37.5 (Steam). ' + loaded.length + ' plugins load at the next start.', hasLooks: looks.length > 0,
+playCls: upShow && upd !== 'done' && upd !== 'newer' ? '' : 'solid', playWord: upd === 'blocked' ? 'EU4 is running' : 'Play EU4',
+foot: 'Anvil ' + inst + (pending ? ' \u00b7 update ready' : ''),
+anvilFact: pending ? '1.28.0 \u00b7 this Manager carries 1.29.0' : upd === 'running' ? '1.28.0 \u00b7 updating to 1.29.0' : upd === 'newer' ? '1.30.0 \u00b7 newer than this Manager (1.29.0)' : upd === 'done' ? '1.29.0, updated just now' : '1.29.0, installed on 3 December',
+side: nLook === 0 ? 'Nothing waits for you' : nLook === 1 ? '1 plugin needs a look' : nLook + ' plugins need a look', listWord: optin ? 'Approving from it: on' : 'Approving from it: off' };
+const nav = nav0.map(([id, label, icon, gap]) => {
+const count = id === 'plugins' ? nLook : id === 'catalog' ? 1 : id === 'crashes' ? 1 : id === 'start' && pending ? 1 : 0;
+return { label, icon, count, tone: id === 'plugins' ? ov.tone : 'info', hasCount: count > 0, cls: (page === id ? 'on' : '') + (gap ? ' sp' : ''), go: set({ page: id, open: false, dlg: null }) };
+});
+const news = [
+{ tone: 'info', icon: I.bolt, title: 'The game crashed last time', line: 'Yesterday at 21:14, in the game itself. ' + loaded.length + ' plugins were loaded.', action: 'Open the report', btn: '', go: set({ page: 'crashes', open: true }) },
+{ tone: 'info', icon: I.up, title: 'Bellows 2.3.0 is in the catalog', line: 'You have 2.2.0.', action: 'Open the catalog', btn: '', go: set({ page: 'catalog' }) },
+upd === 'none' ? { tone: 'info', icon: I.up, title: 'Anvil 1.30.0 is out', line: 'You have 1.29.0. Its Manager installs it.', action: 'Open its page', btn: '', go: noop } : null].filter(Boolean);
+const stats = [
+{ n: String(loaded.length), label: 'plugins load', tone: 'good', icon: I.check }, { n: String(gameOn.length), label: gameOn.length === 1 ? 'changes the game' : 'change the game', tone: 'info', icon: I.pencil },
+{ n: String(nLook), label: nLook === 1 ? 'needs a look' : 'need a look', tone: ov.tone, icon: ov.icon }];
+const fresh = plug.filter((p) => p.byYou || (p.byList && !startOn));
+const nextRows = [
+{ tone: 'good', icon: I.check, text: loaded.length + ' plugins load, 8 of them part of Anvil' },
+gameOn.length ? { tone: 'info', icon: I.pencil, text: gameOn.length + (gameOn.length === 1 ? ' changes the game: ' : ' change the game: ') + gameOn.map((p) => p.name).join(', ') } : null,
+waiting.length ? { tone: 'warn', icon: I.clock, text: waiting.length + (waiting.length === 1 ? ' waits for approval: ' : ' wait for approval: ') + waiting.map((p) => p.name).join(', ') } : null,
+{ tone: optin ? 'info' : 'dim', icon: I.shieldCheck, text: optin ? "The team's list approves listed versions from mods" : "The team's list approves nothing for you (the switch is off)" },
+fresh.length ? { tone: 'info', icon: I.refresh, text: 'First, Anvil makes the approved copy of ' + fresh.map((p) => p.name).join(', ') } : null,
+{ tone: 'info', icon: I.refresh, text: "First, Anvil turns Trade Fix's old settings into module switches" }
+].filter(Boolean);
+
+const catFilter = s.catFilter ?? 'all';
+const catAll = [
+['Bellows', '2.3.0', 'Faster Europa Universalis IV start-up, simulation and saves, with no change to game files or rules.', 'update', false, '2.2.0'],
+['Tongs', '0.38.0', 'Lets scripts and agents control a running game: read its state, take screenshots, use keyboard and mouse.', 'installed', true, ''],
+['Mei', '1.3.0', 'Shows, wraps, searches and types the text of a Chinese, Japanese or Korean translation mod.', 'installed', false, ''],
+['Hamweard', '1.7.1', 'Takes you from a campaign back to the main menu in seconds, without restarting the game.', 'install', false, '']
+].map(([name, ver, desc, kind, game, have]) => ({ name, ver, desc, kind, have, initials: name.slice(0, 2), install: dlg.openRefuse,
+tag: game ? 'changes the game' : "doesn't change the game", tagTone: game ? 'info' : '', tagIcon: game ? I.pencil : I.eye,
+isInstall: kind === 'install', isInstalled: kind === 'installed', isUpdate: kind === 'update' }));
+const catTests = { all: () => true, installed: (k) => k.kind !== 'install', updates: (k) => k.kind === 'update' };
+const cat = catAll.filter(catTests[catFilter]);
+const catChips = [['all', 'All'], ['installed', 'Installed'], ['updates', 'Updates']]
+.map(([id, label]) => ({ label, n: catAll.filter(catTests[id]).length, cls: catFilter === id ? 'on' : '', pressed: catFilter === id, pick: set({ catFilter: id }) }));
+
+const crashSel = s.crash ?? 'c1';
+const crashes = [
+{ id: 'c1', when: 'Yesterday, 21:14', where: 'In the game itself', isNew: true, tone: 'info', icon: I.bolt, title: 'Crash on 2 December, 21:14',
+head: 'The crash was in the game itself', line: 'The report names no plugin. The game was at its month end, with 12 plugins loaded.', named: false,
+facts: [['Game', 'EU4 1.37.5, Steam'], ['Anvil', '1.29.0'], ['Loaded', 'Bellows, Tongs, Trade Fix, Ledger Export and the 8 that come with Anvil'], ['Report', 'crash-2026-12-02-2114.txt']],
+stack: 'eu4.exe+0x9A41F0\neu4.exe+0x9A3C12\neu4.exe+0x61B2D4\neu4.exe+0x13F0A88\nkernel32.dll+0x2E8D7' },
+{ id: 'c2', when: '28 November, 19:02', where: 'Trade Fix was on the stack', isNew: false, tone: 'warn', icon: I.alert, title: 'Crash on 28 November, 19:02',
+head: 'Plugin Trade Fix was on the stack when the game crashed', line: 'The top frame is inside trade-fix.dll. That makes it the likely cause, not a proven one. The team has since withdrawn this version.', named: true,
+facts: [['Game', 'EU4 1.37.5, Steam'], ['Anvil', '1.28.0'], ['Loaded', 'Bellows, Tongs, Trade Fix and the 8 that come with Anvil'], ['Report', 'crash-2026-11-28-1902.txt']],
+stack: 'trade-fix.dll+0x4C10\ntrade-fix.dll+0x3A02\neu4.exe+0x61B2D4\neu4.exe+0x13F0A88\nkernel32.dll+0x2E8D7' }
+].map((c) => ({ ...c, rowCls: crashSel === c.id ? 'on' : '', pick: set({ crash: c.id, open: true }), facts: c.facts.map(([k, v]) => ({ k, v })) }));
+const cr = crashes.find((c) => c.id === crashSel) || crashes[0];
+
+const level = s.level ?? 'All';
+const lv = { info: ['Info', I.info, ''], warn: ['Warning', I.alert, 'warn'], bad: ['Error', I.cross, 'bad'] };
+const logAll = [
+['18:02:11', 'info', 'manager', "team's list: GET .../catalog/trusted.json (release check) -> 200, 41 versions of 12 plugins, 1 blocked; it shows and warns, approves nothing"],
+['21:13:58', 'info', 'anvil', 'Anvil 1.29.0 in eu4.exe (eu4-1.37.5-steam-win64)'],
+['21:13:58', 'warn', 'anvil', "the team's list: trade-fix 1.3.0 (folder hash 51aa0c3d91e2) was withdrawn on 2026-11-28 (it crashes the game); nothing is revoked or disabled until the player chooses"],
+['21:13:58', 'warn', 'anvil', "the team's list: session-sync 0.9.0 (folder hash d4b82f66a07c) is known to be harmful since 2026-11-30; it waits for approval"],
+['21:13:59', 'info', 'anvil', 'province-tooltips 2.1.0 from the mod Better Tooltips waits for approval'],
+['21:13:59', 'info', 'bellows', '31 of 38 modules on, settings profile Default (Automatic)'],
+['21:14:00', 'bad', 'trade-fix', 'A hook at eu4.exe+0x61B2D4 was refused: the bytes there differ'],
+['21:14:00', 'info', 'anvil', '12 loaded, 0 failed, 3 skipped'],
+['21:14:02', 'info', 'overlay', 'Panel key: Ctrl+Shift+F12'],
+['21:14:31', 'info', 'tongs', 'The pipe is open']
+].map(([t, l, src, msg]) => ({ t, l, src, msg, word: lv[l][0], icon: lv[l][1], tone: lv[l][2] }));
+const logLines = logAll.filter((x) => level === 'All' || (level === 'Warnings' ? x.l !== 'info' : x.l === 'bad'));
+const logLevels = seg('level', ['All', 'Warnings', 'Errors'], 'All');
+
+const saved = !!s.bSave;
+const bench = { save: saved ? 'autosave.eu4' : 'Choose a save...', saveCls: saved ? '' : 'weak', pickSave: set({ bSave: !saved }), ready: saved, notReady: !saved,
+hint: saved ? 'About 25 minutes. The game starts and closes by itself.' : 'Choose a save first.',
+len: seg('bLen', ['1 year', '5 years', '10 years'], '1 year'), runs: seg('bRuns', ['4', '6', '8'], '4') };
+const rel = !!flag('about.rel', true);
+const about = { on: rel, cls: rel ? 'on' : '', word: rel ? 'On' : 'Off', toggle: flip('about.rel', true), sizes: seg('size', ['Automatic', '100 %', '125 %', '150 %'], 'Automatic') };
+
+return { I, win, up, nav, is, go: { plugins: set({ page: 'plugins', open: false }), mods: set({ page: 'plugins', sel: '#mods', open: true }) }, ov, stats, looks, news, nextRows,
+strip, note, chips, groups, splitCls: open ? 'open' : 'closed', closeDetail: set({ open: false }), view, mp, d, cfg, dlg,
+cat, catChips, crashes, cr, logLines, logLevels, bench, about };
+}
+}
+</script>
+</body>
+</html>

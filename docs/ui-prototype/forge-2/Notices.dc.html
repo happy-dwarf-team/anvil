@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notices and the menu badge (Anvil 1.29)</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./forge.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="af game" style="width: 1600px; height: 900px">
+
+<div class="hud" style="left: 520px; top: 500px; width: 380px; height: 150px">the game: main menu</div>
+
+<div style="position: absolute; right: 16px; top: 16px; display: flex; flex-direction: column; gap: 10px; align-items: flex-end">
+
+<div class="row top" style="gap: 16px">
+<p class="cap" style="width: 220px; text-align: right; margin-top: 14px">A decision. It stays until you answer or close it.</p>
+<section class="toast" aria-label="Anvil safe mode">
+<div class="in">
+<span class="bi bad"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldAlert }}"></path></svg></span>
+<div class="grow col" style="gap: 4px">
+<div class="row top"><p class="b grow" style="margin-top: 5px">Anvil safe mode</p><button class="btn ghost sq" aria-label="Close this notice"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+<p class="weak">The last 3 starts ended before the game was ready. This time Anvil loaded no plugins.</p>
+<div class="row wrap" style="margin-top: 8px"><button class="btn tonal">Disable Trade Fix at the next start</button><button class="btn">Open the crash report</button></div>
+</div>
+</div>
+</section>
+</div>
+
+<div class="row top" style="gap: 16px">
+<p class="cap" style="width: 220px; text-align: right; margin-top: 14px">1.29's grouped start notice: one window, a row per kind, and the worst row sets its colour. New here: an icon and a count in each row, names on the second line.</p>
+<section class="toast" aria-label="Anvil: 4 plugins need a look" style="border-color: rgba(240,119,107,.55)">
+<div class="in">
+<span class="bi bad"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.alert }}"></path></svg></span>
+<div class="grow col" style="gap: 8px">
+<div class="row top"><p class="b grow" style="margin-top: 5px">Anvil · 4 plugins need a look</p><button class="btn ghost sq" aria-label="Close this notice"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+<div class="row top"><svg class="ic bad" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.ban }}"></path></svg><span class="grow"><span class="b">2 withdrawn or harmful</span><br><span class="weak">Trade Fix (crashes the game), Session Sync (harmful)</span></span><button class="btn sm">Review</button></div>
+<div class="row top"><svg class="ic warn" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.clock }}"></path></svg><span class="grow"><span class="b">2 wait for your approval</span><br><span class="weak">Province Tooltips, Siege Overview</span></span><button class="btn sm">Review</button></div>
+<div class="row"><button class="btn ghost sm">Later</button><span class="meta">It stays until you close it.</span></div>
+</div>
+</div>
+</section>
+</div>
+
+<div class="row top" style="gap: 16px">
+<p class="cap" style="width: 220px; text-align: right; margin-top: 14px">News. It closes by itself; the bar shows the time left and stops under the pointer.</p>
+<section class="toast" aria-label="Anvil 1.30.0 is out">
+<div class="in">
+<span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.up }}"></path></svg></span>
+<div class="grow col" style="gap: 4px">
+<div class="row top"><p class="b grow" style="margin-top: 5px">Anvil 1.30.0 is out</p><button class="btn ghost sq" aria-label="Close this notice"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+<p class="weak">You have 1.29.0.</p>
+<div class="row wrap" style="margin-top: 8px"><button class="btn">Open its page</button><span class="meta">Closes in 9 s. It stays in Notices.</span></div>
+</div>
+</div>
+<div class="life"><span style="width: 60%"></span></div>
+</section>
+</div>
+
+<div class="row" style="gap: 16px">
+<p class="cap" style="width: 220px; text-align: right">More than three: one line, never a taller stack.</p>
+<button class="snack" style="padding-right: 14px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.bell }}"></path></svg>2 more in the Anvil panel</button>
+</div>
+</div>
+
+<div class="col" style="position: absolute; left: 510px; top: 40px; width: 400px; gap: 10px">
+<p class="cap">Other states of the start notice in 1.29</p>
+<section class="toast" aria-label="Anvil: approved by the team's list">
+<div class="in">
+<span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg></span>
+<div class="grow col" style="gap: 4px">
+<div class="row top"><p class="b grow" style="margin-top: 5px">Anvil</p><button class="btn ghost sq" aria-label="Close this notice"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+<p><span class="b">Siege Overview 2.1.0</span> <span class="weak">approved by the team's list · after a restart</span></p>
+<div class="row wrap" style="margin-top: 8px"><button class="btn tonal"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.refresh }}"></path></svg>Restart game...</button><button class="btn ghost">Later</button></div>
+</div>
+</div>
+</section>
+<p class="cap">The list approved a version while the game runs: it says when that takes effect.</p>
+<section class="toast" aria-label="Anvil: 1 plugin needs a look" style="border-color: rgba(240,119,107,.55); margin-top: 8px">
+<div class="in">
+<span class="bi bad"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.alert }}"></path></svg></span>
+<div class="grow col" style="gap: 8px">
+<div class="row top"><p class="b grow" style="margin-top: 5px">Anvil · 1 plugin needs a look</p><button class="btn ghost sq" aria-label="Close this notice"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+<div class="row top"><svg class="ic bad" viewBox="0 0 24 24" aria-hidden="true" style="margin-top: 1px"><path d="{{ I.ban }}"></path></svg><span class="grow"><span class="b">1 withdrawn or harmful</span><br><span class="weak">Session Sync (harmful)</span></span><button class="btn sm">Review</button></div>
+<p class="meta">Other news is in the Plugins tab.</p>
+</div>
+</div>
+</section>
+<p class="cap">With notices turned off: only security withdrawals and harmful plugins still show.</p>
+</div>
+
+<div class="col" style="position: absolute; left: 40px; top: 40px; gap: 14px">
+<p class="cap">The badge in the main menu: the state in words, not only a glyph</p>
+<div class="row" style="gap: 14px"><button class="badge"><svg class="ic ember" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><span class="b">Anvil 1.29.0</span><span class="row good" style="gap: 5px"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg>12 loaded</span></button><span class="cap">all loaded</span></div>
+<div class="row" style="gap: 14px"><button class="badge" style="border-color: rgba(240,119,107,.65)"><svg class="ic ember" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><span class="b">Anvil 1.29.0</span><span class="row bad" style="gap: 5px"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.alert }}"></path></svg>4 need a look</span></button><span class="cap">a withdrawn or harmful one among them</span></div>
+<div class="row" style="gap: 14px"><button class="badge" style="border-color: rgba(229,192,75,.6)"><svg class="ic ember" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><span class="b">Anvil 1.29.0</span><span class="row warn" style="gap: 5px"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.clock }}"></path></svg>2 wait for you</span></button><span class="cap">plugins only wait</span></div>
+<div class="row" style="gap: 14px"><button class="badge" style="border-color: rgba(240,119,107,.65)"><svg class="ic ember" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><span class="b">Anvil 1.29.0</span><span class="row bad" style="gap: 5px"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.cross }}"></path></svg>1 failed</span></button><span class="cap">a plugin failed to load</span></div>
+<div class="pane col" style="padding: 10px 12px; gap: 4px; width: 330px; background: var(--raised); border-color: var(--border); margin-top: 2px">
+<p>12 loaded, 1 off, 3 wait for you</p>
+<p class="weak">1 withdrawn, 1 known to be harmful</p>
+<p class="weak row" style="gap: 6px; flex-wrap: wrap">Click, or press <span class="kbd">Ctrl+Shift+F12</span></p>
+</div>
+<p class="cap">its tooltip</p>
+</div>
+
+<div class="col" style="position: absolute; left: 40px; bottom: 36px; gap: 12px; align-items: flex-start">
+<p class="cap">Status lines: nothing to decide, so one line at the bottom that closes by itself</p>
+<div class="snack" role="status"><svg class="ic info" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.users }}"></path></svg><span>Gameplay plugins: Trade Fix (1 active). Every player should see the same.</span><button class="btn ghost sm sq" aria-label="Close"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+<div class="snack" role="status"><svg class="ic good" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.eye }}"></path></svg><span>No plugin that changes the game acts in this game.</span><button class="btn ghost sm sq" aria-label="Close"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+<div class="snack" role="status"><svg class="ic warn" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.pencil }}"></path></svg><span>Ironman with gameplay plugins. Acting because you allowed it: Tongs (Game calls)</span><button class="btn ghost sm sq" aria-label="Close"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button></div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return { I: {
+anvil: 'M3 8h17v2a3 3 0 0 1-3 3h-2v2l2 3v1H8v-1l2-3v-2H9a6 6 0 0 1-6-5z',
+check: 'M5 12.5l4.5 4.5L19 7.5',
+x: 'M6 6l12 12M18 6L6 18',
+bell: 'M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4',
+clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 7.5V12l3 2',
+ban: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+alert: 'M12 4L2.5 20h19zM12 10v4.5M12 17.5v.5',
+cross: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6',
+shieldAlert: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM12 8.5v4M12 15.5v.5',
+shieldCheck: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM9 12l2.2 2.2L15.2 10',
+refresh: 'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5',
+up: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 16.5V8M8.5 11.5L12 8l3.5 3.5',
+pencil: 'M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19zM14 6.5l3.5 3.5',
+eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z',
+users: 'M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7zM2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.2a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .8 3.5 2.9 3.5 5.7'
+} };
+}
+}
+</script>
+</body>
+</html>

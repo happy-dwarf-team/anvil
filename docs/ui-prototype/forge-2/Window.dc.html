@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anvil Manager: the window and its title bar</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./forge.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.wrow{display:grid;grid-template-columns:1040px minmax(0,1fr);gap:36px;align-items:center}
+.wf{width:1040px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--win)}
+.wf.act{border-color:var(--border)}
+.wf.sq{border-radius:0}
+.tk{display:flex;align-items:center;gap:10px;margin-top:8px}
+.tkb{position:relative;width:44px;height:40px;border-radius:5px;background:#2a2a2a;display:flex;align-items:center;justify-content:center}
+.tkb svg{width:20px;height:20px;fill:var(--ember)}
+.tkb i{position:absolute;left:0;bottom:0;height:3px;width:55%;background:#6cc48a;border-radius:0 2px 0 5px}
+.spec{display:grid;grid-template-columns:220px 1fr 1fr;gap:0}
+.spec > *{padding:9px 14px;border-top:1px solid var(--line)}
+.spec .h{border-top:0;color:var(--dim);font-size:.86em}
+</style>
+</helmet>
+<div class="af" style="width: 1600px; min-height: 1800px; padding: 40px 48px; background: #16181b; display: flex; flex-direction: column; gap: 26px">
+
+<div><h2 class="t1">The Manager's window: the title bar</h2><p class="weak" style="max-width: 1100px">The title bar stays the system's (Snap Layouts, the system menu, screen readers), and the app only sets its colours through DWM attributes. The proposal changes those colours and adds an inactive state and the progress of work.</p></div>
+
+<sc-for list="{{ strips }}" as="w" hint-placeholder-count="6">
+<div class="wrow">
+<div class="wf {{ w.frame }}">
+<div class="tbar {{ w.bar }}"><svg class="appic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><span>{{ w.title }}</span><span class="grow"></span><span class="cb"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"></path></svg></span><span class="cb"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5 .5h9v9h-9z"></path></svg></span><span class="cb x {{ w.hot }}"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"></path></svg></span></div>
+<div class="shell" style="height: 108px">
+<div class="side"><span class="btn solid play"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.play }}"></path></svg>Play EU4</span><span class="nav on"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.home }}"></path></svg>Overview</span></div>
+<div class="page" style="padding: 16px 24px; overflow: hidden; gap: 4px"><p class="t1">Ready to play</p><p class="weak">Anvil 1.29.0 is installed for EU4 1.37.5 (Steam).</p></div>
+</div>
+</div>
+<div class="col" style="gap: 6px">
+<p class="t2">{{ w.label }}</p>
+<p class="weak">{{ w.text }}</p>
+<sc-if value="{{ w.task }}" hint-placeholder-val="{{ false }}">
+<div class="tk"><span class="tkb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><i></i></span><span class="meta">The Manager's button on the taskbar while it works</span></div>
+</sc-if>
+</div>
+</div>
+</sc-for>
+
+<div class="col" style="gap: 10px">
+<p class="t2">What the app sets (DwmSetWindowAttribute in tools/manager/app/main.cpp)</p>
+<div class="pane spec">
+<span class="h">Attribute</span><span class="h">Today</span><span class="h">Proposal</span>
+<sc-for list="{{ spec }}" as="r" hint-placeholder-count="6">
+<span class="b">{{ r.a }}</span><span class="weak">{{ r.now }}</span><span>{{ r.next }}</span>
+</sc-for>
+</div>
+<p class="meta">Unchanged: the window style WS_OVERLAPPEDWINDOW, the anvil icon in the title bar, on the taskbar and in Alt+Tab, the window class background in the window colour (nothing white before the first frame), and the rejected title bar drawn by the app.</p>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":1800}}'>
+class Component extends DCLogic {
+renderVals() {
+const I = {
+play: 'M7 4.5v15l12-7.5z',
+home: 'M4 11l8-7 8 7M6 10v9h12v-9M10 19v-5h4v5',
+anvil: 'M3 8h17v2a3 3 0 0 1-3 3h-2v2l2 3v1H8v-1l2-3v-2H9a6 6 0 0 1-6-5z'
+};
+const strips = [
+['', 'old', '', 'Anvil Manager', 'Today (1.28 and 1.29)', 'The bar has the colour of the window (window) and the sidebar is darker (bg0): the icon and the name stand on another background than the navigation column under them. The border is line, about 1.3:1 against the window, so the edge of the window is lost on a dark desktop. The colours are set once, at start.'],
+['act', '', '', 'Anvil Manager', 'Proposal: active window', 'The bar in the colour of the sidebar (bg0) with a hairline under it: the title bar and the navigation make one L-shaped frame, and the page is the only lighter surface. The border of the active window is border, about 3:1 against the bar.'],
+['', 'idle', '', 'Anvil Manager', 'Proposal: inactive window', 'The title in dim, the border back to line. The same two attributes (34 and 36), set again on WM_NCACTIVATE. To check on Windows 11: whether the system dims the title by itself when the app gave its own text colour. The icon is the window icon and DWM cannot dim it; the drawing dims it only to show the state.'],
+['act', '', '', 'Updating Anvil - Anvil Manager', 'Work in progress', 'The window title says what is running: it also shows in Alt+Tab and in the taskbar preview. The taskbar button shows the progress (ITaskbarList3). An install takes seconds, but a benchmark series takes about 25 minutes, and the Manager is usually minimized then.'],
+['act', '', 'hot', 'Anvil Manager', 'Caption buttons', 'They stay the system buttons: 46 by 32 px at 100 % scale, and Close turns red under the pointer as everywhere in Windows. The app does not draw them, so window snapping, the system menu (Alt+Space) and screen readers work as everywhere. The decision of 14 November (variant B1) stands.'],
+['act sq', 'w10', '', 'Anvil Manager', 'Windows 10 (approximate drawing)', 'Windows 10 knows only the dark bar (attribute 20). Custom caption, text and border colours and rounded corners work from Windows 11, so the seam between the bar and the navigation stays here.']
+].map(([frame, bar, hot, title, label, text]) => ({ frame, bar, hot, title, label, text, task: title !== 'Anvil Manager' }));
+const spec = [
+['20 · dark mode', 'on', 'unchanged'],
+['33 · corners', 'rounded', 'unchanged'],
+['34 · border', 'line, always', 'border while the window is active; line while it is not'],
+['35 · caption', 'window #121110', 'bg0 #0b0a09, the colour of the sidebar'],
+['36 · caption text', 'text, always', 'text while the window is active; dim while it is not'],
+['Window title', '"Anvil Manager"', 'what is running, before the name: "Updating Anvil - Anvil Manager"'],
+['Taskbar', 'the icon alone', 'progress of an install and of a benchmark series']
+].map(([a, now, next]) => ({ a, now, next }));
+return { I, strips, spec };
+}
+}
+</script>
+</body>
+</html>

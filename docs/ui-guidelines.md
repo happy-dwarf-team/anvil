@@ -5,6 +5,8 @@ Rules for everything a player sees from Anvil: AnvilManager.exe, the in-game ove
 style of [`src/ui/imgui_colors.hpp`](../src/ui/imgui_colors.hpp); design §15 says what each
 one shows, this document says how. A pull request that changes a window, a tab, a panel or a
 player-facing string follows it, and its description says which rule it departs from and why.
+The design round accepted on 2026-12-03 ([ui-forge-2.md](ui-forge-2.md)) changes some of these
+rules; each of its pull requests rewrites them here as it lands, and until then they stand.
 
 The player is in the middle of a game or about to start one. Every screen answers, in this
 order: what does this do to my game, is it on now, and when does my change take effect.
