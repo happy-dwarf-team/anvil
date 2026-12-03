@@ -3636,6 +3636,103 @@ int main(int argc, char** argv) {
               !anvil_game::decode_constant_getter(five, 3, value));
     });
 
+    run("anvil-game.world: a lookup by id reads up to its unit or war, not the whole list", [&] {
+        FakeWorld& fake = *new FakeWorld;
+        fake.install(game.root, image);
+        fake.install_units(game.session, image);
+        const uintptr_t root = reinterpret_cast<uintptr_t>(game.root);
+        std::memcpy(image.base + 0x233FE78, &root, sizeof(root));
+        anvil_game::WorldLayout l;
+        l.root = image.address(0x233FE78);
+        l.countries_db = image.address(kCountriesDb);
+        l.bucket_mask = 0x3F, l.bucket_stride = 0x18, l.buckets = 0x148, l.bucket_count = 0x154, l.compared = 3;
+        l.countries = 0x118, l.country_index_shift = 32, l.country_tag = 0x20, l.tag_kind = 6, l.tag_valid = 7;
+        l.list_head = 0, l.list_count = 0x10, l.node_object = 0, l.node_next = 0x10, l.units = 0xD18, l.unit_id = 0x20;
+        l.wars = 0x1E30, l.war_count = 0x1E3C, l.war_attacker = 0x150, l.war_defender = 0x158, l.war_name = 0x28;
+
+        // RUS with 100 armies: the fake's army, each with an id of its own.
+        constexpr uint32_t kUnits = 100;
+        struct alignas(8) Army {
+            uint8_t bytes[0x260];
+        };
+        struct alignas(8) Node {
+            uint8_t bytes[0x20];
+        };
+        auto& armies = *new std::vector<Army>(kUnits);
+        auto& nodes = *new std::vector<Node>(kUnits);
+        for (uint32_t i = 0; i < kUnits; ++i) {
+            std::memcpy(armies[i].bytes, fake.army, sizeof fake.army);
+            FakeWorld::set(armies[i].bytes, 0x20, 0x0000100000000036ull + (uint64_t{i} << 32));
+            FakeWorld::set(nodes[i].bytes, 0, reinterpret_cast<uintptr_t>(armies[i].bytes));
+            FakeWorld::set(nodes[i].bytes, 0x10,
+                           i + 1 < kUnits ? reinterpret_cast<uintptr_t>(nodes[i + 1].bytes) : uintptr_t{0});
+        }
+        FakeWorld::set(fake.rus, 0xD18, reinterpret_cast<uintptr_t>(nodes[0].bytes));
+        FakeWorld::set(fake.rus, 0xD18 + 0x10, int32_t{kUnits});
+
+        std::vector<uint64_t> ids;
+        const auto reads = [] { return anvil_game::guarded_reads().reads; };
+        uint64_t at = reads();
+        CHECK(anvil_game::read_country_units(l, "RUS", ids) == ANVIL_OK && ids.size() == kUnits);
+        const uint64_t listing = reads() - at;
+        // One read per node (its object and next node together) and one per unit's id.
+        CHECK(listing <= 2 * kUnits + 16);
+
+        // A unit's name by its id: the walk stops at it, so the first unit costs the same in any list,
+        // and the cost grows with the unit's place in the list, by a node and an id each.
+        std::string name;
+        std::vector<uint64_t> cost;
+        for (const uint64_t id : ids) {
+            at = reads();
+            CHECK(anvil_game::read_unit_name(l, "RUS", id, name) == ANVIL_OK);
+            cost.push_back(reads() - at);
+        }
+        CHECK(cost.size() == kUnits && cost.front() <= 16 && cost.back() - cost.front() == 2 * (kUnits - 1));
+        // Every unit of the country, one by one: n * n reads, where reading the whole list each time made it
+        // 2.5 * n * n (the list, then the ids up to the unit).
+        uint64_t all = 0;
+        for (const uint64_t c : cost) all += c;
+        CHECK(all <= uint64_t{kUnits} * kUnits + 16 * kUnits);
+        // A unit that is not there reads the whole list once, and a broken list after the unit does not matter.
+        at = reads();
+        CHECK(anvil_game::read_unit_name(l, "RUS", 777, name) == ANVIL_ERROR_NOT_FOUND);
+        CHECK(reads() - at >= 2 * kUnits && reads() - at <= cost.back());
+        FakeWorld::set(nodes[kUnits - 1].bytes, 0x10, uintptr_t{0x10});  // an unreadable next node
+        CHECK(anvil_game::read_unit_name(l, "RUS", ids.front(), name) == ANVIL_OK &&
+              anvil_game::read_unit_name(l, "RUS", 777, name) == ANVIL_ERROR_INTERNAL &&
+              anvil_game::read_country_units(l, "RUS", ids) == ANVIL_ERROR_INTERNAL);
+        FakeWorld::set(nodes[kUnits - 1].bytes, 0x10, uintptr_t{0});
+        // A loop ends at the list's limit as garbage.
+        FakeWorld::set(nodes[kUnits - 1].bytes, 0x10, reinterpret_cast<uintptr_t>(nodes[0].bytes));
+        CHECK(anvil_game::read_unit_name(l, "RUS", 777, name) == ANVIL_ERROR_INTERNAL);
+        FakeWorld::set(nodes[kUnits - 1].bytes, 0x10, uintptr_t{0});
+
+        // 200 running wars, the fake's two first: a war is compared a block of 64 at a time up to it, so the
+        // first copies one block of the list and the last all of it, and none allocates.
+        constexpr int32_t kWars = 200;
+        auto& wars = *new std::vector<uintptr_t>(kWars);
+        for (int32_t i = 0; i < kWars; ++i) wars[i] = 0x10000 + 0x1000 * static_cast<uintptr_t>(i);
+        wars[0] = reinterpret_cast<uintptr_t>(fake.war_a);
+        wars[kWars - 1] = reinterpret_cast<uintptr_t>(fake.war_b);
+        FakeWorld::set(game.root, 0x1E30, reinterpret_cast<uintptr_t>(wars.data()));
+        FakeWorld::set(game.root, 0x1E3C, kWars);
+        const auto bytes = [] { return anvil_game::guarded_reads().bytes; };
+        AnvilGameWar war{};
+        uint64_t from = bytes();
+        CHECK(anvil_game::read_war(l, wars[0], war) == ANVIL_OK && std::strcmp(war.attacker.text, "RUS") == 0);
+        const uint64_t first = bytes() - from;
+        from = bytes();
+        CHECK(anvil_game::read_war(l, wars[kWars - 1], war) == ANVIL_OK && std::strcmp(war.attacker.text, "TUR") == 0);
+        const uint64_t last = bytes() - from;
+        CHECK(last - first == (kWars - 64) * 8);
+        CHECK(anvil_game::read_war(l, 0x1000, war) == ANVIL_ERROR_NOT_FOUND);
+        // What anvil-game's daily pass reads of a war it has just listed: the war alone, no lookup.
+        from = bytes();
+        CHECK(anvil_game::read_listed_war(l, wars[kWars - 1], war) == ANVIL_OK && bytes() - from == 16);
+        FakeWorld::set(game.root, 0x1E3C, int32_t{1});
+        FakeWorld::set(game.root, 0x1E30, reinterpret_cast<uintptr_t>(fake.wars));
+    });
+
     run("anvil-game.world: rulers, flags and variables", [&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));

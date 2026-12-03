@@ -369,6 +369,24 @@ AnvilResult read_war_side(const WorldLayout& l, std::uint64_t id, std::uint32_t 
 // first history entry dated after year 1, else 1 January of year 1.
 // ANVIL_ERROR_NOT_DECLARED when the build has no start date symbol.
 AnvilResult read_war_start(const WorldLayout& l, std::uint64_t id, std::int32_t& hours);
+// A war that read_war_ids has just listed, read without looking it up in the
+// list again: for anvil-game's own daily pass over the running wars, which
+// holds the list and runs no game code in between. An id from a plugin goes
+// through the reads above, which check it first.
+AnvilResult read_listed_war(const WorldLayout& l, std::uint64_t id, AnvilGameWar& out);
+AnvilResult read_listed_war_name(const WorldLayout& l, std::uint64_t id, std::string& utf8);
+AnvilResult read_listed_war_start(const WorldLayout& l, std::uint64_t id, std::int32_t& hours);
+
+#ifdef ANVIL_GAME_COUNT_READS
+// The guarded reads of game memory so far and the bytes they copied, for the
+// tests that count what a call costs. Built into the tests only, never into
+// the plugin.
+struct GuardedReads {
+    std::uint64_t reads = 0;
+    std::uint64_t bytes = 0;
+};
+GuardedReads guarded_reads();
+#endif
 
 AnvilResult read_modifier_id(const WorldLayout& l, std::string_view key, std::int32_t& id);
 AnvilResult read_country_modifier(const WorldLayout& l, std::string_view tag, std::int32_t id, std::int32_t& value);

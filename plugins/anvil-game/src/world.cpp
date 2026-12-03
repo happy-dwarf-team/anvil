@@ -20,7 +20,15 @@ constexpr std::size_t kMaxWarSide = 1024;      // likewise one side of a war
 constexpr std::int32_t kMaxWarHistory = 100000;  // likewise a war's history list
 constexpr std::int64_t kMaxModifiers = 65536;  // likewise the definitions
 
+#ifdef ANVIL_GAME_COUNT_READS
+GuardedReads g_reads;
+#endif
+
 bool read_raw(std::uintptr_t address, void* out, std::size_t size) {
+#ifdef ANVIL_GAME_COUNT_READS
+    ++g_reads.reads;
+    g_reads.bytes += size;
+#endif
     __try {
         std::memcpy(out, reinterpret_cast<const void*>(address), size);
         return true;
@@ -131,13 +139,34 @@ AnvilResult country_at(const WorldLayout& l, std::string_view text, std::uintptr
     return ANVIL_OK;
 }
 
+// The root's array of running wars and its count.
+AnvilResult war_range(const WorldLayout& l, std::uintptr_t& wars, std::int32_t& count) {
+    if (l.wars == 0) return ANVIL_ERROR_NOT_DECLARED;
+    std::uintptr_t root = 0;
+    if (!read_root(l, root) || !read(root + l.wars, wars) || !read(root + l.war_count, count) || count < 0 ||
+        count > kMaxWars || (count > 0 && wars == 0)) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+    return ANVIL_OK;
+}
+
 // `id` among the running wars: an id from a plugin is never read before this.
+// The array is compared a block at a time up to the war, so a lookup copies
+// only the entries before it and allocates nothing.
 AnvilResult war_at(const WorldLayout& l, std::uint64_t id) {
-    std::vector<std::uint64_t> ids;
-    const AnvilResult r = read_war_ids(l, ids);
-    if (r != ANVIL_OK) return r;
-    for (const std::uint64_t each : ids) {
-        if (each == id) return ANVIL_OK;
+    std::uintptr_t wars = 0;
+    std::int32_t count = 0;
+    if (const AnvilResult r = war_range(l, wars, count); r != ANVIL_OK) return r;
+    constexpr std::int32_t kBlock = 64;
+    std::uint64_t block[kBlock];
+    for (std::int32_t at = 0; at < count; at += kBlock) {
+        const std::int32_t n = (std::min)(kBlock, count - at);
+        if (!read_raw(wars + static_cast<std::uintptr_t>(at) * 8, block, static_cast<std::size_t>(n) * 8)) {
+            return ANVIL_ERROR_INTERNAL;
+        }
+        for (std::int32_t i = 0; i < n; ++i) {
+            if (block[i] == id) return ANVIL_OK;
+        }
     }
     return ANVIL_ERROR_NOT_FOUND;
 }
@@ -177,6 +206,10 @@ bool valid_utf8(std::string_view text) {
 }
 
 }  // namespace
+
+#ifdef ANVIL_GAME_COUNT_READS
+GuardedReads guarded_reads() { return g_reads; }
+#endif
 
 namespace {
 
@@ -441,13 +474,9 @@ AnvilResult read_country_provinces(const WorldLayout& l, std::string_view tag, s
 }
 
 AnvilResult read_war_ids(const WorldLayout& l, std::vector<std::uint64_t>& out) {
-    if (l.wars == 0) return ANVIL_ERROR_NOT_DECLARED;
-    std::uintptr_t root = 0, wars = 0;
+    std::uintptr_t wars = 0;
     std::int32_t count = 0;
-    if (!read_root(l, root) || !read(root + l.wars, wars) || !read(root + l.war_count, count) || count < 0 ||
-        count > kMaxWars || (count > 0 && wars == 0)) {
-        return ANVIL_ERROR_INTERNAL;
-    }
+    if (const AnvilResult r = war_range(l, wars, count); r != ANVIL_OK) return r;
     out.resize(static_cast<std::size_t>(count));
     if (count > 0 && !read_raw(wars, out.data(), out.size() * sizeof(std::uint64_t))) return ANVIL_ERROR_INTERNAL;
     return ANVIL_OK;
@@ -455,6 +484,10 @@ AnvilResult read_war_ids(const WorldLayout& l, std::vector<std::uint64_t>& out) 
 
 AnvilResult read_war(const WorldLayout& l, std::uint64_t id, AnvilGameWar& out) {
     if (const AnvilResult r = war_at(l, id); r != ANVIL_OK) return r;
+    return read_listed_war(l, id, out);
+}
+
+AnvilResult read_listed_war(const WorldLayout& l, std::uint64_t id, AnvilGameWar& out) {
     std::uint64_t attacker = 0, defender = 0;
     if (!read(id + l.war_attacker, attacker) || !read(id + l.war_defender, defender)) return ANVIL_ERROR_INTERNAL;
     out.id = id;
@@ -465,6 +498,10 @@ AnvilResult read_war(const WorldLayout& l, std::uint64_t id, AnvilGameWar& out) 
 
 AnvilResult read_war_name(const WorldLayout& l, std::uint64_t id, std::string& utf8) {
     if (const AnvilResult r = war_at(l, id); r != ANVIL_OK) return r;
+    return read_listed_war_name(l, id, utf8);
+}
+
+AnvilResult read_listed_war_name(const WorldLayout& l, std::uint64_t id, std::string& utf8) {
     std::string name;
     if (!read_string(id + l.war_name, name)) return ANVIL_ERROR_INTERNAL;
     utf8 = game_text_to_utf8(name);
@@ -493,6 +530,11 @@ AnvilResult read_war_side(const WorldLayout& l, std::uint64_t id, std::uint32_t 
 AnvilResult read_war_start(const WorldLayout& l, std::uint64_t id, std::int32_t& hours) {
     if (l.war_history == 0) return ANVIL_ERROR_NOT_DECLARED;
     if (const AnvilResult r = war_at(l, id); r != ANVIL_OK) return r;
+    return read_listed_war_start(l, id, hours);
+}
+
+AnvilResult read_listed_war_start(const WorldLayout& l, std::uint64_t id, std::int32_t& hours) {
+    if (l.war_history == 0) return ANVIL_ERROR_NOT_DECLARED;
     std::uintptr_t node = 0;
     if (!read(id + l.war_history, node)) return ANVIL_ERROR_INTERNAL;
     for (std::int32_t n = 0; node != 0; ++n) {
@@ -575,45 +617,81 @@ bool constant_of(const WorldLayout& l, std::uintptr_t object, std::uint32_t slot
     return read_raw(getter, code, sizeof code) && decode_constant_getter(code, sizeof code, value);
 }
 
-// The objects of one of the game's linked lists, in order.
-bool read_list(const WorldLayout& l, std::uintptr_t list, std::vector<std::uintptr_t>& out) {
+// A list node's object and next node, in one read when they lie close together
+// (0x10 apart in every build Anvil supports).
+bool read_node(const WorldLayout& l, std::uintptr_t node, std::uintptr_t& object, std::uintptr_t& next) {
+    const std::uint32_t low = (std::min)(l.node_object, l.node_next);
+    const std::uint32_t high = (std::max)(l.node_object, l.node_next);
+    if (high - low > 24) return read(node + l.node_object, object) && read(node + l.node_next, next);
+    unsigned char raw[32];
+    if (!read_raw(node + low, raw, high - low + 8)) return false;
+    std::memcpy(&object, raw + (l.node_object - low), sizeof object);
+    std::memcpy(&next, raw + (l.node_next - low), sizeof next);
+    return true;
+}
+
+enum class Walk { next, stop, fail };
+
+// Walks one of the game's linked lists in order, calling `visit` with each
+// object until it answers stop or fail. False when the list does not read as
+// one or `visit` failed.
+template <class Visit>
+bool walk_list(const WorldLayout& l, std::uintptr_t list, Visit&& visit) {
     std::uintptr_t node = 0;
     std::int32_t count = 0;
     if (!read(list + l.list_head, node) || !read(list + l.list_count, count) || count < 0 || count > kMaxListNodes) {
         return false;
     }
-    out.clear();
-    while (node != 0) {
-        if (static_cast<std::int32_t>(out.size()) >= kMaxListNodes) return false;  // a loop
+    for (std::int32_t n = 0; node != 0; ++n) {
+        if (n >= kMaxListNodes) return false;  // a loop
         std::uintptr_t object = 0, next = 0;
-        if (!read(node + l.node_object, object) || !read(node + l.node_next, next)) return false;
-        if (object != 0) out.push_back(object);
+        if (!read_node(l, node, object, next)) return false;
+        if (object != 0) {
+            const Walk w = visit(object);
+            if (w == Walk::fail) return false;
+            if (w == Walk::stop) return true;
+        }
         node = next;
     }
     return true;
 }
 
-AnvilResult country_unit_list(const WorldLayout& l, std::string_view tag, std::vector<std::uintptr_t>& units) {
+// The objects of one of the game's linked lists, in order.
+bool read_list(const WorldLayout& l, std::uintptr_t list, std::vector<std::uintptr_t>& out) {
+    out.clear();
+    return walk_list(l, list, [&](std::uintptr_t object) {
+        out.push_back(object);
+        return Walk::next;
+    });
+}
+
+// The country's list of units; NOT_DECLARED without the unit symbols.
+AnvilResult country_unit_list(const WorldLayout& l, std::string_view tag, std::uintptr_t& list) {
     if (l.units == 0) return ANVIL_ERROR_NOT_DECLARED;
     std::uintptr_t country = 0;
     std::uint64_t own = 0;
     if (const AnvilResult r = country_at(l, tag, country, own); r != ANVIL_OK) return r;
-    return read_list(l, country + l.units, units) ? ANVIL_OK : ANVIL_ERROR_INTERNAL;
+    list = country + l.units;
+    return ANVIL_OK;
 }
 
-// The unit of `tag` with `id`, found in that country's list.
+// The unit of `tag` with `id`, found in that country's list. The game keeps no
+// index of units by id (its own lookups walk the same list), so the walk stops
+// at the unit: a lookup reads the nodes before it, not the whole list.
 AnvilResult unit_at(const WorldLayout& l, std::string_view tag, std::uint64_t id, std::uintptr_t& unit) {
-    std::vector<std::uintptr_t> units;
-    if (const AnvilResult r = country_unit_list(l, tag, units); r != ANVIL_OK) return r;
-    for (const std::uintptr_t each : units) {
+    std::uintptr_t list = 0;
+    if (const AnvilResult r = country_unit_list(l, tag, list); r != ANVIL_OK) return r;
+    bool found = false;
+    const bool ok = walk_list(l, list, [&](std::uintptr_t each) {
         std::uint64_t own = 0;
-        if (!read(each + l.unit_id, own)) return ANVIL_ERROR_INTERNAL;
-        if (own == id) {
-            unit = each;
-            return ANVIL_OK;
-        }
-    }
-    return ANVIL_ERROR_NOT_FOUND;
+        if (!read(each + l.unit_id, own)) return Walk::fail;
+        if (own != id) return Walk::next;
+        unit = each;
+        found = true;
+        return Walk::stop;
+    });
+    if (!ok) return ANVIL_ERROR_INTERNAL;
+    return found ? ANVIL_OK : ANVIL_ERROR_NOT_FOUND;
 }
 
 // A province pointer as its ID, checked against the province array; 0 for none.
@@ -641,15 +719,16 @@ bool unit_kind(const WorldLayout& l, std::uintptr_t unit, std::uint32_t& kind) {
 }  // namespace
 
 AnvilResult read_country_units(const WorldLayout& l, std::string_view tag, std::vector<std::uint64_t>& out) {
-    std::vector<std::uintptr_t> units;
-    if (const AnvilResult r = country_unit_list(l, tag, units); r != ANVIL_OK) return r;
+    std::uintptr_t list = 0;
+    if (const AnvilResult r = country_unit_list(l, tag, list); r != ANVIL_OK) return r;
     out.clear();
-    for (const std::uintptr_t unit : units) {
+    const bool ok = walk_list(l, list, [&](std::uintptr_t unit) {
         std::uint64_t id = 0;
-        if (!read(unit + l.unit_id, id)) return ANVIL_ERROR_INTERNAL;
+        if (!read(unit + l.unit_id, id)) return Walk::fail;
         out.push_back(id);
-    }
-    return ANVIL_OK;
+        return Walk::next;
+    });
+    return ok ? ANVIL_OK : ANVIL_ERROR_INTERNAL;
 }
 
 AnvilResult read_unit(const WorldLayout& l, std::string_view tag, std::uint64_t id, AnvilGameUnit& out) {

@@ -784,7 +784,8 @@ typedef struct AnvilGameWorldService {
      * country and its id: ANVIL_ERROR_NOT_FOUND when the country has no unit
      * with that id (it was disbanded, merged or destroyed). All five answer
      * ANVIL_ERROR_NOT_DECLARED when a port declared the unit symbols absent.
-     * A read costs the country's list: a few hundred ns for a large one. */
+     * A read walks the country's list up to the unit: a few hundred ns at
+     * most for a large one. */
     AnvilResult (*country_units)(const char *tag, uint64_t *ids, uint32_t capacity, uint32_t *count);
     AnvilResult (*unit)(const char *tag, uint64_t id, AnvilGameUnit *out);
     /* The name the game shows ("1st Army"), in UTF-8 with a NUL. */

@@ -273,7 +273,8 @@ void publish_player(std::uint64_t session) {
 // The running wars of this day. Each war's address, start date and original
 // sides are read every day, since a later war may reuse the address; a war
 // already seen keeps the name read when it began. A read that fails skips the
-// day, so nothing looks ended.
+// day, so nothing looks ended. The list is read once: each war of it is read
+// where it lies, not looked up in the list again.
 void publish_wars(std::uint64_t session) {
     std::vector<std::uint64_t> ids;
     if (anvil_game::read_war_ids(g_world, ids) != ANVIL_OK) return;
@@ -282,8 +283,8 @@ void publish_wars(std::uint64_t session) {
     for (const std::uint64_t id : ids) {
         AnvilGameWar war{};
         WarSeen entry;
-        if (anvil_game::read_war(g_world, id, war) != ANVIL_OK) return;
-        const AnvilResult start = anvil_game::read_war_start(g_world, id, entry.start);
+        if (anvil_game::read_listed_war(g_world, id, war) != ANVIL_OK) return;
+        const AnvilResult start = anvil_game::read_listed_war_start(g_world, id, entry.start);
         if (start != ANVIL_OK && start != ANVIL_ERROR_NOT_DECLARED) return;
         entry.id = id;
         entry.attacker = war.attacker;
@@ -291,7 +292,7 @@ void publish_wars(std::uint64_t session) {
         const WarSeen* known = g_wars.find(session, id);
         if (known != nullptr && anvil_game::same_war(*known, entry)) {
             entry.name = known->name;
-        } else if (anvil_game::read_war_name(g_world, id, entry.name) != ANVIL_OK) {
+        } else if (anvil_game::read_listed_war_name(g_world, id, entry.name) != ANVIL_OK) {
             return;
         }
         seen.push_back(std::move(entry));
