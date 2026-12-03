@@ -6,6 +6,7 @@
 
 #include "core/catalog_signature.hpp"
 #include "core/json.hpp"
+#include "core/trusted_list.hpp"
 #include "test_support.hpp"
 
 #include <windows.h>
@@ -382,6 +383,55 @@ int main() {
                 CHECK(!check_fetched(built_in, CatalogFile::Trusted, again.sequence + 1).ok);
             }
         }
+    });
+
+    // Last: it notes accepted sequences of trusted.json for this run.
+    run("the list's copies take a download through the signature check (offer_download)", [] {
+        const TestKey key;
+        const TestKey stranger;
+        const PublicKey known = key.public_key();
+        trusted::Copies copies{trusted::List{}, {known}};
+        const std::string list = read(fs::path(ANVIL_SOURCE_DIR) / "tests" / "fixtures" / "catalog" / "trusted.json");
+        std::string lf = list;
+        std::erase(lf, '\r');
+
+        // A signed list: the freshest copy, approving under the opt-in, its sequence noted for the run.
+        ParseResult got = copies.offer_download(envelope("trusted.json", 7, lf, {{&key, key.id()}}),
+                                                trusted::Copies::Consent::OptIn, 0);
+        CHECK(got.list.has_value() && got.signature == Refusal::None && got.sequence == 7);
+        CHECK(got.signature_log == "signature by key " + key.id() + " verified, sequence 7");
+        CHECK(copies.freshest_kind() == trusted::Copies::Kind::Fetched && copies.approving() != nullptr);
+        CHECK(sequence_floor(CatalogFile::Trusted, 0) >= 7);
+
+        // Refused: a plain list, a stranger's signature, an older sequence, a newer envelope format.
+        trusted::Copies fresh{trusted::List{}, {known}};
+        got = fresh.offer_download(lf, trusted::Copies::Consent::OptIn, 0);
+        CHECK(!got.list && got.signature == Refusal::NotAnEnvelope && got.sequence == 0);
+        CHECK(got.error == "the signature check refused it: not an envelope");
+        CHECK(got.signature_log.rfind("refused by the signature check, not an envelope (", 0) == 0);
+        got = fresh.offer_download(envelope("trusted.json", 8, lf, {{&stranger, stranger.id()}}),
+                                   trusted::Copies::Consent::OptIn, 0);
+        CHECK(!got.list && got.signature == Refusal::NoValidSignature);
+        got = fresh.offer_download(envelope("trusted.json", 6, lf, {{&key, key.id()}}), trusted::Copies::Consent::OptIn, 0);
+        CHECK(!got.list && got.signature == Refusal::OlderSequence);  // below this run's 7
+        got = fresh.offer_download(envelope("trusted.json", 9, lf, {{&key, key.id()}}), trusted::Copies::Consent::OptIn, 12);
+        CHECK(!got.list && got.signature == Refusal::OlderSequence);  // below this game folder's 12
+        got = fresh.offer_download(envelope("trusted.json", 9, lf, {{&key, key.id()}}, 0, {}, 2),
+                                   trusted::Copies::Consent::OptIn, 0);
+        CHECK(!got.list && got.signature == Refusal::NewerSchema && got.newer_schema && fresh.newer_schema_seen());
+        CHECK(fresh.freshest_kind() == trusted::Copies::Kind::BuiltIn && fresh.approving() == nullptr);
+
+        // A signed payload that is not a valid list: the list's reader refuses it, no sequence noted.
+        got = fresh.offer_download(envelope("trusted.json", 20, "{\"schema\": 1}", {{&key, key.id()}}),
+                                   trusted::Copies::Consent::OptIn, 0);
+        CHECK(!got.list && got.signature == Refusal::None && got.sequence == 0 && !got.error.empty());
+        CHECK(sequence_floor(CatalogFile::Trusted, 0) < 20);
+
+        // Without keys the plain file is read, as before the first signing.
+        trusted::Copies plain{trusted::List{}};
+        got = plain.offer_download(lf, trusted::Copies::Consent::ReleaseCheck, 0);
+        CHECK(got.list.has_value() && got.sequence == 0 && plain.approving() == nullptr);
+        CHECK(got.signature_log == "read without a signature check: this build carries no catalog signing key");
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

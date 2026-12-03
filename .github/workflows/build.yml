@@ -372,14 +372,19 @@ jobs:
             if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --origin $origin failed ($($manager.ExitCode))" }
           }
           # The From mods line naming the copy of the team's list in use (the built-in copy is in every set
-          # above) and the release check's question (ADR 0016), in English, German and Japanese.
+          # above), a list and a catalog the signature check refused (ADR 0021) and the release check's
+          # question (ADR 0016), in English, German and Japanese.
           foreach ($lang in 'en', 'de', 'ja') {
-            foreach ($list in 'fetched', 'failed') {
+            foreach ($list in 'fetched', 'failed', 'unsigned') {
               $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
                 '--screenshot', "manager-screenshots/$lang-100-list-$list", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-                '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--list', $list, '--height', 1100)
+                '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', '#mods', '--list', $list, '--height', 1100)
               if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --list $list $lang failed ($($manager.ExitCode))" }
             }
+            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+              '--screenshot', "manager-screenshots/$lang-100-catalog-unsigned", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
+              '--lang', $lang, '--scale', 100, '--tab', 'Catalog', '--list', 'unsigned')
+            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --tab Catalog --list unsigned $lang failed ($($manager.ExitCode))" }
             $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
               '--screenshot', "manager-screenshots/$lang-100-ask-releases", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
               '--lang', $lang, '--scale', 100, '--tab', 'Anvil', '--ask-releases')

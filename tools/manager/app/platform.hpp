@@ -76,9 +76,13 @@ std::optional<Catalog> load_embedded_catalog(std::string& error);
 struct CatalogFetch {
     std::optional<Catalog> catalog;  // set when the reply validated
     std::string error;
+    bool signature_refused = false;  // the signature check refused the reply (ADR 0021)
+    int64_t sequence = 0;            // the accepted envelope's; 0 for a plain file
+    std::string signature_log;       // the check's words for anvil.log
     TeamListFetch list;  // the team's list, still to be offered to the run's copies
 };
-CatalogFetch fetch_catalog();
+// `seen`: this game folder's floor for plugins.json, from catalog-seen.toml.
+CatalogFetch fetch_catalog(int64_t seen);
 
 // The opt-in's request (ADR 0016 point 27): GET catalog/trusted.json of main
 // alone, at the Manager's start with Approve from the team's list on and when

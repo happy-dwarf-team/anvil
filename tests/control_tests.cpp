@@ -3,6 +3,7 @@
 // exclusions, the log tail and the service table the overlay calls.
 #include "core/anvil_toml_edit.hpp"
 #include "core/c_api.hpp"
+#include "core/catalog_signature.hpp"
 #include "core/control.hpp"
 #include "core/crash_history.hpp"
 #include "core/discovery.hpp"
@@ -654,6 +655,17 @@ void control_tests() {
         CHECK(writes_of(svc).keep_withdrawn(test_overlay(), "not-a-hash", &result) == ANVIL_ERROR_INVALID_ARGUMENT && result.saved == 0 &&
               result.error[0] != '\0');
         CHECK(writes_of(svc).keep_withdrawn(test_overlay(), nullptr, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+
+        // The signed catalog (ADR 0021): the overlay records an accepted sequence, raised only.
+        CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "trusted.json", 7, &result) == ANVIL_OK && result.saved == 1);
+        CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "trusted.json", 5, &result) == ANVIL_OK);
+        CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "plugins.json", 3, &result) == ANVIL_OK);
+        CHECK(trusted::read_catalog_seen(anvil).trusted == 7 && trusted::read_catalog_seen(anvil).plugins == 3);
+        CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "keys.json", 9, &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
+              result.error[0] != '\0');
+        CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "trusted.json", 0, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(writes_of(svc).record_catalog_seen(test_overlay(), nullptr, 9, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(trusted::read_catalog_seen(anvil).trusted == 7);
         fs::remove_all(dir);
     });
 

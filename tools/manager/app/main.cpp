@@ -9,13 +9,14 @@
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
 //                    [--tab <name>] [--select <plugin>|#mods] [--build <id>]
 //                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed|denied|elevating]
-//                    [--origin <case>] [--list fetched|failed] [--team-list <file>]... [--ask-releases]
+//                    [--origin <case>] [--list fetched|failed|unsigned] [--team-list <file>]... [--ask-releases]
 //                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
 //       writes <dir>/<tab>.png and exits; it reads the folder and writes nothing
 //       else. --build takes a fixture's eu4.exe for that game build; --origin gives the
 //       selected plugin and the prompts a sample case of the origin card (manager_app.hpp),
-//       --list the From mods line a sample copy of the team's list, --team-list hands a
+//       --list the From mods line a sample copy of the team's list (unsigned: the list and the
+//       Catalog tab's catalog failed the signature check), --team-list hands a
 //       copy of the team's list over as a fetch would (its warnings), --ask-releases the
 //       Anvil page the release check's question.
 #include "core/log.hpp"

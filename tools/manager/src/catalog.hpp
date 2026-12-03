@@ -15,9 +15,10 @@ namespace anvil::manager {
 // zip. The Manager carries the copy of its build (resource ANVIL_CATALOG)
 // and fetches the one on main only on the player's click. A zip is installed
 // only when its size and SHA-256 equal the pin; CI verified the pin's
-// attestation when it was merged (catalog/update.py --check).
+// attestation when it was merged (catalog/update.py --check). The request is
+// trusted::catalog_fetch_path(CatalogFile::Plugins): the signed envelope once
+// this build knows a signing key (ADR 0021), the plain file before.
 inline constexpr const wchar_t* kCatalogHost = L"raw.githubusercontent.com";
-inline constexpr const wchar_t* kCatalogPath = L"/happy-dwarf-team/anvil/main/catalog/plugins.json";
 inline constexpr int64_t kCatalogSchema = 1;
 inline constexpr const char* kCatalogDownloadPrefix = "https://github.com/happy-dwarf-team/";
 inline constexpr const char* kCatalogPagePrefix = "https://anvil.happydwarf.dev/";

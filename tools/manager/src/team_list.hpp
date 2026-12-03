@@ -21,9 +21,8 @@ namespace anvil::manager {
 // and warns; it approves nothing. With the opt-in Approve from the team's list
 // (`trusted_list` in anvil.toml) the Manager also reads it alone, at its start
 // and when the player turns the opt-in on, and only that list approves.
-inline constexpr const wchar_t* kTeamListPath = L"/happy-dwarf-team/anvil/main/catalog/trusted.json";
-inline constexpr std::string_view kTeamListUrl =
-    "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json";
+// The request is trusted::catalog_fetch_path(CatalogFile::Trusted): the signed
+// envelope once this build knows a signing key (ADR 0021), the plain file before.
 // The list keeps at most 10 versions per plugin that are not withdrawn and
 // every withdrawn one; a few MiB is far beyond any real copy.
 inline constexpr size_t kMaxTeamListBytes = 4u << 20;
@@ -51,15 +50,20 @@ bool approves(TeamListConsent consent);
 struct TeamListTaken {
     bool replaced = false;  // a list that validated is now the freshest copy
     std::string error;      // why not: the request's error or the reader's refusal
+    bool signature_refused = false;  // the reader's refusal was the signature check's (ADR 0021)
+    int64_t sequence = 0;            // the accepted envelope's, for catalog-seen.toml; 0 for a plain file
     AnvilLogLevel level = ANVIL_LOG_INFO;
     std::string log;        // the message of the anvil.log line
 };
 
 // Offers the reply to `copies` under its consent (the release check's shows
-// and warns, the opt-in's also approves) and words the result for anvil.log:
-// the URL, the consent and the result, e.g. "team's list: GET <url> (release
-// check) -> 200, 12 versions of 4 plugins, 1 blocked".
-TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent, trusted::Copies& copies);
+// and warns, the opt-in's also approves), through the signature check with
+// `seen`, this game folder's floor from catalog-seen.toml, and words the
+// result for anvil.log: the URL, the consent and the result, e.g. "team's
+// list: GET <url> (release check) -> 200, 12 versions of 4 plugins, 1
+// blocked; ...; read without a signature check: ...".
+TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent, trusted::Copies& copies,
+                             int64_t seen = 0);
 
 // The anvil.log line of a Manager start that asks for nothing: the release
 // check is off, so only the copy built into this Manager is used.
@@ -74,12 +78,15 @@ struct LocalTime {
 struct TeamListState {
     std::optional<LocalTime> fetched_at;  // when the copy in use was fetched; none: the built-in copy
     std::string error;                    // the last request's failure or refusal; "" when it validated
+    bool signature_refused = false;       // the last request's list failed the signature check
 };
 
 // The From mods line naming the copy in use (ADR 0016 point 30, #650 point 8,
 // #645's words): "The team's list: from GitHub, today 18:02." / "The team's
 // list: the copy that came with Anvil 1.29.0." / with `warning`, "The team's
-// list: couldn't download it ({reason}). Using the copy from Anvil 1.29.0."
+// list: couldn't download it ({reason}). Using the copy from Anvil 1.29.0." /
+// with `warning`, after a signature refusal (ADR 0021 point 5), "The team's
+// list didn't pass Anvil's signature check, so it approved nothing."
 // `anvil_version` is this Manager's, whose build carries the built-in copy.
 struct TeamListLine {
     std::string text;

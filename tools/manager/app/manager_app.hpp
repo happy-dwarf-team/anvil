@@ -54,7 +54,8 @@ public:
         // withdrawn-security|withdrawn-crash|withdrawn-gameplay|withdrawn-other|withdrawn-crash-kept|blocked),
         // until the team's list's reader fills them; "" for what plugin.toml says.
         std::string origin;
-        // The copy of the team's list the From mods line names (--list fetched|failed); "" for the built-in copy.
+        // The copy of the team's list the From mods line names (--list fetched|failed|unsigned); "" for the
+        // built-in copy.
         std::string list;
         // Draw the release check's question on the Anvil page (--ask-releases).
         bool ask_releases = false;
@@ -265,6 +266,7 @@ private:
     // The catalog (ADR 0002): the Manager's own list until the player fetches main's.
     std::optional<Catalog> catalog_;
     std::string catalog_error_;  // why the built-in list or the last fetch was refused
+    bool catalog_signature_refused_ = false;  // the last fetch failed the signature check (ADR 0021)
     bool catalog_fetched_ = false;
     bool catalog_by_check_ = false;  // the fetch, pending or done, is the release check's and not a click
     std::future<CatalogFetch> catalog_pending_;
@@ -282,6 +284,11 @@ private:
     // Offers a reply to the run's copies, logs the request and, when the copy
     // in use changed, reads the folder again for its source levels and warnings.
     void take_list(const TeamListFetch& fetch, TeamListConsent consent);
+    // ADR 0021 point 4: this game folder's floor for `file` (catalog-seen.toml),
+    // and an accepted envelope's sequence recorded there while no game of the
+    // folder runs (ADR 0013's one-writer rule; the overlay records it meanwhile).
+    int64_t seen_floor(trusted::CatalogFile file) const;
+    void record_seen(trusted::CatalogFile file, int64_t sequence);
     // Approve from the team's list (ADR 0016 points 17, 24): the opt-in's
     // requests in this run and the approvals the list made. The Manager
     // approves once per folder it shows, at its start (or once the game of

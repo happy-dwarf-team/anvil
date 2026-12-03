@@ -1,5 +1,6 @@
 #include "control.hpp"
 #include "c_api.hpp"
+#include "catalog_signature.hpp"
 
 #include "anvil_toml_edit.hpp"
 #include "crash.hpp"
@@ -477,6 +478,16 @@ AnvilResult svc_keep_withdrawn(AnvilPlugin* self, const char* hash, AnvilControl
     return r;
 }
 
+AnvilResult svc_record_catalog_seen(AnvilPlugin* self, const char* file, int64_t sequence, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (file == nullptr || sequence < 1) return ANVIL_ERROR_INVALID_ARGUMENT;
+    std::string error;
+    const AnvilResult r = g_control->record_catalog_seen(file, sequence, self->name, error);
+    if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
+    copy_error(out, error);
+    return r;
+}
+
 const AnvilControlWrites* svc_writes(AnvilPlugin* self) { return g_control != nullptr ? g_control->writes(self) : nullptr; }
 
 uint64_t svc_generation() { return g_control != nullptr ? g_control->generation() : 0; }
@@ -510,6 +521,7 @@ const AnvilControlWrites kWrites{
     c_api<writing<svc_set_trusted_list>>,
     c_api<writing<svc_approve_mod_plugin_by_list>>,
     c_api<writing<svc_revoke_mod_plugin_declined>>,
+    c_api<writing<svc_record_catalog_seen>>,
 };
 
 const AnvilControlService kService{
@@ -985,6 +997,26 @@ AnvilResult Control::keep_withdrawn(std::string_view hash, std::string_view by, 
     }
     Log::instance().write(ANVIL_LOG_INFO, "anvil", by_line("the player keeps using the withdrawn version " + std::string(hash) +
                                                                " (withdrawn-kept.txt): no more reminders at start", by));
+    return ANVIL_OK;
+}
+
+AnvilResult Control::record_catalog_seen(std::string_view file, int64_t sequence, std::string_view by, std::string& error) {
+    trusted::CatalogFile which = trusted::CatalogFile::Trusted;
+    if (file == trusted::plain_name(trusted::CatalogFile::Plugins)) {
+        which = trusted::CatalogFile::Plugins;
+    } else if (file != trusted::plain_name(trusted::CatalogFile::Trusted)) {
+        error = "'" + std::string(file) + "' is not a signed catalog file";
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    std::lock_guard lock(mutex_);
+    if (!trusted::record_catalog_seen(sources_.anvil_dir, which, sequence, error)) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot record " + std::string(file) + "'s sequence in catalog-seen.toml: " + error);
+        return ANVIL_ERROR_INTERNAL;
+    }
+    Log::instance().write(ANVIL_LOG_INFO, "anvil",
+                          by_line(std::string(file) + ": the signed sequence " + std::to_string(sequence) +
+                                      " is this game folder's floor (catalog-seen.toml)",
+                                  by));
     return ANVIL_OK;
 }
 

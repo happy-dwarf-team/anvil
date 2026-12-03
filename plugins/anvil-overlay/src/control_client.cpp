@@ -468,6 +468,16 @@ std::string ControlClient::approve_mod_plugin_by_list(const ModRow& plugin) cons
     return result_text(writes_->approve_mod_plugin_by_list(self_, plugin.index, plugin.hash.c_str(), &out), out);
 }
 
+std::string ControlClient::record_catalog_seen(const std::string& file, int64_t sequence) const {
+    if (writes_ == nullptr) return kNoWrites;
+    if (writes_->size < offsetof(AnvilControlWrites, record_catalog_seen) + sizeof(void*)) {
+        return "this Anvil cannot record a catalog sequence";
+    }
+    AnvilControlResult out{};
+    out.size = sizeof(out);
+    return result_text(writes_->record_catalog_seen(self_, file.c_str(), sequence, &out), out);
+}
+
 std::string ControlClient::revoke_mod_plugin_declined(const ModRow& plugin) const {
     if (!has_opt_in_calls()) return revoke_mod_plugin(plugin);
     if (writes_ == nullptr) return kNoWrites;
