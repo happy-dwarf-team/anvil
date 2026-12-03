@@ -5,9 +5,10 @@
 //   AnvilManager.exe [--game <EU4 folder>]
 //   AnvilManager.exe --check-package          exit code 0 when the package and the catalog it carries are sound
 //   AnvilManager.exe --remove-after-exit <exe> <pid>   (internal: the uninstall's last step)
+//   AnvilManager.exe --elevated-step <folder> <sha256>   (internal: one step as administrator, elevation.hpp)
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
 //                    [--tab <name>] [--select <plugin>|#mods] [--build <id>]
-//                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed]
+//                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed|denied|elevating]
 //                    [--origin <case>] [--list fetched|failed] [--team-list <file>]... [--ask-releases]
 //                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
@@ -20,6 +21,7 @@
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "core/trusted_list.hpp"
+#include "elevation.hpp"
 #include "i18n/cjk_font.hpp"
 #include "i18n/message.hpp"
 #include "i18n/translate.hpp"
@@ -449,6 +451,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (args[i] == L"--remove-after-exit" && i + 2 < args.size()) {
             return run_remove_after_exit(args[i + 1], static_cast<DWORD>(std::wcstoul(args[i + 2].c_str(), nullptr, 10)));
         }
+        // No window: the step, its result, the exit.
+        if (args[i] == L"--elevated-step" && i + 2 < args.size()) return run_elevated_step_command(args[i + 1], args[i + 2]);
         if (args[i] == L"--game" && i + 1 < args.size()) game = absolute_folder(args[++i]);
         if (args[i] == L"--screenshot" && i + 1 < args.size()) shot_options().out = args[++i];
         if (args[i] == L"--tab" && i + 1 < args.size()) shot_options().tab = anvil::narrow(args[++i]);

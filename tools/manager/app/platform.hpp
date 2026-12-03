@@ -49,10 +49,6 @@ bool copy_to_clipboard(HWND owner, std::string_view utf8);
 // empty (design §15).
 bool launch_game(const std::filesystem::path& gog_program);
 
-// Starts this exe again as administrator for `game_dir` (the player answers
-// Windows' prompt); false when that did not happen.
-bool restart_elevated(const std::filesystem::path& game_dir);
-
 // After an uninstall that ran from <EU4>\AnvilManager.exe: a copy of the
 // Manager in the temporary folder waits for this process to end (without a
 // time limit), then removes `exe`. The copy is removed at the next start of a Manager.

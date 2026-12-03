@@ -8,6 +8,7 @@
 #include "core/semver.hpp"
 #include "core/trusted_list.hpp"
 #include "core/withdrawn_kept.hpp"
+#include "files.hpp"
 #include "i18n/cjk_font.hpp"
 #include "i18n/translate.hpp"
 #include "mods.hpp"
@@ -391,6 +392,9 @@ void ManagerApp::poll() {
     if (download_pending_.valid() && download_pending_.wait_for(0s) == std::future_status::ready) {
         downloaded(download_pending_.get());
     }
+    if (elevated_pending_.valid() && elevated_pending_.wait_for(0s) == std::future_status::ready) {
+        elevated(elevated_pending_.get());
+    }
     const auto now = steady_clock::now();
     // The screenshot mode draws the folder alone: another game running on this machine would change the
     // picture and show its private path.
@@ -498,10 +502,23 @@ void ManagerApp::set_list_opt_in(bool on) {
         return;
     }
     std::string error;
-    if (!set_trusted_list(game_ / "anvil" / "anvil.toml", on, error)) {
-        failed(tr("anvil.toml was not changed"), error, error.find("error 5)") != std::string::npos);
+    const fs::path toml = game_ / "anvil" / "anvil.toml";
+    if (!set_trusted_list(toml, on, error)) {
+        std::optional<Elevation> retry;
+        if (error.find("error 5)") != std::string::npos) {
+            retry = write_retry(
+                kPlayerToml, read_text_file(toml, 4u << 20),
+                [on](const fs::path& copy, std::string& e) { return set_trusted_list(copy, on, e); },
+                tr("anvil.toml was not changed"), [this, on](const ElevatedResult&) { list_opt_in_written(on); });
+        }
+        failed(tr("anvil.toml was not changed"), error, std::move(retry));
         return;
     }
+    list_opt_in_written(on);
+    refresh();
+}
+
+void ManagerApp::list_opt_in_written(bool on) {
     log_to_folder(ANVIL_LOG_INFO, on ? "the player turned on Approve from the team's list (trusted_list in anvil.toml)"
                                      : "the player turned off Approve from the team's list (trusted_list in anvil.toml); "
                                        "its approvals stay");
@@ -514,7 +531,6 @@ void ManagerApp::set_list_opt_in(bool on) {
         }
         list_due_ = true;
     }
-    refresh();
 }
 
 void ManagerApp::take_list(const TeamListFetch& fetch, TeamListConsent consent) {
@@ -531,7 +547,9 @@ void ManagerApp::take_list(const TeamListFetch& fetch, TeamListConsent consent) 
 
 // A benchmark series locks every page but its own; a zip dropped or downloaded
 // meanwhile must not change the plugins between its starts.
-bool ManagerApp::read_only() const { return running_ || pending_.valid() || benchmark_.busy(); }
+bool ManagerApp::read_only() const {
+    return running_ || pending_.valid() || benchmark_.busy() || elevated_pending_.valid();
+}
 
 bool ManagerApp::anvil_installed() const {
     return snapshot_ && snapshot_->installation && snapshot_->installation->dll == Installation::Dll::Anvil;
@@ -554,6 +572,20 @@ void ManagerApp::draw() {
         }
         page_ = "Benchmark";
         benchmark_.show_send_outcome(game_, outcome);
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_ == "denied" && settled()) {
+        // An install Windows refused, with the offer to retry it as administrator.
+        const std::string what = tr("Anvil was not fully installed");
+        Elevation e;
+        e.step.game = game_;
+        e.what = what;
+        failed(what, std::string(kManagerExe) + ": " + trf("{0} (error {1})", {tr("cannot copy the Manager"), "5"}),
+               std::move(e));
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_ == "elevating" && settled()) {
+        shot_elevating_ = true;
         shot_dialog_.clear();
     }
     if (shot_dialog_ == "approve" && settled() && snapshot_ && snapshot_->report) {
@@ -1049,7 +1081,7 @@ void ManagerApp::draw_anvil_tab() {
             if (write_link(start_menu_link(), game_ / kManagerExe, error)) {
                 in_start_menu_ = true;
             } else {
-                failed(tr("The Start menu entry was not added"), error, false);
+                failed(tr("The Start menu entry was not added"), error);
             }
         }
     }
@@ -1253,7 +1285,7 @@ void ManagerApp::draw_approve_modal() {
             ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
             approve_.reset();
-            failed(tr("The plugin was not approved"), error, false);
+            failed(tr("The plugin was not approved"), error);
             refresh();
             return;
         }
@@ -1524,20 +1556,44 @@ void ManagerApp::run_plan() {
     const ApplyResult result = apply_plan(*package_, pending.plan, game_, exe_);
     refresh();
     if (!result.ok) {
-        failed(pending.uninstall ? tr("Anvil was not fully uninstalled") : tr("Anvil was not fully installed"),
+        const std::string what = pending.uninstall ? tr("Anvil was not fully uninstalled") : tr("Anvil was not fully installed");
+        std::optional<Elevation> retry;
+        if (result.access_denied) {
+            // The options the player chose; the elevated copy plans again from the folder as it is then.
+            Elevation e;
+            e.step.kind = ElevatedStep::Kind::Plan;
+            e.step.game = game_;
+            e.step.uninstall = pending.uninstall;
+            e.step.everything = remove_everything_;
+            e.step.restore_backup = restore_backup_;
+            e.step.replace_foreign_dll = replace_foreign_dll_;
+            e.what = what;
+            e.done = [this, uninstall = pending.uninstall](const ElevatedResult& r) {
+                plan_done(uninstall, r.manager_left, r.manager_scheduled);
+            };
+            retry = std::move(e);
+        }
+        failed(what,
                result.error + (result.done > 0 ? "\n\n" + std::string(tr("The steps before it are done; run it again once "
                                                                         "the cause is fixed."))
                                                : std::string()),
-               result.access_denied);
+               std::move(retry));
         return;
     }
-    if (pending.uninstall) {
+    plan_done(pending.uninstall, result.manager_left, false);
+}
+
+void ManagerApp::plan_done(bool uninstall, bool manager_left, bool removed_at_restart) {
+    if (uninstall) {
         remove_link(start_menu_link(), game_ / kManagerExe);
         start_menu_game_.clear();
     }
-    if (!pending.uninstall) {
+    if (!uninstall) {
         show_message(tr("Done"), trf("Anvil {0} is installed. Start the game to load your plugins.", {package_->version}));
-    } else if (result.manager_left) {
+    } else if (manager_left && removed_at_restart) {
+        show_message(tr("Done"), tr("Anvil is uninstalled. AnvilManager.exe in the game folder goes when Windows restarts."));
+        close_after_message_ = true;
+    } else if (manager_left) {
         const bool scheduled = remove_after_exit(game_ / kManagerExe);
         show_message(tr("Done"), scheduled ? tr("Anvil is uninstalled. The Manager closes now and removes its copy in "
                                                 "the game folder.")
@@ -1624,11 +1680,26 @@ void ManagerApp::install_zip() {
     }
     const PluginInstallResult result = install_plugin_zip(*zip_, *zip_check_, game_);
     const std::string id = zip_check_->id;
+    std::optional<Elevation> retry;
+    if (!result.ok && result.access_denied && !zip_check_->hash.empty()) {
+        // The bytes the player confirmed; the elevated copy checks them again and installs only them.
+        Elevation e;
+        e.step.kind = ElevatedStep::Kind::PluginZip;
+        e.step.game = game_;
+        e.step.plugin_id = id;
+        e.step.plugin_hash = zip_check_->hash;
+        e.zip = zip_->bytes();
+        e.what = tr("The plugin was not installed");
+        e.done = [this, id](const ElevatedResult& r) {
+            show_message(tr("Done"), trf("{0} is installed in {1}. It loads when the game starts.", {id, "anvil/plugins/" + r.folder}));
+        };
+        retry = std::move(e);
+    }
     zip_.reset();
     zip_check_.reset();
     refresh();
     if (!result.ok) {
-        failed(tr("The plugin was not installed"), result.error, result.access_denied);
+        failed(tr("The plugin was not installed"), result.error, std::move(retry));
         return;
     }
     show_message(tr("Done"), trf("{0} is installed in {1}. It loads when the game starts.",
@@ -1646,15 +1717,64 @@ void ManagerApp::dropped(const fs::path& file) {
 void ManagerApp::show_message(std::string title, std::string text) {
     message_title_ = std::move(title);
     message_text_ = std::move(text);
-    offer_elevation_ = false;
+    elevation_.reset();
     open_message_ = true;
 }
 
-void ManagerApp::failed(const std::string& what, const std::string& error, bool access_denied) {
-    show_message(what, error + (access_denied ? "\n\n" + std::string(tr("Windows refused access to the game folder. The "
-                                                                        "Manager can start again as administrator and retry."))
-                                              : std::string()));
-    offer_elevation_ = access_denied;
+void ManagerApp::failed(const std::string& what, const std::string& error, std::optional<Elevation> retry) {
+    show_message(what, error + (retry ? "\n\n" + std::string(tr("Windows refused access to the game folder. The Manager can "
+                                                                "run this step again as administrator: Windows asks you "
+                                                                "first, and the rest of the Manager keeps running as you."))
+                                      : std::string()));
+    elevation_ = std::move(retry);
+}
+
+std::optional<ManagerApp::Elevation> ManagerApp::write_retry(const std::string& target, const std::optional<std::string>& base,
+                                                             const std::function<bool(const fs::path&, std::string&)>& edit,
+                                                             std::string what, std::function<void(const ElevatedResult&)> done) {
+    if (!write_target_problem(target).empty()) return std::nullopt;
+    wchar_t temp[MAX_PATH + 1] = {};
+    if (GetTempPathW(MAX_PATH + 1, temp) == 0) return std::nullopt;
+    // A folder of its own, so the edit's temporary file lands beside the copy.
+    const fs::path folder = fs::path(temp) / (L"AnvilManager-edit-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                                              std::to_wstring(GetTickCount64()));
+    if (!CreateDirectoryW(folder.c_str(), nullptr)) return std::nullopt;
+    const fs::path copy = folder / fs::path(widen(target)).filename();
+    std::string error;
+    std::optional<Elevation> retry;
+    if ((!base || write_file_atomic(copy, *base, error)) && edit(copy, error)) {
+        std::error_code ec;
+        Elevation e;
+        e.step.kind = ElevatedStep::Kind::WriteFile;
+        e.step.game = game_;
+        e.step.target = target;
+        e.step.expected_sha256 = base ? sha256_bytes(base->data(), base->size()) : std::string();
+        e.step.remove = !fs::exists(copy, ec);
+        if (const auto content = e.step.remove ? std::optional<std::string>("") : read_text_file(copy, 4u << 20)) {
+            e.step.content = *content;
+            e.what = std::move(what);
+            e.done = std::move(done);
+            retry = std::move(e);
+        }
+    }
+    remove_tree(folder);
+    return retry;
+}
+
+void ManagerApp::elevated(ElevatedRun run) {
+    std::optional<Elevation> step = std::move(elevating_);
+    elevating_.reset();
+    refresh();
+    if (!step) return;
+    if (run.cancelled) {
+        show_message(tr("Nothing changed"), tr("Windows did not run the step as administrator."));
+    } else if (!run.result) {
+        failed(step->what, run.error);
+    } else if (!run.result->ok) {
+        failed(step->what, run.result->error);
+    } else if (step->done) {
+        step->done(*run.result);
+    }
 }
 
 void ManagerApp::draw_modals() {
@@ -1673,15 +1793,31 @@ void ManagerApp::draw_modals() {
     next_modal(36);
     if (begin_dialog("###message", message_title_)) {
         wrapped(message_text_);
-        // [OK] [Restart as administrator]: the one that only closes first.
-        const DialogAnswer answer = offer_elevation_ ? dialog_row(tr("OK"), tr("Restart as administrator")) : dialog_row(nullptr, tr("OK"));
-        if (offer_elevation_ && answer == DialogAnswer::Act) {
-            if (restart_elevated(game_)) close_ = true;
+        // [OK] [Retry as administrator]: the one that only closes first.
+        const DialogAnswer answer = elevation_ ? dialog_row(tr("OK"), tr("Retry as administrator")) : dialog_row(nullptr, tr("OK"));
+        if (elevation_ && answer == DialogAnswer::Act) {
+            // Only this step runs elevated, in a copy of its own; this Manager waits for it.
+            elevating_ = std::move(elevation_);
+            elevation_.reset();
+            elevated_pending_ = std::async(std::launch::async, [window = window_, step = elevating_->step,
+                                                                 zip = std::move(elevating_->zip)] { return run_elevated(window, step, zip); });
             ImGui::CloseCurrentPopup();
         } else if (answer != DialogAnswer::None) {
             ImGui::CloseCurrentPopup();
             if (close_after_message_) close_ = true;
         }
+        ImGui::EndPopup();
+    }
+
+    // While the step runs as administrator, Windows' question first: no
+    // buttons, and the pages behind it are read-only (read_only()).
+    const bool elevating = elevated_pending_.valid() || shot_elevating_;
+    if (elevating && !ImGui::IsPopupOpen("###elevating")) ImGui::OpenPopup("###elevating");
+    next_modal(36);
+    if (begin_dialog("###elevating", tr("Running as administrator"))) {
+        wrapped(tr("Only this step runs as administrator, once you answer Windows. The rest of the Manager keeps "
+                   "running as you."));
+        if (!elevating) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }

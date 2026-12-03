@@ -214,21 +214,6 @@ bool launch_game(const fs::path& gog_program) {
     return reinterpret_cast<INT_PTR>(started) > 32;
 }
 
-bool restart_elevated(const fs::path& game_dir) {
-    const fs::path exe = own_exe_path();
-    // A folder ending in a backslash ("D:\") would escape the closing quote.
-    std::wstring folder = game_dir.wstring();
-    if (!folder.empty() && folder.back() == L'\\') folder += L'\\';
-    const std::wstring parameters = L"--game \"" + folder + L"\"";
-    SHELLEXECUTEINFOW info{sizeof(info)};
-    info.fMask = SEE_MASK_NOASYNC;
-    info.lpVerb = L"runas";
-    info.lpFile = exe.c_str();
-    info.lpParameters = parameters.c_str();
-    info.nShow = SW_SHOWNORMAL;
-    return ShellExecuteExW(&info) != FALSE;
-}
-
 bool remove_after_exit(const fs::path& exe) {
     wchar_t temp[MAX_PATH + 1] = {};
     if (GetTempPathW(MAX_PATH + 1, temp) == 0) return false;

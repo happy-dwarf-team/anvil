@@ -9,6 +9,7 @@
 #include "core/last_start.hpp"
 #include "core/plugin_translation.hpp"
 #include "core/settings.hpp"
+#include "elevation.hpp"
 #include "game.hpp"
 #include "install.hpp"
 #include "platform.hpp"
@@ -22,6 +23,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <optional>
@@ -169,9 +171,36 @@ private:
     std::string offer_id_, offer_version_;
     void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal on_refusal);
     void save_plugin_settings(size_t i);
+    void reread_settings_of(const std::string& id);
     void ask_remove(const std::string& folder);
     void show_message(std::string title, std::string text);
-    void failed(const std::string& what, const std::string& error, bool access_denied);
+    // "Retry as administrator" (design §15): the step Windows refused, run again
+    // as administrator by a copy of the Manager of its own (elevation.hpp) while
+    // this one stays as it is; `done` follows when it worked.
+    struct Elevation {
+        ElevatedStep step;
+        std::vector<uint8_t> zip;  // PluginZip: the bytes the player confirmed
+        std::string what;          // the title when it fails again ("The plugin was not installed")
+        std::function<void(const ElevatedResult&)> done;
+    };
+    // A message for a step that failed; with `retry`, the step Windows refused
+    // and the offer to run it again as administrator.
+    void failed(const std::string& what, const std::string& error, std::optional<Elevation> retry = std::nullopt);
+    // The retry of a refused write of one file below the game folder (`target`,
+    // '/'-separated): `edit` runs on a copy of `base` (the file as the Manager
+    // read it; nullopt: missing) in the temporary folder, and the elevated copy
+    // writes what that gives while the file still holds `base`. nullopt when
+    // the copy cannot be made or the edit fails on it.
+    std::optional<Elevation> write_retry(const std::string& target, const std::optional<std::string>& base,
+                                         const std::function<bool(const std::filesystem::path&, std::string&)>& edit,
+                                         std::string what, std::function<void(const ElevatedResult&)> done);
+    void elevated(ElevatedRun run);
+    // What follows a plan that worked, as it ran here or as administrator.
+    void plan_done(bool uninstall, bool manager_left, bool removed_at_restart);
+    // What follows the opt-in's switch written to anvil.toml.
+    void list_opt_in_written(bool on);
+    // One switch or opt-in of the Plugins tab written to `toml` (anvil.toml or its copy).
+    bool apply_toml_edit(const std::filesystem::path& toml, const anvil::ui::Edit& e, size_t i, std::string& error);
     std::string make_problem_report() const;
     void set_log_text(std::string text);
 
@@ -280,7 +309,10 @@ private:
 
     std::string message_title_;
     std::string message_text_;
-    bool offer_elevation_ = false;
+    std::optional<Elevation> elevation_;  // offered by the message shown
+    std::optional<Elevation> elevating_;  // runs as administrator now
+    std::future<ElevatedRun> elevated_pending_;
+    bool shot_elevating_ = false;  // the screenshot mode's waiting dialog
     bool open_message_ = false;
     bool open_plan_ = false;
     bool open_zip_ = false;

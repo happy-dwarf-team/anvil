@@ -36,6 +36,7 @@ add_library(anvil_manager_core STATIC
     src/benchmark_setup.cpp
     src/catalog.cpp
     src/crash_summaries.cpp
+    src/elevated_step.cpp
     src/game.cpp
     src/install.cpp
     src/mods.cpp
@@ -98,6 +99,7 @@ set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/manager.rc PROPERTIES
     OBJECT_DEPENDS "${ANVIL_MANAGER_PACKAGE};${ANVIL_MANAGER_CATALOG}")
 add_executable(anvil_manager WIN32
     app/benchmark_tab.cpp
+    app/elevation.cpp
     app/main.cpp
     app/manager_app.cpp
     app/plugins_tab.cpp

@@ -38,6 +38,7 @@ status = "checked"
 "Anvil is not installed (no version.dll). The anvil folder still has your plugins and settings: installing brings them back." = "Anvil nie jest zainstalowany (brak version.dll). W folderze anvil zostały twoje wtyczki i ustawienia: instalacja je przywróci."
 "Anvil is not installed in this folder: no plugins load." = "Anvil nie jest zainstalowany w tym folderze: żadna wtyczka się nie ładuje."
 "Anvil is not installed. The game starts as usual (vanilla)." = "Anvil nie jest zainstalowany. Gra uruchamia się jak zwykle (bez modyfikacji)."
+"Anvil is uninstalled. AnvilManager.exe in the game folder goes when Windows restarts." = { text = "Anvil jest odinstalowany. AnvilManager.exe w folderze gry zniknie po ponownym uruchomieniu Windowsa.", status = "draft" }
 "Anvil is uninstalled. Delete AnvilManager.exe in the game folder yourself once the Manager is closed." = "Anvil jest odinstalowany. Gdy zamkniesz Managera, usuń sam AnvilManager.exe z folderu gry."
 "Anvil is uninstalled. The Manager closes now and removes its copy in the game folder." = "Anvil jest odinstalowany. Manager zamknie się teraz i usunie swoją kopię z folderu gry."
 "Anvil is uninstalled. The game starts vanilla." = "Anvil jest odinstalowany. Gra uruchamia się bez modyfikacji."
@@ -301,6 +302,7 @@ status = "checked"
 "On" = { text = "Włączone", status = "draft" }
 "On the Anvil team's list" = { text = "Na liście zespołu Anvila", status = "draft" }
 "One of the team's own plugins. Code: {0} {1}" = { text = "Jedna z wtyczek samego zespołu. Kod: {0} {1}", status = "draft" }
+"Only this step runs as administrator, once you answer Windows. The rest of the Manager keeps running as you." = { text = "Tylko ten krok działa jako administrator, gdy odpowiesz Windowsowi. Reszta Managera dalej działa na twoim koncie.", status = "draft" }
 "Open" = "Otwórz"
 "Open an Anvil issue" = "Zgłoś problem z Anvilem"
 "Open its page" = "Otwórz stronę"
@@ -369,17 +371,18 @@ status = "checked"
 "Reset the settings of {0}" = { text = "Przywróć ustawienia: {0}", status = "draft" }
 "Reset to defaults..." = { text = "Przywróć domyślne...", status = "draft" }
 "Reset {0} to defaults" = { text = "Przywróć domyślne: {0}", status = "draft" }
-"Restart as administrator" = "Uruchom ponownie jako administrator"
 "Restart game..." = { text = "Uruchom grę ponownie...", status = "draft" }
 "Restart now" = { text = "Uruchom ponownie teraz", status = "draft" }
 "Restore {0} from the backup" = "Przywróć {0} z kopii zapasowej"
 "Result" = "Wynik"
+"Retry as administrator" = { text = "Spróbuj jako administrator", status = "draft" }
 "Review" = "Przejrzyj"
 "Review the report and send..." = "Przejrzyj raport i wyślij..."
 "Revoke" = { text = "Cofnij", status = "draft" }
 "Revoke approval..." = { text = "Cofnij zatwierdzenie...", status = "draft" }
 "Revoke {0}?" = { text = "Cofnąć zatwierdzenie {0}?", status = "draft" }
 "Revoke..." = { text = "Cofnij...", status = "draft" }
+"Running as administrator" = { text = "Działa jako administrator", status = "draft" }
 "Running on battery: starts may be slower" = "Zasilanie z baterii: uruchomienia mogą być wolniejsze"
 "Runs in normal games and ironman." = { text = "Działa w zwykłych grach i w trybie ironman.", status = "draft" }
 "Runs in normal games and multiplayer." = { text = "Działa w zwykłych grach i w grze wieloosobowej.", status = "draft" }
@@ -551,7 +554,8 @@ status = "checked"
 "Windows build {0}; antivirus: {1}" = "Windows w kompilacji {0}; antywirus: {1}"
 "Windows could not open steam://rungameid/236850. Is Steam installed?" = "Windows nie mógł otworzyć steam://rungameid/236850. Czy Steam jest zainstalowany?"
 "Windows could not open {0}." = "Windows nie mógł otworzyć {0}."
-"Windows refused access to the game folder. The Manager can start again as administrator and retry." = "Windows odmówił dostępu do folderu gry. Manager może uruchomić się ponownie jako administrator i spróbować jeszcze raz."
+"Windows did not run the step as administrator." = { text = "Windows nie uruchomił tego kroku jako administrator.", status = "draft" }
+"Windows refused access to the game folder. The Manager can run this step again as administrator: Windows asks you first, and the rest of the Manager keeps running as you." = { text = "Windows odmówił dostępu do folderu gry. Manager może wykonać ten krok jeszcze raz jako administrator: Windows najpierw zapyta, a reszta Managera dalej działa na twoim koncie.", status = "draft" }
 "With {0}: {1}" = "Z {0}: {1}"
 "Withdrawn from the team's list" = { text = "Wycofana z listy zespołu", status = "draft" }
 "Withdrawn from the team's list · breaks the game" = { text = "Wycofana z listy zespołu · psuje grę", status = "draft" }

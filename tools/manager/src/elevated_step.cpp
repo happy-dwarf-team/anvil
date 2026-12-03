@@ -1,0 +1,363 @@
+#include "elevated_step.hpp"
+
+#include "core/crash_history.hpp"
+#include "core/game_build.hpp"
+#include "core/log.hpp"
+#include "core/plugin_id.hpp"
+#include "files.hpp"
+#include "game.hpp"
+#include "i18n/message.hpp"
+#include "i18n/translate.hpp"
+#include "plugin_zip.hpp"
+
+#include <windows.h>
+
+#include <toml++/toml.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+
+namespace anvil::manager {
+namespace {
+
+namespace fs = std::filesystem;
+using i18n::tr;
+
+constexpr int kSchema = 1;
+constexpr size_t kMaxRequestBytes = 4u << 20;     // anvil.toml and a settings file are far smaller
+constexpr size_t kMaxZipBytes = 256u << 20;       // the zip check's own limit (design §15)
+constexpr const wchar_t* kRequestFile = L"request.toml";
+constexpr const wchar_t* kResultFile = L"result.toml";
+constexpr const wchar_t* kZipFile = L"plugin.zip";
+
+std::string utf8(const fs::path& path) {
+    const auto u8 = path.u8string();
+    return std::string(u8.begin(), u8.end());
+}
+
+fs::path from_utf8(std::string_view text) { return fs::path(std::u8string(text.begin(), text.end())); }
+
+bool same_hex(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+    }
+    return true;
+}
+
+bool is_link(const fs::path& path) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
+std::optional<std::vector<uint8_t>> read_bytes(const fs::path& file, size_t limit) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::vector<uint8_t> bytes;
+    char buffer[1 << 16];
+    while (in.read(buffer, sizeof(buffer)) || in.gcount() > 0) {
+        bytes.insert(bytes.end(), buffer, buffer + in.gcount());
+        if (bytes.size() > limit) return std::nullopt;
+    }
+    return bytes;
+}
+
+const char* kind_name(ElevatedStep::Kind kind) {
+    switch (kind) {
+    case ElevatedStep::Kind::Plan: return "plan";
+    case ElevatedStep::Kind::PluginZip: return "plugin_zip";
+    case ElevatedStep::Kind::WriteFile: return "write_file";
+    }
+    return "";
+}
+
+std::optional<ElevatedStep::Kind> kind_named(std::string_view name) {
+    for (const auto kind : {ElevatedStep::Kind::Plan, ElevatedStep::Kind::PluginZip, ElevatedStep::Kind::WriteFile}) {
+        if (name == kind_name(kind)) return kind;
+    }
+    return std::nullopt;
+}
+
+ElevatedResult refused(std::string error) {
+    ElevatedResult result;
+    result.error = std::move(error);
+    return result;
+}
+
+ElevatedResult run_plan(const ElevatedStep& step, const Package& package, const fs::path& manager_exe,
+                        ScheduleRemoval schedule_removal) {
+    const Installation installation = inspect_installation(package, step.game, manager_exe);
+    const Plan plan = step.uninstall ? plan_uninstall(package, installation, step.everything,
+                                                      step.restore_backup && installation.backup.has_value())
+                                     : plan_install(package, installation, step.game, manager_exe, step.replace_foreign_dll);
+    if (!plan.refused.empty()) return refused(plan.refused);
+    const ApplyResult applied = apply_plan(package, plan, step.game, manager_exe);
+    ElevatedResult result;
+    result.ok = applied.ok;
+    result.error = applied.error;
+    result.access_denied = applied.access_denied;
+    result.done = applied.done;
+    result.manager_left = applied.manager_left;
+    if (applied.manager_left && schedule_removal != nullptr) {
+        result.manager_scheduled = schedule_removal(step.game / kManagerExe);
+    }
+    return result;
+}
+
+ElevatedResult run_plugin_zip(const ElevatedStep& step, const fs::path& folder, const Package& package) {
+    // The bytes are read once and checked: what is installed is what the player confirmed.
+    auto bytes = read_bytes(folder / kZipFile, kMaxZipBytes);
+    if (!bytes) return refused("the zip to install cannot be read");
+    if (!same_hex(sha256_bytes(bytes->data(), bytes->size()), step.zip_sha256)) {
+        return refused("the zip changed after you confirmed it");
+    }
+    std::string error;
+    auto zip = ZipArchive::open(std::move(*bytes), error);
+    if (!zip) return refused(error);
+    // Unpacked for the check in the game folder, which this step may write,
+    // rather than in the temporary folder, which any program of the player may.
+    const fs::path temp = step.game / "anvil" / "data" / "anvil" / "manager";
+    const PluginZipCheck check = check_plugin_zip(*zip, step.game, temp, package.standard_plugins);
+    if (!check.error.empty()) return refused(check.error);
+    if (check.id != step.plugin_id || !same_hex(check.hash, step.plugin_hash)) {
+        return refused("the zip changed after you confirmed it");
+    }
+    const PluginInstallResult installed = install_plugin_zip(*zip, check, step.game);
+    ElevatedResult result;
+    result.ok = installed.ok;
+    result.error = installed.error;
+    result.access_denied = installed.access_denied;
+    result.folder = utf8(installed.folder.filename());
+    return result;
+}
+
+ElevatedResult run_write_file(const ElevatedStep& step) {
+    // No link below the game folder is followed: each part that exists is checked.
+    fs::path at = step.game;
+    for (const auto& part : fs::path(widen(step.target))) {
+        at /= part;
+        if (is_link(at)) return refused(utf8(at.lexically_relative(step.game)) + " is a link; nothing was written");
+    }
+    const fs::path file = step.game / fs::path(widen(step.target)).make_preferred();
+    std::error_code ec;
+    const bool exists = fs::exists(file, ec);
+    const std::string now = exists ? sha256_file(file) : std::string();
+    if ((exists && now.empty()) || !same_hex(now, step.expected_sha256)) {
+        return refused(step.target + " changed since the Manager read it; nothing was written");
+    }
+    ElevatedResult result;
+    if (step.remove) {
+        result.ok = !exists || DeleteFileW(file.c_str()) != FALSE;
+        if (!result.ok) {
+            const DWORD code = GetLastError();
+            result.error = "cannot remove " + step.target + " (error " + std::to_string(code) + ")";
+            result.access_denied = code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION;
+        }
+        return result;
+    }
+    result.ok = write_file_atomic(file, step.content, result.error, &result.access_denied);
+    return result;
+}
+
+template <typename T>
+T value_or(const toml::table& table, std::string_view key, T fallback) {
+    return table[key].value_or(fallback);
+}
+
+}  // namespace
+
+std::string write_target_problem(std::string_view target) {
+    if (target == kPlayerToml) return {};
+    // anvil/data/<id>/settings.toml
+    constexpr std::string_view prefix = "anvil/data/";
+    constexpr std::string_view suffix = "/settings.toml";
+    if (target.starts_with(prefix) && target.ends_with(suffix) && target.size() > prefix.size() + suffix.size()) {
+        const std::string_view id = target.substr(prefix.size(), target.size() - prefix.size() - suffix.size());
+        if (is_valid_plugin_id(id)) return {};
+    }
+    return "not a file the Manager writes: " + std::string(target);
+}
+
+std::string write_step_request(const fs::path& folder, ElevatedStep step, const std::vector<uint8_t>* zip,
+                               std::string& error) {
+    if (step.kind == ElevatedStep::Kind::PluginZip) {
+        if (zip == nullptr) {
+            error = "no zip for the step";
+            return {};
+        }
+        step.zip_sha256 = sha256_bytes(zip->data(), zip->size());
+        const std::string_view bytes(reinterpret_cast<const char*>(zip->data()), zip->size());
+        if (step.zip_sha256.empty() || !write_file_atomic(folder / kZipFile, bytes, error)) {
+            if (error.empty()) error = "cannot hash the zip";
+            return {};
+        }
+    }
+    toml::table table;
+    table.insert("schema", kSchema);
+    table.insert("kind", kind_name(step.kind));
+    table.insert("game", utf8(step.game));
+    table.insert("language", i18n::language_code(i18n::language()));
+    switch (step.kind) {
+    case ElevatedStep::Kind::Plan:
+        table.insert("uninstall", step.uninstall);
+        table.insert("everything", step.everything);
+        table.insert("restore_backup", step.restore_backup);
+        table.insert("replace_foreign_dll", step.replace_foreign_dll);
+        break;
+    case ElevatedStep::Kind::PluginZip:
+        table.insert("zip_sha256", step.zip_sha256);
+        table.insert("plugin_id", step.plugin_id);
+        table.insert("plugin_hash", step.plugin_hash);
+        break;
+    case ElevatedStep::Kind::WriteFile:
+        table.insert("target", step.target);
+        table.insert("expected_sha256", step.expected_sha256);
+        table.insert("content", step.content);
+        table.insert("remove", step.remove);
+        break;
+    }
+    std::ostringstream text;
+    text << table << "\n";
+    const std::string bytes = text.str();
+    if (!write_file_atomic(folder / kRequestFile, bytes, error)) return {};
+    return sha256_bytes(bytes.data(), bytes.size());
+}
+
+std::optional<ElevatedStep> read_step_request(const fs::path& folder, std::string_view expected_sha256, std::string& error) {
+    const auto bytes = read_bytes(folder / kRequestFile, kMaxRequestBytes);
+    if (!bytes) {
+        error = "cannot read the request";
+        return std::nullopt;
+    }
+    if (expected_sha256.empty() || !same_hex(sha256_bytes(bytes->data(), bytes->size()), expected_sha256)) {
+        error = "the request is not the one Windows asked about";
+        return std::nullopt;
+    }
+    toml::table table;
+    try {
+        table = toml::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+    } catch (const toml::parse_error& e) {
+        error = "the request does not parse: " + std::string(e.description());
+        return std::nullopt;
+    }
+    if (value_or<int64_t>(table, "schema", 0) != kSchema) {
+        error = "the request is of another schema";
+        return std::nullopt;
+    }
+    const auto kind = kind_named(value_or<std::string>(table, "kind", ""));
+    if (!kind) {
+        error = "the request names no known step";
+        return std::nullopt;
+    }
+    ElevatedStep step;
+    step.kind = *kind;
+    step.game = from_utf8(value_or<std::string>(table, "game", ""));
+    std::error_code ec;
+    if (!step.game.is_absolute() || !fs::is_regular_file(step.game / "eu4.exe", ec)) {
+        error = "the request's game folder has no eu4.exe";
+        return std::nullopt;
+    }
+    if (const auto language = i18n::language_named(value_or<std::string>(table, "language", "en"))) i18n::set_language(*language);
+    switch (step.kind) {
+    case ElevatedStep::Kind::Plan:
+        step.uninstall = value_or(table, "uninstall", false);
+        step.everything = value_or(table, "everything", false);
+        step.restore_backup = value_or(table, "restore_backup", false);
+        step.replace_foreign_dll = value_or(table, "replace_foreign_dll", false);
+        break;
+    case ElevatedStep::Kind::PluginZip:
+        step.zip_sha256 = value_or<std::string>(table, "zip_sha256", "");
+        step.plugin_id = value_or<std::string>(table, "plugin_id", "");
+        step.plugin_hash = value_or<std::string>(table, "plugin_hash", "");
+        if (step.zip_sha256.size() != 64 || !is_valid_plugin_id(step.plugin_id) || step.plugin_hash.empty()) {
+            error = "the request's zip is not described";
+            return std::nullopt;
+        }
+        break;
+    case ElevatedStep::Kind::WriteFile:
+        step.target = value_or<std::string>(table, "target", "");
+        step.expected_sha256 = value_or<std::string>(table, "expected_sha256", "");
+        step.content = value_or<std::string>(table, "content", "");
+        step.remove = value_or(table, "remove", false);
+        if (const std::string problem = write_target_problem(step.target); !problem.empty()) {
+            error = problem;
+            return std::nullopt;
+        }
+        if (!step.expected_sha256.empty() && step.expected_sha256.size() != 64) {
+            error = "the request's expected SHA-256 is not one";
+            return std::nullopt;
+        }
+        break;
+    }
+    return step;
+}
+
+ElevatedResult run_step(const ElevatedStep& step, const fs::path& folder, const Package& package, const fs::path& manager_exe,
+                        ScheduleRemoval schedule_removal) {
+    if (step.kind != ElevatedStep::Kind::WriteFile && game_running(step.game)) {
+        return refused(tr("EU4 is running from this folder. Close it first."));
+    }
+    switch (step.kind) {
+    case ElevatedStep::Kind::Plan: return run_plan(step, package, manager_exe, schedule_removal);
+    case ElevatedStep::Kind::PluginZip: return run_plugin_zip(step, folder, package);
+    case ElevatedStep::Kind::WriteFile: return run_write_file(step);
+    }
+    return refused("unknown step");
+}
+
+bool write_step_result(const fs::path& folder, const ElevatedResult& result, std::string& error) {
+    if (is_link(folder)) {
+        error = "the step's folder is a link";
+        return false;
+    }
+    toml::table table;
+    table.insert("ok", result.ok);
+    table.insert("error", result.error);
+    table.insert("access_denied", result.access_denied);
+    table.insert("done", static_cast<int64_t>(result.done));
+    table.insert("manager_left", result.manager_left);
+    table.insert("manager_scheduled", result.manager_scheduled);
+    table.insert("folder", result.folder);
+    std::ostringstream text;
+    text << table << "\n";
+    const std::string bytes = text.str();
+    // CREATE_NEW: a file or link already at that name is never written through.
+    const HANDLE file = CreateFileW((folder / kResultFile).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        error = "cannot create the result (error " + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+    DWORD written = 0;
+    const bool ok = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size();
+    CloseHandle(file);
+    if (!ok) error = "cannot write the result";
+    return ok;
+}
+
+std::optional<ElevatedResult> read_step_result(const fs::path& folder, std::string& error) {
+    const auto text = read_text_file(folder / kResultFile, 1u << 20);
+    if (!text) {
+        error = "the step left no result";
+        return std::nullopt;
+    }
+    try {
+        const toml::table table = toml::parse(*text);
+        ElevatedResult result;
+        result.ok = value_or(table, "ok", false);
+        result.error = value_or<std::string>(table, "error", "");
+        result.access_denied = value_or(table, "access_denied", false);
+        result.done = static_cast<size_t>(std::max<int64_t>(0, value_or<int64_t>(table, "done", 0)));
+        result.manager_left = value_or(table, "manager_left", false);
+        result.manager_scheduled = value_or(table, "manager_scheduled", false);
+        result.folder = value_or<std::string>(table, "folder", "");
+        return result;
+    } catch (const toml::parse_error& e) {
+        error = "the step's result does not parse: " + std::string(e.description());
+        return std::nullopt;
+    }
+}
+
+}  // namespace anvil::manager
