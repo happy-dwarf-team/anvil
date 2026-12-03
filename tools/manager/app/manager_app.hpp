@@ -17,6 +17,7 @@
 #include "plugins_snapshot.hpp"
 #include "ui/log_view.hpp"
 #include "ui/plugin_model.hpp"
+#include "ui/plugins_host.hpp"
 #include "ui/plugins_view.hpp"
 #include "ui/setting_field.hpp"
 
@@ -34,9 +35,10 @@
 
 namespace anvil::manager {
 
-// Where a plugin from a mod comes from, and what it waits for or does, in the player's words.
+// Where a plugin from a mod comes from, in the player's words.
 std::string mod_source(const cli::GameModPlugin& p);
-std::string mod_state_text(const cli::GameReport& report, const cli::GameModPlugin& p);
+// A plugin from a mod as the shared host logic reads it (src/ui/plugins_host.hpp).
+anvil::ui::ModEntry mod_entry_of(const cli::GameReport& report, const cli::GameModPlugin& p);
 
 // The Manager's window contents (design §15, issue #59): one ImGui frame per
 // draw(). Everything that reads the game folder at length (hashes, anvil
@@ -162,10 +164,8 @@ private:
     size_t plugin_index(std::string_view id) const;  // SIZE_MAX when not in plugins_
     void draw_setting_control(size_t i, size_t s, bool disabled);
     void draw_plugins_confirm();
-    void draw_mod_approval(size_t i);
     // The team's warnings (design §15, "The detail"): Revoke..., Keep using it,
     // and what a revocation did, under the card of the entry it was made in.
-    void ask_revoke(size_t i);
     void keep_withdrawn(const std::string& hash);
     std::string revoked_entry_, revoked_name_;
     // The offer after an approval of a listed version with the opt-in off (design §14).

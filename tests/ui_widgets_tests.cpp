@@ -10,6 +10,7 @@
 #include "ui/frame_recovery.hpp"
 #include "ui/origin_view.hpp"
 #include "ui/plugin_widgets.hpp"
+#include "ui/plugins_host.hpp"
 #include "ui/plugins_view.hpp"
 #include "ui/setting_field.hpp"
 
@@ -129,6 +130,42 @@ struct OptInHost final : anvil::ui::PluginsHost {
     std::string shown_value(std::size_t, std::size_t, const std::string& value) const override { return value; }
     std::optional<anvil::ui::ListOptIn> list_opt_in() const override { return state; }
     void set_list_opt_in(bool on) override { written.push_back(on); }
+};
+
+// An app's shell over the shared host logic (src/ui/plugins_host.hpp): it gives
+// the facts of its plugins from mods and records what it is asked to carry out.
+struct ShellHost final : anvil::ui::ModsHost {
+    anvil::ui::Snapshot snapshot;
+    anvil::ui::PluginsTab plugins_tab;
+    std::vector<std::optional<anvil::ui::ModEntry>> mods;  // by the snapshot's index
+    bool game = false;
+    bool list = false;
+    bool list_switch = true;
+    std::string offer, offer_of;
+    std::vector<std::pair<std::string, bool>> approvals;  // the question's title, the offer
+    std::vector<std::pair<std::size_t, bool>> revoked;    // the plugin, declined
+
+    bool read_only() const override { return false; }
+    void apply(const std::vector<anvil::ui::Edit>&, anvil::ui::OnRefusal) override {}
+    bool known(std::size_t) const override { return true; }
+    void draw_setting_control(std::size_t, std::size_t, bool) override {}
+    std::string shown_value(std::size_t, std::size_t, const std::string& value) const override { return value; }
+    bool in_game() const override { return game; }
+
+    const anvil::ui::Snapshot& model() const override { return snapshot; }
+    anvil::ui::PluginsTab& tab() override { return plugins_tab; }
+    std::optional<anvil::ui::ModEntry> mod_entry(std::size_t i) const override { return mods[i]; }
+    LocalFacts local_facts(std::size_t) const override { return {true, "Ada"}; }
+    bool list_on() const override { return list; }
+    bool has_list_switch() const override { return list_switch; }
+    void ask_approve(std::size_t, const anvil::ui::ModEntry&, anvil::ui::Confirm question, bool offer_it) override {
+        approvals.emplace_back(question.title, offer_it);
+    }
+    std::function<void()> revoke_action(std::size_t i, bool declined) override {
+        return [this, i, declined] { revoked.emplace_back(i, declined); };
+    }
+    std::string& offer_id() override { return offer; }
+    const std::string& offer_version() const override { return offer_of; }
 };
 
 const char* kRepository = "https://github.com/example/fixture-plugin";
@@ -761,6 +798,239 @@ int main() {
         CHECK(anvil::ui::shown_flag(true) == "on" && anvil::ui::shown_flag(false) == "off");
         CHECK(anvil::ui::shown_option("High", "high") == "High" && anvil::ui::shown_option("", "high") == "high");
         CHECK(anvil::ui::shown_key("Ctrl+F12") == "Ctrl+F12" && anvil::ui::shown_key("") == "no key");
+    });
+
+    // The host logic both apps share (src/ui/plugins_host.hpp).
+    run("host: the state of a plugin from a mod, in the overlay's words and in the Manager's", [] {
+        using anvil::ui::ModState;
+        using Two = std::pair<std::string, std::string>;
+        anvil::ui::ModEntry m;
+        m.version = "2.4.0";
+        m.approved_version = "2.3.0";
+        const auto both = [&](ModState state) {
+            m.state = state;
+            return std::pair(anvil::ui::mod_state_text(m, true), anvil::ui::mod_state_text(m, false));
+        };
+        CHECK(both(ModState::Conflict) == Two("conflict", "conflict: does not load"));
+        CHECK(both(ModState::Shadowed) ==
+              Two("a local plugin wins", "a plugin in anvil/plugins has this id and loads instead"));
+        CHECK(both(ModState::Invalid) == Two("cannot be approved", "cannot be approved: does not load"));
+        CHECK(both(ModState::Pending) == Two("waits for approval", "waits for approval: does not load"));
+        // Approved: the overlay knows whether it runs, the Manager why the next start leaves it out.
+        CHECK(both(ModState::Approved) == Two("approved", "approved: loads"));
+        m.loads = true;
+        CHECK(anvil::ui::mod_state_text(m, true) == "approved, loaded");
+        m.loads = false;
+        m.not_loading = "it needs anvil-game";
+        CHECK(anvil::ui::mod_state_text(m, false) == "approved, but it needs anvil-game");
+        // What the player decided in this game comes first there.
+        m.revoked_next = true;
+        CHECK(anvil::ui::mod_state_text(m, true) == "revoked from the next start");
+        m.approved_next = true;
+        CHECK(anvil::ui::mod_state_text(m, true) == "approved for the next start");
+    });
+
+    run("host: where the approval of a plugin from a mod stands", [] {
+        using anvil::ui::ModState;
+        anvil::ui::PluginSnap p;
+        p.origin = anvil::ui::Origin::FromMod;
+        anvil::ui::ModEntry m;
+        m.version = "2.4.0";
+        m.can_approve = true;
+        m.reason = "the reason";
+        // Waiting: a warning that says what waits, without the reason.
+        anvil::ui::ModApproval a = anvil::ui::mod_approval(m, p, false, false);
+        CHECK(a.shown && a.tone == anvil::ui::Tone::Warn && a.state == anvil::ui::waits_text("", "") && a.details.empty());
+        CHECK(a.can_approve && !a.can_revoke && !a.disabled);
+        m.state = ModState::UpdatePending;
+        m.approved_version = "2.3.0";
+        a = anvil::ui::mod_approval(m, p, true, false);
+        CHECK(a.state == anvil::ui::waits_text("2.4.0", "2.3.0") && a.disabled);
+        // A conflict: the state, the reason, and the other mods in both apps.
+        m.state = ModState::Conflict;
+        m.others = "Other Mod";
+        for (const bool in_game : {false, true}) {
+            a = anvil::ui::mod_approval(m, p, false, in_game);
+            CHECK(a.shown && a.tone == anvil::ui::Tone::Warn && a.state == anvil::ui::mod_state_text(m, in_game));
+            CHECK(a.details == (std::vector<std::string>{"the reason", "Other mods with this id: Other Mod"}));
+        }
+        // What `anvil check` finds follows them; a state that cannot load is an error.
+        m.state = ModState::Invalid;
+        m.others.clear();
+        m.problems = {"plugin.toml: no version"};
+        a = anvil::ui::mod_approval(m, p, false, false);
+        CHECK(a.tone == anvil::ui::Tone::Bad && a.details == (std::vector<std::string>{"the reason", "plugin.toml: no version"}));
+        // Approved and loading: nothing to say, and Revoke as a text button.
+        m = {};
+        m.state = ModState::Approved;
+        m.loads = true;
+        m.can_revoke = true;
+        p.approved = true;
+        a = anvil::ui::mod_approval(m, p, false, true);
+        CHECK(!a.shown && a.can_revoke && !a.can_approve);
+        // A version the team warns about: its Revoke is the danger button under the origin card.
+        p.source.blocked = anvil::ui::Blocked{"2026-12-07", "harmful"};
+        CHECK(!anvil::ui::mod_approval(m, p, false, true).can_revoke);
+        // Approved in this game: nothing more to approve.
+        m = {};
+        m.can_approve = true;
+        m.approved_next = true;
+        a = anvil::ui::mod_approval(m, p, false, true);
+        CHECK(!a.shown && !a.can_approve);
+    });
+
+    run("host: the approval line under a plugin from a mod", [] {
+        using anvil::ui::ApprovalLine;
+        anvil::ui::PluginSnap p;
+        p.approved = p.approved_in_effect = true;
+        anvil::ui::ModEntry m;
+        m.state = anvil::ui::ModState::Approved;
+        CHECK(!anvil::ui::mod_approval_line(m, p));  // no approval on file
+        m.approval = true;
+        m.approved_date = "2026-11-09T18:02:11Z";
+        CHECK(anvil::ui::mod_approval_line(m, p) == (ApprovalLine{"2026-11-09", false, false}));
+        // The Manager: the next start makes the approved copy first.
+        m.copy_missing = true;
+        CHECK(anvil::ui::mod_approval_line(m, p) == (ApprovalLine{"2026-11-09", true, false}));
+        m.copy_missing = false;
+        // Approved since the start, by the team's list.
+        p.approved_in_effect = false;
+        p.approved_by_list = true;
+        CHECK(anvil::ui::mod_approval_line(m, p) == (ApprovalLine{"2026-11-09", true, true}));
+        // An older approval of a plugin that waits again says nothing.
+        m.state = anvil::ui::ModState::Pending;
+        CHECK(!anvil::ui::mod_approval_line(m, p));
+        // The overlay: approved in this game, before any date is on file.
+        m.approval = false;
+        m.approved_next = true;
+        CHECK(anvil::ui::mod_approval_line(m, p) == (ApprovalLine{"", true, true}));
+    });
+
+    run("host: the approval prompt and the Revoke question", [] {
+        anvil::ui::ModEntry m;
+        m.id = "hello";
+        m.mod = "Hello Mod";
+        m.workshop_id = "3290499798";
+        m.authors = "Ada";
+        m.version = "2.4.0";
+        m.hash = "abc123";
+        m.changes_game = true;
+        m.modules = 2;
+        m.hooks = 3;
+        anvil::ui::OriginFacts origin;
+        origin.level = anvil::ui::SourceLevel::Verified;
+        anvil::ui::Confirm c = anvil::ui::approve_confirm(m, "Hello", origin);
+        CHECK(c.title == "New plugin from a mod" && c.button == "Approve" && c.prompt.has_value() && !c.action);
+        if (!c.prompt) return;
+        CHECK(c.prompt->name == "Hello" && c.prompt->version == "2.4.0" && c.prompt->old_version.empty());
+        CHECK(c.prompt->byline == anvil::ui::prompt_byline("Ada", "Hello Mod"));
+        CHECK(c.prompt->changes_game && c.prompt->modules == 2 && c.prompt->hooks == 3);
+        CHECK(c.prompt->origin.level == anvil::ui::SourceLevel::Verified);
+        CHECK(c.prompt->details == (std::vector<std::pair<std::string, std::string>>{
+                                       {"ID", "hello"}, {"Mod", anvil::ui::mod_detail("Hello Mod", "3290499798")}, {"Files hash", "abc123"}}));
+        m.state = anvil::ui::ModState::UpdatePending;
+        m.approved_version = "2.3.0";
+        c = anvil::ui::approve_confirm(m, "Hello", origin);
+        CHECK(c.title == "Plugin update from a mod" && c.prompt && c.prompt->old_version == "2.3.0");
+        // The card offers the opt-in for a version the list would approve, with the opt-in off.
+        CHECK(anvil::ui::offers_list(false, origin) && !anvil::ui::offers_list(true, origin));
+        CHECK(!anvil::ui::offers_list(false, anvil::ui::OriginFacts{}));
+
+        anvil::ui::Snapshot snapshot;
+        anvil::ui::PluginSnap p;
+        p.id = "hello";
+        p.name = "Hello";
+        p.origin = anvil::ui::Origin::FromMod;
+        p.approved = true;
+        snapshot.plugins = {p};
+        anvil::ui::RevokeQuestion q = anvil::ui::revoke_question_of(snapshot, 0, true);
+        CHECK(q.declined && q.confirm.title == "Revoke Hello?" && q.confirm.button == "Revoke");
+        CHECK(q.confirm.style == anvil::ui::ActStyle::Danger && q.confirm.lines.size() == 1);
+        CHECK(q.confirm.notes == std::vector<std::string>{"The team's list won't approve it again until you do."});
+        CHECK(anvil::ui::revoke_question_of(snapshot, 0, false).confirm.notes.empty());
+        // From a warning: not the player's refusal, so the list may approve another version.
+        snapshot.plugins[0].source.blocked = anvil::ui::Blocked{"2026-12-07", "harmful"};
+        q = anvil::ui::revoke_question_of(snapshot, 0, true);
+        CHECK(!q.declined && q.confirm.notes.empty());
+    });
+
+    run("host: a shell is asked to approve with the question, and to revoke after a yes", [] {
+        ShellHost host;
+        anvil::ui::PluginSnap waiting;
+        waiting.id = "hello";
+        waiting.name = "Hello";
+        waiting.origin = anvil::ui::Origin::FromMod;
+        waiting.source.level = anvil::ui::SourceLevel::Verified;
+        anvil::ui::PluginSnap approved = waiting;
+        approved.id = "second";
+        approved.name = "Second";
+        approved.approved = approved.approved_in_effect = true;
+        anvil::ui::PluginSnap local;
+        local.id = "mine";
+        host.snapshot.plugins = {waiting, approved, local};
+        anvil::ui::ModEntry first;
+        first.mod = "Hello Mod";
+        first.version = "1.0.0";
+        first.can_approve = true;
+        anvil::ui::ModEntry second;
+        second.mod = "Hello Mod";
+        second.state = anvil::ui::ModState::Approved;
+        second.loads = true;
+        second.approval = true;
+        second.approved_date = "2026-11-09T18:02:11Z";
+        second.can_revoke = true;
+        host.mods = {first, second, std::nullopt};
+        CHECK(!host.can_revoke(0) && host.can_revoke(1) && !host.can_revoke(2));
+
+        std::size_t shown = 0;
+        const auto body = [&] {
+            host.draw_facts(shown);
+            host.draw_approval(shown);
+            host.draw_revoked(shown);
+            host.plugins_tab.draw_confirm(host);
+        };
+        const ImVec2 size(600, 400);
+        const auto settle = [&] {  // a banner takes its height on its second frame
+            frame(ImVec2(-100, -100), body, size);
+            frame(ImVec2(-100, -100), body, size);
+        };
+        settle();
+        std::vector<ImRect> approve = items("Approve...");
+        CHECK(approve.size() == 1 && items("Revoke approval...").empty());
+        if (approve.size() != 1) return;
+        click(approve[0].GetCenter(), body, size);
+        // The version is one the list would approve and the opt-in is off: the shell is told to offer it.
+        CHECK(host.approvals == (std::vector<std::pair<std::string, bool>>{{"New plugin from a mod", true}}));
+        host.list_switch = false;  // an app without the switch never offers it
+        click(approve[0].GetCenter(), body, size);
+        CHECK(host.approvals.size() == 2 && !host.approvals.back().second);
+
+        // Revoke asks first; the shell's action runs on a yes, as the player's refusal.
+        shown = 1;
+        settle();
+        const std::vector<ImRect> revoke = items("Revoke approval...");
+        CHECK(revoke.size() == 1 && items("Approve...").empty());
+        if (revoke.size() != 1) return;
+        click(revoke[0].GetCenter(), body, size);
+        frame(ImVec2(-100, -100), body, size);
+        CHECK(host.revoked.empty());
+        const std::vector<ImRect> yes = items("Revoke");
+        CHECK(yes.size() == 1);
+        if (yes.size() == 1) click(yes[0].GetCenter(), body, size);
+        CHECK(host.revoked == (std::vector<std::pair<std::size_t, bool>>{{1, true}}));
+
+        // The offer on the approved plugin's card: Not now clears it.
+        host.offer = "second";
+        host.offer_of = "1.0.0";
+        settle();
+        const std::vector<ImRect> not_now = items("Not now");
+        CHECK(not_now.size() == 1);
+        if (not_now.size() == 1) click(not_now[0].GetCenter(), body, size);
+        CHECK(host.offer.empty());
+        // A plugin of anvil/plugins has neither part.
+        shown = 2;
+        settle();
+        CHECK(items("Approve...").empty() && items("Revoke approval...").empty());
     });
 
     ImGui::DestroyContext();

@@ -574,7 +574,7 @@ if(ANVIL_BUILD_TESTS)
     target_compile_definitions(anvil_ui_test_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_ENABLE_TEST_ENGINE)
     set_target_properties(anvil_ui_test_imgui PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
     add_executable(anvil_ui_widgets_tests tests/ui_widgets_tests.cpp src/ui/plugins_view.cpp src/ui/origin_view.cpp
-        src/ui/setting_field.cpp)
+        src/ui/setting_field.cpp src/ui/plugins_host.cpp)
     target_link_libraries(anvil_ui_widgets_tests PRIVATE anvil_ui_model anvil_i18n anvil_ui_test_imgui)
     if(MSVC)
         target_compile_options(anvil_ui_widgets_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
