@@ -841,6 +841,22 @@ int main() {
         CHECK(r.held('W', 0, false, false, false) == 0 && !r.down(VK_SHIFT));
     });
 
+    run("input: raw input that lifts a button or a key reaches the game", [] {
+        for (const int up : {RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_UP,
+                             RI_MOUSE_BUTTON_4_UP, RI_MOUSE_BUTTON_5_UP}) {
+            CHECK(raw_mouse_releases(static_cast<USHORT>(up)));
+            CHECK(raw_mouse_releases(static_cast<USHORT>(up | RI_MOUSE_WHEEL)));  // with other flags in the packet
+        }
+        // A press and a release of another button in one packet: the release goes on.
+        CHECK(raw_mouse_releases(RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_UP));
+        CHECK(!raw_mouse_releases(0));  // a move
+        CHECK(!raw_mouse_releases(RI_MOUSE_LEFT_BUTTON_DOWN) && !raw_mouse_releases(RI_MOUSE_RIGHT_BUTTON_DOWN));
+        CHECK(!raw_mouse_releases(RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN));
+        CHECK(!raw_mouse_releases(RI_MOUSE_WHEEL) && !raw_mouse_releases(RI_MOUSE_HWHEEL));
+        CHECK(raw_key_releases(RI_KEY_BREAK) && raw_key_releases(RI_KEY_BREAK | RI_KEY_E0));
+        CHECK(!raw_key_releases(RI_KEY_MAKE) && !raw_key_releases(RI_KEY_E0) && !raw_key_releases(RI_KEY_E1));
+    });
+
     run("control client: the core's service through the overlay's client", [] {
         const fs::path dir = fs::temp_directory_path() / ("anvil-overlay-client-" + std::to_string(GetCurrentProcessId()));
         std::error_code ignored;

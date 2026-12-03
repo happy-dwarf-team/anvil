@@ -77,4 +77,12 @@ private:
     std::array<std::atomic<bool>, 256> down_{};
 };
 
+// A raw input packet (WM_INPUT; eu4.exe registers raw input devices) that
+// lifts a button or a key reaches the game also while the overlay takes the
+// mouse or the keyboard, like WM_LBUTTONUP and WM_KEYUP, so the game never
+// sees one held down (design §15). `button_flags` is RAWMOUSE::usButtonFlags,
+// `key_flags` RAWKEYBOARD::Flags.
+bool raw_mouse_releases(std::uint16_t button_flags);
+bool raw_key_releases(std::uint16_t key_flags);
+
 }  // namespace overlay
