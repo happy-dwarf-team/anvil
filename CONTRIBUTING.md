@@ -63,6 +63,19 @@ everything a plugin can see:
   table starts with `uint32_t size` and only grows at the end within that
   version; a breaking change is a new version, which the publisher may
   register next to the old one.
+- **How a service grows** ([ADR 0024](docs/adr/0024-how-a-service-grows.md)):
+  a new function is appended and found by `size` (`ANVIL_<SERVICE>_HAS`,
+  `anvil::Table::has`). A new value of an existing function (a command type,
+  a flag taken or given, an enum value, a row kind, an event) is a
+  capability: a number `ANVIL_<SERVICE>_CAN_<NAME>` in the header, appended
+  and never reused, that the table's `supports(capability)` answers for this
+  provider on this game build (`ANVIL_<SERVICE>_SUPPORTS`,
+  `anvil::Table::supports`, the Rust `Table::supports`). A service without
+  `supports` appends it with its first new value, numbering the values it
+  already had that came after their function, and its header says once what
+  a provider without it has. A service version changes only with documented
+  behaviour, never to announce a function or a value, and every version a
+  provider registered stays registered.
 - Nothing is unloaded in API 2: plugins, services, callbacks and every
   pointer the host or a service returns stay valid until the process ends.
 - Behaviour a header documents (threads, event order, result codes) is part

@@ -129,6 +129,17 @@ struct TestService {
 };
 int service_first(int x) { return x * 2; }
 int service_second(int x, int y) { return x + y; }
+// A service with capabilities (ADR 0024): it has 1 and 3.
+struct CapableService {
+    uint32_t size;
+    int (*first)(int);
+    int (*supports)(uint32_t);
+};
+int service_supports(uint32_t capability) { return capability == 1 || capability == 3 ? 7 : 0; }
+template <class T>
+concept AsksSupports = requires(const anvil::Table<T>& t) {
+    { t.supports(1u) } -> std::same_as<bool>;
+};
 void fake_abort(AnvilPlugin*) { ++g_fake.aborts; }
 
 // The last subscription, and the one an unsubscribe named.
@@ -543,6 +554,21 @@ int main() {
         const anvil::Table<TestService> none(nullptr, "test.service");
         CHECK(!none && none.size() == 0 && !none.has(&TestService::first));
         CHECK(unsupported([&] { none.call(&TestService::first, 1); }));
+    });
+
+    run("Table: supports asks the provider's supports, and says no for a provider without it", [&] {
+        // Only a table type with `supports` has the call.
+        static_assert(!AsksSupports<TestService> && AsksSupports<CapableService>);
+        const CapableService whole{sizeof(CapableService), &service_first, &service_supports};
+        const anvil::Table<CapableService> w(&whole, "test.capable");
+        CHECK(w.supports(1) && !w.supports(2) && w.supports(3) && !w.supports(0));
+        // A provider older than the rule: its table ends before `supports`.
+        const CapableService older{static_cast<uint32_t>(offsetof(CapableService, supports)), &service_first,
+                                   &service_supports};
+        CHECK(!anvil::Table<CapableService>(&older).supports(1));
+        // A hole where the function would be, and no table.
+        const CapableService hole{sizeof(CapableService), &service_first, nullptr};
+        CHECK(!anvil::Table<CapableService>(&hole).supports(1) && !anvil::Table<CapableService>().supports(1));
     });
 
     run("Host{}: inside a callback a module's host registered it acts for the module", [&] {

@@ -37,7 +37,8 @@ public:
     // The caller's manifest and whether Anvil suspended it now; false when
     // `self` is no plugin's handle.
     virtual bool caller(const AnvilPlugin* self, bool& affects_gameplay, bool& suspended) = 0;
-    // Whether this game build has the symbols of a command type.
+    // Whether this game build has the symbols of a command type; false for a
+    // number that is no type.
     virtual bool declared(std::uint32_t type) = 0;
     // On the main thread, after an outer frame, in a session with a game session object.
     virtual bool open() = 0;
@@ -106,5 +107,9 @@ private:
     std::uint64_t frame_ = 0;
     std::uint32_t used_ = 0;  // commands posted in frame_
 };
+
+// What the service's `supports` answers (ADR 0024): a command type is a
+// capability under its own number, there when this build declares its symbols.
+bool command_supported(CommandBackend& backend, std::uint32_t capability);
 
 }  // namespace anvil_game

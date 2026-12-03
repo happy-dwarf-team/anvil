@@ -7,7 +7,10 @@
  *
  * Plain C11, like anvil_plugin.h. Within service version 1 fields are only
  * appended to the end of a struct; check `size` before using a later one
- * (ANVIL_GAME_HAS for the service).
+ * (ANVIL_GAME_HAS for the service). Since anvil-game 1.29.0 a value that came
+ * later than its function (an event, a command type, a province flag) is a
+ * capability, asked of its service's `supports` (ANVIL_GAME_SUPPORTS and the
+ * other *_SUPPORTS; Anvil's ADR 0024).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -202,6 +205,14 @@ typedef struct AnvilGameService {
      * change once given and stays valid until the process exits; callable
      * from any thread. */
     const wchar_t *(*user_dir)(void);
+
+    /* Since anvil-game 1.29.0; ask with ANVIL_GAME_SUPPORTS. */
+
+    /* Nonzero when this anvil-game, on this game build, publishes the event
+     * `capability` (ANVIL_GAME_CAN_EVENT_*); 0 for one it does not or a number
+     * it does not know. The answer does not change while the process runs;
+     * callable from any thread. */
+    int (*supports)(uint32_t capability);
 } AnvilGameService;
 
 /* restart(): the player accepted closing a running single-player campaign. */
@@ -218,6 +229,44 @@ typedef struct AnvilGameService {
 /* Nonzero when `service` provides `field`. */
 #define ANVIL_GAME_HAS(service, field) \
     ((service)->size >= offsetof(AnvilGameService, field) + sizeof((service)->field))
+
+/* --- Since anvil-game 1.29.0: capabilities ----------------------------------
+ *
+ * Anvil's ADR 0024. A function is found by `size` (ANVIL_GAME_HAS and the other
+ * *_HAS macros). A value that came later than its function, or that a game
+ * build may lack, is a capability: a number of its service's, from 1, appended
+ * and never reused, that the service's `supports` answers for this anvil-game
+ * on this game build. A value that came with its function and that every
+ * build has has no number: its function's *_HAS says it. A service version
+ * never announces a function or a capability.
+ *
+ * The events of anvil-game.game. PLAYER, WAR and PENDING come only where
+ * anvil-game.world is, WAR and PENDING only where a port declared their
+ * symbols, and OOS only where it declared the out-of-sync symbols. */
+#define ANVIL_GAME_CAN_EVENT_READY 1u
+#define ANVIL_GAME_CAN_EVENT_FRAME 2u
+#define ANVIL_GAME_CAN_EVENT_SESSION 3u
+#define ANVIL_GAME_CAN_EVENT_MAIN_MENU 4u
+#define ANVIL_GAME_CAN_EVENT_OOS 5u
+#define ANVIL_GAME_CAN_EVENT_DAY 6u
+#define ANVIL_GAME_CAN_EVENT_MONTH 7u
+#define ANVIL_GAME_CAN_EVENT_YEAR 8u
+#define ANVIL_GAME_CAN_EVENT_PLAYER 9u
+#define ANVIL_GAME_CAN_EVENT_WAR 10u
+#define ANVIL_GAME_CAN_EVENT_PENDING 11u
+
+/* Nonzero when `service` has `supports` and it answers yes for `capability`.
+ * An anvil-game without `supports` (1.28.0 and older) is older than the rule.
+ * It publishes READY, FRAME and SESSION; MAIN_MENU when
+ * ANVIL_GAME_HAS(service, main_menu); OOS, DAY, MONTH, YEAR, PLAYER and WAR when
+ * ANVIL_GAME_HAS(service, out_of_sync) (1.14.0: they came in 1.11.0, which its
+ * table does not tell apart); PENDING when ANVIL_GAME_HAS(service, restart)
+ * (1.23.0: it came in 1.21.0). It cannot say whether this game build has an
+ * event's symbols. The SDKs' typed wrappers answer that way for such a
+ * provider; this macro answers 0. */
+#define ANVIL_GAME_SUPPORTS(service, capability)                                   \
+    (ANVIL_GAME_HAS(service, supports) && (service)->supports != NULL &&           \
+     (service)->supports(capability) != 0)
 
 /* --- Since anvil-game 1.18.0: the GUI's keyboard ----------------------------
  *
@@ -318,7 +367,8 @@ typedef struct AnvilGameWarChange {
     uint64_t session; /* AnvilGameSession.number */
 } AnvilGameWarChange;
 
-/* AnvilGameProvince.flags */
+/* AnvilGameProvince.flags. Ask anvil-game.world whether it has the later ones
+ * (ANVIL_GAME_WORLD_CAN_PROVINCE_*): an older anvil-game leaves them 0. */
 #define ANVIL_GAME_PROVINCE_LAND 0x1u      /* not a sea or a lake */
 #define ANVIL_GAME_PROVINCE_WASTELAND 0x2u
 #define ANVIL_GAME_PROVINCE_HRE 0x4u       /* since anvil-game 1.26.0: part of the Holy Roman Empire */
@@ -959,11 +1009,35 @@ typedef struct AnvilGameWorldService {
      * now may have none). ANVIL_ERROR_INVALID_ARGUMENT for another key,
      * ANVIL_GAME_KEY_TRADE_GOODS and the four places included. */
     AnvilResult (*country_key)(const char *tag, uint32_t key, char *utf8, uint32_t capacity, uint32_t *length);
+    /* Since anvil-game 1.29.0; ask with ANVIL_GAME_WORLD_SUPPORTS. Nonzero when
+     * this anvil-game, on this game build, has `capability`
+     * (ANVIL_GAME_WORLD_CAN_*); 0 for a number it does not know. The answer
+     * does not change while the process runs; callable from any thread, also
+     * outside a session. */
+    int (*supports)(uint32_t capability);
 } AnvilGameWorldService;
 
 /* Nonzero when `service` provides `field`. */
 #define ANVIL_GAME_WORLD_HAS(service, field) \
     ((service)->size >= offsetof(AnvilGameWorldService, field) + sizeof((service)->field))
+
+/* The capabilities of anvil-game.world (ADR 0024; see ANVIL_GAME_CAN_EVENT_*):
+ * the flags of AnvilGameProvince that came after province(). With one, the
+ * flag says yes or no; without it, it reads 0 whatever the province is. */
+#define ANVIL_GAME_WORLD_CAN_PROVINCE_HRE 1u     /* ANVIL_GAME_PROVINCE_HRE (1.26.0) */
+#define ANVIL_GAME_WORLD_CAN_PROVINCE_CITY 2u    /* ANVIL_GAME_PROVINCE_CITY (1.26.0) */
+#define ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL 3u /* ANVIL_GAME_PROVINCE_COASTAL (1.26.0) */
+#define ANVIL_GAME_WORLD_CAN_PROVINCE_STATE 4u   /* ANVIL_GAME_PROVINCE_STATE (1.27.0) */
+
+/* Nonzero when `service` has `supports` and it answers yes for `capability`.
+ * An anvil-game without `supports` (1.28.0 and older) is older than the rule:
+ * it has HRE, CITY and COASTAL when ANVIL_GAME_WORLD_HAS(service, province_key)
+ * (1.26.0), and STATE only in an answer whose `values` is nonzero (1.27.0),
+ * which its table does not tell. The SDKs' typed wrappers answer that way for
+ * such a provider, and no for STATE; this macro answers 0. */
+#define ANVIL_GAME_WORLD_SUPPORTS(service, capability)                             \
+    (ANVIL_GAME_WORLD_HAS(service, supports) && (service)->supports != NULL &&     \
+     (service)->supports(capability) != 0)
 
 /* --- Since anvil-game 1.17.0: game commands ---------------------------------
  *
@@ -1016,15 +1090,19 @@ typedef struct AnvilGameWorldService {
  * anvil-game.world a few frames later.
  *
  * Game builds. A build whose symbols for a command type are declared absent
- * answers ANVIL_ERROR_NOT_DECLARED for that type; the others keep working.
- * NULL from get_service with an older anvil-game, or when the post function's
- * own symbols are absent.
+ * answers ANVIL_ERROR_NOT_DECLARED for that type, and `supports` says no for
+ * it; the others keep working. NULL from get_service with an older anvil-game,
+ * or when the post function's own symbols are absent.
  *
- * Version 2 (also anvil-game 1.17.0) adds ANVIL_GAME_COMMAND_EVENT_OPTION and
- * the two fields it reads, version 3 (anvil-game 1.22.0) SPEED, EXPLORE and MOVE
- * with `speed`, `explore` and `province`; anvil-game registers the same table as versions 1 and 2 too, so
- * a plugin built against an older version keeps working. Ask for the newest
- * version first and fall back for an anvil-game that has only an older one.
+ * Versions and types. Version 2 (also anvil-game 1.17.0) adds
+ * ANVIL_GAME_COMMAND_EVENT_OPTION and the two fields it reads, version 3
+ * (anvil-game 1.22.0) SPEED, EXPLORE, MOVE, SIEGE_AREA and SUPPRESS_AREA with
+ * `speed`, `explore` and `province`. anvil-game registers the same table as
+ * versions 1 and 2 too, so a plugin built against an older version keeps
+ * working. Version 3 is the last one a type brings: since anvil-game 1.29.0 a
+ * caller asks for a type with `supports` (ANVIL_GAME_COMMANDS_SUPPORTS), which
+ * also answers for this game build, and a new type raises no version (ADR
+ * 0024).
  *
  * Choosing an event option. The type does what the option's button does: it
  * finds the event window of the local player's pending event by its id and
@@ -1132,13 +1210,14 @@ typedef struct AnvilGameWorldService {
 typedef struct AnvilGameCommand {
     uint32_t size;                 /* sizeof(AnvilGameCommand) as the caller knows it */
     uint32_t type;                 /* ANVIL_GAME_COMMAND_* */
-    uint32_t flags;                /* ANVIL_GAME_COMMAND_START; other bits: ANVIL_ERROR_INVALID_ARGUMENT */
+    uint32_t flags;                /* ANVIL_GAME_COMMAND_START or _QUEUE, as the type takes; other bits:
+                                    * ANVIL_ERROR_INVALID_ARGUMENT */
     uint32_t count;                /* units, 1 .. ANVIL_GAME_COMMAND_MAX_UNITS */
     const AnvilGameUnitRef *units; /* from anvil-game.world */
     /* Version 2, read only for EVENT_OPTION. */
     int32_t pending_event_id;      /* the pending event's id, as its event window holds it */
     int32_t option_index;          /* the option in the event file's order, from 0 */
-    /* Version 3, read only for SPEED, EXPLORE and MOVE. */
+    /* Version 3, read only for SPEED, EXPLORE, MOVE, SIEGE_AREA and SUPPRESS_AREA. */
     int32_t speed;                 /* the speed to reach, 1 (slowest) .. 5 (fastest) */
     int32_t explore;               /* EXPLORE: ANVIL_GAME_EXPLORE_* */
     int32_t province;              /* MOVE: the province to go to; SIEGE_AREA, SUPPRESS_AREA: one in the area */
@@ -1162,11 +1241,44 @@ typedef struct AnvilGameCommandsService {
      * *out say (`out` may be NULL); any other result posted nothing, but
      * ANVIL_ERROR_OUT_OF_MEMORY, after which *out tells what was posted. */
     AnvilResult (*post)(AnvilPlugin *self, const AnvilGameCommand *command, AnvilGameCommandResult *out);
+
+    /* Since anvil-game 1.29.0; ask with ANVIL_GAME_COMMANDS_SUPPORTS. Nonzero
+     * when this anvil-game, on this game build, posts `capability`
+     * (ANVIL_GAME_COMMANDS_CAN_*); 0 for a type whose symbols the build lacks
+     * and for a number it does not know. The answer does not change while the
+     * process runs; callable from any thread, also outside a session. */
+    int (*supports)(uint32_t capability);
 } AnvilGameCommandsService;
 
 /* Nonzero when `service` provides `field`. */
 #define ANVIL_GAME_COMMANDS_HAS(service, field) \
     ((service)->size >= offsetof(AnvilGameCommandsService, field) + sizeof((service)->field))
+
+/* The capabilities of anvil-game.commands (ADR 0024; see
+ * ANVIL_GAME_CAN_EVENT_*): the command types, each under its type's number,
+ * so supports(command.type) asks for a type. A flag or an `explore` value that
+ * comes later than its type gets a number from 0x100 up. START and QUEUE came
+ * with DRILL and MOVE and need none. */
+#define ANVIL_GAME_COMMANDS_CAN_DRILL 1u
+#define ANVIL_GAME_COMMANDS_CAN_MERGE 2u
+#define ANVIL_GAME_COMMANDS_CAN_SPLIT 3u
+#define ANVIL_GAME_COMMANDS_CAN_EVENT_OPTION 4u
+#define ANVIL_GAME_COMMANDS_CAN_SPEED 5u
+#define ANVIL_GAME_COMMANDS_CAN_EXPLORE 6u
+#define ANVIL_GAME_COMMANDS_CAN_MOVE 7u
+#define ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA 8u
+#define ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA 9u
+
+/* Nonzero when `service` has `supports` and it answers yes for `capability`.
+ * An anvil-game without `supports` (1.28.0 and older) is older than the rule:
+ * it has the types of the version the caller found (DRILL, MERGE and SPLIT
+ * under version 1, EVENT_OPTION too under version 2, all nine under version 3)
+ * and answers ANVIL_ERROR_NOT_DECLARED at the post for a type whose symbols
+ * the build lacks. The SDKs' typed wrappers answer that way for such a
+ * provider; this macro answers 0. */
+#define ANVIL_GAME_COMMANDS_SUPPORTS(service, capability)                          \
+    (ANVIL_GAME_COMMANDS_HAS(service, supports) && (service)->supports != NULL &&  \
+     (service)->supports(capability) != 0)
 
 /* --- Since anvil-game 1.25.0: the map camera --------------------------------
  *

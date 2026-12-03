@@ -328,4 +328,12 @@ AnvilResult CommandPoster::post(CommandBackend& b, const AnvilPlugin* self, cons
     return memory ? ANVIL_OK : ANVIL_ERROR_OUT_OF_MEMORY;
 }
 
+bool command_supported(CommandBackend& b, std::uint32_t capability) {
+    static_assert(ANVIL_GAME_COMMANDS_CAN_DRILL == ANVIL_GAME_COMMAND_DRILL &&
+                      ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA == ANVIL_GAME_COMMAND_SUPPRESS_AREA,
+                  "a command type's capability is its type's number");
+    return capability >= ANVIL_GAME_COMMANDS_CAN_DRILL && capability <= ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA &&
+           b.declared(capability);
+}
+
 }  // namespace anvil_game
