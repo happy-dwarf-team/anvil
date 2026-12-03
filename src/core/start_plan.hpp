@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,10 +40,13 @@ struct PlayerChoices {
     // ADR 0016 A2: the folder hash of each local plugin whose id a hold in
     // trust.toml names, by folder; a start without holds hashes nothing.
     std::map<std::filesystem::path, std::string> held_local_hashes;
-    // anvil/data/anvil/last-start.toml says the last start was an Anvil
-    // before 1.29 (point 12: what 1.28 held as a custom set that was not in
-    // use is set aside instead of read as pins).
-    bool earlier_start = false;
+    // The plugins anvil/data/anvil/last-start.toml has in [profiles] when the
+    // last start was an Anvil before 1.29: each had its selector at that
+    // start, so what 1.28 held for it as a custom set that was not in use is
+    // set aside (point 12). The values and list entries of any other plugin
+    // with a selector were in effect and stay the player's own (the
+    // amendment of ADR 0023). Empty without such a record.
+    std::set<std::string> earlier_selectors;
 };
 
 // Reads the player's choices for the plugins of `inventory`. The loader,

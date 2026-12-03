@@ -279,7 +279,7 @@ void profile_tests() {
         CHECK((plan.lists.disabled_modules == std::vector<std::string>{"bellows.fast"}) && plan.writes.empty());
         // The same entry after a start of 1.28, which held it as a custom set that was not in use
         // (point 12): it waits for Custom, and leaves anvil.toml where it would be a pin now.
-        choices.earlier_start = true;
+        choices.earlier_selectors = {"bellows"};
         plan = plan_start(inventory, choices, conditions);
         planned = plan.find("bellows");
         CHECK(planned != nullptr && planned->profile && planned->profile->resolved == "mt3" && planned->effective->has_set_aside);

@@ -119,17 +119,19 @@ PlayerChoices read_player_choices(const PluginInventory& inventory, AnvilSetting
         const FolderHash hash = hash_plugin_folder(p.folder);
         if (hash.error.empty()) choices.held_local_hashes.emplace(p.folder, hash.sha256);
     }
-    // What 1.28 could have held as a custom set that was not in use: entries in
-    // the module lists of a plugin with a selector and no file. Only then does
-    // the Anvil of the last start matter (ADR 0023, point 12).
+    // What 1.28 could have held as a custom set that was not in use: the file's
+    // values and the entries in the module lists of a plugin with a selector.
+    // Only for such a plugin does the last start matter (ADR 0023, point 12
+    // and its amendment): the Anvil that made it, and whether the plugin had
+    // its selector then.
     bool ask_last_start = false;
     const auto settings_file = [&](const std::string& id, const PluginCheck& check) {
         if (!has_choices(check)) return;
         auto [entry, added] = choices.settings_files.try_emplace(id);
         if (added) entry->second = read_player_file_text(data_dir(inventory.anvil_dir, id) / "settings.toml");
         const PlayerFileText& file = entry->second;
-        if (!file.text && !file.unreadable && check.settings_fit && check.settings->selector() != nullptr &&
-            has_list_entries(choices.anvil_toml, *check.manifest.manifest)) {
+        if (!file.unreadable && check.settings_fit && check.settings->selector() != nullptr &&
+            (file.text || has_list_entries(choices.anvil_toml, *check.manifest.manifest))) {
             ask_last_start = true;
         }
     };
@@ -140,8 +142,13 @@ PlayerChoices read_player_choices(const PluginInventory& inventory, AnvilSetting
     }
     if (ask_last_start) {
         if (const auto last = read_last_start(inventory.anvil_dir / "data" / "anvil" / "last-start.toml")) {
+            // A record of 1.29 or later was written by a start that read
+            // layers: a format 1 file that start left (a write that failed, a
+            // benchmark start) is not read as 1.28 held it a second time.
             const std::optional<Version> version = Version::parse(last->anvil_version);
-            choices.earlier_start = version && *version < kLayersSince;
+            if (version && *version < kLayersSince) {
+                for (const auto& entry : last->profiles) choices.earlier_selectors.insert(entry.first);
+            }
         }
     }
     return choices;
@@ -201,7 +208,7 @@ PlayerState player_state_of(const SettingsFile& schema, const Manifest& manifest
     if (const auto recorded = choices.moved_retired.find(std::string(id)); recorded != choices.moved_retired.end()) {
         inputs.recorded = &recorded->second;
     }
-    inputs.earlier_start = choices.earlier_start;
+    inputs.earlier_selector = choices.earlier_selectors.contains(std::string(id));
     inputs.mods = &mods;
     return read_player_state(schema, manifest, player_file_of(schema, manifest, file), inputs);
 }
