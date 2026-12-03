@@ -575,6 +575,103 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(net.calls, [url("1.2.0")])
 
 
+class HarmfulAndCleared(unittest.TestCase):
+    """ADR 0016 A1 and A5: `harmful` on a security withdrawal, `cleared` on a withdrawal or a block."""
+
+    def setUp(self):
+        self.trusted = fixture("trusted.json")
+        self.catalog = fixture("plugins.json")
+
+    def withdrawn(self, t):
+        return t["plugins"][0]["versions"][1]["withdrawn"]
+
+    def problems(self, change):
+        trusted = copy.deepcopy(self.trusted)
+        change(trusted)
+        return update.whole_file_problems(trusted, self.catalog)
+
+    def test_the_schema(self):
+        security = {"date": "2026-12-01", "kind": "security", "reason": "Sends files.", "harmful": True}
+        cleared = {"date": "2026-12-04", "reason": "The report was wrong."}
+        self.assertEqual(self.problems(lambda t: self.withdrawn(t).update(security)), [])
+        self.assertEqual(self.problems(lambda t: self.withdrawn(t).update(cleared=cleared)), [])
+        self.assertEqual(self.problems(lambda t: t["blocked"][0].update(cleared=cleared)), [])
+        cases = {
+            "harmful on a crash": (lambda t: self.withdrawn(t).update(harmful=True), "harmful goes only with kind"),
+            "harmful false": (lambda t: self.withdrawn(t).update(security, harmful=False), "harmful is true or absent"),
+            "harmful text": (lambda t: self.withdrawn(t).update(security, harmful="yes"), "harmful is true or absent"),
+            "cleared before the withdrawal": (
+                lambda t: self.withdrawn(t).update(cleared=dict(cleared, date="2026-11-30")), "before the mark's"),
+            "cleared before the block": (
+                lambda t: t["blocked"][0].update(cleared=dict(cleared, date="2026-11-30")), "before the mark's"),
+            "a cleared date": (lambda t: t["blocked"][0].update(cleared=dict(cleared, date="4 Dec")), "not a date"),
+            "a cleared reason": (lambda t: t["blocked"][0].update(cleared=dict(cleared, reason="")), "reason is not"),
+            "an unknown cleared key": (lambda t: t["blocked"][0].update(cleared=dict(cleared, by="x")),
+                                       "unknown key 'by'"),
+            "cleared without a reason": (lambda t: t["blocked"][0].update(cleared={"date": "2026-12-04"}),
+                                         "reason is missing"),
+        }
+        for label, (change, expected) in cases.items():
+            with self.subTest(label):
+                found = self.problems(change)
+                self.assertTrue(any(expected in p for p in found), f"{expected!r} not in {found}")
+
+    def test_a_cleared_mark_is_not_in_force(self):
+        trusted = copy.deepcopy(self.trusted)
+        self.assertEqual(set(update.refused_hashes(trusted).values()), {"withdrawn", "blocked"})
+        self.withdrawn(trusted)["cleared"] = {"date": "2026-12-04", "reason": "Wrong report."}
+        trusted["blocked"][0]["cleared"] = {"date": "2026-12-04", "reason": "Wrong sample."}
+        self.assertEqual(update.refused_hashes(trusted), {})
+        # The catalog may pin a version whose withdrawal is cleared.
+        version = trusted["plugins"][0]["versions"][1]
+        catalog = copy.deepcopy(self.catalog)
+        catalog["plugins"][0].update(version=version["version"], zip={"sha256": version["zip"]["sha256"]})
+        self.assertEqual(update.whole_file_problems(trusted, catalog), [])
+
+    def test_against_the_base(self):
+        base = copy.deepcopy(self.trusted)
+        self.withdrawn(base).update(kind="security", harmful=True)
+        base["blocked"][0]["cleared"] = {"date": "2026-12-04", "reason": "Wrong sample."}
+
+        def compare(change):
+            head = copy.deepcopy(base)
+            change(head)
+            return update.base_problems(head, base, self.catalog, False)
+
+        # Adding `cleared` to a withdrawal takes the fast path; so does `harmful` on a security withdrawal.
+        self.assertEqual(compare(lambda h: self.withdrawn(h).update(cleared={"date": "2026-12-05", "reason": "No."})),
+                         ([], [], []))
+        plain = copy.deepcopy(self.trusted)
+        self.withdrawn(plain).update(kind="security")
+        head = copy.deepcopy(plain)
+        self.withdrawn(head)["harmful"] = True
+        self.assertEqual(update.base_problems(head, plain, self.catalog, False), ([], [], []))
+        cases = {
+            "harmful removed": (lambda h: self.withdrawn(h).pop("harmful"), "harmful is removed"),
+            "a cleared block changed": (lambda h: t_block(h).update(reason="Another."), "a cleared block never changes"),
+            "a cleared block's cleared removed": (lambda h: t_block(h).pop("cleared"), "a cleared block never changes"),
+            "a cleared block removed": (lambda h: h.update(blocked=[]), "a block is final"),
+        }
+
+        def t_block(h):
+            return h["blocked"][0]
+
+        for label, (change, expected) in cases.items():
+            with self.subTest(label):
+                problems = compare(change)[0]
+                self.assertTrue(any(expected in p for p in problems), f"{expected!r} not in {problems}")
+        cleared = copy.deepcopy(base)
+        self.withdrawn(cleared)["cleared"] = {"date": "2026-12-05", "reason": "No."}
+        for label, change in {"its reason": lambda h: self.withdrawn(h).update(reason="Other."),
+                              "its cleared": lambda h: self.withdrawn(h)["cleared"].update(reason="Other."),
+                              "cleared removed": lambda h: self.withdrawn(h).pop("cleared")}.items():
+            with self.subTest(label):
+                head = copy.deepcopy(cleared)
+                change(head)
+                problems = update.base_problems(head, cleared, self.catalog, False)[0]
+                self.assertTrue(any("a cleared withdrawal never changes" in p for p in problems), problems)
+
+
 class Pruning(unittest.TestCase):
     def test_the_newest_ten_that_are_not_withdrawn_stay(self):
         def version(minor, withdrawn=False):
@@ -735,6 +832,34 @@ class Commands(unittest.TestCase):
                 self.run_tool("--withdraw", *argv, "--kind", "other", "--reason", "Why.")
             self.assertIn(expected, str(caught.exception))
 
+    def test_a_harmful_withdrawal_and_a_clear(self):
+        code, out = self.run_tool("--withdraw", "demo", "1.1.0", "--kind", "security", "--harmful", "--reason",
+                                  "Sends save files away.")
+        self.assertEqual(code, 0, out)
+        self.assertIn("withdrawn (security, harmful)", out)
+        self.assertEqual(self.read("trusted.json")["plugins"][0]["versions"][0]["withdrawn"],
+                         {"date": "2026-12-03", "kind": "security", "reason": "Sends save files away.", "harmful": True})
+        self.assertIn("Anvil holds this version", self.body())
+        self.assertIn("**Of malice**", self.body())
+        hash_ = self.read("trusted.json")["plugins"][0]["versions"][0]["hash"]
+        code, out = self.run_tool("--clear", hash_, "--reason", "The report was about another plugin.")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"pull request title: chore(catalog): clear {hash_[:8]}", out)
+        self.assertEqual(self.read("trusted.json")["plugins"][0]["versions"][0]["withdrawn"]["cleared"],
+                         {"date": "2026-12-03", "reason": "The report was about another plugin."})
+        self.assertIn("a cleared mark is final", self.body())
+        blocked = self.read("trusted.json")["blocked"][0]["hash"]
+        self.assertEqual(self.run_tool("--clear", blocked, "--reason", "Wrong sample.")[0], 0)
+        self.assertEqual(self.read("trusted.json")["blocked"][0]["cleared"]["reason"], "Wrong sample.")
+        for target, expected in ((hash_, "already cleared"), (blocked, "already cleared"),
+                                 ("9" * 64, "neither withdrawn nor blocked"), ("xyz", "is not a folder hash")):
+            with self.subTest(target=target), self.assertRaises(SystemExit) as caught:
+                self.run_tool("--clear", target, "--reason", "Again.")
+            self.assertIn(expected, str(caught.exception))
+        with self.assertRaises(SystemExit) as caught:
+            self.run_tool("--withdraw", "demo", "1.1.0", "--kind", "security", "--reason", "Again.")
+        self.assertIn("already withdrawn", str(caught.exception))
+
     def plugin_folder(self, files):
         root = Path(tempfile.mkdtemp())
         for path, content in files.items():
@@ -793,7 +918,9 @@ class Commands(unittest.TestCase):
 
     def test_arguments(self):
         for argv in (("--withdraw", "demo", "1.1.0", "--reason", "x"), ("demo", "--kind", "crash"),
-                     ("--check", "--all", "--base", "x"), ("--block", "x"), ("demo", "--report", "r.md")):
+                     ("--check", "--all", "--base", "x"), ("--block", "x"), ("demo", "--report", "r.md"),
+                     ("--withdraw", "demo", "1.1.0", "--kind", "crash", "--harmful", "--reason", "x"),
+                     ("--clear", "9" * 64), ("--clear", "9" * 64, "--block", "x", "--reason", "x")):
             with self.subTest(argv=argv), self.assertRaises(SystemExit), \
                     contextlib.redirect_stderr(io.StringIO()):
                 self.run_tool(*argv)

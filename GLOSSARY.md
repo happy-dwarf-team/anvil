@@ -124,6 +124,14 @@ _Avoid_: revoked version (a revocation is the player's), removed version, delist
 The folder hash of a plugin version that was never listed and is known to be harmful; the trusted list carries it only so Anvil can warn the players who approved it.
 _Avoid_: blacklist, banned plugin, withdrawn version (only a listed version is withdrawn)
 
+**Harmful hash**:
+A folder hash the team found malicious with evidence: a blocked hash, or a listed version withdrawn for security and marked `harmful` (ADR 0016 A1). It is the mark that lets Anvil hold a plugin (A2).
+_Avoid_: malware flag, held plugin (holding is what Anvil does with it)
+
+**Cleared mark**:
+A withdrawal or a block the team took back as a mistake (ADR 0016 A5). It stays in the list for good and readers treat it as no mark; a cleared block's hash stays unlisted.
+_Avoid_: unwithdrawn, unblocked, reinstated version
+
 **Withdrawal warning**:
 What Anvil shows a player who runs, has installed or would approve a withdrawn version or a blocked hash; it offers to revoke or disable and never acts by itself.
 _Avoid_: remote revocation, kill switch

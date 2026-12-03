@@ -207,8 +207,10 @@ A withdrawal takes a listed version off automatic approval. It names its date, a
 
 The cases:
 
-- **Malice.** Withdraw every listed version of every plugin of that author at once, and accept no new application
-  from them. The list keeps no block list of authors.
+- **Malice.** Withdraw every listed version of every plugin of that author at once, with `kind` `security` and
+  `"harmful": true` (`update.py --withdraw <id> <version> --kind security --harmful`), the evidence in the pull
+  request as for a block, and accept no new application from them. The list keeps no block list of authors. A
+  security withdrawal may gain `harmful` later, never lose it; a vulnerability, a crash or a broken game never gets it.
 - **A vulnerability.** Withdraw the affected versions, with a reason. A reported vulnerability left without the
   author's answer for 30 days gets the affected versions withdrawn.
 - **A known-harmful version that was never listed.** Add its folder hash to `blocked`, with the evidence in the pull
@@ -224,17 +226,19 @@ The procedure:
 
 - [ ] **Fast path:** a pull request that only withdraws versions or adds `blocked` entries skips the full review, and
   CI runs the whole-file checks without downloads. The maintainer still merges it by hand, never an agent.
-- [ ] **Final:** a withdrawal or a block is never undone. CI refuses a pull request that removes `withdrawn`, removes
-  a withdrawn version or removes a `blocked` entry. A mistaken withdrawal is answered by a new release.
+- [ ] **Final:** a withdrawal or a block is never removed. CI refuses a pull request that removes `withdrawn`, removes
+  a withdrawn version, removes a `blocked` entry or removes `harmful`.
+- [ ] **A mistake is cleared:** `update.py --clear <hash> --reason "..."` adds `"cleared": {date, reason}` to the
+  withdrawal or the block, on the fast path and by the maintainer's merge, with why the mark was wrong in the pull
+  request. A cleared mark is final too: CI refuses changing or removing it, so the hash is never withdrawn or blocked
+  again. Anvil warns about a cleared withdrawal no more and may approve the version again; a cleared block's hash
+  stays unlisted. The next release's notes name every mark cleared since the last one.
 - [ ] **The catalog pin:** when the withdrawn version is the one `catalog/plugins.json` pins, the same pull request
   moves the pin to the newest listed version that is not withdrawn, or removes it; without a pin the plugin leaves
   the Catalog tab until a fixed release (point 7).
 - [ ] **Words:** the reason is short, factual English that a player can read in a warning.
 
 Anvil never revokes anything by itself: it warns the players who run, installed or would approve the version and
-offers them to revoke or disable it (point 21).
-
-ADR 0016's amendment of 2026-12-03 (accepted, not built yet) changes three things here: a malicious listed
-version is withdrawn with `kind` `security` and `"harmful": true`, and Anvil stops loading a harmful hash (a block or
-such a withdrawal) until the player overrules it in the Manager; a mistaken withdrawal or block gets
-`"cleared": {date, reason}` instead of staying final in effect; and CI refuses removing `harmful` or `cleared`.
+offers them to revoke or disable it (point 21). The one exception is a harmful hash, a block or a withdrawal marked
+`harmful`: ADR 0016's amendment of 2026-12-03 holds it, so the loader does not load it until the player overrules
+the hold in the Manager. The list's fields for it are read since anvil#{PR}; the holds come in their own changes.

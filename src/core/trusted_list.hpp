@@ -34,10 +34,21 @@ enum class WithdrawalKind { Security, Crash, Gameplay, Other };
 const char* basis_name(Basis basis);           // "reviewed", "baseline"
 const char* kind_name(WithdrawalKind kind);    // "security", "crash", "gameplay", "other"
 
+// A mark the team took back (ADR 0016 A5), on a withdrawal or a block. It is
+// final, like the mark: the hash is never withdrawn or blocked again.
+struct Cleared {
+    std::string date;    // UTC, not before the mark's
+    std::string reason;  // the team's English words, one line
+};
+
 struct Withdrawal {
     std::string date;  // UTC, "2026-12-05"
     WithdrawalKind kind = WithdrawalKind::Other;
     std::string reason;  // the team's English words, one line
+    // ADR 0016 A1: malice with evidence, only on a Security withdrawal. A
+    // harmful hash is held, and the loader does not load a held hash (A2).
+    bool harmful = false;
+    std::optional<Cleared> cleared;  // set only in ListedVersion::cleared_withdrawal
 };
 
 struct ListedVersion {
@@ -48,7 +59,11 @@ struct ListedVersion {
     std::string zip_sha256;
     std::string listed;  // UTC date
     Basis basis = Basis::Reviewed;
+    // The withdrawal in force. One the team cleared (ADR 0016 A5) is in
+    // cleared_withdrawal instead: the version warns about nothing and the list
+    // may approve it again.
     std::optional<Withdrawal> withdrawn;
+    std::optional<Withdrawal> cleared_withdrawal;
 };
 
 struct ListedPlugin {
@@ -68,7 +83,18 @@ struct BlockedHash {
     std::string workshop;  // "" when the entry names none
     std::string date;
     std::string reason;
+    std::optional<Cleared> cleared;  // set only in List::cleared_blocks
 };
+
+// A mark that holds a hash (ADR 0016 A2): a block, or a withdrawal marked harmful.
+struct HarmfulMark {
+    enum class Why { Blocked, Withdrawn } why = Why::Blocked;
+    std::string id;       // the block's or the listed plugin's
+    std::string version;  // the listed version; "" for a block
+    std::string date;
+    std::string reason;
+};
+const char* why_name(HarmfulMark::Why why);  // "blocked", "withdrawn" (trust.toml's `why`)
 
 // A listed version with its plugin.
 struct Listing {
@@ -79,14 +105,22 @@ struct Listing {
 // One copy of the list that validated: every entry, of every game.
 struct List {
     std::vector<ListedPlugin> plugins;
-    std::vector<BlockedHash> blocked;
+    std::vector<BlockedHash> blocked;         // in force
+    std::vector<BlockedHash> cleared_blocks;  // taken back (ADR 0016 A5): the hash stays unlisted
 
     // This game's version with the folder hash `hash`, withdrawn ones
     // included; nullopt when the copy does not list it.
     std::optional<Listing> listed(std::string_view hash) const;
     // This game's withdrawal of `hash`, or its block; nullptr for none.
+    // Neither answers a mark the team cleared.
     const Withdrawal* withdrawn(std::string_view hash) const;
     const BlockedHash* blocked_hash(std::string_view hash) const;
+    // The mark in force that holds `hash` (ADR 0016 A2): its block, or its
+    // withdrawal marked harmful; nullopt for none, and for a cleared one.
+    std::optional<HarmfulMark> harmful(std::string_view hash) const;
+    // The team took back its mark on `hash` (A5): the withdrawal's or the
+    // block's `cleared`; nullopt when the copy clears none.
+    std::optional<Cleared> cleared(std::string_view hash) const;
 };
 
 struct ParseResult {
@@ -142,6 +176,7 @@ struct HashFacts {
     Source source;
     std::optional<Withdrawal> withdrawn;
     std::optional<BlockedHash> blocked;
+    std::optional<Cleared> cleared;  // the team took back its mark on this hash (ADR 0016 A5)
 };
 HashFacts facts_of(std::string_view folder_hash, std::string_view declared_repository, const List& list,
                    bool standard = false);

@@ -196,6 +196,7 @@ its body to `--pr-body <file>` (or a file in the temporary folder):
 python catalog/update.py <id> [--tag vX.Y.Z]
 python catalog/update.py --withdraw <id> <version> --kind crash --reason "Crashes when a save loads."
 python catalog/update.py --block <folder> [--workshop <item>] --reason "Uploads the player's saves."
+python catalog/update.py --clear <hash> --reason "The report was about another plugin."
 python catalog/update.py --check --all --report $env:TEMP\trusted-report.md
 ```
 
@@ -218,12 +219,17 @@ python catalog/update.py --check --all --report $env:TEMP\trusted-report.md
 - `--withdraw` adds `withdrawn` (today, `--kind` `security`, `crash`,
   `gameplay` or `other`, `--reason` one line of English for players). When the
   catalog pins that version, the pin moves to the newest listed version that
-  is not withdrawn, or is removed when none is left.
+  is not withdrawn, or is removed when none is left. `--harmful`, only with
+  `--kind security`, marks malice with evidence (ADR 0016 A1); the body leaves
+  a place for the evidence.
 - `--block` hashes a plugin folder on disk as `anvil check --game` does (links
   refused, never followed) and adds it to `blocked` with its `plugin.toml`'s
   id (only that file is read). A hash on the list is withdrawn instead, and
   the hash of a pinned zip needs the pin moved first. The body leaves a place
   for the evidence of malice, which a block needs.
+- `--clear` adds `cleared` (today, `--reason`) to the withdrawal or the block
+  of a folder hash the team got wrong (ADR 0016 A5). The mark stays, and a
+  cleared one is final: CI refuses changing or removing it.
 - `--check --all` downloads and verifies every listed version that is not
   withdrawn and every pin, each `reviewed` version as an immutable release,
   and looks each plugin's
