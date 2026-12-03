@@ -219,6 +219,49 @@ struct Callers {
     ~Callers() { join(); }
 };
 
+// int f(int x) { return x + 1; } that starts with five one-byte instructions,
+// which a hook's jump covers: 5x nop; lea eax, [rcx+1]; ret. A thread can stand
+// inside the bytes a hook rewrites.
+const std::vector<uint8_t> kNopsAddOne = {0x90, 0x90, 0x90, 0x90, 0x90, 0x8D, 0x41, 0x01, 0xC3};
+
+Fn g_next_g = nullptr;
+int detour_g(int x) { return g_next_g(x) + 100; }
+
+// A thread that spins until the test ends, stopped so the test can say where
+// it stands: it runs again only where it was stopped.
+struct Parked {
+    std::atomic<bool> stop{false}, running{false};
+    std::thread thread;
+    CONTEXT at_rest{};
+
+    Parked() {
+        thread = std::thread([this] {
+            running.store(true);
+            while (!stop.load(std::memory_order_relaxed)) _mm_pause();
+        });
+        while (!running.load()) std::this_thread::yield();
+        at_rest.ContextFlags = CONTEXT_CONTROL;
+        CHECK(SuspendThread(thread.native_handle()) != static_cast<DWORD>(-1));
+        CHECK(GetThreadContext(thread.native_handle(), &at_rest));
+    }
+    bool stand_at(uintptr_t rip) {
+        CONTEXT context = at_rest;
+        context.Rip = rip;
+        return SetThreadContext(thread.native_handle(), &context) != 0;
+    }
+    uintptr_t stands_at() {
+        CONTEXT context{};
+        context.ContextFlags = CONTEXT_CONTROL;
+        return GetThreadContext(thread.native_handle(), &context) ? static_cast<uintptr_t>(context.Rip) : 0;
+    }
+    ~Parked() {
+        SetThreadContext(thread.native_handle(), &at_rest);
+        ResumeThread(thread.native_handle());
+        stop.store(true);
+        thread.join();
+    }
+};
+
 }  // namespace
 
 void change_tests() {
@@ -230,8 +273,9 @@ void change_tests() {
         ChangeId ha = 0;
         CHECK(reg.hook_function(a, in_image(s.at(0x40), kAddOne), reinterpret_cast<void*>(&detour_a), slot(g_next_a),
                                 &ha) == ChangeStatus::Ok);
-        // The page is read-only code again, as the game's is: SafetyHook's trap
-        // for it stays, and a write there must fault, not spin in its handler.
+        // The page is read-only code again, as the game's is. Anvil sets no
+        // trap on it (design §8.4); where SafetyHook's handler runs for another
+        // reason, a write there must fault, not spin in that handler.
         DWORD old = 0;
         CHECK(VirtualProtect(s.base, 0x1000, PAGE_EXECUTE_READ, &old) != 0);
         CHECK(write_fault_outcome(s.base + 0x800) == "faulted");  // on the trapped page
@@ -1519,6 +1563,245 @@ void change_tests() {
         }
         CHECK(reg.rollback(a) == 1 && reg.rollback(b) == 4);
         CHECK(std::memcmp(s.base + 0x40, kAddOneLong.data(), kAddOneLong.size()) == 0 && f(1) == 2);
+        g_next_f = nullptr;
+    });
+
+    run("transaction: threads stand inside the bytes of hooks that toggle on their code page", [] {
+        // f and four neighbours on one code page, each starting with five
+        // one-byte instructions under the hook's jump, so a calling thread is
+        // often inside them when a request stops it. Once with the system's
+        // walk of the threads and once, for a few rounds, with the snapshot,
+        // which lists the threads of every process and takes that long.
+        for (const bool system_walk : {true, false}) {
+            Scratch s(0x2000);
+            s.put(0x40, kNopsAddOne);
+            for (size_t i = 0; i < 4; ++i) s.put(0x80 + i * 0x40, kNopsAddOne);
+            const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+            ChangeRegistry reg(s.at(0), 0x2000);
+            reg.walk_threads(system_walk);
+            const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b");
+            Fn next_neighbour[4] = {};
+            CHECK(reg.hook_function(a, in_image(s.at(0x40), kNopsAddOne), reinterpret_cast<void*>(&detour_f),
+                                    slot(g_next_f)) == ChangeStatus::Ok);
+            for (size_t i = 0; i < 4; ++i) {
+                CHECK(reg.hook_function(b, in_image(s.at(0x80 + i * 0x40), kNopsAddOne),
+                                        reinterpret_cast<void*>(&detour_b), slot(next_neighbour[i])) == ChangeStatus::Ok);
+            }
+            const int rounds = system_walk ? 500 : 10;
+            g_calls_f.store(0);
+            {
+                // f stays hooked while its neighbours toggle: every call runs
+                // the chain exactly once, none passes it by.
+                Callers callers(f, 2);
+                for (int i = 0; i < rounds; ++i) {
+                    CHECK(reg.suspend(b) == ChangeStatus::Ok && reg.resume(b) == ChangeStatus::Ok);
+                }
+                callers.join();
+                CHECK(callers.hooked.load() > 0 && callers.plain.load() == 0 && callers.other.load() == 0);
+                CHECK(g_calls_f.load() == callers.hooked.load());
+            }
+            g_calls_f.store(0);
+            {
+                // f's own hook toggles: a thread inside its first bytes goes
+                // on in the trampoline, so each call runs the chain once or
+                // not at all, and none lands inside the jump.
+                Callers callers(f, 2);
+                for (int i = 0; i < rounds; ++i) {
+                    CHECK(reg.suspend(a) == ChangeStatus::Ok && reg.resume(a) == ChangeStatus::Ok);
+                }
+                callers.join();
+                CHECK(callers.hooked.load() > 0 && callers.other.load() == 0);
+                CHECK(g_calls_f.load() == callers.hooked.load());
+            }
+            CHECK(reg.rollback(a) == 1 && reg.rollback(b) == 4);
+            CHECK(std::memcmp(s.base + 0x40, kNopsAddOne.data(), kNopsAddOne.size()) == 0 && f(1) == 2);
+            g_next_f = nullptr;
+        }
+    });
+
+    run("transaction: a thread inside the stolen bytes goes on in the trampoline when the jump goes in", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kNopsAddOne);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a");
+        Parked parked;
+        // Past the second of the five stolen instructions.
+        CHECK(parked.stand_at(s.at(0x42)));
+        ChangeId h = 0;
+        CHECK(reg.hook_function(a, in_image(s.at(0x40), kNopsAddOne), reinterpret_cast<void*>(&detour_f), slot(g_next_f),
+                                &h) == ChangeStatus::Ok);
+        const uintptr_t trampoline = stub_target(g_next_f);
+        CHECK(std::memcmp(reinterpret_cast<const void*>(trampoline), kNopsAddOne.data(), 5) == 0);
+        CHECK(parked.stands_at() == trampoline + 2);
+        // At their first byte a thread stays where it is: it runs what is
+        // there when it goes on, the jump or the game's instruction.
+        CHECK(parked.stand_at(s.at(0x40)));
+        CHECK(reg.suspend(a) == ChangeStatus::Ok && parked.stands_at() == s.at(0x40));
+        CHECK(reg.resume(a) == ChangeStatus::Ok && parked.stands_at() == s.at(0x40));
+        // The jump comes out: nobody moves. A thread in the trampoline ends
+        // its way there, and the bytes come back under one that stands in them.
+        CHECK(parked.stand_at(trampoline + 3));
+        CHECK(reg.suspend(a) == ChangeStatus::Ok && parked.stands_at() == trampoline + 3);
+        CHECK(reg.resume(a) == ChangeStatus::Ok && parked.stand_at(s.at(0x44)));
+        CHECK(reg.remove(a, h) == ChangeStatus::Ok && parked.stands_at() == s.at(0x44));
+        CHECK(std::memcmp(s.base + 0x40, kNopsAddOne.data(), kNopsAddOne.size()) == 0);
+        g_next_f = nullptr;
+    });
+
+    run("transaction: a byte patch waits for a thread inside its bytes and fails while it stays", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kSteps);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        std::vector<std::string> refusals;
+        reg.set_refusal_sink([&](OwnerId, const std::string& m) { refusals.push_back(m); });
+        const OwnerId a = reg.add_owner("a");
+        // add eax, 2; add eax, 4 become add eax, 6; nop: other instructions
+        // from the second byte on.
+        const std::vector<uint8_t> patch = {0x05, 0x06, 0x00, 0x00, 0x00, 0x90};
+        Parked parked;
+        // The thread stands at the second of the two instructions and never
+        // leaves, so the request gives up and writes nothing.
+        CHECK(parked.stand_at(s.at(0x46)));
+        ChangeId h = 7;
+        CHECK(reg.patch_bytes(a, in_image(s.at(0x43)), patch.data(), patch.size(), &h) == ChangeStatus::Internal);
+        CHECK(h == 0 && reg.count(a) == 0);
+        CHECK(!refusals.empty() &&
+              refusals.back().ends_with(": a thread of the game stays inside the bytes; none enabled"));
+        CHECK(std::memcmp(s.base + 0x40, kSteps.data(), kSteps.size()) == 0);
+        // At the first byte it is not in the way: it runs the new bytes whole.
+        CHECK(parked.stand_at(s.at(0x43)));
+        CHECK(reg.patch_bytes(a, in_image(s.at(0x43)), patch.data(), patch.size(), &h) == ChangeStatus::Ok);
+        CHECK(std::memcmp(s.base + 0x43, patch.data(), patch.size()) == 0 && f(0) == 15);
+        // Taking the patch out waits the same way, and the change stays.
+        CHECK(parked.stand_at(s.at(0x48)));
+        CHECK(reg.remove(a, h) == ChangeStatus::Internal && reg.count(a) == 1);
+        CHECK(refusals.back().ends_with(": a thread of the game stays inside the bytes; the change stays in place"));
+        CHECK(std::memcmp(s.base + 0x43, patch.data(), patch.size()) == 0);
+        // Past its last byte the thread is out of it.
+        CHECK(parked.stand_at(s.at(0x49)));
+        CHECK(reg.remove(a, h) == ChangeStatus::Ok && reg.count(a) == 0);
+        CHECK(std::memcmp(s.base + 0x40, kSteps.data(), kSteps.size()) == 0 && f(0) == 15);
+    });
+
+    run("transaction: a patch a rollback could not take out gives way to the next request there", [] {
+        Scratch s(0x1000);
+        s.put(0x40, kSteps);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a"), b = reg.add_owner("b");
+        const std::vector<uint8_t> six = {0x05, 0x06, 0x00, 0x00, 0x00, 0x90};    // add eax, 6; nop
+        const std::vector<uint8_t> seven = {0x05, 0x07, 0x00, 0x00, 0x00, 0x90};  // add eax, 7; nop
+        CHECK(reg.patch_bytes(a, in_image(s.at(0x43)), six.data(), six.size()) == ChangeStatus::Ok);
+        {
+            // A rollback cannot be refused: with a thread inside the patch the
+            // bytes stay, and the owner's change is gone all the same.
+            Parked parked;
+            CHECK(parked.stand_at(s.at(0x48)));
+            CHECK(reg.rollback(a) == 1 && reg.count(a) == 0);
+            CHECK(std::memcmp(s.base + 0x43, six.data(), six.size()) == 0);
+        }
+        // The next patch there is written over what was left, and taking it
+        // out brings back the game's bytes, not the first patch.
+        ChangeId h = 0;
+        CHECK(reg.patch_bytes(b, in_image(s.at(0x43)), seven.data(), seven.size(), &h) == ChangeStatus::Ok);
+        CHECK(std::memcmp(s.base + 0x43, seven.data(), seven.size()) == 0 && f(0) == 16);
+        CHECK(reg.remove(b, h) == ChangeStatus::Ok);
+        CHECK(std::memcmp(s.base + 0x40, kSteps.data(), kSteps.size()) == 0 && f(0) == 15);
+    });
+
+    run("transaction: a thread that finds one change of a group finds them all", [] {
+        // f and g are hooked in one group and unhooked together while threads
+        // call f and then g. `epoch` is odd while a request runs: 1 mod 4 for
+        // the hooks going in, 3 mod 4 for them coming out.
+        Scratch s(0x1000);
+        s.put(0x40, kNopsAddOne);
+        s.put(0x80, kNopsAddOne);
+        const auto f = reinterpret_cast<Fn>(s.base + 0x40), g = reinterpret_cast<Fn>(s.base + 0x80);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a");
+        std::atomic<uint32_t> epoch{0};
+        std::atomic<bool> stop{false};
+        std::atomic<uint64_t> torn{0}, judged{0};
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 3; ++i) {
+            threads.emplace_back([&] {
+                uint64_t n_torn = 0, n_judged = 0;
+                while (!stop.load(std::memory_order_relaxed)) {
+                    const uint32_t before = epoch.load();
+                    const bool in_f = f(1) == 102;
+                    const bool in_g = g(1) == 102;
+                    const uint32_t after = epoch.load();
+                    if (before == after && (before & 1) == 0) {
+                        // No request ran meanwhile: both or neither.
+                        n_torn += in_f != in_g ? 1 : 0;
+                    } else if (after - before <= ((before & 1) != 0 ? 1u : 2u)) {
+                        // One request ran meanwhile: f was entered first, so
+                        // g cannot be behind it.
+                        const bool going_in = ((before | 1) & 3) == 1;
+                        n_torn += (going_in ? in_f && !in_g : !in_f && in_g) ? 1 : 0;
+                        ++n_judged;
+                    }
+                }
+                torn += n_torn;
+                judged += n_judged;
+            });
+        }
+        for (int i = 0; i < 400; ++i) {
+            ++epoch;
+            CHECK(reg.begin_group(a) == ChangeStatus::Ok);
+            CHECK(reg.hook_function(a, in_image(s.at(0x40), kNopsAddOne), reinterpret_cast<void*>(&detour_f),
+                                    slot(g_next_f)) == ChangeStatus::Ok);
+            CHECK(reg.hook_function(a, in_image(s.at(0x80), kNopsAddOne), reinterpret_cast<void*>(&detour_g),
+                                    slot(g_next_g)) == ChangeStatus::Ok);
+            CHECK(reg.commit_group(a) == ChangeStatus::Ok);
+            ++epoch;
+            ++epoch;
+            CHECK(reg.rollback(a) == 2);
+            ++epoch;
+        }
+        stop.store(true);
+        for (std::thread& t : threads) t.join();
+        CHECK(judged.load() > 0 && torn.load() == 0);
+        CHECK(f(1) == 2 && g(1) == 2);
+        g_next_f = g_next_g = nullptr;
+    });
+
+    run("transaction: a request's window takes no lock of the heap", [] {
+        // A thread that holds the process heap's lock nearly all the time is
+        // stopped holding it by most requests. A window that allocated or freed
+        // would then wait for a thread it stopped itself, and this test would
+        // never end.
+        Scratch s(0x1000);
+        s.put(0x40, kNopsAddOne);
+        s.put(0x80, kSteps);
+        ChangeRegistry reg(s.at(0), 0x1000);
+        const OwnerId a = reg.add_owner("a");
+        Probe plus{'p', 0, 0, 1000};
+        const uint8_t patch[3] = {0x83, 0xC0, 0x05};
+        CHECK(reg.hook_function(a, in_image(s.at(0x40), kNopsAddOne), reinterpret_cast<void*>(&detour_f), slot(g_next_f)) ==
+              ChangeStatus::Ok);
+        CHECK(reg.mid_hook(a, in_image(s.at(0x80)), &probe, &plus) == ChangeStatus::Ok);
+        CHECK(reg.patch_bytes(a, in_image(s.at(0x89)), patch, sizeof(patch)) == ChangeStatus::Ok);
+        std::atomic<bool> stop{false};
+        std::atomic<uint64_t> held{0};
+        std::thread locker([&] {
+            const HANDLE heap = GetProcessHeap();
+            while (!stop.load(std::memory_order_relaxed)) {
+                if (!HeapLock(heap)) continue;
+                for (int i = 0; i < 4000; ++i) _mm_pause();
+                held.fetch_add(1, std::memory_order_relaxed);
+                HeapUnlock(heap);
+                std::this_thread::yield();
+            }
+        });
+        while (held.load() == 0) std::this_thread::yield();
+        for (int i = 0; i < 200; ++i) {
+            CHECK(reg.suspend(a) == ChangeStatus::Ok && reg.resume(a) == ChangeStatus::Ok);
+        }
+        stop.store(true);
+        locker.join();
+        CHECK(reg.rollback(a) == 3);
         g_next_f = nullptr;
     });
 
