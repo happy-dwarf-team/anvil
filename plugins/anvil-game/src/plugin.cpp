@@ -46,6 +46,7 @@
 #include "crash_hints.hpp"
 #include "primitives.hpp"
 #include "restart.hpp"
+#include "saves.hpp"
 #include "session.hpp"
 #include "user_dir.hpp"
 #include "work_queue.hpp"
@@ -123,6 +124,13 @@ struct Layout {
 Layout g_layout;
 anvil::HookOf<sym::frame> g_frame;
 anvil::HookOf<sym::set_session> g_set_session;
+anvil::HookOf<sym::save_game> g_save_game;
+anvil::HookOf<sym::load_game> g_load_game;
+// Set in load(), before any plugin can ask: the hooks of anvil-game.save and .load.
+bool g_saves_hooked = false;
+bool g_loads_hooked = false;
+// What the save and load hooks saw, from any thread, until the next outer frame.
+anvil_game::SaveLoadQueue g_save_load;
 // Sessions the game has put into the root so far, from any thread (the first
 // load at start-up runs on another one).
 std::atomic<std::uint64_t> g_installs{0};
@@ -377,6 +385,31 @@ void act_on_restart(std::uint8_t* app, const SessionView& view, std::int64_t fro
 // loaded inside the frame. Main thread, inside after_frame() only.
 bool session_replaced_in_frame() { return g_installs.load(std::memory_order_acquire) != g_frame_installs; }
 
+// The saves and loads the hooks saw since the last outer frame, in the order
+// the game made them. `date` is the session's date after this frame, or all 0
+// outside a session.
+void publish_saves_and_loads(const AnvilGameDate& date) {
+    for (anvil_game::SaveLoadQueue::Entry& e : g_save_load.take()) {
+        if (e.save) {
+            const std::string name = anvil_game::game_text_to_utf8(e.saved.name);
+            AnvilGameSave event{};
+            event.size = sizeof(event);
+            event.status = e.saved.status;
+            event.flags = e.saved.flags;
+            event.name = name.c_str();
+            event.date = date;
+            publish(ANVIL_GAME_EVENT_SAVE, &event);
+        } else {
+            const std::string name = anvil_game::game_text_to_utf8(e.loaded.name);
+            AnvilGameLoad event{};
+            event.size = sizeof(event);
+            event.loaded = e.loaded.loaded ? 1u : 0u;
+            event.name = name.c_str();
+            publish(ANVIL_GAME_EVENT_LOAD, &event);
+        }
+    }
+}
+
 void after_frame_body(std::uint8_t* app, std::uint64_t number) {
     const anvil::Host host;
     if (!g_ready.load(std::memory_order_relaxed) && *g_layout.ready_flag == 1) {
@@ -403,6 +436,7 @@ void after_frame_body(std::uint8_t* app, std::uint64_t number) {
             g_pause = view.pause;
         }
     }
+    publish_saves_and_loads(view.running ? date : AnvilGameDate{});
     for (int i = 0; i < changes.count; ++i) {
         const AnvilGameSession& s = changes.items[i];
         {
@@ -488,6 +522,47 @@ void after_frame(std::uint8_t* app, std::uint64_t number) {
 void on_set_session(void* root, void* session) noexcept {
     g_set_session.next(root, session);
     g_installs.fetch_add(1, std::memory_order_release);
+}
+
+// The game's save, which every save of the player goes through: its
+// parameters are read before it runs (guarded reads), its answer after. A
+// failed read or allocation leaves the save untold; the game's call is the
+// same either way.
+std::int32_t on_save_game(const void* parameters) noexcept {
+    anvil_game::SaveSeen seen;
+    bool read = false;
+    try {
+        read = anvil_game::read_save_parameters(reinterpret_cast<std::uintptr_t>(parameters), seen);
+    } catch (...) {
+    }
+    const std::int32_t status = g_save_game.next(parameters);
+    if (read) {
+        try {
+            seen.status = static_cast<std::uint32_t>(status);
+            g_save_load.add(std::move(seen));
+        } catch (...) {
+        }
+    }
+    return status;
+}
+
+// The game's load of a save, as the save: the file's name before, the answer after.
+bool on_load_game(void* game_state, void* loader) noexcept {
+    anvil_game::LoadSeen seen;
+    bool read = false;
+    try {
+        read = anvil_game::read_load_file(reinterpret_cast<std::uintptr_t>(loader), seen);
+    } catch (...) {
+    }
+    const bool loaded = g_load_game.next(game_state, loader);
+    if (read) {
+        try {
+            seen.loaded = loaded;
+            g_save_load.add(std::move(seen));
+        } catch (...) {
+        }
+    }
+    return loaded;
 }
 
 std::uintptr_t on_frame(void* app, std::uint8_t outer) noexcept {
@@ -886,6 +961,8 @@ int service_supports(std::uint32_t capability) {
     symbols.world = g_world_available;
     symbols.wars = g_world_available && g_world.wars != 0;
     symbols.pending = g_world_available && g_world.pending_list != 0;
+    symbols.saves = g_saves_hooked;
+    symbols.loads = g_loads_hooked;
     return anvil_game::event_supported(symbols, capability) ? 1 : 0;
 }
 
@@ -3034,6 +3111,25 @@ struct AnvilGame : anvil::Plugin {
         load_primitives(host);
         host.hook(g_frame, sym::frame, on_frame);
         host.hook(g_set_session, sym::set_session, on_set_session);
+        // anvil-game.save and .load: a build without the functions, or a hook
+        // the loader refuses, publishes neither, and supports says so.
+        try {
+            if (host.present(sym::save_game)) {
+                host.hook(g_save_game, sym::save_game, on_save_game);
+                g_saves_hooked = true;
+            }
+            if (host.present(sym::load_game)) {
+                host.hook(g_load_game, sym::load_game, on_load_game);
+                g_loads_hooked = true;
+            }
+        } catch (const anvil::Error& e) {
+            host.warn("the save and load hooks: {}; {} and {} are not published", e.what(), ANVIL_GAME_EVENT_SAVE,
+                      ANVIL_GAME_EVENT_LOAD);
+        }
+        if (g_saves_hooked || g_loads_hooked) {
+            host.info("save and load hooks staged; events {}{}{}", g_saves_hooked ? ANVIL_GAME_EVENT_SAVE : "",
+                      g_saves_hooked && g_loads_hooked ? ", " : "", g_loads_hooked ? ANVIL_GAME_EVENT_LOAD : "");
+        }
         host.info("frame hook staged; events {}, {}, {}, {}; service {} v{}", ANVIL_GAME_EVENT_READY,
                   ANVIL_GAME_EVENT_FRAME, ANVIL_GAME_EVENT_SESSION, ANVIL_GAME_EVENT_MAIN_MENU, ANVIL_GAME_SERVICE,
                   ANVIL_GAME_SERVICE_VERSION);

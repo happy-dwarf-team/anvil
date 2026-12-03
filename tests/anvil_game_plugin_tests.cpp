@@ -252,6 +252,23 @@ uintptr_t fake_frame(uint8_t* app, uint8_t) {
 }
 // set_session (0x756A30): stores the session at root+0x1E00.
 void fake_set_session(uint8_t* root, void* session) { std::memcpy(root + 0x1E00, &session, sizeof session); }
+
+// save_game (0x5CBDE0) and load_game (0x74B8A0): the game's answer, as the test sets it.
+// A load runs g_fake_load_body first (the session the game puts into the root).
+int32_t g_fake_save_status = 0;
+int g_fake_saves = 0;
+bool g_fake_load_answer = true;
+int g_fake_loads = 0;
+std::function<void()> g_fake_load_body;
+int32_t fake_save_game(const void*) {
+    ++g_fake_saves;
+    return g_fake_save_status;
+}
+bool fake_load_game(void*, void*) {
+    ++g_fake_loads;
+    if (g_fake_load_body) g_fake_load_body();
+    return g_fake_load_answer;
+}
 // is_multiplayer (0x6EAA10): the answer of the session's vtable slot 0x318.
 bool fake_is_multiplayer(void* session) {
     const auto* vtable = at_offset<const uintptr_t*>(session, 0);
@@ -279,7 +296,8 @@ int fake_push_event(void* event) {
 // (tests/synthetic_symbols.hpp): each function's declared bytes become NOPs,
 // and the functions the plugin runs end in a jump, just after their declared
 // bytes, to a stand-in above that does what the game's function does:
-//   .text  0x1000    code   frame, set_session, is_multiplayer, is_paused, sdl_push_event
+//   .text  0x1000    code   frame, set_session, is_multiplayer, is_paused, sdl_push_event,
+//                           save_game, load_game
 //   .rdata 0x1B66000 read   the export table (PHYSFS_getWriteDir), the game session's
 //                           vtable 0x1CB8460, the front end's 0x1D5A8C8
 //   .data  0x1FB0000 write  root global 0x233FE78, ready flag 0x233FF4E
@@ -291,7 +309,7 @@ struct FakeEu4 {
         base = static_cast<uint8_t*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
         g_image = base;
         commit(0x0, PAGE_READWRITE);
-        for (uint32_t page : {0x6EA000u, 0x756000u, 0x7E0000u, 0x14C2000u, 0x1746000u, 0x1761000u}) {
+        for (uint32_t page : {0x5CB000u, 0x6EA000u, 0x74B000u, 0x756000u, 0x7E0000u, 0x14C2000u, 0x1746000u, 0x1761000u}) {
             commit(page, PAGE_EXECUTE_READWRITE);
         }
         commit(0x1B66000, PAGE_READWRITE);
@@ -304,12 +322,15 @@ struct FakeEu4 {
         write_headers();
 
         // The functions the plugin runs: their declared bytes (frame 26, set_session 22,
-        // is_multiplayer 22, is_paused 79, sdl_push_event 17), then the jump to the stand-in.
+        // is_multiplayer 22, is_paused 79, sdl_push_event 17, save_game 18, load_game 16),
+        // then the jump to the stand-in.
         jump(0x14C25A0 + 26, &fake_frame);
         jump(0x756A30 + 22, &fake_set_session);
         jump(0x6EAA10 + 22, &fake_is_multiplayer);
         jump(0x7E01B0 + 79, &fake_is_paused);
         jump(0x1746B90 + 17, &fake_push_event);
+        jump(0x5CBDE0 + 18, &fake_save_game);
+        jump(0x74B8A0 + 16, &fake_load_game);
         // SDL's dynamic API: the init stores SDL_PushEvent in slot 88 (0x1FB02C0).
         put_pointer(0x1FB02C0, address(0x1746B90));
         put(0x1761F20, {0xB8, 0xD2, 0x04, 0x00, 0x00, 0xC3});  // SDL_GetTicks: mov eax,1234; ret
@@ -1258,6 +1279,19 @@ void listen(const char* event, const void* payload, void* context) {
         const auto* o = static_cast<const AnvilGameOosChange*>(payload);
         h->events.push_back("oos " + std::to_string(o->previous) + " to " + std::to_string(o->flags) + " in " +
                             std::to_string(o->session));
+    } else if (name == ANVIL_GAME_EVENT_SAVE) {
+        // "save 0 Russia1720 flags=12 1719.4.1": the status, the name, the flags and the date.
+        const auto* v = static_cast<const AnvilGameSave*>(payload);
+        CHECK(v->size == sizeof(AnvilGameSave) && v->reserved == 0 && v->name != nullptr);
+        h->events.push_back("save " + std::to_string(v->status) + " " + v->name + " flags=" + std::to_string(v->flags) +
+                            " " +
+                            (v->date.size == 0 ? std::string("-")
+                                               : std::to_string(v->date.year) + "." + std::to_string(v->date.month) +
+                                                     "." + std::to_string(v->date.day)));
+    } else if (name == ANVIL_GAME_EVENT_LOAD) {
+        const auto* l = static_cast<const AnvilGameLoad*>(payload);
+        CHECK(l->size == sizeof(AnvilGameLoad) && l->name != nullptr);
+        h->events.push_back("load " + std::to_string(l->loaded) + " " + l->name);
     }
 }
 
@@ -2578,7 +2612,16 @@ int main(int argc, char** argv) {
         CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_OOS) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PLAYER) &&
               !event_supported(none, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PENDING));
         CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER));
-        CHECK(!event_supported(none, 0) && !event_supported(none, 13));
+        CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_SAVE) && !event_supported(none, ANVIL_GAME_CAN_EVENT_LOAD));
+        CHECK(!event_supported(none, 0) && !event_supported(none, 15));
+        // The save and load hooks, each on its own.
+        anvil_game::EventSymbols hooks;
+        hooks.saves = true;
+        CHECK(event_supported(hooks, ANVIL_GAME_CAN_EVENT_SAVE) && !event_supported(hooks, ANVIL_GAME_CAN_EVENT_LOAD));
+        hooks.saves = false;
+        hooks.loads = true;
+        CHECK(!event_supported(hooks, ANVIL_GAME_CAN_EVENT_SAVE) && event_supported(hooks, ANVIL_GAME_CAN_EVENT_LOAD) &&
+              !event_supported(hooks, ANVIL_GAME_CAN_EVENT_PLAYER));
         anvil_game::EventSymbols world;
         world.world = true;
         CHECK(event_supported(world, ANVIL_GAME_CAN_EVENT_PLAYER) && event_supported(world, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER) &&
@@ -2685,7 +2728,8 @@ int main(int argc, char** argv) {
     std::vector<std::string>& owners_heard = *new std::vector<std::string>;
     bus.subscribe("listener", ANVIL_GAME_EVENT_PROVINCE_OWNER, listen_owner, &owners_heard);
     for (const char* event : {ANVIL_GAME_EVENT_READY, ANVIL_GAME_EVENT_FRAME, ANVIL_GAME_EVENT_SESSION,
-                              ANVIL_GAME_EVENT_MAIN_MENU, ANVIL_GAME_EVENT_OOS}) {
+                              ANVIL_GAME_EVENT_MAIN_MENU, ANVIL_GAME_EVENT_OOS, ANVIL_GAME_EVENT_SAVE,
+                              ANVIL_GAME_EVENT_LOAD}) {
         bus.subscribe("listener", event, listen, &heard);
     }
     volatile uint8_t* const ready_flag = image.base + 0x233FF4E;
@@ -2720,24 +2764,25 @@ int main(int argc, char** argv) {
         start.add(gp_toml);
         start.add(plugin_toml("other"));
         start.make();
-        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 223);
+        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 225);
         AnvilPlugin* p = start.load(ANVIL_GAME_ID);
         CHECK(p != nullptr);
         if (p == nullptr) return;
-        CHECK(changes.count(p->owner) == 2);
+        CHECK(changes.count(p->owner) == 4);
         CHECK(changes.chain_at(image.address(0x14C25A0)) == std::vector<OwnerId>{p->owner});
         CHECK(changes.chain_at(image.address(0x756A30)) == std::vector<OwnerId>{p->owner});
+        CHECK(changes.chain_at(image.address(0x5CBDE0)) == std::vector<OwnerId>{p->owner});
+        CHECK(changes.chain_at(image.address(0x74B8A0)) == std::vector<OwnerId>{p->owner});
         plugin = p;
         service = static_cast<const AnvilGameService*>(bus.get_service(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION));
         CHECK(service != nullptr && service->size == sizeof(AnvilGameService) && ANVIL_GAME_HAS(service, date) &&
               ANVIL_GAME_HAS(service, main_menu));
         // This build has the symbols of every event (ADR 0024); numbers past the list are no.
         if (service != nullptr) {
-            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER; ++e) {
+            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_LOAD; ++e) {
                 CHECK(ANVIL_GAME_SUPPORTS(service, e));
             }
-            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) &&
-                  !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER + 1));
+            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_LOAD + 1));
             // A caller built before the rule sees a table without it.
             AnvilGameService older = *service;
             older.size = static_cast<uint32_t>(offsetof(AnvilGameService, supports));
@@ -2745,6 +2790,7 @@ int main(int argc, char** argv) {
         }
         CHECK(contains(log, "anvil-game: frame hook staged; events anvil-game.ready, anvil-game.frame, "
                             "anvil-game.session, anvil-game.main_menu; service anvil-game.game v1"));
+        CHECK(contains(log, "anvil-game: save and load hooks staged; events anvil-game.save, anvil-game.load"));
         CHECK(contains(log, "anvil-game: service anvil-game.world v1 to v2; events anvil-game.day, anvil-game.month, "
                             "anvil-game.year, anvil-game.player, anvil-game.war, anvil-game.province_owner, "
                             "anvil-game.pending_event"));
@@ -2960,6 +3006,145 @@ int main(int argc, char** argv) {
         CHECK(heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
                                                      session_events(s.number, 1, 0).begin()));
         CHECK(service->session(&s) == 1 && !changes.suspended(gp) && image.base[0x205000] == 0x90);
+    });
+
+    run("anvil-game.save and .load: the game's own save and load, told after the outer frame", [&] {
+        const auto save = reinterpret_cast<int32_t (*)(const void*)>(image.address(0x5CBDE0));
+        const auto load = reinterpret_cast<bool (*)(void*, void*)>(image.address(0x74B8A0));
+        const auto set_session = reinterpret_cast<void (*)(void*, void*)>(image.address(0x756A30));
+        // The game's save parameters: the name (an MSVC std::string), then a byte per flag:
+        // ironman +0x20, cloud +0x21, compress +0x22, binary +0x23, backup +0x24, autosave +0x25.
+        alignas(8) static uint8_t params[0x48];
+        static std::string long_name;
+        const auto put_name = [](uint8_t* at, const std::string& text) {
+            AnvilGameString g{};
+            g.length = text.size();
+            if (text.size() < 16) {
+                g.capacity = 15;
+                std::memcpy(g.text.buffer, text.data(), text.size());
+            } else {
+                long_name = text;
+                g.capacity = long_name.size();
+                g.text.pointer = long_name.data();
+            }
+            std::memcpy(at, &g, sizeof g);
+        };
+        const auto flags = [](std::initializer_list<int> on) {
+            std::memset(params + 0x20, 0, 6);
+            for (const int at : on) params[0x20 + at] = 1;
+        };
+        AnvilGameSession s{};
+        CHECK(service->session(&s) == 1 && ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_SAVE) &&
+              ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_LOAD));
+        const DWORD main_thread = GetCurrentThreadId();
+
+        // An autosave: the game's function runs at once; the event comes after the outer
+        // frame, before the frame's own event, with the session's date.
+        heard.events.clear();
+        put_name(params, "autosave");
+        flags({2, 5});  // compress, autosave
+        g_fake_save_status = 0;
+        const int saves = g_fake_saves;
+        CHECK(save(params) == 0 && g_fake_saves == saves + 1 && heard.events.empty());
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 2 && heard.events[0] == "save 0 autosave flags=12 1719.4.1" &&
+              heard.events[1].rfind("frame ", 0) == 0);
+        heard.events.clear();
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 1);  // told once
+
+        // A long name with a Windows-1252 byte, an ironman cloud save the game could not
+        // write (2: no space on the drive), and the game's answer goes back to its caller.
+        heard.events.clear();
+        put_name(params, "Moskovskoe tsarstvo \xE9 1720");
+        flags({0, 1, 3});  // ironman, cloud, binary
+        g_fake_save_status = 2;
+        CHECK(save(params) == 2);
+        // Two saves in one frame: two events, in order.
+        put_name(params, "second");
+        flags({});
+        g_fake_save_status = 0;
+        CHECK(save(params) == 0);
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 3 && heard.events[0] == "save 2 Moskovskoe tsarstvo \xC3\xA9 1720 flags=19 1719.4.1" &&
+              heard.events[1] == "save 0 second flags=0 1719.4.1");
+
+        // A name the hook cannot read (its pointer in the null page): the game still saves,
+        // nobody is told.
+        heard.events.clear();
+        AnvilGameString bad{};
+        bad.length = 20;
+        bad.capacity = 31;
+        bad.text.pointer = reinterpret_cast<char*>(uintptr_t{0x10});
+        std::memcpy(params, &bad, sizeof bad);
+        const int before = g_fake_saves;
+        CHECK(save(params) == 0 && g_fake_saves == before + 1);
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 1);
+
+        // A save on another thread is told on the main thread.
+        heard.events.clear();
+        heard.threads.clear();
+        put_name(params, "elsewhere");
+        std::thread([&] { CHECK(save(params) == 0); }).join();
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 2 && heard.events[0] == "save 0 elsewhere flags=0 1719.4.1" &&
+              heard.threads[0] == main_thread);
+
+        // A load, as the game loads from the menu: inside it the session is taken out and
+        // put back five times; after the frame the load comes first, then the session's end
+        // and start.
+        alignas(8) static uint8_t file[0x38];
+        alignas(8) static uint8_t loader[0x30];
+        put_name(file + 0x18, "save games/mp_Russia1719_03_17.eu4");
+        const uint8_t* file_at = file;
+        std::memcpy(loader, &file_at, sizeof file_at);
+        g_fake_load_body = [&] {
+            game.set_session(nullptr);
+            for (int i = 0; i < 5; ++i) set_session(game.root, game.session);
+        };
+        g_fake_load_answer = true;
+        heard.events.clear();
+        CHECK(load(game.root, loader));
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 4 && heard.events[0] == "load 1 save games/mp_Russia1719_03_17.eu4" &&
+              heard.events[1] == "session ended " + std::to_string(s.number) + " im=0 mp=0" &&
+              heard.events[2] == "session started " + std::to_string(s.number + 1) + " im=0 mp=0");
+
+        // A load the game refuses: told, and no session event.
+        g_fake_load_body = nullptr;
+        g_fake_load_answer = false;
+        heard.events.clear();
+        CHECK(!load(game.root, loader));
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 2 && heard.events[0] == "load 0 save games/mp_Russia1719_03_17.eu4");
+
+        // A loader without a file: the game's answer still goes back, nobody is told.
+        alignas(8) static uint8_t empty_loader[0x30] = {};
+        g_fake_load_answer = true;
+        heard.events.clear();
+        CHECK(load(game.root, empty_loader));
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 1);
+
+        // A load in work queued with run_on_main_thread runs after the frame's session
+        // events: it is told in the next frame, before the session it began.
+        g_fake_load_body = [&] {
+            game.set_session(nullptr);
+            for (int i = 0; i < 5; ++i) set_session(game.root, game.session);
+        };
+        static const auto load_in_work = load;
+        static uint8_t* work_loader = loader;
+        static uint8_t* work_root = game.root;
+        CHECK(service->run_on_main_thread([](void*) { load_in_work(work_root, work_loader); }, nullptr) == ANVIL_OK);
+        heard.events.clear();
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 1);  // the work ran after the frame's events
+        heard.events.clear();
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 4 && heard.events[0] == "load 1 save games/mp_Russia1719_03_17.eu4" &&
+              heard.events[1].rfind("session ended ", 0) == 0 && heard.events[2].rfind("session started ", 0) == 0);
+        g_fake_load_body = nullptr;
     });
 
     run("anvil-game: the main menu from the front end's state, not over a loading screen", [&] {

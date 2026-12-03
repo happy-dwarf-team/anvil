@@ -241,6 +241,41 @@ pub struct ProvinceOwnerChange {
     pub session: u64,
 }
 
+/// `anvil-game.save`'s payload (anvil-game 1.29.0): a save the game made,
+/// or tried to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Save {
+    /// 0 when the game wrote it; else the game's reason: 1 an invalid file,
+    /// 2 no space on the drive, 3 no space in the buffer, 4 no cloud
+    /// connection, 5 other.
+    pub status: u32,
+    /// [`SAVE_IRONMAN`], [`SAVE_CLOUD`], [`SAVE_AUTOSAVE`],
+    /// [`SAVE_COMPRESSED`] and [`SAVE_BINARY`], as the game asked for the save.
+    pub flags: u32,
+    /// The name the game saved under, as it was given.
+    pub name: String,
+    /// The session's date after the frame; `None` outside a session.
+    pub date: Option<Date>,
+}
+
+impl Save {
+    /// The game wrote it.
+    #[must_use]
+    pub const fn written(&self) -> bool {
+        self.status == 0
+    }
+}
+
+/// `anvil-game.load`'s payload (anvil-game 1.29.0): a save the game loaded,
+/// or tried to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Load {
+    /// The game loaded it; `false` when its load failed.
+    pub loaded: bool,
+    /// The file as the game opened it.
+    pub name: String,
+}
+
 /// How a pending event of the player changed (anvil-game 1.21.0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PendingChangeKind {
@@ -353,6 +388,34 @@ unsafe impl Payload for ProvinceOwnerChange {
     }
 }
 
+// SAFETY: anvil-game.save publishes a const AnvilGameSave*.
+unsafe impl Payload for Save {
+    unsafe fn read(raw: *const c_void) -> Option<Self> {
+        // SAFETY: the event's payload type.
+        let c = unsafe { read_sized::<crate::sys::AnvilGameSave>(raw) }?;
+        Some(Self {
+            status: c.status,
+            flags: c.flags,
+            // SAFETY: the name is valid during the handler.
+            name: unsafe { owned_string(c.name) },
+            date: (c.date.size != 0).then(|| Date::from_raw(&c.date)),
+        })
+    }
+}
+
+// SAFETY: anvil-game.load publishes a const AnvilGameLoad*.
+unsafe impl Payload for Load {
+    unsafe fn read(raw: *const c_void) -> Option<Self> {
+        // SAFETY: the event's payload type.
+        let c = unsafe { read_sized::<crate::sys::AnvilGameLoad>(raw) }?;
+        Some(Self {
+            loaded: c.loaded != 0,
+            // SAFETY: the name is valid during the handler.
+            name: unsafe { owned_string(c.name) },
+        })
+    }
+}
+
 // SAFETY: anvil-game.pending_event publishes a const AnvilGamePendingChange*.
 unsafe impl Payload for PendingChange {
     unsafe fn read(raw: *const c_void) -> Option<Self> {
@@ -411,6 +474,16 @@ pub const PENDING_EVENT: Event<PendingChange> = unsafe { Event::new(c"anvil-game
 // SAFETY: anvil_game.h names the payload type, which this one reads.
 pub const PROVINCE_OWNER: Event<ProvinceOwnerChange> =
     unsafe { Event::new(c"anvil-game.province_owner") };
+/// The game saved, or tried to (anvil-game 1.29.0): a save from the save
+/// window, the autosave, an ironman or a cloud save or the console, after the
+/// outer frame its function returned in. Ask [`Game::supports`] with
+/// [`CAN_EVENT_SAVE`].
+// SAFETY: anvil_game.h names the payload type, which this one reads.
+pub const SAVE: Event<Save> = unsafe { Event::new(c"anvil-game.save") };
+/// The game loaded a save, or tried to (anvil-game 1.29.0), before the
+/// [`SESSION`] it begins. Ask [`Game::supports`] with [`CAN_EVENT_LOAD`].
+// SAFETY: anvil_game.h names the payload type, which this one reads.
+pub const LOAD: Event<Load> = unsafe { Event::new(c"anvil-game.load") };
 
 /// The `anvil-game.game` service.
 #[derive(Clone, Copy)]
@@ -634,3 +707,18 @@ pub const CAN_EVENT_WAR: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_WAR;
 pub const CAN_EVENT_PENDING: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PENDING;
 /// [`Game::supports`]: [`PROVINCE_OWNER`] (anvil-game 1.29.0), only where `anvil-game.world` is.
 pub const CAN_EVENT_PROVINCE_OWNER: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER;
+/// [`Game::supports`]: [`SAVE`] (anvil-game 1.29.0), where the build declares the game's save.
+pub const CAN_EVENT_SAVE: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_SAVE;
+/// [`Game::supports`]: [`LOAD`] (anvil-game 1.29.0), where the build declares the game's load.
+pub const CAN_EVENT_LOAD: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_LOAD;
+
+/// [`Save::flags`]: an ironman save.
+pub const SAVE_IRONMAN: u32 = crate::sys::ANVIL_GAME_SAVE_IRONMAN;
+/// [`Save::flags`]: a save to the cloud.
+pub const SAVE_CLOUD: u32 = crate::sys::ANVIL_GAME_SAVE_CLOUD;
+/// [`Save::flags`]: an autosave.
+pub const SAVE_AUTOSAVE: u32 = crate::sys::ANVIL_GAME_SAVE_AUTOSAVE;
+/// [`Save::flags`]: a compressed save.
+pub const SAVE_COMPRESSED: u32 = crate::sys::ANVIL_GAME_SAVE_COMPRESSED;
+/// [`Save::flags`]: a binary save.
+pub const SAVE_BINARY: u32 = crate::sys::ANVIL_GAME_SAVE_BINARY;
