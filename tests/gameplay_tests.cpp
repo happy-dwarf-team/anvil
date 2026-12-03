@@ -427,6 +427,10 @@ default = false
         CHECK(host.subscribe(drill, ANVIL_EVENT_RESUMED, record, &heard) == ANVIL_OK);
         std::vector<std::string> plugin_heard;
         CHECK(host.subscribe(&plugin, ANVIL_EVENT_SUSPENDED, record, &plugin_heard) == ANVIL_OK);
+        // Frames: while a handle is suspended, a publish skips it (design §13).
+        std::vector<std::string> drill_frames, plugin_frames;
+        CHECK(host.subscribe(drill, ANVIL_GAME_EVENT_FRAME, record, &drill_frames) == ANVIL_OK);
+        CHECK(host.subscribe(&plugin, ANVIL_GAME_EVENT_FRAME, record, &plugin_frames) == ANVIL_OK);
 
         // The set gave the policy the plugin and its modules that are on.
         const auto session = [&](uint32_t change, bool ironman, bool multiplayer) {
@@ -451,8 +455,29 @@ default = false
         CHECK((heard == std::vector<std::string>{ANVIL_EVENT_SUSPENDED}) && plugin_heard.empty());
         CHECK(start.logged_containing("smithy.drill_all: suspended: affects gameplay and is not allowed in multiplayer (add "
                                       "it to allow_multiplayer in anvil.toml); 1 change(s) out of the game") == 1);
+        CHECK(start.bus.publish(ANVIL_GAME_EVENT_FRAME, nullptr) == 1);
+        CHECK(drill_frames.empty() && plugin_frames.size() == 1);
         session(ANVIL_GAME_SESSION_ENDED, false, true);
         CHECK(w.patched(0x300) && (heard == std::vector<std::string>{ANVIL_EVENT_SUSPENDED, ANVIL_EVENT_RESUMED}));
+        CHECK(start.bus.publish(ANVIL_GAME_EVENT_FRAME, nullptr) == 2);
+        CHECK(drill_frames.size() == 1 && plugin_frames.size() == 2);
+
+        // unsubscribe (1.29.0) ends a subscription of the handle that made it.
+        CHECK(ANVIL_HOST_HAS(&host, unsubscribe));
+        CHECK(host.unsubscribe(&plugin, ANVIL_GAME_EVENT_FRAME, record, &drill_frames) == ANVIL_ERROR_NOT_FOUND);
+        CHECK(host.unsubscribe(drill, ANVIL_GAME_EVENT_FRAME, record, &drill_frames) == ANVIL_OK);
+        CHECK(host.unsubscribe(drill, ANVIL_GAME_EVENT_FRAME, record, &drill_frames) == ANVIL_ERROR_NOT_FOUND);
+        CHECK(host.unsubscribe(drill, nullptr, record, &drill_frames) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(start.bus.publish(ANVIL_GAME_EVENT_FRAME, nullptr) == 1 && drill_frames.size() == 1);
+        // A name nobody can publish is subscribed, with a warning.
+        CHECK(host.subscribe(&plugin, "anvil.plugin_loaded", record, &plugin_frames) == ANVIL_OK);
+        CHECK(start.logged_containing("smithy: subscribe anvil.plugin_loaded: Anvil publishes no event of this name, and "
+                                      "\"anvil.\" names are Anvil's; its callback never runs") == 1);
+        CHECK(host.subscribe(drill, "Smithy.ready", record, &plugin_frames) == ANVIL_OK);
+        CHECK(start.logged_containing("smithy.drill_all: subscribe Smithy.ready: a plugin publishes only names of the "
+                                      "form <plugin-id>.<name>") == 1);
+        CHECK(host.subscribe(&plugin, ANVIL_GAME_EVENT_DAY, record, &plugin_frames) == ANVIL_OK);
+        CHECK(start.logged_containing("subscribe anvil-game.day") == 0);
 
         // The wrappers remove with the plugin's handle: a module's change goes too.
         ChangeId id = 0;
