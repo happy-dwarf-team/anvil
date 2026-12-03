@@ -37,7 +37,8 @@ set(ANVIL_OVERLAY_IMGUI_LICENSE ${imgui_SOURCE_DIR}/LICENSE.txt CACHE INTERNAL "
 
 anvil_add_plugin(anvil_overlay SOURCES src/plugin.cpp src/ui.cpp src/notices.cpp src/control_client.cpp src/panels.cpp
     src/release.cpp src/input.cpp src/plugins_model.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/plugins_view.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/origin_view.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/setting_field.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/origin_view.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/setting_field.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/plugins_host.cpp)
 target_include_directories(anvil_overlay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src/control)
 # The Plugins tab: the view model and the drawing the Manager shares (ADR 0013,
 # point 9), and which plugins come with Anvil.
