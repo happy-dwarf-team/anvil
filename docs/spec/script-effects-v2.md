@@ -83,7 +83,7 @@ The service's member reader copies the name and the value (one allocation for bo
 - the value is itself a block (`name = { ... }`): the game's function that reads past a block value (`reader_skip_block`) takes the tokens up to its closing brace, so the members after it are read as usual [unit, live];
 - the block already has 32 members, the name is empty or longer than 63 bytes, or the value is longer than 255 bytes [unit; the 33rd member live].
 
-The closing brace is the game's block reader's to take, so the statement after the block is parsed as after any block [live: the effects after each block ran].
+The closing brace is the game's block reader's to take, so the statement after the block is parsed as after any block [live: what followed each block was parsed as written].
 
 The same key with a plain value (`key = value`) is built as in version 1 and has no members. A block on a key registered without the flag, through either version, is left to the game as in version 1 [unit, live].
 
@@ -141,7 +141,7 @@ Rust (`anvil-sdk`): `block_effects_need_version_2_and_get_the_members_in_the_fil
 | `{ terrain = mountains }` inside `capital_scope` | 1 member, the scope's province 33 |
 | `{ in_option = yes amount = 12 }` in the event's option | 2 members, after the option was chosen |
 
-The game's effects written after each block ran. The block flag through version 1 answered `ANVIL_ERROR_UNSUPPORTED`, and so did a flag version 2 does not know; a block on the key refused that way went to the game, whose `error.log` had the one `Unknown effect type` line for it and no other line of the mod. `anvil.log`: `anvil-script: 29 symbol(s) verified`, `service anvil-script.effects v1` and `v2`, `parsed ... lab_dew_block 7`. The game ran on for 46 days without a crash.
+What followed each block was parsed as written: the next use of the key, a `capital_scope`, the event's option. The block flag through version 1 answered `ANVIL_ERROR_UNSUPPORTED`, and so did a flag version 2 does not know; a block on the key refused that way went to the game, whose `error.log` had the one `Unknown effect type` line for it and no other line of the mod; that line names the game's own effect after the block in `capital_scope` as its last good read. `anvil.log`: `anvil-script: 29 symbol(s) verified`, `service anvil-script.effects v1` and `v2`, `parsed ... lab_dew_block 7`. The game ran on for 46 days without a crash.
 
 Not tried in the game: GOG (its two symbols are verified by their bytes), a block effect inside a scripted effect whose arguments fill the members (`amount = $AMOUNT$`), a list without names (`key = { a b c }`), a member name or a value past its length limit, a quoted `"{"`, a reload of the scripts (the destructor), multiplayer and ironman.
 

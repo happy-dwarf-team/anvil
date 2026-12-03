@@ -86,7 +86,7 @@ Considered and rejected:
 - *Reading the block's tokens in the service.* A second copy of the game's block grammar, wrong wherever the game's differs (quotes, comments, nested braces).
 - *The flag in version 1.* A plugin could not tell from the version whether a block works, and version 1's two promises above would change meaning.
 
-Seen in the game on 3 December 2026 (Steam 1.37.5, single player; the specification's section 8): six members with their values, a plain value and an empty block on the same key, a nested block read past with the members around it kept, 32 of 34 members, a block inside `capital_scope` and one in an event's option, and the game's effects after each block. Not tried: GOG in the game, a block effect inside a scripted effect with arguments, a list without names, a reload of the scripts, multiplayer.
+Seen in the game on 3 December 2026 (Steam 1.37.5, single player; the specification's section 8): six members with their values, a plain value and an empty block on the same key, a nested block read past with the members around it kept, 32 of 34 members, a block inside `capital_scope` and one in an event's option; what followed each block was parsed as written. Not tried: GOG in the game, a block effect inside a scripted effect with arguments, a list without names, a reload of the scripts, multiplayer.
 
 ## Consequences
 
