@@ -107,13 +107,19 @@ void fake_frame_body() {
     if (g_inside_frame != nullptr) g_inside_frame();
 }
 
+// Game code that faults, as the game's would on memory torn down under it: the stand-ins read here.
+volatile std::int32_t* g_fault_at = nullptr;
+
 // What the stand-in of PHYSFS_getWriteDir answers. With g_write_dir_switch
 // at n >= 0, its call n from now on (0 is the next) answers g_write_dir_later
-// instead: PhysFS' folder changed between two of the plugin's calls.
+// instead: PhysFS' folder changed between two of the plugin's calls. With
+// g_write_dir_faults the call itself faults, as PhysFS' would with its lock held.
 const char* g_write_dir = nullptr;
 int g_write_dir_switch = -1;
 const char* g_write_dir_later = nullptr;
+bool g_write_dir_faults = false;
 const char* fake_get_write_dir() {
+    if (g_write_dir_faults) return reinterpret_cast<const char*>(static_cast<std::intptr_t>(*g_fault_at));
     if (g_write_dir_switch == 0) g_write_dir = g_write_dir_later;
     if (g_write_dir_switch >= 0) --g_write_dir_switch;
     return g_write_dir;
@@ -133,7 +139,6 @@ std::int32_t fake_pick(void*, const float* point) {
 }
 
 // Picks that fault, as the game's would on a map torn down under them: the stand-ins jump here.
-volatile std::int32_t* g_fault_at = nullptr;
 std::int32_t faulting_pick(void*, const float*) { return *g_fault_at; }
 void* faulting_pick_object(void*, const float*, void*, std::uint8_t, std::uint8_t) {
     return reinterpret_cast<void*>(static_cast<std::intptr_t>(*g_fault_at));
@@ -201,6 +206,19 @@ bool passes_on(void (*call)(void*), void* context) {
         call(context);
         return false;
     } __except (GetExceptionCode() == kNotAFault ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return true;
+    }
+}
+
+// Whether `call` let an access violation go on to its caller: a call that
+// changes the game leaves a fault in it to the crash handler (docs/design.md
+// §13.1, "Faults"). No objects with destructors here: the body runs under __try.
+bool faults_through(void (*call)(void*), void* context) {
+    __try {
+        call(context);
+        return false;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                  : EXCEPTION_CONTINUE_SEARCH) {
         return true;
     }
 }
@@ -1155,7 +1173,9 @@ struct FakePan {
     static inline float time = 0;
     static inline bool keys = false;
     static inline int calls = 0;
+    static inline bool fault = false;
     static void call(void* c, const float* v, float t, bool k) {
+        if (fault) (void)*g_fault_at;
         camera = c;
         vector[0] = v[0];
         vector[1] = v[1];
@@ -2794,6 +2814,15 @@ int main(int argc, char** argv) {
     run("anvil-game: the game's write folder from PhysFS, once it is set", [&] {
         CHECK(ANVIL_GAME_HAS(service, user_dir));
         if (!ANVIL_GAME_HAS(service, user_dir)) return;
+        // PhysFS' call takes its state lock: a fault inside it goes on to the crash handler,
+        // since a swallowed one would leave the lock held.
+        g_write_dir_faults = true;
+        CHECK(faults_through([](void* s) { (void)static_cast<const AnvilGameService*>(s)->user_dir(); },
+                             const_cast<AnvilGameService*>(service)));
+        g_write_dir_faults = false;
+        // The string it answers is read under SEH: one that cannot be read costs the answer.
+        g_write_dir = reinterpret_cast<const char*>(std::uintptr_t{0x10});
+        CHECK(service->user_dir() == nullptr);
         g_write_dir = nullptr;
         CHECK(service->user_dir() == nullptr);
         g_write_dir = "";
@@ -3050,6 +3079,13 @@ int main(int argc, char** argv) {
             CHECK(cam->view(&now) == ANVIL_OK && now.position[1] == 300.0f);
             image.put_pointer(kSettings, reinterpret_cast<uintptr_t>(settings));
             CHECK(Pan::calls == 7);
+            // A fault in the game's pan goes on to the crash handler: the pan writes the
+            // camera field by field, so a swallowed fault would leave it half moved.
+            Pan::fault = true;
+            CHECK(faults_through([](void* c) { (void)static_cast<const AnvilGameCameraService*>(c)->pan(1, 0); },
+                                 const_cast<AnvilGameCameraService*>(cam)));
+            Pan::fault = false;
+            CHECK(Pan::calls == 7 && cam->pan(1, 0) == ANVIL_OK && Pan::calls == 8);
         };
         frame(game.app, 1);
         CHECK(ran);
@@ -4320,24 +4356,28 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         CHECK(ran);
 
-        // A call that faults costs that answer, not the game.
+        // The call allocates with the game's heap: a fault in it goes on to the crash handler
+        // (docs/design.md §13.1, "Faults"), as any other exception does.
         jump_to(kExplore, reinterpret_cast<std::uintptr_t>(&faulting_explore_regions));
-        ran = false;
-        g_in_frame_handler = [&] {
-            ran = true;
-            count = 99;
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) == ANVIL_ERROR_INTERNAL &&
-                  count == 99);
-        };
-        frame(game.app, 1);
-        CHECK(ran);
-        // Any other exception in the call is not the plugin's to swallow.
-        jump_to(kExplore, reinterpret_cast<std::uintptr_t>(&raising_explore_regions));
         struct Explore {
             const AnvilGameWorldService* world;
             const AnvilGameUnitRef* fleet;
             std::int32_t* list;
         } explore{world, &fleet, list};
+        ran = false;
+        g_in_frame_handler = [&] {
+            ran = true;
+            CHECK(faults_through(
+                [](void* c) {
+                    const auto* e = static_cast<const Explore*>(c);
+                    std::uint32_t n = 0;
+                    (void)e->world->exploration_regions(e->fleet, ANVIL_GAME_EXPLORE_SEA, e->list, 8, &n);
+                },
+                &explore));
+        };
+        frame(game.app, 1);
+        CHECK(ran);
+        jump_to(kExplore, reinterpret_cast<std::uintptr_t>(&raising_explore_regions));
         ran = false;
         g_in_frame_handler = [&] {
             ran = true;

@@ -645,14 +645,16 @@ int service_paused(std::uint32_t* flags) {
 }
 
 // PHYSFS_getWriteDir takes PhysFS' state lock for a moment and returns its
-// string, copied at once under SEH like every read of the game's memory (an
-// access violation only: any other exception goes on to the crash handler).
-// The bytes copied; 0 without a folder, when it faulted, or when it does not
-// fit in size - 1 bytes.
-std::size_t copy_write_dir(sym::Types::physfs_get_write_dir::Pointer get, char* out, std::size_t size) {
+// string. The callers call it outside SEH: a fault inside it would leave the
+// lock held, and the game's next file access would wait for ever, so it goes
+// to the crash handler (docs/design.md §13.1, "Faults"). Its string is copied
+// at once under SEH like every read of the game's memory (an access violation
+// only: any other exception goes on to the crash handler). The bytes copied;
+// 0 without a folder, when the copy faulted, or when it does not fit in
+// size - 1 bytes.
+std::size_t copy_write_dir(const char* dir, char* out, std::size_t size) {
+    if (dir == nullptr) return 0;
     __try {
-        const char* dir = get();
-        if (dir == nullptr) return 0;
         std::size_t i = 0;
         for (; i + 1 < size && dir[i] != '\0'; ++i) out[i] = dir[i];
         out[i] = '\0';
@@ -664,13 +666,12 @@ std::size_t copy_write_dir(sym::Types::physfs_get_write_dir::Pointer get, char* 
 }
 
 // The length of PhysFS' write folder, at most kWriteDirMax bytes; 0 without one
-// (or when it faulted, or is longer).
+// (or when reading it faulted, or it is longer).
 constexpr std::size_t kWriteDirMax = 32767 * 4;  // a long path in UTF-8
 
-std::size_t write_dir_length(sym::Types::physfs_get_write_dir::Pointer get) {
+std::size_t write_dir_length(const char* dir) {
+    if (dir == nullptr) return 0;
     __try {
-        const char* dir = get();
-        if (dir == nullptr) return 0;
         std::size_t n = 0;
         while (n < kWriteDirMax && dir[n] != '\0') ++n;
         return n < kWriteDirMax ? n : 0;
@@ -689,25 +690,28 @@ std::atomic<const wchar_t*> g_user_dir_given{nullptr};
 const wchar_t* service_user_dir() {
     if (const wchar_t* given = g_user_dir_given.load(std::memory_order_acquire)) return given;
     if (!g_layout.write_dir) return nullptr;
-    std::lock_guard lock(g_user_dir_mutex);
-    if (const wchar_t* given = g_user_dir_given.load(std::memory_order_acquire)) return given;
     try {
-        // Measured first, so a long folder fits. One that grew in between is asked again next
-        // time; one that got shorter is taken at its copied length, without the measured rest.
-        const std::size_t length = write_dir_length(g_layout.write_dir);
+        // PhysFS is asked before the lock is taken, so a fault in its call (which goes on to
+        // the crash handler) leaves no lock of ours held. Measured first, so a long folder
+        // fits. One that grew in between is asked again next time; one that got shorter is
+        // taken at its copied length, without the measured rest.
+        const std::size_t length = write_dir_length(g_layout.write_dir());
         if (length == 0) return nullptr;
         std::string dir(length + 1, '\0');
-        const std::size_t copied = copy_write_dir(g_layout.write_dir, dir.data(), dir.size());
+        const std::size_t copied = copy_write_dir(g_layout.write_dir(), dir.data(), dir.size());
         if (copied == 0) return nullptr;
         dir.resize(copied);
         std::wstring wide = anvil_game::user_dir_path(dir);
         if (wide.empty()) return nullptr;
+        // Two threads may both get here: the first one's folder is kept.
+        std::lock_guard lock(g_user_dir_mutex);
+        if (const wchar_t* given = g_user_dir_given.load(std::memory_order_acquire)) return given;
         g_user_dir = std::move(wide);
+        g_user_dir_given.store(g_user_dir.c_str(), std::memory_order_release);
+        return g_user_dir.c_str();
     } catch (const std::bad_alloc&) {
         return nullptr;
     }
-    g_user_dir_given.store(g_user_dir.c_str(), std::memory_order_release);
-    return g_user_dir.c_str();
 }
 
 // No objects with destructors: the body runs under __try.
@@ -828,16 +832,6 @@ AnvilResult camera_view(AnvilGameCameraView* out) {
     return ANVIL_OK;
 }
 
-bool call_camera_pan(std::uintptr_t camera, const float* pan, float frame_time) {
-    __try {
-        g_layout.camera_pan(reinterpret_cast<void*>(camera), pan, frame_time, true);
-        return true;
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
-                                                                  : EXCEPTION_CONTINUE_SEARCH) {
-        return false;
-    }
-}
-
 AnvilResult camera_pan(float right, float up) {
     if (!std::isfinite(right) || !std::isfinite(up)) return ANVIL_ERROR_INVALID_ARGUMENT;
     if (!frame_open()) return ANVIL_ERROR_WRONG_PHASE;
@@ -852,7 +846,12 @@ AnvilResult camera_pan(float right, float up) {
                                  step)) {
         return ANVIL_ERROR_INTERNAL;
     }
-    return call_camera_pan(read.camera, step.pan, step.frame_time) ? ANVIL_OK : ANVIL_ERROR_INTERNAL;
+    // Not under SEH: the pan writes a dozen of the camera's fields one after
+    // another (its position and look-at, then their targets), so a fault in
+    // between would leave the camera half moved. It goes to the crash handler
+    // (docs/design.md §13.1, "Faults").
+    g_layout.camera_pan(reinterpret_cast<void*>(read.camera), step.pan, step.frame_time, true);
+    return ANVIL_OK;
 }
 
 // anvil-game.camera, registered only when the camera's symbols are present.
