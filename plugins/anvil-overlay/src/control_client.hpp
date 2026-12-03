@@ -207,6 +207,9 @@ public:
     // A revocation the player chose, not from a withdrawal warning: it records
     // list-declined.toml (revoke_mod_plugin from an older core).
     std::string revoke_mod_plugin_declined(const ModRow& plugin) const;
+    // Anvil 1.29 (ADR 0021): records an accepted envelope's sequence of `file`
+    // ("trusted.json") in catalog-seen.toml ("" on success, otherwise why).
+    std::string record_catalog_seen(const std::string& file, int64_t sequence) const;
 
 private:
     const AnvilControlService* service_;

@@ -61,6 +61,13 @@ bool signatures_required();
 // the plain file's otherwise.
 std::string_view fetch_name(CatalogFile file);
 
+// Where a reader fetches `file` (design §19): on raw.githubusercontent.com,
+// /happy-dwarf-team/anvil/main/catalog/<fetch_name(file)>, and the whole URL
+// for anvil.log.
+inline constexpr const wchar_t* kCatalogFetchHost = L"raw.githubusercontent.com";
+std::wstring catalog_fetch_path(CatalogFile file);
+std::string catalog_fetch_url(CatalogFile file);
+
 // The envelope of `file` built into this build, "" when it carries none, and
 // its sequence (0 then). The built-in envelopes are not verified at run time:
 // release.yml refuses a release whose envelopes do not verify (point 5).
@@ -154,5 +161,9 @@ struct Checked {
 // and sequence_floor(file, seen); a refusal leaves `ok` false and nothing is
 // to be read from it, with no fallback to the plain file.
 Checked check_fetched(std::string_view body, CatalogFile file, int64_t seen);
+// The same with `keys` in place of the build's, required when `required`
+// (tests, and the copies a test makes).
+Checked check_fetched(std::string_view body, CatalogFile file, int64_t seen, const std::vector<PublicKey>& keys,
+                      bool required);
 
 }  // namespace anvil::trusted

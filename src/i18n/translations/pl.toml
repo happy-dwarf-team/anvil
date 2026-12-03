@@ -459,6 +459,7 @@ status = "checked"
 "The game restarts." = { text = "Gra uruchamia się ponownie.", status = "draft" }
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "Zainstalowany Anvil jest nowszy: instalacja tego cofnęłaby go do {0}. Użyj zamiast tego Managera z nowszego wydania."
 "The last {0} starts ended before the game was ready, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "Ostatnie uruchomienia ({0}) skończyły się, zanim gra była gotowa, więc to uruchomienie ładuje tylko standardowe wtyczki Anvila. Następne znowu załaduje wszystkie wtyczki."
+"The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = { text = "Lista z GitHuba nie przeszła sprawdzenia podpisu przez Anvila, więc nie została użyta.", status = "draft" }
 "The list from GitHub, read with the release check." = "Lista z GitHuba, wczytana razem ze sprawdzeniem wydań."
 "The list from GitHub." = "Lista z GitHuba."
 "The list of Manager {0}." = "Lista z Managera {0}."
@@ -499,6 +500,7 @@ status = "checked"
 "The team read the code of this exact version. Code: {0} {1}" = { text = "Zespół przeczytał kod dokładnie tej wersji. Kod: {0} {1}", status = "draft" }
 "The team's list approved {0} just now." = { text = "Lista zespołu właśnie zatwierdziła: {0}.", status = "draft" }
 "The team's list approved {0} just now. They load after a restart." = { text = "Lista zespołu właśnie zatwierdziła: {0}. Wczytają się po restarcie.", status = "draft" }
+"The team's list didn't pass Anvil's signature check, so it approved nothing." = { text = "Lista zespołu nie przeszła sprawdzenia podpisu przez Anvila, więc niczego nie zatwierdziła.", status = "draft" }
 "The team's list needs a newer Anvil. Withdrawals after {0} aren't checked. Update Anvil." = { text = "Lista zespołu wymaga nowszego Anvila. Wycofania po {0} nie są sprawdzane. Zaktualizuj Anvila.", status = "draft" }
 "The team's list won't approve it again until you do." = { text = "Lista zespołu nie zatwierdzi jej ponownie, dopóki ty tego nie zrobisz.", status = "draft" }
 "The team's list: couldn't download it ({0}). Using the copy from Anvil {1}." = { text = "Lista zespołu: nie udało się jej pobrać ({0}). Używana jest kopia z Anvila {1}.", status = "draft" }

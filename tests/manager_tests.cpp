@@ -1460,9 +1460,15 @@ int main(int argc, char** argv) {
     run("the team's list read with the catalog: the copy in use, the log line and the From mods line", [] {
         std::string fixture = read(fs::path(ANVIL_SOURCE_DIR) / "tests" / "fixtures" / "catalog" / "trusted.json");
         std::erase(fixture, '\r');
-        const std::string url(kTeamListUrl);
-        CHECK(url == "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json");
-        CHECK(std::wstring(kCatalogHost) + kTeamListPath == L"raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json");
+        // The plain file until this build knows a signing key, then its signed envelope (ADR 0021).
+        const std::string url = trusted::catalog_fetch_url(trusted::CatalogFile::Trusted);
+        const std::string name(trusted::fetch_name(trusted::CatalogFile::Trusted));
+        CHECK(name == (trusted::signatures_required() ? "trusted.signed.json" : "trusted.json"));
+        CHECK(url == "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/" + name);
+        CHECK(std::wstring(kCatalogHost) + trusted::catalog_fetch_path(trusted::CatalogFile::Trusted) ==
+              L"raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/" + std::wstring(name.begin(), name.end()));
+        // Copies made from a list read plain files: the reader's rule with keys is below.
+        const std::string plain = "; read without a signature check: this build carries no catalog signing key";
 
         // No answer: the built-in copy stays, the log says why, the From mods line warns.
         trusted::Copies copies{trusted::List{}};
@@ -1504,7 +1510,9 @@ int main(int argc, char** argv) {
         CHECK(taken.replaced && taken.error.empty() && taken.level == ANVIL_LOG_INFO);
         CHECK(taken.log == "team's list: GET " + url + " (release check) -> 200, " + std::to_string(versions) + " versions of " +
                                std::to_string(parsed.list->plugins.size()) + " plugins, " +
-                               std::to_string(parsed.list->blocked.size()) + " blocked; it shows and warns, approves nothing");
+                               std::to_string(parsed.list->blocked.size()) + " blocked; it shows and warns, approves nothing" +
+                               plain);
+        CHECK(taken.sequence == 0);
         CHECK(copies.freshest_kind() == trusted::Copies::Kind::Fetched && copies.approving() == nullptr);
         // A later failure keeps the fetched copy in use.
         taken = take_team_list(offline, TeamListConsent::GetCurrentList, copies);
@@ -1522,6 +1530,23 @@ int main(int argc, char** argv) {
         line = team_list_line(TeamListState{}, now, "1.29.0");
         CHECK(!line.warning && line.text == "The team's list: the copy that came with Anvil 1.29.0.");
         CHECK(contains(team_list_not_requested_log("1.29.0"), "not requested at start (the release check is off)"));
+
+        // With a signing key, a plain list is refused by the signature check (ADR 0021 point 5):
+        // nothing replaced, nothing approved, and the From mods line says so over the copy in use.
+        trusted::PublicKey key;
+        key.id = "0123456789abcdef";
+        trusted::Copies keyed{trusted::List{}, {key}};
+        taken = take_team_list(good, TeamListConsent::OptIn, keyed, 0);
+        CHECK(!taken.replaced && taken.signature_refused && taken.sequence == 0 && taken.level == ANVIL_LOG_WARNING);
+        CHECK(contains(taken.error, "the signature check refused it: not an envelope"));
+        CHECK(contains(taken.log, "(Approve from the team's list) -> 200, refused by the signature check, not an envelope (") &&
+              contains(taken.log, "; the copy in use stays"));
+        CHECK(keyed.freshest_kind() == trusted::Copies::Kind::BuiltIn && keyed.approving() == nullptr);
+        state = {};
+        state.fetched_at = LocalTime{2026, 12, 2, 18, 2};
+        state.signature_refused = true;
+        line = team_list_line(state, now, "1.29.0");
+        CHECK(line.warning && line.text == "The team's list didn't pass Anvil's signature check, so it approved nothing.");
     });
 
     run("the Catalog refuses a pin the team's list withdrew or blocks", [] {

@@ -469,6 +469,14 @@ typedef struct AnvilControlWrites {
      * revocation from a withdrawal warning uses revoke_mod_plugin, which
      * records nothing. Only on the player's request. */
     AnvilResult (*revoke_mod_plugin_declined)(AnvilPlugin *self, uint32_t index, AnvilControlResult *out);
+
+    /* --- the signed catalog (ADR 0021) --- */
+    /* Raises the sequence of `file` ("trusted.json" or "plugins.json") in
+     * anvil/data/anvil/catalog-seen.toml to `sequence`; a lower one changes
+     * nothing. The overlay calls it for an envelope it accepted: the game is
+     * the file's writer while it runs. INVALID_ARGUMENT for another file or
+     * a sequence below 1. */
+    AnvilResult (*record_catalog_seen)(AnvilPlugin *self, const char *file, int64_t sequence, AnvilControlResult *out);
 } AnvilControlWrites;
 
 typedef struct AnvilControlService {

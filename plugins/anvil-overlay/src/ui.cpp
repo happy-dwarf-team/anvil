@@ -103,6 +103,7 @@ struct Ui {
     std::vector<std::string> list_approved_names;  // "Bellows 2.4.0", for the start notice
     bool list_failed = false;   // the last request brought no list, so it approved nothing
     std::string list_error;     // why, in the player's language
+    bool list_signature_refused = false;  // the last request's list failed the signature check (ADR 0021)
     std::optional<SYSTEMTIME> list_fetched_at;  // when the list in use was fetched
     // The offer after a hand approval of a listed version with the opt-in off.
     std::string offer_id, offer_version;
@@ -489,10 +490,9 @@ void answer_release_question(bool yes) {
 
 const AnvilGameService* restart_service();  // the restart of anvil-game (ADR 0012), below
 
-// catalog/trusted.json on main, as the Manager requests it.
+// catalog/trusted.json on main, as the Manager requests it: its signed envelope
+// once this build knows a signing key (ADR 0021), the plain file before.
 constexpr const wchar_t* kTeamListHost = L"raw.githubusercontent.com";
-constexpr const wchar_t* kTeamListPath = L"/happy-dwarf-team/anvil/main/catalog/trusted.json";
-constexpr const char* kTeamListUrl = "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json";
 constexpr size_t kMaxTeamListBytes = 4u << 20;
 
 // What the request's thread hands to the frame.
@@ -537,7 +537,8 @@ void start_list_fetch(bool turn_on) {
                     english = "winhttp.dll cannot be loaded (error " + std::to_string(GetLastError()) + ")";
                     error = english;
                 } else {
-                    body = anvil::net::https_get(kTeamListHost, kTeamListPath, nullptr, kMaxTeamListBytes,
+                    const std::wstring path = anvil::trusted::catalog_fetch_path(anvil::trusted::CatalogFile::Trusted);
+                    body = anvil::net::https_get(kTeamListHost, path.c_str(), nullptr, kMaxTeamListBytes,
                                                  anvil::net::small_request_timeouts(), "GitHub", agent, error, &english);
                 }
             } catch (...) {
@@ -604,7 +605,7 @@ void take_list_result() {
         turn_on = f.turn_on;
     }
     u.list_running = false;
-    std::string line = std::string("team's list: GET ") + kTeamListUrl +
+    std::string line = "team's list: GET " + anvil::trusted::catalog_fetch_url(anvil::trusted::CatalogFile::Trusted) +
                        (turn_on ? " (Approve from the team's list, turned on) -> " : " (Approve from the team's list) -> ");
     if (!body) {
         u.list_failed = true;
@@ -613,19 +614,29 @@ void take_list_result() {
         u.model_stale = true;
         return;
     }
-    const anvil::trusted::ParseResult parsed =
-        anvil::trusted::run_copies().offer_fetched(*body, anvil::trusted::Copies::Consent::OptIn);
+    const std::filesystem::path anvil_dir = shared().data_dir.parent_path().parent_path();
+    const anvil::trusted::ParseResult parsed = anvil::trusted::run_copies().offer_download(
+        *body, anvil::trusted::Copies::Consent::OptIn, anvil::trusted::read_catalog_seen(anvil_dir).trusted);
+    u.list_signature_refused = parsed.signature != anvil::trusted::Refusal::None;
     if (!parsed.list) {
         u.list_failed = true;
         u.list_error = parsed.error;
-        log_warning((line + "200, refused: " + parsed.error + "; it approves nothing").c_str());
+        log_warning((line + "200, " + (u.list_signature_refused ? parsed.signature_log : "refused: " + parsed.error) +
+                     "; it approves nothing")
+                        .c_str());
         u.model_stale = true;
         return;
+    }
+    // The game is catalog-seen.toml's writer while it runs (ADR 0013); the core records it.
+    if (parsed.sequence > 0) {
+        const std::string unrecorded = shared().control.record_catalog_seen("trusted.json", parsed.sequence);
+        if (!unrecorded.empty()) log_warning(("team's list: its sequence is not recorded: " + unrecorded).c_str());
     }
     size_t versions = 0;
     for (const anvil::trusted::ListedPlugin& plugin : parsed.list->plugins) versions += plugin.versions.size();
     log_info((line + "200, " + std::to_string(versions) + " versions of " + std::to_string(parsed.list->plugins.size()) +
-              " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; it approves listed versions")
+              " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; it approves listed versions; " +
+              parsed.signature_log)
                  .c_str());
     u.list_failed = false;
     u.list_error.clear();
@@ -640,7 +651,10 @@ void take_list_result() {
 anvil::ui::ListOptIn list_copy_line(anvil::ui::ListOptIn o) {
     const Ui& u = ui();
     const std::string version = running_version();
-    if (u.list_fetched_at) {
+    if (u.list_signature_refused) {
+        o.copy_line = tr("The team's list didn't pass Anvil's signature check, so it approved nothing.");
+        o.copy_warning = true;
+    } else if (u.list_fetched_at) {
         const SYSTEMTIME& at = *u.list_fetched_at;
         SYSTEMTIME now{};
         GetLocalTime(&now);

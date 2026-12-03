@@ -38,10 +38,10 @@ std::string clock_text(const LocalTime& t) { return two(t.hour) + ":" + two(t.mi
 
 bool approves(TeamListConsent consent) { return consent == TeamListConsent::OptIn || consent == TeamListConsent::TurnOn; }
 
-TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent, trusted::Copies& copies) {
+TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent, trusted::Copies& copies, int64_t seen) {
     TeamListTaken out;
     std::string line = "team's list: GET ";
-    line += kTeamListUrl;
+    line += trusted::catalog_fetch_url(trusted::CatalogFile::Trusted);
     line += " (";
     line += consent_words(consent);
     line += ") -> ";
@@ -54,21 +54,25 @@ TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent
         return out;
     }
     // Only the opt-in's list approves; the release check's shows and warns.
-    const trusted::ParseResult parsed = copies.offer_fetched(
-        *fetch.body, approves(consent) ? trusted::Copies::Consent::OptIn : trusted::Copies::Consent::ReleaseCheck);
+    const trusted::ParseResult parsed = copies.offer_download(
+        *fetch.body, approves(consent) ? trusted::Copies::Consent::OptIn : trusted::Copies::Consent::ReleaseCheck, seen);
     if (!parsed.list) {
         out.error = parsed.error;
+        out.signature_refused = parsed.signature != trusted::Refusal::None;
         out.level = ANVIL_LOG_WARNING;
-        line += "200, refused: " + parsed.error + "; the copy in use stays";
+        line += "200, " + (out.signature_refused ? parsed.signature_log : "refused: " + parsed.error) +
+                "; the copy in use stays";
         out.log = std::move(line);
         return out;
     }
+    out.sequence = parsed.sequence;
     size_t versions = 0;
     for (const trusted::ListedPlugin& plugin : parsed.list->plugins) versions += plugin.versions.size();
     out.replaced = true;
     line += "200, " + std::to_string(versions) + " versions of " + std::to_string(parsed.list->plugins.size()) +
             " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; " +
-            (approves(consent) ? "it approves listed versions" : "it shows and warns, approves nothing");
+            (approves(consent) ? "it approves listed versions" : "it shows and warns, approves nothing") + "; " +
+            parsed.signature_log;
     out.log = std::move(line);
     return out;
 }
@@ -82,6 +86,11 @@ std::string team_list_not_requested_log(std::string_view manager_version) {
 
 TeamListLine team_list_line(const TeamListState& state, const LocalTime& now, std::string_view anvil_version) {
     TeamListLine out;
+    if (state.signature_refused) {
+        out.text = tr("The team's list didn't pass Anvil's signature check, so it approved nothing.");
+        out.warning = true;
+        return out;
+    }
     if (state.fetched_at) {
         const LocalTime& at = *state.fetched_at;
         if (at.year == now.year && at.month == now.month && at.day == now.day) {

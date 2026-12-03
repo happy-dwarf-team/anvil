@@ -256,6 +256,7 @@ ManagerApp::ManagerApp(HWND window, std::optional<Package> package, std::string 
         // The From mods line's sample cases; nothing is fetched in this mode.
         if (screenshot_->list == "fetched") team_list_.fetched_at = LocalTime{2026, 12, 2, 18, 2};
         if (screenshot_->list == "failed") team_list_.error = trf("cannot reach {0} (error {1})", {"GitHub", "12007"});
+        if (screenshot_->list == "unsigned") team_list_.signature_refused = catalog_signature_refused_ = true;
     }
     if (!game.empty() && package_) choose_game(game);
     if (settings_.check_releases) check_for_updates();
@@ -271,14 +272,14 @@ void ManagerApp::check_for_updates() {
     if (!release_pending_.valid()) release_pending_ = std::async(std::launch::async, fetch_latest_release);
     if (!catalog_pending_.valid()) {
         catalog_by_check_ = true;
-        catalog_pending_ = std::async(std::launch::async, fetch_catalog);
+        catalog_pending_ = std::async(std::launch::async, fetch_catalog, seen_floor(trusted::CatalogFile::Plugins));
     }
 }
 
 void ManagerApp::get_current_list() {
     if (catalog_pending_.valid()) return;
     catalog_by_check_ = false;
-    catalog_pending_ = std::async(std::launch::async, fetch_catalog);
+    catalog_pending_ = std::async(std::launch::async, fetch_catalog, seen_floor(trusted::CatalogFile::Plugins));
 }
 
 ManagerApp::CatalogInputs ManagerApp::catalog_inputs() const {
@@ -383,9 +384,17 @@ void ManagerApp::poll() {
     if (catalog_pending_.valid() && catalog_pending_.wait_for(0s) == std::future_status::ready) {
         CatalogFetch fetch = catalog_pending_.get();
         catalog_error_ = fetch.error;
+        catalog_signature_refused_ = fetch.signature_refused;
+        if (!fetch.signature_log.empty()) {
+            log_to_folder(fetch.signature_refused ? ANVIL_LOG_WARNING : ANVIL_LOG_INFO,
+                          "catalog: GET " + trusted::catalog_fetch_url(trusted::CatalogFile::Plugins) + " -> " +
+                              fetch.signature_log);
+        }
         if (fetch.catalog) {
             catalog_ = std::move(fetch.catalog);
             catalog_fetched_ = true;
+            trusted::note_accepted(trusted::CatalogFile::Plugins, fetch.sequence);
+            record_seen(trusted::CatalogFile::Plugins, fetch.sequence);
         }
         take_list(fetch.list, catalog_by_check_ ? TeamListConsent::ReleaseCheck : TeamListConsent::GetCurrentList);
     }
@@ -534,15 +543,33 @@ void ManagerApp::list_opt_in_written(bool on) {
 }
 
 void ManagerApp::take_list(const TeamListFetch& fetch, TeamListConsent consent) {
-    const TeamListTaken taken = take_team_list(fetch, consent, trusted::run_copies());
+    const TeamListTaken taken =
+        take_team_list(fetch, consent, trusted::run_copies(), seen_floor(trusted::CatalogFile::Trusted));
     log_to_folder(taken.level, taken.log);
+    team_list_.signature_refused = taken.signature_refused;
     if (!taken.replaced) {
         team_list_.error = taken.error;
         return;
     }
+    record_seen(trusted::CatalogFile::Trusted, taken.sequence);
     team_list_.error.clear();
     team_list_.fetched_at = local_time_now();
     refresh();  // the source levels and warnings of the Plugins page come from the freshest copy
+}
+
+int64_t ManagerApp::seen_floor(trusted::CatalogFile file) const {
+    return game_.empty() ? 0 : trusted::read_catalog_seen(game_ / "anvil").of(file);
+}
+
+void ManagerApp::record_seen(trusted::CatalogFile file, int64_t sequence) {
+    if (sequence <= 0 || game_.empty() || screenshot_ || running_ || game_running(game_)) return;
+    std::error_code ec;
+    if (!fs::is_directory(game_ / "anvil", ec)) return;  // no install: nothing to record in
+    std::string error;
+    if (!trusted::record_catalog_seen(game_ / "anvil", file, sequence, error)) {
+        log_to_folder(ANVIL_LOG_WARNING, "cannot record " + std::string(trusted::plain_name(file)) + "'s sequence " +
+                                             std::to_string(sequence) + " in catalog-seen.toml: " + error);
+    }
 }
 
 // A benchmark series locks every page but its own; a zip dropped or downloaded
@@ -1135,7 +1162,11 @@ void ManagerApp::draw_catalog_tab() {
         weak_wrapped(tr("Nothing is downloaded until you click: the list from the anvil repository on GitHub, and a plugin's "
                         "zip from its GitHub release, installed only if its SHA-256 equals the list's."));
     }
-    if (!catalog_error_.empty()) banner("refused", Tone::Bad, trf("The list was refused: {0}", {catalog_error_}));
+    if (catalog_signature_refused_) {
+        banner("refused", Tone::Bad, tr("The list from GitHub didn't pass Anvil's signature check, so it wasn't used."));
+    } else if (!catalog_error_.empty()) {
+        banner("refused", Tone::Bad, trf("The list was refused: {0}", {catalog_error_}));
+    }
     if (!catalog_) return;
     if (!report) banner("no-anvil", Tone::Info, tr("Install Anvil first, then its plugins."));
     if (download_pending_.valid() && download_) weak(trf("Downloading {0}...", {zip_file_name(*download_)}));

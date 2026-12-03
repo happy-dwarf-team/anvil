@@ -239,6 +239,16 @@ std::string_view fetch_name(CatalogFile file) {
     return signatures_required() ? envelope_name(file) : plain_name(file);
 }
 
+std::wstring catalog_fetch_path(CatalogFile file) {
+    std::wstring path = L"/happy-dwarf-team/anvil/main/catalog/";
+    for (const char c : fetch_name(file)) path += static_cast<wchar_t>(c);
+    return path;
+}
+
+std::string catalog_fetch_url(CatalogFile file) {
+    return "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/" + std::string(fetch_name(file));
+}
+
 std::string_view built_in_envelope(CatalogFile file) {
     return file == CatalogFile::Trusted ? bytes_of(generated::kTrustedEnvelope, generated::kTrustedEnvelopeSize)
                                         : bytes_of(generated::kPluginsEnvelope, generated::kPluginsEnvelopeSize);
@@ -472,25 +482,29 @@ void note_accepted(CatalogFile file, int64_t sequence) {
 }
 
 Checked check_fetched(std::string_view body, CatalogFile file, int64_t seen) {
+    return check_fetched(body, file, seen, built_in_keys(), signatures_required());
+}
+
+Checked check_fetched(std::string_view body, CatalogFile file, int64_t seen, const std::vector<PublicKey>& keys,
+                      bool required) {
     Checked checked;
-    if (!signatures_required()) {
+    if (!required) {
         checked.ok = true;
         checked.payload = std::string(body);
-        checked.log = std::string(plain_name(file)) +
-                      ": read without a signature check; this build carries no catalog signing key";
+        checked.log = "read without a signature check: this build carries no catalog signing key";
         return checked;
     }
-    Opened opened = open_envelope(body, file, built_in_keys(), sequence_floor(file, seen));
+    Opened opened = open_envelope(body, file, keys, sequence_floor(file, seen));
     checked.refusal = opened.refusal;
     if (opened.refusal != Refusal::None) {
-        checked.log = std::string(plain_name(file)) + ": refused, " + refusal_text(opened.refusal) + ": " + opened.detail;
+        checked.log = std::string("refused by the signature check, ") + refusal_text(opened.refusal) + " (" +
+                      opened.detail + ")";
         return checked;
     }
     checked.ok = true;
     checked.payload = std::move(opened.payload);
     checked.sequence = opened.sequence;
-    checked.log = std::string(plain_name(file)) + ": signature by key " + opened.key + " verified, sequence " +
-                  std::to_string(opened.sequence);
+    checked.log = "signature by key " + opened.key + " verified, sequence " + std::to_string(opened.sequence);
     return checked;
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "catalog_signature.hpp"
+
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -16,7 +18,7 @@
 // Manager, anvil-overlay (through anvil_ui_model) and `anvil check --game` use
 // it; the loader, version.dll and anvil-game never do, and plugins get no API to it.
 // Nothing here touches the network: the fetches are the Manager's and the
-// overlay's (design §19), which hand the bytes to Copies::offer_fetched.
+// overlay's (design §19), which hand the reply to Copies::offer_download.
 namespace anvil::trusted {
 
 // The format this reader knows. A list with a higher `schema` is refused and
@@ -93,6 +95,12 @@ struct ParseResult {
     // Refused for a `schema` above kSchema: a newer Anvil reads it. The copy
     // in hand still warns, but later withdrawals are not checked (§15).
     bool newer_schema = false;
+    // Of offer_download (ADR 0021): why the signature check refused the reply
+    // (None when it passed or did not run), the envelope's sequence (0 for a
+    // plain file) and the check's line for anvil.log.
+    Refusal signature = Refusal::None;
+    int64_t sequence = 0;
+    std::string signature_log;
 };
 
 // Validates a copy against schema 1 as the list's CI defines it
@@ -160,10 +168,12 @@ public:
     enum class Consent { ReleaseCheck, OptIn };
 
     // The built-in copy of this build; an empty list when it does not
-    // validate (a test checks that it does).
+    // validate (a test checks that it does). offer_download checks with the
+    // build's signing keys.
     Copies();
-    // `built_in` instead of this build's copy (tests).
-    explicit Copies(List built_in);
+    // `built_in` instead of this build's copy, and `keys` instead of the
+    // build's signing keys: none reads the plain file (tests).
+    explicit Copies(List built_in, std::vector<PublicKey> keys = {});
 
     // The freshest copy: the last list fetched in this run that validated, or
     // the built-in copy. Never null.
@@ -176,8 +186,18 @@ public:
     // A list fetched in this run. One that does not validate or has a newer
     // `schema` replaces nothing: the result says why, and the copies in hand
     // stay. One that validates becomes the freshest copy (and, under the
-    // opt-in, the approving one) until the program exits.
+    // opt-in, the approving one) until the program exits. `json` is the list's
+    // bytes once the signature check passed them: a reply from the network
+    // goes through offer_download; tests and the Manager's screenshot mode
+    // hand plain copies here.
     ParseResult offer_fetched(std::string_view json, Consent consent);
+    // The reply of a request for catalog_fetch_path(CatalogFile::Trusted):
+    // check_fetched against this game folder's `seen` floor (ADR 0021 points
+    // 4 and 5), then offer_fetched with the payload. A refused signature
+    // replaces nothing and approves nothing; an accepted envelope's sequence
+    // is noted for this run (note_accepted), and the caller records it in
+    // catalog-seen.toml.
+    ParseResult offer_download(std::string_view body, Consent consent, int64_t seen);
     // A fetch in this run was refused for a newer `schema`.
     bool newer_schema_seen() const;
 
@@ -185,6 +205,7 @@ private:
     mutable std::mutex mutex_;
     std::shared_ptr<const List> freshest_;
     std::shared_ptr<const List> approving_;
+    std::optional<std::vector<PublicKey>> keys_;  // a test's; the build's when empty
     Kind kind_ = Kind::BuiltIn;
     bool newer_schema_ = false;
 };

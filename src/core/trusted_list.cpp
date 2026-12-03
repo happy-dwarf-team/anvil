@@ -439,7 +439,8 @@ bool built_in_is_placeholder() { return !generated::kBuiltInListFromFile; }
 
 Copies::Copies() : freshest_(parsed_built_in()) {}
 
-Copies::Copies(List built_in) : freshest_(std::make_shared<const List>(std::move(built_in))) {}
+Copies::Copies(List built_in, std::vector<PublicKey> keys)
+    : freshest_(std::make_shared<const List>(std::move(built_in))), keys_(std::move(keys)) {}
 
 std::shared_ptr<const List> Copies::freshest() const {
     std::lock_guard lock(mutex_);
@@ -467,6 +468,28 @@ ParseResult Copies::offer_fetched(std::string_view json, Consent consent) {
     freshest_ = fetched;
     kind_ = Kind::Fetched;
     if (consent == Consent::OptIn) approving_ = std::move(fetched);
+    return result;
+}
+
+ParseResult Copies::offer_download(std::string_view body, Consent consent, int64_t seen) {
+    const Checked checked = keys_ ? check_fetched(body, CatalogFile::Trusted, seen, *keys_, !keys_->empty())
+                                  : check_fetched(body, CatalogFile::Trusted, seen);
+    if (!checked.ok) {
+        ParseResult refused;
+        refused.error = std::string("the signature check refused it: ") + refusal_text(checked.refusal);
+        refused.signature = checked.refusal;
+        refused.signature_log = checked.log;
+        refused.newer_schema = checked.refusal == Refusal::NewerSchema;
+        std::lock_guard lock(mutex_);
+        newer_schema_ = newer_schema_ || refused.newer_schema;
+        return refused;
+    }
+    ParseResult result = offer_fetched(checked.payload, consent);
+    result.signature_log = checked.log;
+    if (result.list && checked.sequence > 0) {
+        note_accepted(CatalogFile::Trusted, checked.sequence);
+        result.sequence = checked.sequence;
+    }
     return result;
 }
 

@@ -137,6 +137,8 @@ public:
     // none), and Keep using it (withdrawn-kept.txt).
     std::string plugin_hash(std::string_view plugin_id) const;
     AnvilResult keep_withdrawn(std::string_view hash, std::string_view by, std::string& error);
+    // catalog-seen.toml (ADR 0021): the overlay's accepted envelope sequence.
+    AnvilResult record_catalog_seen(std::string_view file, int64_t sequence, std::string_view by, std::string& error);
     bool disabled_next_start(std::string_view plugin_id) const;
 
     // Plugins in mods (design §14). Approving or revoking changes trust.toml

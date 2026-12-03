@@ -271,20 +271,29 @@ std::optional<Catalog> load_embedded_catalog(std::string& error) {
     return parse_catalog(std::string_view(data, SizeofResource(nullptr, resource)), error);
 }
 
-CatalogFetch fetch_catalog() {
+CatalogFetch fetch_catalog(int64_t seen) {
     CatalogFetch out;
-    const auto body = https_get(kCatalogHost, kCatalogPath, nullptr, kMaxCatalogBytes, net::small_request_timeouts(), "GitHub",
-                                out.error);
-    if (body) out.catalog = parse_catalog(*body, out.error);
+    const auto body = https_get(kCatalogHost, trusted::catalog_fetch_path(trusted::CatalogFile::Plugins).c_str(), nullptr,
+                                kMaxCatalogBytes, net::small_request_timeouts(), "GitHub", out.error);
+    if (body) {
+        // ADR 0021 point 5: a refused signature leaves the catalog in use, with no fallback to the plain file.
+        trusted::Checked checked = trusted::check_fetched(*body, trusted::CatalogFile::Plugins, seen);
+        out.signature_log = std::move(checked.log);
+        out.signature_refused = !checked.ok;
+        if (!checked.ok) out.error = std::string("the signature check refused it: ") + trusted::refusal_text(checked.refusal);
+        else if ((out.catalog = parse_catalog(checked.payload, out.error))) out.sequence = checked.sequence;
+    }
     // The team's list from the same host, whatever the catalog's answer: each copy stands on its own.
-    out.list.body = net::https_get(kCatalogHost, kTeamListPath, nullptr, kMaxTeamListBytes, net::small_request_timeouts(),
+    out.list.body = net::https_get(kCatalogHost, trusted::catalog_fetch_path(trusted::CatalogFile::Trusted).c_str(), nullptr,
+                                   kMaxTeamListBytes, net::small_request_timeouts(),
                                    "GitHub", agent(), out.list.error, &out.list.english_error);
     return out;
 }
 
 TeamListFetch fetch_team_list() {
     TeamListFetch out;
-    out.body = net::https_get(kCatalogHost, kTeamListPath, nullptr, kMaxTeamListBytes, net::small_request_timeouts(),
+    out.body = net::https_get(kCatalogHost, trusted::catalog_fetch_path(trusted::CatalogFile::Trusted).c_str(), nullptr,
+                              kMaxTeamListBytes, net::small_request_timeouts(),
                               "GitHub", agent(), out.error, &out.english_error);
     return out;
 }
