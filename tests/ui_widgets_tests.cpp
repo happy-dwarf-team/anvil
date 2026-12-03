@@ -217,6 +217,9 @@ anvil::ui::Snapshot header_snapshot() {
     s.default_value = "1";
     s.saved = "2";
     s.in_effect = "2";
+    // The player's own value over the default: what Reset to defaults takes back.
+    s.own = true;
+    s.underneath = "1";
     p.settings.push_back(s);
     anvil::ui::Snapshot snapshot;
     snapshot.plugins.push_back(p);
