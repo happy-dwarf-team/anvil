@@ -51,7 +51,7 @@ ADR 0018 chose a mod's scripted effect by name over script text from the plugin,
 ## What it costs
 
 - **Compile** is the game's parser on a short text, once per text: the same work as one trigger block of a mod at the start. ADR 0018 measured the build of a one-line scripted effect at 12 to 20 µs [live, ADR 0018]; a trigger's text is of that order [hypothesis].
-- **Evaluate** is the game's own evaluation, plus a scope made and destroyed per call; for a map pass the scope is made once and its province rewritten, as the game does. A pass over about 4,900 provinces costs what the game spends when a player hovers over a decision whose provinces it highlights [hypothesis: the build measures it, before and after, against anvil-map's tests on the same file].
+- **Evaluate** is the game's own evaluation, plus the scope made and destroyed on the caller's stack per call: one, or two for a province with a named ROOT (the country's scope and a sub-scope of it, the pair the game's highlight makes). The game makes its sub-scope once per pass and rewrites its province; version 1 makes it per call, and keeping it between calls waits until the build measures the difference. A pass over about 4,900 provinces costs what the game spends when a player hovers over a decision whose provinces it highlights [hypothesis: the build measures it, before and after, against anvil-map's tests on the same file].
 - **The bounds**: 1024 compiled triggers per plugin and 16 KiB per text keep a plugin's mistake from taking the game's heap; a map mode file has at most 64 rules per mode.
 
 ## What it must never do
