@@ -25,19 +25,28 @@ namespace anvil::crash {
 //    report written, then calls the game's filter and returns what that
 //    returns. A filter set through another module's import is detected when
 //    the game is ready (anvil-game.ready) and logged (check_filter).
-//  - A helper thread, started here with its own stack, the minidump writer
-//    loaded and a minidump file already open, writes every report while the
-//    crashed thread waits, so a crash with little stack or a broken heap is
-//    still written. After the report it adds a small minidump and names it
-//    in the report. A later crash gets a report of its own, up to 4 a
-//    process; a crash while a report is written waits for it and gets none,
+//  - A helper thread, started here with its own stack, writes every report
+//    while the crashed thread waits, so a crash with little stack or a broken
+//    heap is still written. After the report it adds a small minidump and
+//    names it in the report. A later crash gets a report of its own, up to 4
+//    a process; a crash while a report is written waits for it and gets none,
 //    and a crash once the process exits gets none.
+//  - A helper process (anvil-crash.exe, ADR 0022), which the helper thread
+//    starts: it writes the minidump from outside the crashed process, which
+//    needs nothing of the game's heap or loader lock, and records in the
+//    start journal how the game ended when Anvil could not (killed, or a
+//    crash that ended the process). The helper thread asks it for the dump
+//    and waits at most kHelperDumpMs; without it (not started, gone, no
+//    answer), the helper thread writes the dump itself, as before the helper
+//    process, with the minidump writer it loaded and its own pending file.
 //
 // Reports go to <crash_dir>/<time>.json, .txt and .dmp; the last 10 are kept.
-// While the process runs, the minidump file waits as pending-<pid>.dmp, which
-// the system deletes when the process ends unless a crash kept it. Not
-// caught: __fastfail and /GS failures (they bypass both handlers),
-// TerminateProcess, and exceptions a frame handler of the game catches first.
+// While the process runs, the minidump file waits as
+// pending-<pid>.helper.dmp (the helper process's) or pending-<pid>.dmp (the
+// helper thread's, only without the helper process), which is deleted when
+// its process ends unless a crash kept it. Not caught: __fastfail and /GS
+// failures (they bypass both handlers), TerminateProcess, and exceptions a
+// frame handler of the game catches first.
 struct Setup {
     std::filesystem::path crash_dir;  // anvil/crashes
     std::filesystem::path log_file;   // anvil.log: its end goes into the report
@@ -48,6 +57,10 @@ struct Setup {
     unsigned unfinished_starts = 0;   // from the start journal (safe_mode.hpp)
     bool safe_mode = false;
     std::string start_id;             // this start's id in the journal: reports carry it
+    // anvil-crash.exe, started for this process; empty: no helper process.
+    std::filesystem::path helper;
+    std::filesystem::path anvil_dir;  // where the helper process finds the start journal
+    DWORD helper_dump_ms = 15000;     // how long a report waits for the helper process's minidump
 };
 
 // False (with `error`) when a part could not be set up; the rest still works.
@@ -104,6 +117,15 @@ bool reported();
 bool crashed();
 // The helper thread has finished its own start (tests wait for it).
 bool helper_ready();
+
+// Anvil's own exit began (from the game's ExitProcess or DLL_PROCESS_DETACH),
+// and whether it wrote this start's end in the journal: the helper process
+// then leaves the journal alone, or writes the end Anvil could not.
+void set_exit(bool journal_ended);
+
+// The helper process's id, once it has its minidump writer and file; 0
+// before, and without one (tests wait for it to end).
+DWORD helper_process_id();
 
 // Whether Anvil's filter is still the process's top-level filter. When another
 // module replaced it, the replacement stays (it was installed later and

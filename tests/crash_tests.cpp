@@ -21,7 +21,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -405,10 +407,24 @@ int child(const std::string& mode, const fs::path& dir) {
     const StartRecord start = journal.begin(dir, current_start_id());
     setup.unfinished_starts = start.unfinished;
     setup.start_id = current_start_id();
+    // The helper process (anvil-crash.exe) when the parent passes it.
+    wchar_t helper[MAX_PATH * 2] = {};
+    if (GetEnvironmentVariableW(L"ANVIL_TEST_CRASH_HELPER", helper, static_cast<DWORD>(std::size(helper))) > 0) {
+        setup.helper = helper;
+        setup.anvil_dir = dir;
+        wchar_t ms[16] = {};
+        if (GetEnvironmentVariableW(L"ANVIL_TEST_HELPER_DUMP_MS", ms, 16) > 0) setup.helper_dump_ms = std::wcstoul(ms, nullptr, 10);
+    }
     std::string error;
     if (!crash::install(setup, error)) {
         std::printf("install: %s\n", error.c_str());
         return 11;
+    }
+    if (!setup.helper.empty()) {
+        // Ready before anything can crash; the parent waits for it to end.
+        for (int i = 0; i < 1000 && crash::helper_process_id() == 0; ++i) Sleep(10);
+        if (crash::helper_process_id() == 0) return 19;
+        std::ofstream(dir / "helper-pid.txt") << crash::helper_process_id();
     }
     if (!crash::set_note(plugins.handle("crasher"), note_rsp, nullptr) ||
         !crash::set_note(plugins.handle("patcher"), note_fault, nullptr) ||
@@ -428,6 +444,13 @@ int child(const std::string& mode, const fs::path& dir) {
     if (mode == "exit-overflow") {
         g_overflow_at_exit = true;
         ExitProcess(0x5AFE);
+    }
+    // Ended from outside: no exit of its own, no crash.
+    if (mode == "killed") TerminateProcess(GetCurrentProcess(), 1);
+    // Anvil's exit began but could not write the end (the journal's lock was held).
+    if (mode == "exit-unwritten") {
+        crash::set_exit(false);
+        TerminateProcess(GetCurrentProcess(), 0);
     }
 
     DWORD (WINAPI *body)(LPVOID) = nullptr;
@@ -524,6 +547,8 @@ struct ChildResult {
     bool dump = false;
     bool next_filter = false;
     bool pending_left = false;
+    std::string journal;  // the start journal once the child (and its helper process) ended
+    bool helper = false;  // the child had a helper process
 };
 
 ChildResult run_child(const char* mode, const fs::path& dir) {
@@ -564,6 +589,15 @@ ChildResult run_child(const char* mode, const fs::path& dir) {
     GetExitCodeProcess(pi.hProcess, &r.exit);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    // The helper process records the end and goes right after the child.
+    if (const std::string pid = read_file(dir / "helper-pid.txt"); !pid.empty()) {
+        r.helper = true;
+        if (const HANDLE helper = OpenProcess(SYNCHRONIZE, FALSE, std::strtoul(pid.c_str(), nullptr, 10))) {
+            WaitForSingleObject(helper, 10000);
+            CloseHandle(helper);
+        }
+    }
+    r.journal = read_file(dir / "data" / "anvil" / "start-journal.txt");
     r.failures_before = g_failures;
     r.output = read_file(output);
     for (const auto& entry : fs::directory_iterator(dir / "crashes")) {
@@ -1657,6 +1691,82 @@ int main(int argc, char** argv) {
         const ChildResult r = run_child("dllmain", root / "dllmain");
         CHECK(r.exit == 0);
         explain(r);
+    });
+
+    // The helper process (ADR 0022): the child starts anvil-crash.exe.
+    const auto with_helper = [&](const char* mode, const fs::path& dir, const wchar_t* dump_ms = nullptr,
+                                 bool no_answer = false) {
+        SetEnvironmentVariableW(L"ANVIL_TEST_CRASH_HELPER", widen(argv[2]).c_str());
+        SetEnvironmentVariableW(L"ANVIL_TEST_HELPER_DUMP_MS", dump_ms);
+        SetEnvironmentVariableW(L"ANVIL_CRASH_TEST_NO_ANSWER", no_answer ? L"1" : nullptr);
+        ChildResult r = run_child(mode, dir);
+        for (const wchar_t* name : {L"ANVIL_TEST_CRASH_HELPER", L"ANVIL_TEST_HELPER_DUMP_MS", L"ANVIL_CRASH_TEST_NO_ANSWER"}) {
+            SetEnvironmentVariableW(name, nullptr);
+        }
+        return r;
+    };
+    const auto kept_dump = [](const fs::path& crashes) {
+        for (const auto& entry : fs::directory_iterator(crashes)) {
+            if (entry.path().extension() == L".dmp" && entry.path().filename().wstring().rfind(L"pending-", 0) != 0) {
+                return read_file(entry.path());
+            }
+        }
+        return std::string();
+    };
+    const bool helper_built = argc >= 3;
+    if (!helper_built) std::printf("  (helper process tests skipped: pass the built anvil-crash.exe path)\n");
+
+    if (helper_built) run("crash capture: the helper process writes the minidump from outside (child process)", [&] {
+        const fs::path dir = root / "helper-av";
+        const ChildResult r = with_helper("av", dir);
+        CHECK(r.exit == 0xC0DE && r.next_filter && r.helper);
+        CHECK(Json::valid(r.json));
+        CHECK(contains(r.json, "\"minidump_by\": \"helper_process\""));
+        CHECK(contains(r.text, ".dmp, written by Anvil's crash helper process\r\n"));
+        CHECK(r.dump && !r.pending_left);
+        CHECK(kept_dump(dir / "crashes").rfind("MDMP", 0) == 0);
+        // The child's exit wrote no end; the helper process did, after the report.
+        CHECK(contains(r.journal, " stage loader end crash safe none\n"));
+        explain(r);
+    });
+
+    if (helper_built) run("crash capture: the helper process writes the minidump while the heap is locked (child process)", [&] {
+        const ChildResult r = with_helper("heap-locked", root / "helper-heap-locked");
+        CHECK(r.exit == 0xC0DE);
+        CHECK(Json::valid(r.json));
+        CHECK(contains(r.json, "\"minidump_by\": \"helper_process\""));
+        CHECK(!contains(r.text, "the process heap was locked"));
+        CHECK(r.dump && !r.pending_left);
+        explain(r);
+    });
+
+    if (helper_built) run("crash capture: a helper process that does not answer leaves the dump to the game's process (child process)", [&] {
+        const ULONGLONG start = GetTickCount64();
+        const ChildResult r = with_helper("av", root / "helper-silent", L"1000", true);
+        CHECK(r.exit == 0xC0DE);
+        CHECK(Json::valid(r.json));
+        CHECK(contains(r.json, "\"minidump_by\": \"game_process\""));
+        CHECK(contains(r.text, ".dmp, written in the game's process\r\n"));
+        CHECK(r.dump && !r.pending_left);
+        CHECK(GetTickCount64() - start < 20000);
+        explain(r);
+    });
+
+    if (helper_built) run("start journal: the helper process records an end Anvil could not write (child process)", [&] {
+        const ChildResult killed = with_helper("killed", root / "helper-killed");
+        CHECK(killed.exit == 1 && killed.helper && killed.json.empty());  // no report of its own
+        CHECK(contains(killed.journal, " stage loader end outside safe none\n"));
+        CHECK(!killed.pending_left);
+        explain(killed);
+        const ChildResult unwritten = with_helper("exit-unwritten", root / "helper-exit");
+        CHECK(unwritten.exit == 0 && unwritten.helper);
+        CHECK(contains(unwritten.journal, " stage loader end clean safe none\n"));
+        explain(unwritten);
+        // Without the helper process an end from outside stays unseen.
+        const ChildResult alone = run_child("killed", root / "no-helper-killed");
+        CHECK(alone.exit == 1 && !alone.helper);
+        CHECK(contains(alone.journal, " stage loader end running safe none\n"));
+        explain(alone);
     });
 
     run("crash capture: a stack overflow writes the report and a minidump (child process)", [&] {

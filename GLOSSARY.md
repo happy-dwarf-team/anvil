@@ -293,6 +293,9 @@ A start that leaves out the plugins the crashes of the two failed starts before 
 **Failed start**:
 A start that crashed before a game was running, or ended unseen before the main menu. A start the player closed before the menu is not one.
 
+**Crash helper process**:
+`anvil/anvil-crash.exe`, which Anvil starts next to the game at each start: at a crash it writes the minidump from outside the game, and when the game ended without writing its end in the start journal (killed, or a crash that ended it) it writes that end. See ADR 0022.
+
 **Start journal**:
 `anvil/data/anvil/start-journal.txt`: the last starts, each with how far it came (its stage) and how it ended. Safe mode decides from it.
 _Avoid_: recovery mode, failsafe, disabled mode

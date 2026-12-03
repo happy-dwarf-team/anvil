@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
+#include <cwchar>
+#include <cwctype>
 #include <string>
 
 namespace anvil {
@@ -280,11 +283,89 @@ i18n::Message safe_mode_exclusion(std::string_view id, const std::vector<CrashSu
     return {};
 }
 
+std::wstring journal_lock_name(const fs::path& anvil_dir) {
+    // FNV-1a of the folder's absolute path in lower case: the same folder
+    // gives the same name to the game and to its helper process.
+    std::error_code ec;
+    std::wstring path = fs::absolute(anvil_dir, ec).lexically_normal().wstring();
+    if (ec) path = anvil_dir.wstring();
+    while (!path.empty() && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+    uint64_t hash = 14695981039346656037ull;
+    for (wchar_t c : path) {
+        hash ^= static_cast<uint64_t>(towlower(c == L'/' ? L'\\' : c));
+        hash *= 1099511628211ull;
+    }
+    wchar_t name[64];
+    std::swprintf(name, std::size(name), L"Local\\anvil-start-journal-%016llx", static_cast<unsigned long long>(hash));
+    return name;
+}
+
+namespace {
+
+// Holds the journal's named mutex while it lives; a writer that waited 2 s
+// goes on without it rather than lose its own entry.
+class JournalLock {
+public:
+    explicit JournalLock(const fs::path& anvil_dir)
+        : mutex_(CreateMutexW(nullptr, FALSE, journal_lock_name(anvil_dir).c_str())) {
+        if (mutex_ == nullptr) return;
+        const DWORD wait = WaitForSingleObject(mutex_, 2000);
+        held_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+    }
+    ~JournalLock() {
+        if (held_) ReleaseMutex(mutex_);
+        if (mutex_ != nullptr) CloseHandle(mutex_);
+    }
+    JournalLock(const JournalLock&) = delete;
+    JournalLock& operator=(const JournalLock&) = delete;
+
+private:
+    HANDLE mutex_;
+    bool held_ = false;
+};
+
+// The whole journal, through a flushed temporary file.
+bool write_journal_file(const std::wstring& file, std::string_view text) {
+    const std::wstring temporary = file + L".anvil-new";
+    const HANDLE out =
+        CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = text.size() < MAXDWORD && WriteFile(out, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+              written == text.size();
+    ok = ok && FlushFileBuffers(out);
+    CloseHandle(out);
+    if (!ok || !MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temporary.c_str());
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool record_end(const fs::path& anvil_dir, const std::string& start, StartEnd end) {
+    JournalLock lock(anvil_dir);
+    const auto text = read_text_file(journal_file(anvil_dir), 64 * 1024);
+    if (!text) return false;
+    std::vector<JournalEntry> journal = parse_journal(*text);
+    bool found = false;
+    for (JournalEntry& e : journal) {
+        if (e.start != start) continue;
+        found = true;
+        if (e.end != StartEnd::running && e.end != StartEnd::unknown) return true;  // it wrote its own end
+        e.end = end;
+    }
+    return found && write_journal_file(journal_file(anvil_dir).wstring(), journal_text(journal));
+}
+
 StartRecord StartJournal::begin(const fs::path& anvil_dir, const std::string& start) {
     std::error_code ignored;
     fs::create_directories(anvil_dir / "data" / "anvil", ignored);
     file_ = journal_file(anvil_dir).wstring();
     temporary_ = file_ + L".anvil-new";
+    // An earlier start's helper process may be recording that start's end.
+    JournalLock lock(anvil_dir);
     std::vector<JournalEntry> journal = load_journal(anvil_dir);
     CrashReports reports(anvil_dir / "crashes");
     resolve_journal(journal, reports);

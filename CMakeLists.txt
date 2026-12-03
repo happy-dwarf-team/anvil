@@ -202,6 +202,13 @@ add_library(version_dll SHARED src/anvil_main.cpp src/proxy/version_proxy.cpp sr
 target_link_libraries(version_dll PRIVATE anvil_loader)
 set_target_properties(version_dll PROPERTIES OUTPUT_NAME version)
 
+# anvil-crash.exe = the crash helper process (ADR 0022): the game's crash
+# capture starts it, it writes the minidump from outside the game and records
+# in the start journal how the game ended. In anvil/, next to anvil.toml.
+add_executable(anvil_crash WIN32 src/core/crash_helper_main.cpp)
+target_link_libraries(anvil_crash PRIVATE anvil_core shell32)
+set_target_properties(anvil_crash PROPERTIES OUTPUT_NAME anvil-crash)
+
 # anvil.exe = the command-line tool for plugin authors (design §16). Its
 # commands live in anvil_tool so the tests can run them in-process.
 add_library(anvil_tool STATIC src/cli/check.cpp src/cli/fill.cpp src/cli/game.cpp src/cli/gen.cpp src/cli/port.cpp src/cli/port_match.cpp)
@@ -392,8 +399,8 @@ if(ANVIL_BUILD_TESTS)
     # version.dll: the stack guarantee its DllMain gives new threads.
     add_executable(anvil_crash_tests tests/crash_tests.cpp)
     target_link_libraries(anvil_crash_tests PRIVATE anvil_loader)
-    add_dependencies(anvil_crash_tests version_dll)
-    add_test(NAME anvil_crash_tests COMMAND anvil_crash_tests $<TARGET_FILE:version_dll>)
+    add_dependencies(anvil_crash_tests version_dll anvil_crash)
+    add_test(NAME anvil_crash_tests COMMAND anvil_crash_tests $<TARGET_FILE:version_dll> $<TARGET_FILE:anvil_crash>)
     # anvil.log opened late, after the game's own restart; the log is one per process.
     add_executable(anvil_log_tests tests/log_tests.cpp)
     target_link_libraries(anvil_log_tests PRIVATE anvil_loader)
@@ -774,6 +781,7 @@ endif()
 # Release layout (cmake --install ... --component anvil): <prefix>/version.dll, <prefix>/anvil/...
 # anvil.exe is not part of this package; it ships with the SDK archive (component sdk).
 install(TARGETS version_dll RUNTIME DESTINATION . COMPONENT anvil)
+install(TARGETS anvil_crash RUNTIME DESTINATION anvil COMPONENT anvil)
 install(FILES dist/anvil.toml DESTINATION anvil COMPONENT anvil)
 install(FILES dist/plugins-README.txt DESTINATION anvil/plugins RENAME README.txt COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_game> plugins/anvil-game/plugin.toml plugins/anvil-game/symbols.toml

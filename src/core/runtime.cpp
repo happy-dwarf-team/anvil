@@ -529,6 +529,8 @@ void startup_impl(const std::filesystem::path& game_dir) {
     capture.unfinished_starts = record.unfinished;
     capture.safe_mode = record.safe_mode;
     capture.start_id = this_start;
+    capture.helper = g_runtime->anvil_dir / "anvil-crash.exe";
+    capture.anvil_dir = g_runtime->anvil_dir;
     if (std::string error; !crash::install(capture, error)) log_warning("crash capture: " + error);
     if (const ULONG guarantee = crash::thread_guarantee(); guarantee != 0) {
         log_info("crash capture: the CPU state saved with an exception does not fit in a thread's default stack "
@@ -932,6 +934,8 @@ void shutdown() {
         if (g_runtime != nullptr && g_runtime->journal.active() && !crash::reported()) {
             g_runtime->journal.end(crash::crashed() ? StartEnd::crash : StartEnd::clean);
         }
+        // The helper process writes the end when this exit could not.
+        if (g_runtime != nullptr) crash::set_exit(!g_runtime->journal.active());
     } catch (...) {
         // Never throw out of ExitProcess or DllMain.
     }
