@@ -142,6 +142,7 @@ add_library(anvil_core STATIC
     src/core/mod_plugins.cpp
     src/core/pe_image.cpp
     src/core/platform.cpp
+    src/core/player_state.cpp
     src/core/playset.cpp
     src/core/profiles.cpp
     src/core/plugin_check.cpp
@@ -368,7 +369,8 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_tests tests/test_main.cpp tests/manifest_tests.cpp tests/resolver_tests.cpp
         tests/change_tests.cpp tests/gameplay_tests.cpp tests/settings_tests.cpp tests/control_tests.cpp
         tests/benchmark_tests.cpp tests/translation_tests.cpp tests/plugin_set_tests.cpp
-        tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp tests/profile_tests.cpp)
+        tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp tests/profile_tests.cpp
+        tests/player_state_tests.cpp)
     target_link_libraries(anvil_tests PRIVATE anvil_loader anvil_i18n_files)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_tests version_dll)
