@@ -324,7 +324,14 @@ GameReport check_game(const GameOptions& options) {
             problems = true;
         }
     }
-    for (const PlannedPlugin* s : listed_skipped(report)) problems = problems || !s->disabled;
+    // A hold is the team's list at work, not a fault in the folder (ADR 0016
+    // A3): neither the held plugin nor one that needs it fails the check.
+    const auto held = [&](const PlannedPlugin& s) {
+        if (s.not_loading == NotLoading::Held) return true;
+        const PlannedPlugin* missing = s.not_loading == NotLoading::NeedsPlugin ? report.plan.find(s.missing) : nullptr;
+        return missing != nullptr && missing->not_loading == NotLoading::Held;
+    };
+    for (const PlannedPlugin* s : listed_skipped(report)) problems = problems || (!s->disabled && !held(*s));
     if (report.exit_code != kExitCannotCheck) report.exit_code = problems ? kExitProblems : kExitOk;
     return report;
 }
@@ -412,6 +419,14 @@ std::string mod_label(const GameModPlugin& p) {
 }
 
 const char* phase_name(const PlannedPlugin& p) { return p.manifest && p.manifest->phase == Phase::Early ? "early" : "main"; }
+
+// ADR 0016 A2: `, "held": {...}` when a hold names the plugin's hash; "" for none.
+std::string held_member(const PlannedPlugin& p) {
+    if (!p.hold) return {};
+    std::string out = ", \"held\": {\"why\": " + json_string(p.hold->why) + ", \"since\": " + json_string(p.hold->since);
+    if (!p.hold->overruled.empty()) out += ", \"overruled\": " + json_string(p.hold->overruled);
+    return out + "}";
+}
 
 // The folder's name of a local plugin; "" for one from a mod.
 std::string folder_of(const GameReport& report, const PlannedPlugin& p) {
@@ -612,7 +627,7 @@ std::string game_json(const GameReport& report) {
         out += std::string(i == 0 ? "\n" : ",\n") + "    {\"id\": " + json_string(p.id) + ", \"version\": " +
                json_string(p.manifest->version.to_string()) + ", \"phase\": " + json_string(phase_name(p)) +
                ", \"folder\": " + json_string(folder_of(report, p)) +
-               (p.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(p.mod_name)) + "}";
+               (p.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(p.mod_name)) + held_member(p) + "}";
     }
     out += report.plan.load.empty() ? "],\n" : "\n  ],\n";
 
@@ -623,7 +638,7 @@ std::string game_json(const GameReport& report) {
         out += std::string(i == 0 ? "\n" : ",\n") + "    {\"id\": " + json_string(s.id) + ", \"folder\": " +
                json_string(folder_of(report, s)) + ", \"reason\": " + json_string(s.reason) +
                ", \"disabled\": " + (s.disabled ? "true" : "false") +
-               (s.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(s.mod_name)) + "}";
+               (s.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(s.mod_name)) + held_member(s) + "}";
     }
     out += skipped.empty() ? "],\n" : "\n  ],\n";
 

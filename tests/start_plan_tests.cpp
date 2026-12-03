@@ -330,6 +330,49 @@ void start_plan_tests() {
               contains(i18n::english(plan.skipped[0].why), "mod 'Mod B' has this plugin too"));
     });
 
+    run("start plan: a hold in trust.toml keeps the plugin with its hash from loading unless overruled (ADR 0016 A2, A4)", [] {
+        PluginInventory inv = inventory({local("l-held"), local("l-needs", requires_plugin("l-held")), local("l-other")});
+        inv.mods = {in_mod("One", "m-held", "h1")};
+        PlayerChoices choices;
+        choices.trust.entries = {approval("One", "m-held", "h1")};
+        const std::string held_hash(64, 'a');
+        const std::string since = "2026-12-07T18:05:11Z";
+        // read_player_choices hashes the local plugins a hold names by id; l-other's hash is no hold's.
+        choices.held_local_hashes[inv.local[0].folder] = held_hash;
+        choices.held_local_hashes[inv.local[2].folder] = std::string(64, 'c');
+        choices.trust.holds = {Hold{"l-held", held_hash, since, "blocked", ""}, Hold{"m-held", "h1", since, "withdrawn", ""}};
+        StartPlan plan = plan_start(inv, choices, {});
+        CHECK(loaded(plan) == "l-other");
+        const PlannedPlugin& held = entry(plan, "l-held");
+        CHECK(held.not_loading == NotLoading::Held && !held.disabled && held.why.code == "held" && held.hold &&
+              held.hold->why == "blocked" && std::string(not_loading_name(held.not_loading)) == "held");
+        CHECK(held.reason == "the Anvil team's list marks this version as harmful (held since 2026-12-07)");
+        // A plugin that needs it says so; a mod's plugin is held by its approved hash and makes no copy.
+        const PlannedPlugin& needs = entry(plan, "l-needs");
+        CHECK(needs.not_loading == NotLoading::NeedsPlugin && needs.missing == "l-held");
+        const PlannedPlugin& mod = entry(plan, "m-held");
+        CHECK(mod.not_loading == NotLoading::Held && mod.why.code == "from_mod" && mod.why.args.size() == 3 &&
+              mod.why.args[2].code == "held" && mod.hold && mod.hold->why == "withdrawn");
+        CHECK(mod.reason == "from mod 'One' (local mod): the Anvil team's list marks this version as harmful (held since 2026-12-07)");
+        CHECK(!mod.makes_copy && plan.writes.copies.empty() && plan.mods[0].copy_missing);
+
+        // Overruled in the Manager: they load, and keep the hold for the log.
+        for (Hold& h : choices.trust.holds) h.overruled = "2026-12-08T09:12:40Z";
+        plan = plan_start(inv, choices, {});
+        CHECK(plan.load.size() == 4 && plan.skipped.empty());
+        CHECK(entry(plan, "l-held").loads() && entry(plan, "l-held").hold && entry(plan, "l-held").hold->overruled == "2026-12-08T09:12:40Z");
+        CHECK(entry(plan, "m-held").loads() && entry(plan, "m-held").hold && entry(plan, "m-held").makes_copy);
+        CHECK(!entry(plan, "l-other").hold && !entry(plan, "l-needs").hold);
+
+        // A hold of another hash holds nothing; neither does one whose local plugin was not hashed.
+        choices.trust.holds = {Hold{"m-held", "h0", since, "blocked", ""}, Hold{"l-held", std::string(64, 'd'), since, "blocked", ""}};
+        plan = plan_start(inv, choices, {});
+        CHECK(plan.load.size() == 4 && !entry(plan, "m-held").hold && !entry(plan, "l-held").hold);
+        choices.held_local_hashes.clear();
+        choices.trust.holds = {Hold{"l-held", held_hash, since, "blocked", ""}};
+        CHECK(plan_start(inv, choices, {}).load.size() == 4);
+    });
+
     run("start plan: a retired setting turns its module off in the plan before the start that moves it", [] {
         const PluginInventory inv = inventory({lode()});
         PlayerChoices choices;

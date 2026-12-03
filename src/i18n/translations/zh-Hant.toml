@@ -753,6 +753,7 @@ status = "draft"
 "suspended in this game" = "在這局遊戲中暫停"
 "symbols.toml is for build {0}, the game is {1}" = "symbols.toml 適用於版本 {0}，遊戲是 {1}"
 "symbols.toml is for builds {0}, the game is {1}" = "symbols.toml 適用於版本 {0}，遊戲是 {1}"
+"the Anvil team's list marks this version as harmful (held since {0})" = { text = "Anvil 團隊的清單將此版本標記為有害（自 {0} 起暫停）", status = "draft" }
 "the archive has more than {0} entries" = "壓縮檔中的項目超過 {0} 個"
 "the archive unpacks to more than {0} MB" = "壓縮檔解壓縮後超過 {0} MB"
 "the compared plugin's files changed" = "比較的插件的檔案已變更"

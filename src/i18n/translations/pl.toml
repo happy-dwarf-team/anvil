@@ -756,6 +756,7 @@ status = "checked"
 "suspended in this game" = "wstrzymana w tej grze"
 "symbols.toml is for build {0}, the game is {1}" = "symbols.toml jest dla wersji {0}, a gra to {1}"
 "symbols.toml is for builds {0}, the game is {1}" = "symbols.toml jest dla wersji {0}, a gra to {1}"
+"the Anvil team's list marks this version as harmful (held since {0})" = { text = "lista zespołu Anvila oznacza tę wersję jako szkodliwą (wstrzymana od {0})", status = "draft" }
 "the archive has more than {0} entries" = "archiwum ma więcej niż {0} wpisów"
 "the archive unpacks to more than {0} MB" = "archiwum po rozpakowaniu ma więcej niż {0} MB"
 "the compared plugin's files changed" = "pliki porównywanej wtyczki się zmieniły"

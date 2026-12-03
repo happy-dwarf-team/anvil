@@ -4,6 +4,7 @@
 
 #include "crash_history.hpp"
 #include "log.hpp"
+#include "plugin_hash.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -55,6 +56,15 @@ void set_skip(PlannedPlugin& p, i18n::Message why, SkipKind kind, bool disabled)
     p.not_loading = disabled ? NotLoading::Off : NotLoading::CannotLoad;
 }
 
+// The hold that names the folder hash of the local plugin in `folder`
+// (ADR 0016 A2); nullptr for none.
+const Hold* local_hold(const PlayerChoices& choices, const fs::path& folder) {
+    const auto it = choices.held_local_hashes.find(folder);
+    return it == choices.held_local_hashes.end() ? nullptr : choices.trust.hold(it->second);
+}
+
+i18n::Message held_message(const Hold& hold) { return i18n::Message("held", {hold.since.substr(0, 10)}); }
+
 // A candidate of the resolver: its manifest and why its check failed.
 struct Candidate {
     PlannedPlugin plugin;
@@ -72,6 +82,7 @@ const char* not_loading_name(NotLoading why) {
     case NotLoading::NotInstalled: return "not-installed";
     case NotLoading::WaitsForApproval: return "approval";
     case NotLoading::CannotLoad: return "cannot-load";
+    case NotLoading::Held: return "held";
     }
     return "";
 }
@@ -85,6 +96,13 @@ PlayerChoices read_player_choices(const PluginInventory& inventory, AnvilSetting
     choices.anvil_toml = std::move(anvil_toml);
     choices.trust = read_trust(inventory.anvil_dir / "trust.toml");
     choices.moved_retired = read_moved_retired(moved_retired_file(inventory.anvil_dir));
+    // A local plugin is hashed only when a hold names its id (ADR 0016 A2):
+    // the hash decides, and a folder that cannot be hashed is not held.
+    for (const InventoryPlugin& p : inventory.local) {
+        if (!choices.trust.holds_id(p.id)) continue;
+        const FolderHash hash = hash_plugin_folder(p.folder);
+        if (hash.error.empty()) choices.held_local_hashes.emplace(p.folder, hash.sha256);
+    }
     const auto settings_file = [&](const std::string& id) {
         if (choices.settings_files.contains(id)) return;
         std::optional<std::string> text = read_text_file(data_dir(inventory.anvil_dir, id) / "settings.toml", kMaxPluginTomlBytes);
@@ -189,11 +207,15 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
             add_implied_dependencies(*p.manifest);
         }
         const bool off = !plan.enabled || listed(plan.lists.disabled_plugins, p.id);
+        if (const Hold* hold = parsed ? local_hold(choices, local.folder) : nullptr) p.hold = *hold;
         if (!parsed) {
             set_skip(p, local.check.skip, SkipKind::other, !plan.enabled);
             p.not_loading = NotLoading::CannotLoad;  // nothing the player can switch on
         } else if (!local.check.entry_missing.empty()) {
             set_skip(p, local.check.entry_missing, SkipKind::other, off);
+        } else if (p.hold && p.hold->holds()) {
+            set_skip(p, held_message(*p.hold), SkipKind::other, false);
+            p.not_loading = NotLoading::Held;
         } else if (plan.safe_mode && !loads_in_safe_mode(p.id)) {
             set_skip(p, i18n::Message("safe_mode", {}), SkipKind::safe_mode, false);
         } else if (i18n::Message why = plan.safe_mode || (plan.enabled && conditions.plugins_off)
@@ -245,6 +267,15 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
                                                                : SkipKind::other);
             if (m.state == ModPluginState::Pending) plan.skipped.back().not_loading = NotLoading::WaitsForApproval;
             continue;
+        }
+        // The hash that loads is the approved one (ADR 0016 A2).
+        if (const Hold* hold = choices.trust.hold(m.approval->hash)) {
+            p.hold = *hold;
+            if (hold->holds()) {
+                skip(held_message(*hold), SkipKind::other);
+                plan.skipped.back().not_loading = NotLoading::Held;
+                continue;
+            }
         }
         if (plan.safe_mode) {
             skip(i18n::Message("safe_mode", {}), SkipKind::safe_mode);

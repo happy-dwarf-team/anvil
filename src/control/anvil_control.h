@@ -281,8 +281,9 @@ typedef struct AnvilControlNextStart {
     int loads;
     /* Why not, when loads is 0: "off" (the player's switch), "needs" (a
      * plugin it needs does not load), "not-installed" (a plugin it needs is
-     * not there), "approval" (from a mod, not approved), "cannot-load"
-     * (anything else; `reason` says what); "" when it loads. */
+     * not there), "approval" (from a mod, not approved), "held" (a hold in
+     * trust.toml names its hash, ADR 0016 A2; `reason` says so),
+     * "cannot-load" (anything else; `reason` says what); "" when it loads. */
     const char *why;
     const char *reason;         /* the English words; "" when it loads */
     const char *reason_message; /* `reason` as a message, as AnvilControlPlugin's */

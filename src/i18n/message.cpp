@@ -81,6 +81,8 @@ const std::vector<Pattern> kPatterns = {
     {"conflict_bound", "mod '{0}' has this plugin too and is approved for it; approve this one instead to use it"},
     {"conflict_none",
      "{0} enabled mods have a plugin '{1}' ({2}) and none is approved for it, so none loads; approve the one to use"},
+    // The team's list (ADR 0016 A2).
+    {"held", "the Anvil team's list marks this version as harmful (held since {0})"},
 };
 
 constexpr char kOpen = '\x02';
