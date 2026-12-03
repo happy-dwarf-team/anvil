@@ -1,6 +1,7 @@
 // plugin.toml v2 (design §5.1): schema, strict keys, API 1 rejection.
 #include "core/manifest.hpp"
 #include "core/plugin_check.hpp"
+#include "core/plugin_id.hpp"
 #include "test_support.hpp"
 
 #include <windows.h>
@@ -85,6 +86,13 @@ id = "legacy"
         const ManifestResult result = load_manifest(folder);
         CHECK(!result.manifest && result.error.find("larger than 1 MB") != std::string::npos);
         fs::remove_all(folder);
+    });
+
+    run("manifest: the id 'anvil' is reserved for Anvil's own data folder", [] {
+        const auto r = parse_manifest_text(plugin_toml("anvil"), L"C:\\p");
+        CHECK(!r.manifest && r.error.find("id 'anvil' is reserved") != std::string::npos && r.line == 1);
+        CHECK(parse_manifest_text(plugin_toml("anvil-x"), L"C:\\p").manifest.has_value());
+        CHECK(is_reserved_plugin_id("anvil") && is_valid_plugin_id("anvil") && !is_reserved_plugin_id("anvil-game"));
     });
 
     run("manifest v2: unknown keys are errors", [] {

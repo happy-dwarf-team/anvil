@@ -354,6 +354,10 @@ ManifestResult parse_manifest(std::string_view text, const std::filesystem::path
                     "(con, prn, aux, nul, com0-9, lpt0-9)",
                     line_of(table.get("id")));
     }
+    if (is_reserved_plugin_id(m.id)) {
+        return fail("id '" + m.id + "' is reserved: anvil/data/anvil is Anvil's own data folder",
+                    line_of(table.get("id")));
+    }
     const auto version = Version::parse(versionText);
     if (!version) {
         return fail("version '" + versionText + "' is not SemVer (MAJOR.MINOR.PATCH)", line_of(table.get("version")));
