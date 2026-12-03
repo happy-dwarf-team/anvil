@@ -158,7 +158,18 @@ unsafe extern "C" fn fake_get_service(
     name: *const c_char,
     version: u32,
 ) -> *const c_void {
+    let old = OLD_GAME.load(Ordering::Relaxed);
     match (text(name).as_str(), version) {
+        ("anvil-game.game", 1) if old == 8 => ptr::from_ref(&*FAKE_GAME_1_8).cast(),
+        ("anvil-game.game", 1) if old != 0 => ptr::from_ref(&*FAKE_GAME_OLD).cast(),
+        ("anvil-game.world", 1) if old != 0 => ptr::from_ref(&*FAKE_WORLD_OLD).cast(),
+        ("anvil-game.commands", v) if old != 0 => {
+            if v <= old {
+                ptr::from_ref(&*FAKE_COMMANDS_OLD).cast()
+            } else {
+                ptr::null()
+            }
+        }
         ("anvil-overlay.panel", 1) => ptr::from_ref(&*FAKE_PANEL).cast(),
         ("anvil-game.world", 1) if FULL_WORLD.load(Ordering::Relaxed) => {
             ptr::from_ref(&*FAKE_WORLD_FULL).cast()
@@ -283,9 +294,53 @@ unsafe extern "C" fn commands_post(
     ANVIL_OK
 }
 
+// A type this build lacks, for supports (0: none).
+static COMMANDS_ABSENT: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "C" fn commands_supports(capability: u32) -> core::ffi::c_int {
+    core::ffi::c_int::from(
+        (1..=9).contains(&capability) && capability != COMMANDS_ABSENT.load(Ordering::SeqCst),
+    )
+}
+
 static FAKE_COMMANDS: Shared<AnvilGameCommandsService> = Shared(AnvilGameCommandsService {
     size: std::mem::size_of::<AnvilGameCommandsService>() as u32,
     post: Some(commands_post),
+    supports: Some(commands_supports),
+});
+
+// --- anvil-game 1.28 and older: tables without supports --------------------------
+
+// Nonzero: the services are an older anvil-game's, and anvil-game.commands
+// has versions 1 up to this one.
+static OLD_GAME: AtomicU32 = AtomicU32::new(0);
+
+static FAKE_COMMANDS_OLD: Shared<AnvilGameCommandsService> = Shared(AnvilGameCommandsService {
+    size: std::mem::offset_of!(AnvilGameCommandsService, supports) as u32,
+    post: Some(commands_post),
+    supports: None,
+});
+
+// anvil-game 1.26 to 1.28: province_key, no supports.
+static FAKE_WORLD_OLD: Shared<AnvilGameWorldService> = Shared({
+    // SAFETY: a table of Option<fn>: all zero is all None.
+    let mut table: AnvilGameWorldService = unsafe { std::mem::zeroed() };
+    table.size = std::mem::offset_of!(AnvilGameWorldService, supports) as u32;
+    table
+});
+
+// anvil-game 1.24 to 1.28, and 1.8 to 1.13 (main_menu, no out_of_sync).
+static FAKE_GAME_OLD: Shared<AnvilGameService> = Shared({
+    // SAFETY: as above.
+    let mut table: AnvilGameService = unsafe { std::mem::zeroed() };
+    table.size = std::mem::offset_of!(AnvilGameService, supports) as u32;
+    table
+});
+static FAKE_GAME_1_8: Shared<AnvilGameService> = Shared({
+    // SAFETY: as above.
+    let mut table: AnvilGameService = unsafe { std::mem::zeroed() };
+    table.size = std::mem::offset_of!(AnvilGameService, out_of_sync) as u32;
+    table
 });
 
 // --- a fake anvil-log-throttle.messages ------------------------------------------
@@ -824,12 +879,18 @@ unsafe extern "C" fn game_user_dir() -> *const u16 {
     DIR.as_ptr()
 }
 
+// A build without the out-of-sync symbols.
+unsafe extern "C" fn game_supports(capability: u32) -> core::ffi::c_int {
+    core::ffi::c_int::from((1..=11).contains(&capability) && capability != ANVIL_GAME_CAN_EVENT_OOS)
+}
+
 static FAKE_GAME: Shared<AnvilGameService> = Shared({
     let mut table: AnvilGameService = unsafe { std::mem::zeroed() };
     table.size = std::mem::size_of::<AnvilGameService>() as u32;
     table.speed = Some(game_speed);
     table.paused = Some(game_paused);
     table.user_dir = Some(game_user_dir);
+    table.supports = Some(game_supports);
     table
 });
 
@@ -1305,8 +1366,13 @@ static FAKE_WORLD_FULL: Shared<AnvilGameWorldService> = Shared({
     table.province_triggered_modifier_keys = Some(world_province_triggered_modifier_keys);
     table.province_key = Some(world_province_key);
     table.country_key = Some(world_country_key);
+    table.supports = Some(world_supports);
     table
 });
+
+unsafe extern "C" fn world_supports(capability: u32) -> core::ffi::c_int {
+    core::ffi::c_int::from((1..=4).contains(&capability))
+}
 
 /// A fresh host table and record; the crate's host is this one afterwards.
 fn fake_host() -> (MutexGuard<'static, ()>, &'static AnvilHost) {
@@ -1317,6 +1383,8 @@ fn fake_host() -> (MutexGuard<'static, ()>, &'static AnvilHost) {
     OLD_CORE.store(false, Ordering::Relaxed);
     *DURING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     WITH_GAME.store(false, Ordering::Relaxed);
+    OLD_GAME.store(0, Ordering::Relaxed);
+    COMMANDS_ABSENT.store(0, Ordering::SeqCst);
     *RECORDED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Recorded::default());
     let mut table: AnvilHost = unsafe { std::mem::zeroed() };
     table.size = std::mem::size_of::<AnvilHost>() as u32;
@@ -3301,6 +3369,69 @@ fn game_reads_the_speed_and_the_pause() {
     );
     // In the table's size but not filled in: None.
     assert_eq!(g.out_of_sync(), None);
+}
+
+#[test]
+fn supports_asks_the_provider_and_answers_for_an_older_one() {
+    let (_guard, table) = fake_host();
+    WITH_GAME.store(true, Ordering::Relaxed);
+    FULL_WORLD.store(true, Ordering::Relaxed);
+    COMMANDS_ABSENT.store(commands::CAN_SIEGE_AREA, Ordering::SeqCst);
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    // anvil-game 1.29: each table answers for its game build.
+    let g = game::Game::get(&host).unwrap();
+    assert!(g.c_api().has_supports());
+    assert!(g.supports(game::CAN_EVENT_READY) && g.supports(game::CAN_EVENT_PENDING));
+    assert!(!g.supports(game::CAN_EVENT_OOS) && !g.supports(0) && !g.supports(12));
+    let w = world::World::get(&host).unwrap();
+    assert!(w.supports(world::CAN_PROVINCE_HRE) && w.supports(world::CAN_PROVINCE_STATE));
+    assert!(!w.supports(5) && w.c_api().supports(world::CAN_PROVINCE_CITY));
+    let c = commands::Commands::get(&host).unwrap();
+    assert!(
+        c.supports(commands::CAN_MOVE) && !c.supports(commands::CAN_SIEGE_AREA) && !c.supports(10)
+    );
+    // A type this build lacks: refused before the post, as the service would.
+    let army = world::UnitRef {
+        id: 0x36,
+        country: Tag::new("RUS"),
+        kind: world::UnitKind::Army,
+    };
+    let err = c.siege_area(&[army], 151).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotDeclared);
+    assert!(with(|r| r.commands.is_empty()));
+    assert_eq!(c.suppress_area(&[army], 151).unwrap().posted, 1);
+
+    // anvil-game 1.24 to 1.28 have no supports: the C header's answers.
+    OLD_GAME.store(3, Ordering::Relaxed);
+    let g = game::Game::get(&host).unwrap();
+    assert!(!g.c_api().has_supports() && !g.c_api().supports(game::CAN_EVENT_READY));
+    for e in 1..=11 {
+        assert!(g.supports(e), "event {e}");
+    }
+    assert!(!g.supports(12));
+    let w = world::World::get(&host).unwrap();
+    assert!(w.supports(world::CAN_PROVINCE_HRE) && w.supports(world::CAN_PROVINCE_COASTAL));
+    assert!(!w.supports(world::CAN_PROVINCE_STATE));
+    let c = commands::Commands::get(&host).unwrap();
+    assert_eq!(c.version(), 3);
+    assert!((1..=9).all(|t| c.supports(t)) && !c.supports(10));
+    // Version 2 alone (anvil-game 1.17 to 1.21): the event option, not the speed.
+    OLD_GAME.store(2, Ordering::Relaxed);
+    let c = commands::Commands::get(&host).unwrap();
+    assert!(c.supports(commands::CAN_EVENT_OPTION) && !c.supports(commands::CAN_SPEED));
+    assert_eq!(c.set_speed(3).unwrap_err().code(), ErrorCode::Unsupported);
+    assert_eq!(c.split(&army).unwrap().posted, 1);
+    // anvil-game 1.8 to 1.13: the main menu, not yet the events of 1.11 it cannot tell.
+    OLD_GAME.store(8, Ordering::Relaxed);
+    let g = game::Game::get(&host).unwrap();
+    assert!(g.supports(game::CAN_EVENT_MAIN_MENU) && g.supports(game::CAN_EVENT_SESSION));
+    assert!(!g.supports(game::CAN_EVENT_DAY) && !g.supports(game::CAN_EVENT_PENDING));
+    // anvil-game 1.11 to 1.25: no province_key, so no later flag.
+    OLD_GAME.store(0, Ordering::Relaxed);
+    FULL_WORLD.store(false, Ordering::Relaxed);
+    let w = world::World::get(&host).unwrap();
+    assert!(!w.supports(world::CAN_PROVINCE_HRE) && !w.supports(world::CAN_PROVINCE_STATE));
 }
 
 #[test]

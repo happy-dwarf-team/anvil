@@ -555,4 +555,48 @@ impl Game {
         let dir = unsafe { f() };
         (!dir.is_null()).then(|| crate::host::wide_path(dir))
     }
+
+    /// Whether this anvil-game publishes an event on this game build:
+    /// `capability` is one of the `CAN_EVENT_*` constants (Anvil's ADR 0024).
+    /// From an anvil-game before 1.29.0, which cannot say, the answer is the
+    /// C header's: the events its release has, by the functions of its table;
+    /// whether the build has their symbols stays unknown there.
+    pub fn supports(&self, capability: u32) -> bool {
+        if self.table.has_supports() {
+            return self.table.supports(capability);
+        }
+        match capability {
+            CAN_EVENT_READY | CAN_EVENT_FRAME | CAN_EVENT_SESSION => true,
+            CAN_EVENT_MAIN_MENU => field!(self.table, AnvilGameService, main_menu).is_some(),
+            // They came in 1.11.0 and 1.14.0; the table tells only the second.
+            CAN_EVENT_OOS | CAN_EVENT_DAY | CAN_EVENT_MONTH | CAN_EVENT_YEAR | CAN_EVENT_PLAYER
+            | CAN_EVENT_WAR => field!(self.table, AnvilGameService, out_of_sync).is_some(),
+            // It came in 1.21.0; the table tells 1.23.0.
+            CAN_EVENT_PENDING => field!(self.table, AnvilGameService, restart).is_some(),
+            _ => false,
+        }
+    }
 }
+
+/// [`Game::supports`]: [`READY`].
+pub const CAN_EVENT_READY: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_READY;
+/// [`Game::supports`]: [`FRAME`].
+pub const CAN_EVENT_FRAME: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_FRAME;
+/// [`Game::supports`]: [`SESSION`].
+pub const CAN_EVENT_SESSION: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_SESSION;
+/// [`Game::supports`]: [`MAIN_MENU`].
+pub const CAN_EVENT_MAIN_MENU: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_MAIN_MENU;
+/// [`Game::supports`]: [`OOS`], only where the build has the out-of-sync symbols.
+pub const CAN_EVENT_OOS: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_OOS;
+/// [`Game::supports`]: [`DAY`].
+pub const CAN_EVENT_DAY: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_DAY;
+/// [`Game::supports`]: [`MONTH`].
+pub const CAN_EVENT_MONTH: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_MONTH;
+/// [`Game::supports`]: [`YEAR`].
+pub const CAN_EVENT_YEAR: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_YEAR;
+/// [`Game::supports`]: [`PLAYER`], only where `anvil-game.world` is.
+pub const CAN_EVENT_PLAYER: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PLAYER;
+/// [`Game::supports`]: [`WAR`], only where `anvil-game.world` and its war symbols are.
+pub const CAN_EVENT_WAR: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_WAR;
+/// [`Game::supports`]: [`PENDING_EVENT`], only where `anvil-game.world` and its pending list are.
+pub const CAN_EVENT_PENDING: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PENDING;

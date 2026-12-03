@@ -25,12 +25,19 @@
 //! of the queue on every machine; in multiplayer it is only on its way to the
 //! host. Read `World` a few frames later for the outcome.
 //!
+//! **Which types.** [`Commands::supports`] says whether this anvil-game posts
+//! a type on this game build (anvil-game 1.29.0, Anvil's ADR 0024; for an
+//! older one, by the version found). A method whose type it does not post
+//! answers [`ErrorCode::NotDeclared`] (the build lacks its symbols) or
+//! [`ErrorCode::Unsupported`] (an older anvil-game) and posts nothing.
+//!
 //! [`ErrorCode::Unsupported`]: crate::ErrorCode::Unsupported
 //! [`ErrorCode::Suspended`]: crate::ErrorCode::Suspended
 //! [`ErrorCode::NotFound`]: crate::ErrorCode::NotFound
 //! [`ErrorCode::InvalidArgument`]: crate::ErrorCode::InvalidArgument
 //! [`ErrorCode::WrongPhase`]: crate::ErrorCode::WrongPhase
 //! [`ErrorCode::Limit`]: crate::ErrorCode::Limit
+//! [`ErrorCode::NotDeclared`]: crate::ErrorCode::NotDeclared
 
 use std::fmt;
 use std::mem::size_of;
@@ -57,6 +64,25 @@ pub const VERSION: u32 = ANVIL_GAME_COMMANDS_SERVICE_VERSION;
 pub const MAX_UNITS: usize = ANVIL_GAME_COMMAND_MAX_UNITS as usize;
 /// The most commands one frame takes, for all plugins together.
 pub const MAX_PER_FRAME: u32 = ANVIL_GAME_COMMAND_MAX_PER_FRAME;
+
+/// [`Commands::supports`]: [`Commands::drill`].
+pub const CAN_DRILL: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_DRILL;
+/// [`Commands::supports`]: [`Commands::merge`].
+pub const CAN_MERGE: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_MERGE;
+/// [`Commands::supports`]: [`Commands::split`].
+pub const CAN_SPLIT: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_SPLIT;
+/// [`Commands::supports`]: [`Commands::choose_event_option`].
+pub const CAN_EVENT_OPTION: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_EVENT_OPTION;
+/// [`Commands::supports`]: [`Commands::set_speed`].
+pub const CAN_SPEED: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_SPEED;
+/// [`Commands::supports`]: [`Commands::explore`].
+pub const CAN_EXPLORE: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_EXPLORE;
+/// [`Commands::supports`]: [`Commands::move_to`].
+pub const CAN_MOVE: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_MOVE;
+/// [`Commands::supports`]: [`Commands::siege_area`].
+pub const CAN_SIEGE_AREA: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA;
+/// [`Commands::supports`]: [`Commands::suppress_area`].
+pub const CAN_SUPPRESS_AREA: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA;
 
 /// What one call posted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,9 +139,51 @@ impl Commands {
     }
 
     /// The service version found: 2 chooses event options, 3 also sets the
-    /// game speed.
+    /// game speed. Ask [`supports`](Commands::supports) for a type.
     pub fn version(&self) -> u32 {
         self.version
+    }
+
+    /// Whether this anvil-game posts a command type on this game build:
+    /// `capability` is one of the `CAN_*` constants (Anvil's ADR 0024). From
+    /// an anvil-game before 1.29.0 the answer is the C header's: the types of
+    /// the version found (drill, merge and split with 1, the event option
+    /// with 2, the others with 3); such an anvil-game tells a type the build
+    /// lacks only when it is posted ([`ErrorCode::NotDeclared`]).
+    ///
+    /// [`ErrorCode::NotDeclared`]: crate::ErrorCode::NotDeclared
+    pub fn supports(&self, capability: u32) -> bool {
+        if self.table.has_supports() {
+            return self.table.supports(capability);
+        }
+        let since = match capability {
+            CAN_DRILL | CAN_MERGE | CAN_SPLIT => 1,
+            CAN_EVENT_OPTION => 2,
+            CAN_SPEED | CAN_EXPLORE | CAN_MOVE | CAN_SIEGE_AREA | CAN_SUPPRESS_AREA => 3,
+            _ => return false,
+        };
+        self.version >= since
+    }
+
+    // The type's capability, or the answer the post would give without it:
+    // NotDeclared from an anvil-game that knows the type, Unsupported from
+    // one older than the type.
+    fn need(&self, capability: u32, what: &str) -> Result<()> {
+        if self.supports(capability) {
+            return Ok(());
+        }
+        let (code, why) = if self.table.has_supports() {
+            (
+                crate::ErrorCode::NotDeclared,
+                "not on this game build".to_string(),
+            )
+        } else {
+            (
+                crate::ErrorCode::Unsupported,
+                format!("anvil-game.commands version {}", self.version),
+            )
+        };
+        Err(crate::Error::new(code, format!("commands {what}: {why}")))
     }
 
     /// The C table, for what this crate does not wrap.
@@ -185,17 +253,20 @@ impl Commands {
     /// Armies: start drilling (`start`) or stop. Only the armies not yet in
     /// that state get a command; the others count as `skipped`.
     pub fn drill(&self, armies: &[UnitRef], start: bool) -> Result<Posted> {
+        self.need(CAN_DRILL, "drill")?;
         let flags = if start { ANVIL_GAME_COMMAND_START } else { 0 };
         self.post(ANVIL_GAME_COMMAND_DRILL, flags, armies, "drill")
     }
 
     /// Two or more armies, or navies, in one province: merged into the first.
     pub fn merge(&self, units: &[UnitRef]) -> Result<Posted> {
+        self.need(CAN_MERGE, "merge")?;
         self.post(ANVIL_GAME_COMMAND_MERGE, 0, units, "merge")
     }
 
     /// One army or navy: split in half, rounded up, as the button does.
     pub fn split(&self, unit: &UnitRef) -> Result<Posted> {
+        self.need(CAN_SPLIT, "split")?;
         self.post(
             ANVIL_GAME_COMMAND_SPLIT,
             0,
@@ -212,12 +283,7 @@ impl Commands {
     /// window is already chosen, `refused` when the session would not take it.
     /// `Unsupported` on version 1.
     pub fn choose_event_option(&self, pending_event_id: i32, option: i32) -> Result<Posted> {
-        if self.version < 2 {
-            return Err(crate::Error::new(
-                crate::ErrorCode::Unsupported,
-                "commands event option: anvil-game.commands version 1",
-            ));
-        }
+        self.need(CAN_EVENT_OPTION, "event option")?;
         let command = AnvilGameCommand {
             size: size_of::<AnvilGameCommand>() as u32,
             type_: ANVIL_GAME_COMMAND_EVENT_OPTION,
@@ -240,12 +306,7 @@ impl Commands {
     /// without admin rights); `InvalidArgument` outside 1..5. `Unsupported`
     /// before version 3.
     pub fn set_speed(&self, speed: i32) -> Result<Posted> {
-        if self.version < 3 {
-            return Err(crate::Error::new(
-                crate::ErrorCode::Unsupported,
-                "commands speed: anvil-game.commands before version 3",
-            ));
-        }
+        self.need(CAN_SPEED, "speed")?;
         let command = AnvilGameCommand {
             size: size_of::<AnvilGameCommand>() as u32,
             type_: ANVIL_GAME_COMMAND_SPEED,
@@ -267,7 +328,7 @@ impl Commands {
     /// asked state count as `skipped`. The game checks each command when it
     /// runs it. `Unsupported` before version 3.
     pub fn explore(&self, units: &[UnitRef], how: Explore) -> Result<Posted> {
-        self.need_version_3("explore")?;
+        self.need(CAN_EXPLORE, "explore")?;
         let mission = match how {
             Explore::Stop => ANVIL_GAME_EXPLORE_STOP,
             Explore::Land => ANVIL_GAME_EXPLORE_LAND,
@@ -288,7 +349,7 @@ impl Commands {
     /// `queue` (as Shift). A move the game does not allow now counts as
     /// `refused`. `Unsupported` before version 3.
     pub fn move_to(&self, units: &[UnitRef], province: i32, queue: bool) -> Result<Posted> {
-        self.need_version_3("move")?;
+        self.need(CAN_MOVE, "move")?;
         let flags = if queue { ANVIL_GAME_COMMAND_QUEUE } else { 0 };
         self.post_with(ANVIL_GAME_COMMAND_MOVE, flags, units, 0, province, "move")
     }
@@ -299,7 +360,7 @@ impl Commands {
     /// the command itself; an army it says no for counts as `refused`.
     /// `NotFound` for a province without a map area.
     pub fn siege_area(&self, armies: &[UnitRef], province: i32) -> Result<Posted> {
-        self.need_version_3("siege area")?;
+        self.need(CAN_SIEGE_AREA, "siege area")?;
         self.post_with(
             ANVIL_GAME_COMMAND_SIEGE_AREA,
             0,
@@ -313,7 +374,7 @@ impl Commands {
     /// Version 3: the same in the rebel-suppression map mode: the area joins
     /// the army's rebel hunt, or leaves it.
     pub fn suppress_area(&self, armies: &[UnitRef], province: i32) -> Result<Posted> {
-        self.need_version_3("suppress area")?;
+        self.need(CAN_SUPPRESS_AREA, "suppress area")?;
         self.post_with(
             ANVIL_GAME_COMMAND_SUPPRESS_AREA,
             0,
@@ -322,16 +383,6 @@ impl Commands {
             province,
             "suppress area",
         )
-    }
-
-    fn need_version_3(&self, what: &str) -> Result<()> {
-        if self.version < 3 {
-            return Err(crate::Error::new(
-                crate::ErrorCode::Unsupported,
-                format!("commands {what}: anvil-game.commands before version 3"),
-            ));
-        }
-        Ok(())
     }
 }
 

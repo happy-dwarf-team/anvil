@@ -143,7 +143,7 @@ pub use id::{
     SiteSymbol, SlotId, SlotSymbol, SymbolId,
 };
 pub use panic::catch_panic;
-pub use table::Table;
+pub use table::{Capabilities, SupportsFn, Table};
 pub use text::Tag;
 
 /// A plugin: one value, created by [`plugin!`] when Anvil loads the DLL and

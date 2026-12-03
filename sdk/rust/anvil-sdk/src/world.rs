@@ -68,6 +68,14 @@ use crate::text::{read_list, read_text, Tag};
 pub const SERVICE: &std::ffi::CStr = c"anvil-game.world";
 /// The service's major version.
 pub const VERSION: u32 = ANVIL_GAME_WORLD_SERVICE_VERSION;
+/// [`World::supports`]: [`Province::hre`] says yes or no.
+pub const CAN_PROVINCE_HRE: u32 = crate::sys::ANVIL_GAME_WORLD_CAN_PROVINCE_HRE;
+/// [`World::supports`]: [`Province::city`] says yes or no.
+pub const CAN_PROVINCE_CITY: u32 = crate::sys::ANVIL_GAME_WORLD_CAN_PROVINCE_CITY;
+/// [`World::supports`]: [`Province::coastal`] says yes or no.
+pub const CAN_PROVINCE_COASTAL: u32 = crate::sys::ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL;
+/// [`World::supports`]: [`Province::state`] says yes or no.
+pub const CAN_PROVINCE_STATE: u32 = crate::sys::ANVIL_GAME_WORLD_CAN_PROVINCE_STATE;
 
 /// A value the game stores × 1000: `Milli(4500)` is 4.5.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -113,13 +121,13 @@ pub struct Province {
     pub land: bool,
     /// A wasteland.
     pub wasteland: bool,
-    /// Part of the Holy Roman Empire (anvil-game 1.26.0; `false` before).
+    /// Part of the Holy Roman Empire (anvil-game 1.26.0; `false` before: [`World::supports`]).
     pub hre: bool,
-    /// A city, not a colony (anvil-game 1.26.0; `false` before).
+    /// A city, not a colony (anvil-game 1.26.0; `false` before: [`World::supports`]).
     pub city: bool,
-    /// Land the game counts as coastal (anvil-game 1.26.0; `false` before).
+    /// Land the game counts as coastal (anvil-game 1.26.0; `false` before: [`World::supports`]).
     pub coastal: bool,
-    /// In a state of its owner's, not a territory (anvil-game 1.27.0; `false` before).
+    /// In a state of its owner's, not a territory (anvil-game 1.27.0; `false` before: [`World::supports`]).
     pub state: bool,
     /// Local autonomy as the game shows it (anvil-game 1.27.0; `None` before or on a build without it).
     pub local_autonomy: Option<Milli>,
@@ -578,6 +586,25 @@ impl World {
     /// The C table, for what this crate does not wrap.
     pub fn c_api(&self) -> Table<AnvilGameWorldService> {
         self.table
+    }
+
+    /// Whether this anvil-game fills a province flag that came after
+    /// [`province`](World::province): `capability` is one of the
+    /// `CAN_PROVINCE_*` constants (Anvil's ADR 0024). Without it the flag
+    /// reads `false` whatever the province is. From an anvil-game before
+    /// 1.29.0 the answer is the C header's: HRE, CITY and COASTAL with
+    /// `province_key` (1.26.0), and no for STATE, which only a province's
+    /// values tell there.
+    pub fn supports(&self, capability: u32) -> bool {
+        if self.table.has_supports() {
+            return self.table.supports(capability);
+        }
+        match capability {
+            CAN_PROVINCE_HRE | CAN_PROVINCE_CITY | CAN_PROVINCE_COASTAL => {
+                field!(self.table, AnvilGameWorldService, province_key).is_some()
+            }
+            _ => false,
+        }
     }
 
     /// The country the game treats as the player's (the observed one in observe mode).

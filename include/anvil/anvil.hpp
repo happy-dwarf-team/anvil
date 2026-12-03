@@ -688,6 +688,18 @@ public:
         if (function == nullptr) throw Error(ANVIL_ERROR_UNSUPPORTED, missing(end_of(field) - sizeof(function)));
         return function(std::forward<A>(args)...);
     }
+    // Whether the provider has `capability`, a value its service numbers
+    // (ANVIL_<SERVICE>_CAN_*, ADR 0024): its table has `supports` and it says
+    // yes. False for a provider older than its service's `supports`; the C
+    // header says what such a provider has. Only for a table with `supports`.
+    bool supports(std::uint32_t capability) const noexcept
+        requires requires(const T& t) {
+            { t.supports(capability) } -> std::convertible_to<int>;
+        }
+    {
+        const auto function = read(&T::supports).value_or(nullptr);
+        return function != nullptr && function(capability) != 0;
+    }
 
 private:
     const T* table_ = nullptr;

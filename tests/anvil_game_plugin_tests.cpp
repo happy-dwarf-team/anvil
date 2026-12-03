@@ -10,6 +10,7 @@
 #include "plugin_set_fixture.hpp"
 #include "synthetic_symbols.hpp"
 
+#include "../plugins/anvil-game/src/capabilities.hpp"
 #include "../plugins/anvil-game/src/commands.hpp"
 #include "../plugins/anvil-game/src/crash_hints.hpp"
 #include "../plugins/anvil-game/src/restart.hpp"
@@ -2297,6 +2298,48 @@ int main(int argc, char** argv) {
         CHECK(refused(bad, ANVIL_ERROR_NOT_DECLARED));
     });
 
+    run("anvil-game: supports answers for this build's symbols (ADR 0024)", [] {
+        // The commands: a type under its own number, while this build declares it.
+        FakeCommands game;
+        for (uint32_t type = ANVIL_GAME_COMMANDS_CAN_DRILL; type <= ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA; ++type) {
+            CHECK(anvil_game::command_supported(game, type));
+        }
+        // The fake declares any number; supports only knows the types.
+        CHECK(!anvil_game::command_supported(game, 0) && !anvil_game::command_supported(game, 10) &&
+              !anvil_game::command_supported(game, 0x100));
+        game.absent = ANVIL_GAME_COMMAND_SIEGE_AREA;
+        CHECK(!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA) &&
+              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA));
+
+        // The province flags: the world has them all, or is not there.
+        CHECK(anvil_game::province_flag_supported(ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) &&
+              anvil_game::province_flag_supported(ANVIL_GAME_WORLD_CAN_PROVINCE_STATE) &&
+              !anvil_game::province_flag_supported(0) && !anvil_game::province_flag_supported(5));
+
+        // The events: the session's own always, the others with their symbols.
+        using anvil_game::event_supported;
+        const anvil_game::EventSymbols none;
+        for (const uint32_t e : {ANVIL_GAME_CAN_EVENT_READY, ANVIL_GAME_CAN_EVENT_FRAME, ANVIL_GAME_CAN_EVENT_SESSION,
+                                 ANVIL_GAME_CAN_EVENT_MAIN_MENU, ANVIL_GAME_CAN_EVENT_DAY, ANVIL_GAME_CAN_EVENT_MONTH,
+                                 ANVIL_GAME_CAN_EVENT_YEAR}) {
+            CHECK(event_supported(none, e));
+        }
+        CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_OOS) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PLAYER) &&
+              !event_supported(none, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PENDING));
+        CHECK(!event_supported(none, 0) && !event_supported(none, 12));
+        anvil_game::EventSymbols world;
+        world.world = true;
+        CHECK(event_supported(world, ANVIL_GAME_CAN_EVENT_PLAYER) && !event_supported(world, ANVIL_GAME_CAN_EVENT_WAR) &&
+              !event_supported(world, ANVIL_GAME_CAN_EVENT_PENDING) && !event_supported(world, ANVIL_GAME_CAN_EVENT_OOS));
+        // A war list or a pending list without the world publishes nothing.
+        anvil_game::EventSymbols lists;
+        lists.wars = lists.pending = true;
+        CHECK(!event_supported(lists, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(lists, ANVIL_GAME_CAN_EVENT_PENDING));
+        lists.world = lists.oos = true;
+        CHECK(event_supported(lists, ANVIL_GAME_CAN_EVENT_WAR) && event_supported(lists, ANVIL_GAME_CAN_EVENT_PENDING) &&
+              event_supported(lists, ANVIL_GAME_CAN_EVENT_OOS));
+    });
+
     run("anvil-game.commands: choosing an event option, with a fake game", [] {
         FakeCommands game;
         anvil_game::CommandPoster poster;
@@ -2433,6 +2476,17 @@ int main(int argc, char** argv) {
         service = static_cast<const AnvilGameService*>(bus.get_service(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION));
         CHECK(service != nullptr && service->size == sizeof(AnvilGameService) && ANVIL_GAME_HAS(service, date) &&
               ANVIL_GAME_HAS(service, main_menu));
+        // This build has the symbols of every event (ADR 0024); numbers past the list are no.
+        if (service != nullptr) {
+            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_PENDING; ++e) {
+                CHECK(ANVIL_GAME_SUPPORTS(service, e));
+            }
+            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PENDING + 1));
+            // A caller built before the rule sees a table without it.
+            AnvilGameService older = *service;
+            older.size = static_cast<uint32_t>(offsetof(AnvilGameService, supports));
+            CHECK(!ANVIL_GAME_SUPPORTS(&older, ANVIL_GAME_CAN_EVENT_READY));
+        }
         CHECK(contains(log, "anvil-game: frame hook staged; events anvil-game.ready, anvil-game.frame, "
                             "anvil-game.session, anvil-game.main_menu; service anvil-game.game v1"));
         CHECK(contains(log, "anvil-game: service anvil-game.world v1 to v2; events anvil-game.day, anvil-game.month, "
@@ -4634,6 +4688,12 @@ int main(int argc, char** argv) {
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, 1) == commands);
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, 2) == commands);
         if (commands == nullptr) return;
+        // Every type of this build, asked before posting (ADR 0024); no new version for them.
+        for (uint32_t type = ANVIL_GAME_COMMANDS_CAN_DRILL; type <= ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA; ++type) {
+            CHECK(ANVIL_GAME_COMMANDS_SUPPORTS(commands, type));
+        }
+        CHECK(!ANVIL_GAME_COMMANDS_SUPPORTS(commands, 0) && !ANVIL_GAME_COMMANDS_SUPPORTS(commands, 10));
+        CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION + 1) == nullptr);
         // The game's functions, verified at load, now jump to the stand-ins.
         const auto jump = [&](uint32_t rva, const void* target) {
             image.put(rva, {0x48, 0xB8});
@@ -4888,6 +4948,14 @@ int main(int argc, char** argv) {
               windows != nullptr && windows->size == sizeof(AnvilGameWorldWindowService));
         // Version 2, which a plugin asks for to read here, is the same table.
         CHECK(bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION_2) == world);
+        // Its later province flags (ADR 0024).
+        if (world != nullptr) {
+            CHECK(ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) &&
+                  ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_CITY) &&
+                  ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL) &&
+                  ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_STATE) &&
+                  !ANVIL_GAME_WORLD_SUPPORTS(world, 0) && !ANVIL_GAME_WORLD_SUPPORTS(world, 5));
+        }
         if (world == nullptr || commands == nullptr || camera == nullptr || g_command_caller == nullptr ||
             windows == nullptr) {
             return;

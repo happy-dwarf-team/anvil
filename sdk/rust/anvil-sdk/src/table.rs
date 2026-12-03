@@ -98,6 +98,61 @@ impl<T> Table<T> {
     }
 }
 
+/// The type of a table's `supports` member.
+pub type SupportsFn = unsafe extern "C" fn(capability: u32) -> core::ffi::c_int;
+
+/// A C table with a `supports` member (Anvil's ADR 0024): the values its
+/// service numbers (`ANVIL_<SERVICE>_CAN_*` in its C header) are asked with
+/// [`Table::supports`]. The crate implements it for the tables that have one.
+///
+/// # Safety
+/// `SUPPORTS` is the offset of a field of `Self` of type
+/// `Option<`[`SupportsFn`]`>`.
+pub unsafe trait Capabilities: 'static {
+    /// The offset of `supports` in the table.
+    const SUPPORTS: usize;
+}
+
+/// Implements [`Capabilities`] for C tables whose `supports` member is of the
+/// right type, which the closure checks.
+macro_rules! capabilities {
+    ($($ty:ty),* $(,)?) => {$(
+        // SAFETY: `supports` is a field of the table, of the type the closure checks.
+        unsafe impl $crate::table::Capabilities for $ty {
+            const SUPPORTS: usize = ::core::mem::offset_of!($ty, supports);
+        }
+        const _: fn(&$ty) -> &Option<$crate::table::SupportsFn> = |t| &t.supports;
+    )*};
+}
+
+capabilities!(
+    crate::sys::AnvilGameService,
+    crate::sys::AnvilGameWorldService,
+    crate::sys::AnvilGameCommandsService,
+);
+
+impl<T: Capabilities> Table<T> {
+    /// Whether the provider's table has `supports`: a provider older than its
+    /// service's rule has not, and its wrapper in this crate answers for it as
+    /// the C header says.
+    pub fn has_supports(&self) -> bool {
+        // SAFETY: the offset and type of `supports` (Capabilities).
+        unsafe { self.read_field(T::SUPPORTS, PhantomData::<Option<SupportsFn>>) }.is_some()
+    }
+
+    /// Whether the provider has `capability`, a value its service numbers
+    /// (`ANVIL_<SERVICE>_CAN_*`): its table has `supports` and it says yes.
+    /// `false` for a provider without `supports`; the service's wrapper in
+    /// this crate (`Game`, `World`, `Commands`) answers for such a provider.
+    pub fn supports(&self, capability: u32) -> bool {
+        // SAFETY: the offset and type of `supports` (Capabilities).
+        let function =
+            unsafe { self.read_field(T::SUPPORTS, PhantomData::<Option<SupportsFn>>) }.flatten();
+        // SAFETY: the provider's function, which any thread may call.
+        function.is_some_and(|f| unsafe { f(capability) } != 0)
+    }
+}
+
 /// The type of a field, from a closure that is never called: `field!` names
 /// it without making a reference to the table.
 pub(crate) fn field_type<T, F>(_: fn(&T) -> &F) -> PhantomData<F> {

@@ -41,6 +41,7 @@
 
 #include "anvil_control.h"
 #include "camera.hpp"
+#include "capabilities.hpp"
 #include "commands.hpp"
 #include "crash_hints.hpp"
 #include "restart.hpp"
@@ -857,10 +858,21 @@ AnvilResult camera_pan(float right, float up) {
 // anvil-game.camera, registered only when the camera's symbols are present.
 constexpr AnvilGameCameraService kCameraService = {sizeof(AnvilGameCameraService), camera_view, camera_pan};
 
+// The events this build publishes (ADR 0024): load() found the symbols before any
+// plugin can ask, and they do not change afterwards.
+int service_supports(std::uint32_t capability) {
+    anvil_game::EventSymbols symbols;
+    symbols.oos = g_layout.oos;
+    symbols.world = g_world_available;
+    symbols.wars = g_world_available && g_world.wars != 0;
+    symbols.pending = g_world_available && g_world.pending_list != 0;
+    return anvil_game::event_supported(symbols, capability) ? 1 : 0;
+}
+
 constexpr AnvilGameService kService = {
     sizeof(AnvilGameService), service_ready, service_main_thread_id, service_frame_number, service_run_on_main_thread,
     service_session,          service_date,  service_main_menu,    service_out_of_sync,  service_keyboard,
-    service_restart,          service_speed, service_paused,       service_user_dir,
+    service_restart,          service_speed, service_paused,       service_user_dir,     service_supports,
 };
 
 // ---- the world service ------------------------------------------------------
@@ -1740,6 +1752,8 @@ AnvilResult world_region_key(std::int32_t region, char* utf8, std::uint32_t capa
     return world_region_text(region, true, utf8, capacity, length);
 }
 
+int world_supports(std::uint32_t capability) { return anvil_game::province_flag_supported(capability) ? 1 : 0; }
+
 constexpr AnvilGameWorldService kWorldService = {
     sizeof(AnvilGameWorldService), world_player,         world_province_limit, world_province,
     world_province_name,           world_province_cores, world_country,        world_country_provinces,
@@ -1760,7 +1774,7 @@ constexpr AnvilGameWorldService kWorldService = {
     world_player_tags,             world_selected_province, world_province_at, world_unit_at,
     world_exploration_regions,     world_region_name,       world_region_key,
     world_province_triggered_modifier_keys,
-    world_province_key,            world_country_key,
+    world_province_key,            world_country_key,      world_supports,
 };
 
 // A port may declare these symbols absent on a new build (ADR 0004): the game
@@ -2626,7 +2640,14 @@ AnvilResult commands_post(AnvilPlugin* self, const AnvilGameCommand* command, An
     }
 }
 
-constexpr AnvilGameCommandsService kCommandsService = {sizeof(AnvilGameCommandsService), commands_post};
+// The types this build declares (ADR 0024), as the post checks them.
+int commands_supports(std::uint32_t capability) {
+    GameCommands backend;
+    return anvil_game::command_supported(backend, capability) ? 1 : 0;
+}
+
+constexpr AnvilGameCommandsService kCommandsService = {sizeof(AnvilGameCommandsService), commands_post,
+                                                       commands_supports};
 
 // The post function, the allocator, the session's path and the hot-join flag
 // are the service; each command type has its own symbols, which a port may
@@ -2721,7 +2742,8 @@ void load_commands(anvil::Host& host) {
         c.move_is_valid = static_cast<std::uint32_t>(host.value(sym::move_site, "is_valid"));
     }
     g_commands = c;
-    // Each version only appends types and fields, so older callers get the same table.
+    // Each version only appended types and fields, so older callers get the same table;
+    // a type that came later is asked with supports, and every number stays registered (ADR 0024).
     host.register_service(ANVIL_GAME_COMMANDS_SERVICE, 1, kCommandsService);
     host.register_service(ANVIL_GAME_COMMANDS_SERVICE, 2, kCommandsService);
     host.register_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION, kCommandsService);

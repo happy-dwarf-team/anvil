@@ -14,6 +14,30 @@ pub const ANVIL_GAME_EVENT_MAIN_MENU: &[u8; 21] = b"anvil-game.main_menu\0";
 pub const ANVIL_GAME_SERVICE: &[u8; 16] = b"anvil-game.game\0";
 pub const ANVIL_GAME_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_GAME_RESTART_CLOSE_CAMPAIGN: u32 = 1;
+pub const ANVIL_GAME_CAN_EVENT_READY: u32 = 1;
+pub const ANVIL_GAME_CAN_EVENT_FRAME: u32 = 2;
+pub const ANVIL_GAME_CAN_EVENT_SESSION: u32 = 3;
+pub const ANVIL_GAME_CAN_EVENT_MAIN_MENU: u32 = 4;
+pub const ANVIL_GAME_CAN_EVENT_OOS: u32 = 5;
+pub const ANVIL_GAME_CAN_EVENT_DAY: u32 = 6;
+pub const ANVIL_GAME_CAN_EVENT_MONTH: u32 = 7;
+pub const ANVIL_GAME_CAN_EVENT_YEAR: u32 = 8;
+pub const ANVIL_GAME_CAN_EVENT_PLAYER: u32 = 9;
+pub const ANVIL_GAME_CAN_EVENT_WAR: u32 = 10;
+pub const ANVIL_GAME_CAN_EVENT_PENDING: u32 = 11;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_HRE: u32 = 1;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_CITY: u32 = 2;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL: u32 = 3;
+pub const ANVIL_GAME_WORLD_CAN_PROVINCE_STATE: u32 = 4;
+pub const ANVIL_GAME_COMMANDS_CAN_DRILL: u32 = 1;
+pub const ANVIL_GAME_COMMANDS_CAN_MERGE: u32 = 2;
+pub const ANVIL_GAME_COMMANDS_CAN_SPLIT: u32 = 3;
+pub const ANVIL_GAME_COMMANDS_CAN_EVENT_OPTION: u32 = 4;
+pub const ANVIL_GAME_COMMANDS_CAN_SPEED: u32 = 5;
+pub const ANVIL_GAME_COMMANDS_CAN_EXPLORE: u32 = 6;
+pub const ANVIL_GAME_COMMANDS_CAN_MOVE: u32 = 7;
+pub const ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA: u32 = 8;
+pub const ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA: u32 = 9;
 pub const ANVIL_GAME_PAUSE_PLAYER: u32 = 1;
 pub const ANVIL_GAME_PAUSE_GAME: u32 = 2;
 pub const ANVIL_GAME_KEYBOARD_TEXT: u32 = 1;
@@ -815,10 +839,13 @@ pub struct AnvilGameService {
         unsafe extern "C" fn(flags: *mut u32) -> core::ffi::c_int,
     >,
     pub user_dir: ::core::option::Option<unsafe extern "C" fn() -> *const wchar_t>,
+    pub supports: ::core::option::Option<
+        unsafe extern "C" fn(capability: u32) -> core::ffi::c_int,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of AnvilGameService"][::core::mem::size_of::<AnvilGameService>() - 112usize];
+    ["Size of AnvilGameService"][::core::mem::size_of::<AnvilGameService>() - 120usize];
     [
         "Alignment of AnvilGameService",
     ][::core::mem::align_of::<AnvilGameService>() - 8usize];
@@ -1929,12 +1956,15 @@ pub struct AnvilGameWorldService {
             length: *mut u32,
         ) -> AnvilResult,
     >,
+    pub supports: ::core::option::Option<
+        unsafe extern "C" fn(capability: u32) -> core::ffi::c_int,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of AnvilGameWorldService",
-    ][::core::mem::size_of::<AnvilGameWorldService>() - 472usize];
+    ][::core::mem::size_of::<AnvilGameWorldService>() - 480usize];
     [
         "Alignment of AnvilGameWorldService",
     ][::core::mem::align_of::<AnvilGameWorldService>() - 8usize];
@@ -2213,12 +2243,15 @@ pub struct AnvilGameCommandsService {
             out: *mut AnvilGameCommandResult,
         ) -> AnvilResult,
     >,
+    pub supports: ::core::option::Option<
+        unsafe extern "C" fn(capability: u32) -> core::ffi::c_int,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of AnvilGameCommandsService",
-    ][::core::mem::size_of::<AnvilGameCommandsService>() - 16usize];
+    ][::core::mem::size_of::<AnvilGameCommandsService>() - 24usize];
     [
         "Alignment of AnvilGameCommandsService",
     ][::core::mem::align_of::<AnvilGameCommandsService>() - 8usize];
