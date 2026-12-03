@@ -51,7 +51,8 @@ use crate::sys::{
     ANVIL_GAME_COMMAND_MAX_UNITS, ANVIL_GAME_COMMAND_MERGE, ANVIL_GAME_COMMAND_MOVE,
     ANVIL_GAME_COMMAND_QUEUE, ANVIL_GAME_COMMAND_SIEGE_AREA, ANVIL_GAME_COMMAND_SPEED,
     ANVIL_GAME_COMMAND_SPLIT, ANVIL_GAME_COMMAND_START, ANVIL_GAME_COMMAND_SUPPRESS_AREA,
-    ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE, ANVIL_GAME_EXPLORE_LAND, ANVIL_GAME_EXPLORE_STOP,
+    ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE, ANVIL_GAME_EXPLORE_COAST, ANVIL_GAME_EXPLORE_LAND,
+    ANVIL_GAME_EXPLORE_SEA, ANVIL_GAME_EXPLORE_STOP,
 };
 use crate::table::Table;
 use crate::world::UnitRef;
@@ -83,6 +84,12 @@ pub const CAN_MOVE: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_MOVE;
 pub const CAN_SIEGE_AREA: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA;
 /// [`Commands::supports`]: [`Commands::suppress_area`].
 pub const CAN_SUPPRESS_AREA: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA;
+/// [`Commands::supports`]: [`Commands::explore`] with [`Explore::Sea`]
+/// (anvil-game 1.29.0).
+pub const CAN_EXPLORE_SEA: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA;
+/// [`Commands::supports`]: [`Commands::explore`] with [`Explore::Coast`]
+/// (anvil-game 1.29.0).
+pub const CAN_EXPLORE_COAST: u32 = crate::sys::ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST;
 
 /// What one call posted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,7 +156,8 @@ impl Commands {
     /// an anvil-game before 1.29.0 the answer is the C header's: the types of
     /// the version found (drill, merge and split with 1, the event option
     /// with 2, the others with 3); such an anvil-game tells a type the build
-    /// lacks only when it is posted ([`ErrorCode::NotDeclared`]).
+    /// lacks only when it is posted ([`ErrorCode::NotDeclared`]), and never
+    /// posts [`Explore::Sea`] or [`Explore::Coast`].
     ///
     /// [`ErrorCode::NotDeclared`]: crate::ErrorCode::NotDeclared
     pub fn supports(&self, capability: u32) -> bool {
@@ -192,7 +200,7 @@ impl Commands {
     }
 
     fn post(&self, kind: u32, flags: u32, units: &[UnitRef], what: &str) -> Result<Posted> {
-        self.post_with(kind, flags, units, 0, 0, what)
+        self.post_with(kind, flags, units, 0, 0, 0, what)
     }
 
     fn post_with(
@@ -202,6 +210,7 @@ impl Commands {
         units: &[UnitRef],
         explore: i32,
         province: i32,
+        region: i32,
         what: &str,
     ) -> Result<Posted> {
         let raw: Vec<AnvilGameUnitRef> = units.iter().map(raw_ref).collect();
@@ -226,6 +235,7 @@ impl Commands {
             speed: 0,
             explore,
             province,
+            region,
         };
         self.send(&command, what, units.len())
     }
@@ -295,6 +305,7 @@ impl Commands {
             speed: 0,
             explore: 0,
             province: 0,
+            region: 0,
         };
         self.send(&command, "event option", 0)
     }
@@ -318,6 +329,7 @@ impl Commands {
             speed,
             explore: 0,
             province: 0,
+            region: 0,
         };
         self.send(&command, "speed", 0)
     }
@@ -327,12 +339,30 @@ impl Commands {
     /// do; `Explore::Stop` stops the units that explore. Units already in the
     /// asked state count as `skipped`. The game checks each command when it
     /// runs it. `Unsupported` before version 3.
+    ///
+    /// Since anvil-game 1.29.0, fleets also explore a region's sea zones
+    /// (`Explore::Sea`) or coast (`Explore::Coast`), as the naval exploration
+    /// dialog's entry does. The region is one of
+    /// [`World::exploration_regions`](crate::world::World::exploration_regions)
+    /// for each fleet and that list: anvil-game reads the lists first and
+    /// answers `NotFound`, posting nothing, for a region one fleet does not
+    /// list. Every fleet gets the command (none is `skipped`). Ask
+    /// [`supports`](Commands::supports) for [`CAN_EXPLORE_SEA`] or
+    /// [`CAN_EXPLORE_COAST`]: without them `NotDeclared` or `Unsupported`.
     pub fn explore(&self, units: &[UnitRef], how: Explore) -> Result<Posted> {
         self.need(CAN_EXPLORE, "explore")?;
-        let mission = match how {
-            Explore::Stop => ANVIL_GAME_EXPLORE_STOP,
-            Explore::Land => ANVIL_GAME_EXPLORE_LAND,
-            Explore::Circumnavigate => ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE,
+        let (mission, region) = match how {
+            Explore::Stop => (ANVIL_GAME_EXPLORE_STOP, 0),
+            Explore::Land => (ANVIL_GAME_EXPLORE_LAND, 0),
+            Explore::Circumnavigate => (ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE, 0),
+            Explore::Sea(region) => {
+                self.need(CAN_EXPLORE_SEA, "explore sea")?;
+                (ANVIL_GAME_EXPLORE_SEA, region)
+            }
+            Explore::Coast(region) => {
+                self.need(CAN_EXPLORE_COAST, "explore coast")?;
+                (ANVIL_GAME_EXPLORE_COAST, region)
+            }
         };
         self.post_with(
             ANVIL_GAME_COMMAND_EXPLORE,
@@ -340,6 +370,7 @@ impl Commands {
             units,
             mission as i32,
             0,
+            region,
             "explore",
         )
     }
@@ -351,7 +382,15 @@ impl Commands {
     pub fn move_to(&self, units: &[UnitRef], province: i32, queue: bool) -> Result<Posted> {
         self.need(CAN_MOVE, "move")?;
         let flags = if queue { ANVIL_GAME_COMMAND_QUEUE } else { 0 };
-        self.post_with(ANVIL_GAME_COMMAND_MOVE, flags, units, 0, province, "move")
+        self.post_with(
+            ANVIL_GAME_COMMAND_MOVE,
+            flags,
+            units,
+            0,
+            province,
+            0,
+            "move",
+        )
     }
 
     /// Version 3: each army's click on the map area of `province` in the siege
@@ -367,6 +406,7 @@ impl Commands {
             armies,
             0,
             province,
+            0,
             "siege area",
         )
     }
@@ -381,6 +421,7 @@ impl Commands {
             armies,
             0,
             province,
+            0,
             "suppress area",
         )
     }
@@ -395,4 +436,13 @@ pub enum Explore {
     Land,
     /// Fleets sail around the world.
     Circumnavigate,
+    /// Fleets explore the sea zones of a region: its index, from
+    /// [`World::exploration_regions`](crate::world::World::exploration_regions)
+    /// with [`ExplorationList::Sea`](crate::world::ExplorationList::Sea)
+    /// (anvil-game 1.29.0).
+    Sea(i32),
+    /// Fleets explore the coast of a region, from the
+    /// [`ExplorationList::Coast`](crate::world::ExplorationList::Coast) list
+    /// (anvil-game 1.29.0).
+    Coast(i32),
 }

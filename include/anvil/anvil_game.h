@@ -1152,13 +1152,20 @@ typedef struct AnvilGameWorldService {
  *     fleets on one already count as `skipped`.
  *   - ANVIL_GAME_EXPLORE_STOP: armies and fleets that explore (land, sea or a
  *     circumnavigation) stop; the others count as `skipped`.
- *   A fleet's sea or coast exploration needs a region of the game's own list
- *   for that fleet: anvil-game.world's exploration_regions() (1.25.0) reads
- *   it, but this command type does not post SEA or COAST yet. The game checks the
- *   command when it runs it, as for the button: a unit the game does not let
- *   explore stays as it was, so read anvil-game.world a few frames later.
- *   `flags` 0; ANVIL_ERROR_INVALID_ARGUMENT for another `explore`, a navy with
- *   LAND or an army with CIRCUMNAVIGATE.
+ *   - ANVIL_GAME_EXPLORE_SEA and ANVIL_GAME_EXPLORE_COAST (anvil-game 1.29.0;
+ *     ask with ANVIL_GAME_COMMANDS_SUPPORTS for ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA
+ *     and _COAST): fleets explore the sea zones or the coast of `region`, as
+ *     the naval exploration dialog's entry does. `region` is an index from
+ *     anvil-game.world's exploration_regions() for that fleet and that
+ *     intent; the service reads the list for each fleet first and answers
+ *     ANVIL_ERROR_NOT_FOUND, posting nothing, when `region` is not in one of
+ *     them, since the game's command does not check it. `size` covers
+ *     `region`. These are not intents on a state: every fleet given gets the
+ *     command, and `skipped` stays 0.
+ *   The game checks the command when it runs it, as for the button: a unit
+ *   the game does not let explore stays as it was, so read anvil-game.world a
+ *   few frames later. `flags` 0; ANVIL_ERROR_INVALID_ARGUMENT for another
+ *   `explore`, a navy with LAND, or an army with CIRCUMNAVIGATE, SEA or COAST.
  *
  * Movement (version 3, anvil-game 1.22.0). ANVIL_GAME_COMMAND_MOVE does what a
  * right-click on the map does for a plain move: one command per unit to
@@ -1200,8 +1207,8 @@ typedef struct AnvilGameWorldService {
 /* AnvilGameCommand.explore (version 3) */
 #define ANVIL_GAME_EXPLORE_STOP 0
 #define ANVIL_GAME_EXPLORE_LAND 1           /* armies */
-#define ANVIL_GAME_EXPLORE_SEA 2            /* fleets; exploration_regions() only, not posted yet (1.25.0) */
-#define ANVIL_GAME_EXPLORE_COAST 3          /* likewise */
+#define ANVIL_GAME_EXPLORE_SEA 2            /* fleets, `region`; posted since 1.29.0 (CAN_EXPLORE_SEA) */
+#define ANVIL_GAME_EXPLORE_COAST 3          /* fleets, `region`; posted since 1.29.0 (CAN_EXPLORE_COAST) */
 #define ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE 4 /* fleets */
 
 #define ANVIL_GAME_COMMAND_MAX_UNITS 64u
@@ -1221,6 +1228,8 @@ typedef struct AnvilGameCommand {
     int32_t speed;                 /* the speed to reach, 1 (slowest) .. 5 (fastest) */
     int32_t explore;               /* EXPLORE: ANVIL_GAME_EXPLORE_* */
     int32_t province;              /* MOVE: the province to go to; SIEGE_AREA, SUPPRESS_AREA: one in the area */
+    /* Since anvil-game 1.29.0, read only for EXPLORE with SEA or COAST. */
+    int32_t region;                /* a region index from anvil-game.world's exploration_regions() */
 } AnvilGameCommand;
 
 typedef struct AnvilGameCommandResult {
@@ -1268,11 +1277,16 @@ typedef struct AnvilGameCommandsService {
 #define ANVIL_GAME_COMMANDS_CAN_MOVE 7u
 #define ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA 8u
 #define ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA 9u
+/* EXPLORE with ANVIL_GAME_EXPLORE_SEA or _COAST and `region` (1.29.0); no on a
+ * build without anvil-game.world's exploration_regions() symbols. */
+#define ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA 0x100u
+#define ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST 0x101u
 
 /* Nonzero when `service` has `supports` and it answers yes for `capability`.
  * An anvil-game without `supports` (1.28.0 and older) is older than the rule:
  * it has the types of the version the caller found (DRILL, MERGE and SPLIT
- * under version 1, EVENT_OPTION too under version 2, all nine under version 3)
+ * under version 1, EVENT_OPTION too under version 2, all nine under version 3),
+ * never EXPLORE with SEA or COAST,
  * and answers ANVIL_ERROR_NOT_DECLARED at the post for a type whose symbols
  * the build lacks. The SDKs' typed wrappers answer that way for such a
  * provider; this macro answers 0. */

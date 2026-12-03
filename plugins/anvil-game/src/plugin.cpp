@@ -2538,6 +2538,7 @@ public:
         if (const AnvilResult r = anvil_game::read_unit_object(g_world, own.text, ref.id, object, unit); r != ANVIL_OK) {
             return r;
         }
+        own_ = own;
         out.object = object;
         out.id = ref.id;
         out.kind = unit.kind;
@@ -2626,9 +2627,20 @@ public:
         if (command == nullptr) return nullptr;
         return up ? g_commands.speed_up(command) : g_commands.speed_down(command);
     }
+    bool regions_declared() override {
+        return g_world_available && g_world.explore_regions != nullptr && g_world.game_delete != nullptr &&
+               g_world.regions != 0 && g_world.kind_slot != 0;
+    }
+    AnvilResult exploration_regions(const anvil_game::CommandUnit& fleet, std::int32_t explore,
+                                    std::vector<std::int32_t>& out) override {
+        // The fleet's owner is the player, as find() saw it.
+        const std::string_view tag(own_.text, strnlen(own_.text, sizeof(own_.text)));
+        return anvil_game::read_exploration_regions(g_world, tag, fleet.id, explore, out);
+    }
 
 private:
     std::uintptr_t session_ = 0;  // as found by open() in this call
+    AnvilGameTag own_{};          // the player's country, as find() read it
 };
 
 AnvilResult commands_post(AnvilPlugin* self, const AnvilGameCommand* command, AnvilGameCommandResult* out) {
@@ -2747,12 +2759,15 @@ void load_commands(anvil::Host& host) {
     host.register_service(ANVIL_GAME_COMMANDS_SERVICE, 1, kCommandsService);
     host.register_service(ANVIL_GAME_COMMANDS_SERVICE, 2, kCommandsService);
     host.register_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION, kCommandsService);
-    host.info("service {} v1 to v{}: drill {}, merge {}, split {}, event option {}, speed {}, explore {}, move {}, areas {}",
+    GameCommands probe;
+    host.info("service {} v1 to v{}: drill {}, merge {}, split {}, event option {}, speed {}, explore {} (sea and "
+              "coast {}), move {}, areas {}",
               ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION, c.drill != nullptr ? "yes" : "absent",
               c.merge != nullptr ? "yes" : "absent", c.split != nullptr ? "yes" : "absent",
               c.option_selected != nullptr ? "yes" : "absent", c.speed_up != nullptr ? "yes" : "absent",
-              c.explore != nullptr ? "yes" : "absent", c.move != nullptr ? "yes" : "absent",
-              c.siege_area != nullptr ? "yes" : "absent");
+              c.explore != nullptr ? "yes" : "absent",
+              anvil_game::command_supported(probe, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) ? "yes" : "absent",
+              c.move != nullptr ? "yes" : "absent", c.siege_area != nullptr ? "yes" : "absent");
 }
 
 // anvil-game.camera: registered only when a build has all of its symbols.

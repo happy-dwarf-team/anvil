@@ -1349,6 +1349,20 @@ struct FakeCommands final : anvil_game::CommandBackend {
         }
         return true;
     }
+    // The region lists by fleet id and intent, as exploration_regions() reads them;
+    // regions_present false: the build lacks that read; region_answer: what the read answers.
+    std::map<std::pair<uint64_t, int32_t>, std::vector<int32_t>> regions;
+    bool regions_present = true;
+    AnvilResult region_answer = ANVIL_OK;
+    std::vector<uint64_t> region_reads;  // the fleets read, in order
+    bool regions_declared() override { return regions_present; }
+    AnvilResult exploration_regions(const anvil_game::CommandUnit& u, int32_t explore,
+                                    std::vector<int32_t>& out) override {
+        region_reads.push_back(u.id);
+        if (region_answer != ANVIL_OK) return region_answer;
+        out = regions[{u.id, explore}];
+        return ANVIL_OK;
+    }
 };
 
 // The game's side of anvil-game.commands in FakeEu4: its functions are
@@ -2190,7 +2204,7 @@ int main(int argc, char** argv) {
         c = command(ANVIL_GAME_COMMAND_EXPLORE, armies);
         c.explore = ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE;
         CHECK(refused(c, ANVIL_ERROR_INVALID_ARGUMENT));
-        for (const int32_t value : {2, 3, 5, -1}) {  // sea and coast are not offered yet
+        for (const int32_t value : {2, 3, 5, -1}) {  // an army explores no sea or coast; 5 and -1 are no value
             c.explore = value;
             CHECK(refused(c, ANVIL_ERROR_INVALID_ARGUMENT));
         }
@@ -2242,6 +2256,90 @@ int main(int argc, char** argv) {
         c = command(ANVIL_GAME_COMMAND_MOVE, foreign);
         c.province = 53;
         CHECK(refused(c, ANVIL_ERROR_NOT_FOUND));
+    });
+
+    run("anvil-game.commands: a fleet's sea and coast exploration of a listed region (1.29.0)", [] {
+        FakeCommands game;
+        anvil_game::CommandPoster poster;
+        const auto* self = reinterpret_cast<const AnvilPlugin*>(&game);
+        game.units[1] = {0x1001, 1, ANVIL_GAME_UNIT_ARMY, 33, false, 3, ANVIL_GAME_MISSION_NONE};
+        game.units[3] = {0x1003, 3, ANVIL_GAME_UNIT_NAVY, 1300, false, 4, ANVIL_GAME_MISSION_NONE};
+        game.units[4] = {0x1004, 4, ANVIL_GAME_UNIT_NAVY, 1301, false, 4, ANVIL_GAME_MISSION_EXPLORE};
+        // Fleet 3's coast list has 84 and 85, its sea list 82; fleet 4's coast list only 85.
+        game.regions[{3, ANVIL_GAME_EXPLORE_COAST}] = {84, 85};
+        game.regions[{3, ANVIL_GAME_EXPLORE_SEA}] = {82};
+        game.regions[{4, ANVIL_GAME_EXPLORE_COAST}] = {85};
+        std::vector<AnvilGameUnitRef> navies = {{3, {"RUS"}, ANVIL_GAME_UNIT_NAVY}, {4, {"RUS"}, ANVIL_GAME_UNIT_NAVY}};
+        std::vector<AnvilGameUnitRef> one = {navies[0]};
+        std::vector<AnvilGameUnitRef> army = {{1, {"RUS"}, ANVIL_GAME_UNIT_ARMY}};
+        const auto command = [](std::vector<AnvilGameUnitRef>& refs, int32_t explore, int32_t region) {
+            AnvilGameCommand c{};
+            c.size = sizeof(c);
+            c.type = ANVIL_GAME_COMMAND_EXPLORE;
+            c.count = static_cast<uint32_t>(refs.size());
+            c.units = refs.data();
+            c.explore = explore;
+            c.region = region;
+            return c;
+        };
+        AnvilGameCommandResult out{};
+        out.size = sizeof(out);
+        // A region both fleets list: one command each, the region as the target; the
+        // fleet that explores already gets it too (the game replaces its mission).
+        AnvilGameCommand c = command(navies, ANVIL_GAME_EXPLORE_COAST, 85);
+        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 0 && out.refused == 0);
+        CHECK((game.made == std::vector<std::string>{"explore 1003 3 85", "explore 1004 3 85"}));
+        CHECK((game.region_reads == std::vector<uint64_t>{3, 4}));
+        // The sea list is its own.
+        c = command(one, ANVIL_GAME_EXPLORE_SEA, 82);
+        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1);
+        CHECK(game.made.back() == "explore 1003 2 82");
+        // Refused by the session: freed, as for the other types.
+        game.take = false;
+        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1);
+        CHECK(game.destroyed.size() == 1);
+        game.take = true;
+
+        const auto refused = [&](AnvilGameCommand bad, AnvilResult expected) {
+            const size_t before = game.made.size();
+            return poster.post(game, self, &bad, &out) == expected && game.made.size() == before;
+        };
+        // A region one fleet does not list: nothing for either fleet.
+        CHECK(refused(command(navies, ANVIL_GAME_EXPLORE_COAST, 84), ANVIL_ERROR_NOT_FOUND));
+        // A region of the other list, one of no list, a negative index.
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_SEA, 84), ANVIL_ERROR_NOT_FOUND));
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_COAST, 82), ANVIL_ERROR_NOT_FOUND));
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_COAST, 4000), ANVIL_ERROR_NOT_FOUND));
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_COAST, -1), ANVIL_ERROR_NOT_FOUND));
+        // An empty list (a country the dialog offers nothing).
+        game.regions[{3, ANVIL_GAME_EXPLORE_COAST}] = {};
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_COAST, 84), ANVIL_ERROR_NOT_FOUND));
+        game.regions[{3, ANVIL_GAME_EXPLORE_COAST}] = {84, 85};
+        // The read's own answer, unchanged.
+        game.region_answer = ANVIL_ERROR_INTERNAL;
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_COAST, 84), ANVIL_ERROR_INTERNAL));
+        game.region_answer = ANVIL_OK;
+        // An army, a struct without `region`, flags.
+        CHECK(refused(command(army, ANVIL_GAME_EXPLORE_SEA, 82), ANVIL_ERROR_INVALID_ARGUMENT));
+        AnvilGameCommand bad = command(one, ANVIL_GAME_EXPLORE_COAST, 84);
+        bad.size = offsetof(AnvilGameCommand, region);
+        CHECK(refused(bad, ANVIL_ERROR_INVALID_ARGUMENT));
+        bad = command(one, ANVIL_GAME_EXPLORE_COAST, 84);
+        bad.flags = ANVIL_GAME_COMMAND_START;
+        CHECK(refused(bad, ANVIL_ERROR_INVALID_ARGUMENT));
+        // A caller built before `region` still explores land, circumnavigates and stops.
+        std::vector<AnvilGameUnitRef> other = {navies[1]};
+        bad = command(other, ANVIL_GAME_EXPLORE_STOP, 0);
+        bad.size = offsetof(AnvilGameCommand, region);
+        CHECK(poster.post(game, self, &bad, &out) == ANVIL_OK && out.posted == 1);
+        // A build without the region read, or without EXPLORE: not declared, nothing read.
+        const size_t reads = game.region_reads.size();
+        game.regions_present = false;
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_COAST, 84), ANVIL_ERROR_NOT_DECLARED));
+        game.regions_present = true;
+        game.absent = ANVIL_GAME_COMMAND_EXPLORE;
+        CHECK(refused(command(one, ANVIL_GAME_EXPLORE_COAST, 84), ANVIL_ERROR_NOT_DECLARED));
+        CHECK(game.region_reads.size() == reads);
     });
 
     run("anvil-game.commands: siege and rebel suppression by area, with a fake game (version 3)", [] {
@@ -2306,10 +2404,21 @@ int main(int argc, char** argv) {
         }
         // The fake declares any number; supports only knows the types.
         CHECK(!anvil_game::command_supported(game, 0) && !anvil_game::command_supported(game, 10) &&
-              !anvil_game::command_supported(game, 0x100));
+              !anvil_game::command_supported(game, 0xFF) && !anvil_game::command_supported(game, 0x102));
         game.absent = ANVIL_GAME_COMMAND_SIEGE_AREA;
         CHECK(!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA) &&
               anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA));
+        // Sea and coast: EXPLORE and the region read.
+        CHECK(anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST));
+        game.regions_present = false;
+        CHECK(!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+              !anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST) &&
+              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE));
+        game.regions_present = true;
+        game.absent = ANVIL_GAME_COMMAND_EXPLORE;
+        CHECK(!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+              !anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST));
 
         // The province flags: the world has them all, or is not there.
         CHECK(anvil_game::province_flag_supported(ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) &&
@@ -4684,7 +4793,7 @@ int main(int argc, char** argv) {
             bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION));
         CHECK(commands != nullptr && ANVIL_GAME_COMMANDS_HAS(commands, post));
         CHECK(contains(log, "anvil-game: service anvil-game.commands v1 to v3: drill yes, merge yes, split yes, "
-                            "event option yes, speed yes, explore yes, move yes, areas yes"));
+                            "event option yes, speed yes, explore yes (sea and coast yes), move yes, areas yes"));
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, 1) == commands);
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, 2) == commands);
         if (commands == nullptr) return;
@@ -4693,6 +4802,8 @@ int main(int argc, char** argv) {
             CHECK(ANVIL_GAME_COMMANDS_SUPPORTS(commands, type));
         }
         CHECK(!ANVIL_GAME_COMMANDS_SUPPORTS(commands, 0) && !ANVIL_GAME_COMMANDS_SUPPORTS(commands, 10));
+        CHECK(ANVIL_GAME_COMMANDS_SUPPORTS(commands, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+              ANVIL_GAME_COMMANDS_SUPPORTS(commands, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST));
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION + 1) == nullptr);
         // The game's functions, verified at load, now jump to the stand-ins.
         const auto jump = [&](uint32_t rva, const void* target) {

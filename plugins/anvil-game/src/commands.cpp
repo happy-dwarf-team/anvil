@@ -28,6 +28,12 @@ constexpr std::uint32_t kEventOptionSize = offsetof(AnvilGameCommand, option_ind
 constexpr std::uint32_t kSpeedSize = offsetof(AnvilGameCommand, speed) + sizeof(std::int32_t);
 constexpr std::uint32_t kExploreSize = offsetof(AnvilGameCommand, explore) + sizeof(std::int32_t);
 constexpr std::uint32_t kMoveSize = offsetof(AnvilGameCommand, province) + sizeof(std::int32_t);
+constexpr std::uint32_t kRegionSize = offsetof(AnvilGameCommand, region) + sizeof(std::int32_t);
+
+// A fleet's sea or coast exploration of a region (1.29.0).
+bool naval_region(std::int32_t explore) {
+    return explore == ANVIL_GAME_EXPLORE_SEA || explore == ANVIL_GAME_EXPLORE_COAST;
+}
 
 bool exploring(std::int32_t mission) {
     return mission == ANVIL_GAME_MISSION_EXPLORE || mission == ANVIL_GAME_MISSION_CIRCUMNAVIGATE ||
@@ -56,9 +62,12 @@ AnvilResult check_call(CommandBackend& b, const AnvilPlugin* self, const AnvilGa
         }
         break;
     case ANVIL_GAME_COMMAND_EXPLORE:
-        if (c->flags != 0 || c->size < kExploreSize ||
-            (c->explore != ANVIL_GAME_EXPLORE_STOP && c->explore != ANVIL_GAME_EXPLORE_LAND &&
-             c->explore != ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE)) {
+        if (c->flags != 0 || c->size < kExploreSize) return ANVIL_ERROR_INVALID_ARGUMENT;
+        if (naval_region(c->explore)) {
+            if (c->size < kRegionSize) return ANVIL_ERROR_INVALID_ARGUMENT;
+            if (!b.regions_declared()) return ANVIL_ERROR_NOT_DECLARED;
+        } else if (c->explore != ANVIL_GAME_EXPLORE_STOP && c->explore != ANVIL_GAME_EXPLORE_LAND &&
+                   c->explore != ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE) {
             return ANVIL_ERROR_INVALID_ARGUMENT;
         }
         break;
@@ -103,7 +112,8 @@ AnvilResult find_units(CommandBackend& b, const AnvilGameCommand& c, std::vector
         }
         if (c.type == ANVIL_GAME_COMMAND_EXPLORE &&
             ((c.explore == ANVIL_GAME_EXPLORE_LAND && unit.kind != ANVIL_GAME_UNIT_ARMY) ||
-             (c.explore == ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE && unit.kind != ANVIL_GAME_UNIT_NAVY))) {
+             ((c.explore == ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE || naval_region(c.explore)) &&
+              unit.kind != ANVIL_GAME_UNIT_NAVY))) {
             return ANVIL_ERROR_INVALID_ARGUMENT;
         }
         units.push_back(unit);
@@ -218,7 +228,17 @@ AnvilResult CommandPoster::post(CommandBackend& b, const AnvilPlugin* self, cons
                 if (u.drilling != start) drills.push_back(&u);
             }
         }
-        if (c.type == ANVIL_GAME_COMMAND_EXPLORE) {
+        if (c.type == ANVIL_GAME_COMMAND_EXPLORE && naval_region(c.explore)) {
+            // The game's command takes any region of the map: only one the
+            // dialog would offer this fleet goes, for every fleet or none.
+            std::vector<std::int32_t> listed;
+            for (const CommandUnit& u : units) {
+                listed.clear();
+                if (const AnvilResult r = b.exploration_regions(u, c.explore, listed); r != ANVIL_OK) return r;
+                if (std::find(listed.begin(), listed.end(), c.region) == listed.end()) return ANVIL_ERROR_NOT_FOUND;
+                drills.push_back(&u);
+            }
+        } else if (c.type == ANVIL_GAME_COMMAND_EXPLORE) {
             for (const CommandUnit& u : units) {
                 const bool post = c.explore == ANVIL_GAME_EXPLORE_STOP ? exploring(u.mission)
                                   : c.explore == ANVIL_GAME_EXPLORE_LAND
@@ -278,8 +298,11 @@ AnvilResult CommandPoster::post(CommandBackend& b, const AnvilPlugin* self, cons
         break;
     case ANVIL_GAME_COMMAND_EXPLORE:
         for (const CommandUnit* u : drills) {
-            // The land button's target is the army's province; the others take none.
-            const std::int32_t target = c.explore == ANVIL_GAME_EXPLORE_LAND ? u->location : 0;
+            // The land button's target is the army's province, the dialog's
+            // sea and coast entries' the region; the others take none.
+            const std::int32_t target = c.explore == ANVIL_GAME_EXPLORE_LAND ? u->location
+                                        : naval_region(c.explore)         ? c.region
+                                                                          : 0;
             if (!(memory = send(b.make_explore(*u, c.explore, target)))) break;
         }
         break;
@@ -332,6 +355,9 @@ bool command_supported(CommandBackend& b, std::uint32_t capability) {
     static_assert(ANVIL_GAME_COMMANDS_CAN_DRILL == ANVIL_GAME_COMMAND_DRILL &&
                       ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA == ANVIL_GAME_COMMAND_SUPPRESS_AREA,
                   "a command type's capability is its type's number");
+    if (capability == ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA || capability == ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST) {
+        return b.declared(ANVIL_GAME_COMMAND_EXPLORE) && b.regions_declared();
+    }
     return capability >= ANVIL_GAME_COMMANDS_CAN_DRILL && capability <= ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA &&
            b.declared(capability);
 }
