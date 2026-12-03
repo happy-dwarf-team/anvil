@@ -1,0 +1,22 @@
+namespace = hello_script
+
+# Fire it from the game's console: event hello_script.1
+# The texts are written out here; a real mod uses localisation keys.
+country_event = {
+	id = hello_script.1
+	title = "Hello, script"
+	desc = "An event of the hello-script example. Its option uses the two effects the plugin adds."
+	picture = COURT_eventPicture
+	is_triggered_only = yes
+
+	option = {
+		name = "Develop the capital"
+		# The plugin's effect with a block, in a province scope: it reads the
+		# capital's base tax, raises it by `amount` and logs both values.
+		capital_scope = {
+			hello_script_develop = { amount = 2 note = "the capital" }
+		}
+		# The plugin's effect with a plain value: it only logs.
+		hello_script_log = "from the option"
+	}
+}
