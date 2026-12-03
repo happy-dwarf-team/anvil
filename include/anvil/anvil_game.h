@@ -342,8 +342,12 @@ typedef struct AnvilGameWarChange {
 #define ANVIL_GAME_VALUE_MONTHLY_INCOME 0x10u
 
 /* Set `size` to sizeof(the struct) before a call: only that much is written,
- * so a plugin built against an older header stays safe. Values marked x 1000
- * are as the game stores them: 4500 is 4.5. */
+ * so a plugin built against an older header stays safe. After the call `size`
+ * holds how much was written: the caller's size, or less when the caller's
+ * header is newer than anvil-game, so a field past it was not filled (since
+ * anvil-game 1.29.0; an older one leaves the caller's size there). The same
+ * holds for every struct of these services that the caller sizes. Values
+ * marked x 1000 are as the game stores them: 4500 is 4.5. */
 typedef struct AnvilGameProvince {
     uint32_t size;
     int32_t id;
@@ -1141,7 +1145,7 @@ typedef struct AnvilGameCommand {
 } AnvilGameCommand;
 
 typedef struct AnvilGameCommandResult {
-    uint32_t size;    /* set by the caller: only that much is written */
+    uint32_t size;    /* set by the caller: only that much is written, and it comes back as what was */
     uint32_t posted;  /* commands the session took (in multiplayer: sent to the host) */
     uint32_t skipped; /* units already in the asked state: nothing posted for them */
     uint32_t refused; /* commands the session's own check refused at posting */
@@ -1180,7 +1184,7 @@ typedef struct AnvilGameCommandsService {
 #define ANVIL_GAME_CAMERA_LOCKED 0x1u
 
 typedef struct AnvilGameCameraView {
-    uint32_t size; /* set to sizeof(AnvilGameCameraView) before the call */
+    uint32_t size; /* set to sizeof(AnvilGameCameraView) before the call; it comes back as what was written */
     float position[3];
     float look_at[3];
     uint32_t flags; /* ANVIL_GAME_CAMERA_* */

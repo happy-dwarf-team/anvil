@@ -8,12 +8,14 @@
 namespace anvil_game {
 namespace {
 
-// The caller's struct takes only what its `size` covers, and keeps that size.
+// The caller's struct takes only what its `size` covers, and its `size` then
+// says how much was written: less than the caller's own when its header is newer.
 void give(AnvilGameCommandResult* out, const AnvilGameCommandResult& value) {
     if (out == nullptr) return;
     AnvilGameCommandResult copy = value;
-    copy.size = out->size;
-    std::memcpy(out, &copy, std::min<std::size_t>(out->size, sizeof copy));
+    const auto written = static_cast<std::uint32_t>(std::min<std::size_t>(out->size, sizeof copy));
+    copy.size = written;
+    std::memcpy(out, &copy, written);
 }
 
 bool same_ref(const AnvilGameUnitRef& a, const AnvilGameUnitRef& b) {

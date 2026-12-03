@@ -1942,7 +1942,17 @@ int main(int argc, char** argv) {
         AnvilGameCommandResult shorter{};
         shorter.size = offsetof(AnvilGameCommandResult, skipped);
         shorter.skipped = 77;
-        CHECK(poster.post(game, self, &c, &shorter) == ANVIL_OK && shorter.posted == 1 && shorter.skipped == 77);
+        CHECK(poster.post(game, self, &c, &shorter) == ANVIL_OK && shorter.posted == 1 && shorter.skipped == 77 &&
+              shorter.size == offsetof(AnvilGameCommandResult, skipped));
+        // A caller built against a longer one: its size comes back as what was written.
+        struct Newer {
+            AnvilGameCommandResult known;
+            uint32_t later;
+        } newer{};
+        newer.known.size = sizeof(newer);
+        newer.later = 77;
+        CHECK(poster.post(game, self, &c, &newer.known) == ANVIL_OK && newer.known.posted == 1 &&
+              newer.known.size == sizeof(AnvilGameCommandResult) && newer.later == 77);
 
         // Split: half, rounded up; merge: the units in one province, into the first.
         std::vector<AnvilGameUnitRef> one = {army};
@@ -2990,6 +3000,15 @@ int main(int argc, char** argv) {
             old.flags = 77;
             CHECK(cam->view(&old) == ANVIL_OK && old.size == offsetof(AnvilGameCameraView, look_at));
             CHECK(old.position[1] == 300.0f && old.look_at[0] == -1 && old.flags == 77);
+            // A struct of a newer header: its size comes back as what was written.
+            struct Newer {
+                AnvilGameCameraView known;
+                uint32_t later;
+            } newer{};
+            newer.known.size = sizeof(newer);
+            newer.later = 77;
+            CHECK(cam->view(&newer.known) == ANVIL_OK && newer.known.size == sizeof(AnvilGameCameraView) &&
+                  newer.known.position[1] == 300.0f && newer.later == 77);
             std::thread([&] { CHECK(cam->view(&now) == ANVIL_ERROR_WRONG_PHASE); }).join();
             std::thread([&] { CHECK(cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE); }).join();
 
@@ -3166,7 +3185,22 @@ int main(int argc, char** argv) {
             std::memset(&older, 0xCC, sizeof(older));
             older.known.size = offsetof(AnvilGameProvince, owner);
             CHECK(world->province(1, &older.known) == ANVIL_OK && older.known.id == 1 &&
-                  static_cast<uint8_t>(older.known.owner.text[0]) == 0xCC);
+                  static_cast<uint8_t>(older.known.owner.text[0]) == 0xCC &&
+                  older.known.size == offsetof(AnvilGameProvince, owner));
+            // A struct as a newer header knows it: its size comes back as what was written, so the caller
+            // can tell its newer fields were not filled.
+            struct Newer {
+                AnvilGameProvince known;
+                int32_t later;
+            } newer{};
+            newer.known.size = sizeof(newer);
+            newer.later = 77;
+            CHECK(world->province(1, &newer.known) == ANVIL_OK && newer.known.id == 1 &&
+                  newer.known.size == sizeof(AnvilGameProvince) && newer.later == 77);
+            AnvilGameCountry newer_country[2] = {};
+            newer_country[0].size = sizeof(newer_country);
+            CHECK(world->country("RUS", &newer_country[0]) == ANVIL_OK &&
+                  newer_country[0].size == sizeof(AnvilGameCountry) && newer_country[1].size == 0);
 
             char name[64] = {};
             uint32_t length = 0;
