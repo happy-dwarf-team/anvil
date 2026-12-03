@@ -17,6 +17,7 @@
 #include "../plugins/anvil-game/src/user_dir.hpp"
 #include "../plugins/anvil-game/src/work_queue.hpp"
 #include "../plugins/anvil-game/src/world.hpp"
+#include "../plugins/anvil-game/src/world_window.h"
 
 #include <anvil/anvil_game.h>
 #include <anvil/anvil_plugin.h>
@@ -1341,10 +1342,20 @@ void fake_option_selected(void* window, int32_t option) {
     static_cast<uint8_t*>(window)[0x124] = 0;
 }
 
-// anvil.control's plugin_of, for one gameplay plugin.
+// What the world window's case hands to a captureless frame body.
+void* g_set_session_address = nullptr;
+void* g_window_root = nullptr;
+void* g_window_session = nullptr;
+
+// anvil.control's plugin_of, for one gameplay plugin and for anvil-script.
 AnvilPlugin* g_command_caller = nullptr;
+AnvilPlugin* g_script_plugin = nullptr;
 int g_command_caller_suspended = 0;
 int fake_plugin_of(const AnvilPlugin* plugin, AnvilControlPlugin* out) {
+    if (plugin != nullptr && plugin == g_script_plugin) {
+        out->id = "anvil-script";
+        return 1;
+    }
     if (plugin == nullptr || plugin != g_command_caller) return 0;
     out->affects_gameplay = 1;
     out->suspended = g_command_caller_suspended;
@@ -2337,7 +2348,7 @@ int main(int argc, char** argv) {
               ANVIL_GAME_HAS(service, main_menu));
         CHECK(contains(log, "anvil-game: frame hook staged; events anvil-game.ready, anvil-game.frame, "
                             "anvil-game.session, anvil-game.main_menu; service anvil-game.game v1"));
-        CHECK(contains(log, "anvil-game: service anvil-game.world v1; events anvil-game.day, anvil-game.month, "
+        CHECK(contains(log, "anvil-game: service anvil-game.world v1 to v2; events anvil-game.day, anvil-game.month, "
                             "anvil-game.year, anvil-game.player, anvil-game.war, anvil-game.pending_event"));
         g_service = service;
     });
@@ -4620,6 +4631,155 @@ int main(int argc, char** argv) {
         g_game_commands.calls.clear();
         for (void* p : g_game_commands.posted) std::free(p);
         g_game_commands.posted.clear();
+        FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
+    });
+
+    run("anvil-game: anvil-script's world window opens the simulation's reads inside the game's update", [&] {
+        static const AnvilGameWorldService* world = nullptr;
+        static const AnvilGameCommandsService* commands = nullptr;
+        static const AnvilGameCameraService* camera = nullptr;
+        world = static_cast<const AnvilGameWorldService*>(
+            bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
+        commands = static_cast<const AnvilGameCommandsService*>(
+            bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION));
+        camera = static_cast<const AnvilGameCameraService*>(
+            bus.get_service(ANVIL_GAME_CAMERA_SERVICE, ANVIL_GAME_CAMERA_SERVICE_VERSION));
+        const auto* windows = static_cast<const AnvilGameWorldWindowService*>(
+            bus.get_service(ANVIL_GAME_WORLD_WINDOW_SERVICE, ANVIL_GAME_WORLD_WINDOW_SERVICE_VERSION));
+        CHECK(world != nullptr && commands != nullptr && camera != nullptr && g_command_caller != nullptr &&
+              windows != nullptr && windows->size == sizeof(AnvilGameWorldWindowService));
+        // Version 2, which a plugin asks for to read here, is the same table.
+        CHECK(bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION_2) == world);
+        if (world == nullptr || commands == nullptr || camera == nullptr || g_command_caller == nullptr ||
+            windows == nullptr) {
+            return;
+        }
+
+        // The window is anvil-script's alone.
+        static const AnvilGameWorldWindow* window = nullptr;
+        g_script_plugin = new AnvilPlugin;
+        CHECK(windows->claim(nullptr, &window) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(windows->claim(g_script_plugin, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(windows->claim(g_command_caller, &window) == ANVIL_ERROR_WRONG_KIND && window == nullptr);
+        CHECK(windows->claim(g_script_plugin, &window) == ANVIL_OK && window != nullptr &&
+              window->size == sizeof(AnvilGameWorldWindow));
+        if (window == nullptr) return;
+
+        FakeWorld::set(game.root, 0x1E60, game_tag("RUS", 0));
+        game.set_session(game.session);
+        frame(game.app, 1);
+        CHECK(service->session(nullptr) != 0);
+
+        // What a callback sees from inside the game's update: "player limit / selection view at camera post".
+        static AnvilGameUnitRef army = {FakeWorld::kArmyId, {"RUS"}, ANVIL_GAME_UNIT_ARMY};
+        static AnvilGameCommand stop{};
+        stop.size = sizeof(stop);
+        stop.type = ANVIL_GAME_COMMAND_DRILL;
+        stop.count = 1;
+        stop.units = &army;
+        static const auto look = []() -> std::string {
+            AnvilGameTag tag{};
+            AnvilGameUnitRef unit{};
+            std::uint32_t count = 0;
+            std::int32_t province = 0;
+            AnvilGameCameraView view{};
+            view.size = sizeof(view);
+            AnvilGameCommandResult out{};
+            out.size = sizeof(out);
+            std::string seen = std::to_string(world->player(&tag)) + " " + std::to_string(world->province_limit()) + " /";
+            for (const AnvilResult r :
+                 {world->selected_units(&unit, 1, &count), world->province_view(&province),
+                  world->selected_province(&province), world->province_at(0, 0, &province), world->unit_at(0, 0, &unit),
+                  camera->view(&view), camera->pan(1, 0), commands->post(g_command_caller, &stop, &out)}) {
+                seen += " " + std::to_string(r);
+            }
+            return seen;
+        };
+        const std::string phase = std::to_string(ANVIL_ERROR_WRONG_PHASE);
+        std::string frame_only = " /";
+        for (int i = 0; i < 8; ++i) frame_only += " " + phase;
+        const std::string closed = phase + " 0" + frame_only;
+        const std::string open = std::to_string(ANVIL_OK) + " 4" + frame_only;
+
+        static std::vector<std::string> seen;
+        static std::uint32_t entered = 0, nested = 0;
+        seen.clear();
+        g_game_commands.calls.clear();
+        g_inside_frame = [] {
+            seen.push_back(look());  // no window: as before
+            entered = window->enter();
+            seen.push_back(look());  // the simulation's reads answer; this client's view and the commands do not
+            nested = window->enter();
+            window->leave();
+            seen.push_back(look());  // an inner window closed, the outer one still open
+            window->leave();
+            seen.push_back(look());
+        };
+        frame(game.app, 1);
+        CHECK(entered == 1 && nested == 1);
+        CHECK((seen == std::vector<std::string>{closed, open, open, closed}));
+        CHECK(g_game_commands.calls.empty());  // nothing was posted from inside the update
+
+        // Off the main thread nothing opens, and a leave there closes nothing.
+        seen.clear();
+        g_inside_frame = [] {
+            entered = window->enter();
+            std::thread([] {
+                nested = window->enter();
+                seen.push_back(look());
+                window->leave();
+            }).join();
+            seen.push_back(look());
+            window->leave();
+        };
+        frame(game.app, 1);
+        CHECK(entered == 1 && nested == 0 && (seen == std::vector<std::string>{closed, open}));
+
+        // A save that loads inside the update (the game puts a session into its root) keeps the
+        // world closed in the window too, until the next frame reports the new session.
+        seen.clear();
+        g_inside_frame = [] {
+            const auto set_session = reinterpret_cast<void (*)(void*, void*)>(g_set_session_address);
+            set_session(g_window_root, g_window_session);
+            window->enter();
+            seen.push_back(look());
+            window->leave();
+        };
+        g_set_session_address = reinterpret_cast<void*>(image.address(0x756A30));
+        g_window_root = game.root;
+        g_window_session = game.session;
+        frame(game.app, 1);
+        CHECK((seen == std::vector<std::string>{closed}));
+
+        // The new session's first frame has run: open again. Outside a session: closed.
+        seen.clear();
+        g_inside_frame = [] {
+            window->enter();
+            seen.push_back(look());
+            window->leave();
+        };
+        frame(game.app, 1);
+        game.set_session(nullptr);
+        frame(game.app, 1);  // the update of this frame still belongs to the session; its end closes it
+        frame(game.app, 1);
+        CHECK((seen == std::vector<std::string>{open, open, closed}));
+        g_inside_frame = nullptr;
+
+        // After a frame nothing changed: the whole world answers without a window.
+        bool ran = false;
+        g_in_frame_handler = [&] {
+            ran = true;
+            AnvilGameTag tag{};
+            std::int32_t province = 0;
+            CHECK(world->player(&tag) == ANVIL_OK && world->selected_province(&province) != ANVIL_ERROR_WRONG_PHASE);
+        };
+        game.set_session(game.session);
+        frame(game.app, 1);
+        frame(game.app, 1);
+        CHECK(ran);
+        for (void* posted : g_game_commands.posted) std::free(posted);
+        g_game_commands.posted.clear();
+        g_game_commands.calls.clear();
         FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
     });
 

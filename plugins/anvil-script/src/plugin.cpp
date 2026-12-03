@@ -34,6 +34,7 @@
 #include "day_end.hpp"
 #include "dlc_gate.hpp"
 #include "registry.hpp"
+#include "world_window.h"
 #include "text.hpp"
 #include "symbols.gen.hpp"
 
@@ -154,6 +155,31 @@ bool effect_suspended(std::uint32_t entry) noexcept {
     return g_effect_suspended[entry].load(std::memory_order_relaxed);
 }
 
+// anvil-game's world window (its world_window.h), claimed when the game is
+// ready, since anvil-game may load after this plugin. Null with an anvil-game
+// that has none: anvil-game.world then stays closed in the callbacks, as it
+// was until 1.28.
+std::atomic<const AnvilGameWorldWindow*> g_window{nullptr};
+
+// While one lives, anvil-game.world's simulation reads answer on this thread
+// (ADR 0017): around a Day end's callbacks, an effect's execute and its
+// description, which the game runs on its main thread where it reads and
+// writes the world itself.
+class WorldWindow {
+public:
+    WorldWindow() noexcept
+        : window_(g_window.load(std::memory_order_acquire)), open_(window_ != nullptr && window_->enter() != 0) {}
+    ~WorldWindow() {
+        if (open_) window_->leave();
+    }
+    WorldWindow(const WorldWindow&) = delete;
+    WorldWindow& operator=(const WorldWindow&) = delete;
+
+private:
+    const AnvilGameWorldWindow* window_;
+    bool open_;
+};
+
 AnvilScriptCall call_of(Effect* e, void* scope) {
     AnvilScriptCall call{};
     call.size = sizeof(call);
@@ -195,6 +221,7 @@ void execute(void* self, void* scope, int) noexcept {
     const Entry& entry = g_registry.entry(static_cast<int>(e->entry));
     if (effect_suspended(e->entry)) return;  // as if the plugin were missing
     const AnvilScriptCall call = call_of(e, scope);
+    const WorldWindow window;
     try {
         entry.execute(entry.context, &call);
     } catch (...) {
@@ -233,6 +260,7 @@ void* get_desc(void* self, void* out, void* scope, void* prefix, int indent, boo
     if (entry.describe == nullptr || effect_suspended(e->entry)) return out;
     const AnvilScriptCall call = call_of(e, scope);
     char line[kMaxLine + 1] = {};
+    const WorldWindow window;
     try {
         if (entry.describe(entry.context, &call, line, sizeof line) == 0) return out;
     } catch (...) {  // as no line: the tooltip keeps the base's empty one
@@ -325,6 +353,7 @@ void detour_daily_tick(void* game_state) noexcept {
                            first);
     }
     const AnvilScriptDay day = decode_day(read_at<std::int32_t>(game_state, g_date_offset));
+    const WorldWindow window;
     for (std::size_t i = 0; i < n; ++i) {
         const DayEndEntry& e = g_day_end.entry(i);
         if (g_day_end_suspended[i].load(std::memory_order_relaxed)) continue;
@@ -514,11 +543,26 @@ std::string gate_names() {
     return "has_dlc for plugins: " + names;
 }
 
+void claim_window(const anvil::Host& host) {
+    const auto* service = host.service<AnvilGameWorldWindowService>(ANVIL_GAME_WORLD_WINDOW_SERVICE,
+                                                                    ANVIL_GAME_WORLD_WINDOW_SERVICE_VERSION);
+    const AnvilGameWorldWindow* window = nullptr;
+    if (service == nullptr || service->size < offsetof(AnvilGameWorldWindowService, claim) + sizeof(service->claim) ||
+        service->claim(host.self(), &window) != ANVIL_OK || window == nullptr ||
+        window->size < offsetof(AnvilGameWorldWindow, leave) + sizeof(window->leave)) {
+        host.info("anvil-game has no world window: anvil-game.world stays closed at a Day end and in an effect");
+        return;
+    }
+    g_window.store(window, std::memory_order_release);
+    host.info("anvil-game.world answers at a Day end and in an effect's execute and description");
+}
+
 void report_ready() {
     anvil::Host host;
     // Every plugin has loaded by now: one that registered before the core
     // knew whether it is suspended has its answer from here on.
     refresh_suspended();
+    claim_window(host);
     const std::size_t n = g_registry.size();
     const std::string day_end = day_end_subscribers() + "; " + gate_names();
     if (!g_effects) {
