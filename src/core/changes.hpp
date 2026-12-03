@@ -112,9 +112,12 @@ struct AddressAttribution {
 };
 
 // All changes of game memory go through one registry (design §8):
-//  - one SafetyHook hook per address; Anvil chains the plugins itself, each
-//    link with its own `next` (a jump stub Anvil re-points atomically), so
-//    links can be removed in any order;
+//  - one code site per address, with a trampoline SafetyHook builds; Anvil
+//    chains the plugins itself, each link with its own `next` (a jump stub
+//    Anvil re-points atomically), so links can be removed in any order;
+//  - the writes of one request (a change, a group, a suspension, a removal)
+//    are one transaction: made together with the other threads stopped, or
+//    not at all (§8.4);
 //  - at one address the mid hooks run first (one saved context, callbacks in
 //    chain order), then a block replacement or the function-hook chain or the
 //    redirected call (§8.2); a mid hook that changes `rip` ends the chain;
@@ -158,6 +161,11 @@ public:
     // atomically. Off by default, and then no counting code runs at all. Set
     // it before the first change.
     void set_profile(bool on);
+    // How a request's window finds the other threads to stop: the system's
+    // own walk of the process (NtGetNextThread), or, where the system has
+    // none or with `system` false, a Toolhelp snapshot taken before the
+    // window, which misses a thread created after it.
+    void walk_threads(bool system);
 
     // --- requests: `next` receives the link's own next (never null on Ok);
     // `out` (optional) the handle. In an open group the change is staged and
@@ -273,6 +281,8 @@ private:
     struct Owner;
     struct Dispatch;
     struct CpuStub;
+    struct Plan;
+    struct Window;
 
     static void dispatch(AnvilCpuContext* cpu);
     static void dispatch_counted(AnvilCpuContext* cpu);
@@ -298,10 +308,22 @@ private:
                           bool innermost = false);
     ChangeStatus enable(std::vector<ChangeId> ids);
     ChangeStatus move_links(OwnerId owner, bool suspend);
-    bool relink(Site& site);
-    bool set_code_site(Site& site, bool installed);
+    // A request's writes: planned from the links (relink), then made together
+    // (apply), or not at all (undo).
+    enum class Failure : uint8_t {
+        None,
+        Memory,   // a page cannot be made writable
+        Inside,   // a thread stays inside bytes that change under it
+        Threads,  // the other threads cannot be stopped
+    };
+    static const char* failure_text(Failure failure, bool restoring);
+    bool relink(Site& site, Plan& plan);
+    bool plan_code_site(Plan& plan, Site& site, bool installed);
+    Site* apply(Plan& plan, Failure& failure);
+    void undo(Plan& plan);
+    void relink_all(const std::vector<Site*>& sites);
     static void redirected_call(const Site& call, uint8_t* out);
-    void publish(Site& site, uintptr_t resume, const std::vector<Change*>& callbacks);
+    void publish(Plan& plan, Site& site, uintptr_t resume, const std::vector<Change*>& callbacks);
     static void point(const Change& link, uintptr_t target);
     uintptr_t successor(const Site& site, const Change& link) const;
     bool live(const Site& site) const;
@@ -331,6 +353,7 @@ private:
     };
     std::vector<Arena> arenas_;
     std::vector<uint8_t*> context_stubs_;  // shared copies of the context stub, never freed
+    std::unique_ptr<Window> window_;       // the room a request's window needs, made before it
 };
 
 // Writes to code/data pages with a temporary protection change and flushes the
