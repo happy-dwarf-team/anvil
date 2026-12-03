@@ -74,6 +74,10 @@ _Avoid_: playset (the game's file and its whole list), mod list, load order
 A set of module switches and setting values that a plugin declares in its `settings.toml` with the mods it suits; under Automatic the start plan picks the first whose `match` holds for the mod set, and Custom is the player's own set (ADR 0015).
 _Avoid_: preset, configuration, access profile (Bellows' learned file lists)
 
+**Module for mods**:
+A module that names the mods it works with; it is available, and can be on, only at a start whose mod set has one of them, and at any other start it is off whatever the player chose (ADR 0025).
+_Avoid_: mod-specific module, conditional module, gated module, mod's module (a plugin shipped in a mod is another thing)
+
 **Plugin catalog**:
 The list of the team's plugins that the Manager offers to install, each pinned to one release zip by its size and SHA-256 (`catalog/plugins.json`).
 _Avoid_: store, marketplace, plugin registry
