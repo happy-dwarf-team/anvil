@@ -12,12 +12,23 @@ name: mirror
 # back through dl.happydwarf.dev and fails unless their SHA-256 equals the
 # release's. GitHub Releases stays the source; the mirror only repeats it.
 # release.yml calls this once the release is public; run it by hand with a tag to
-# mirror an earlier release or to repeat a failed upload.
+# mirror an earlier release or to repeat a failed upload. A version already on the
+# mirror is compared, never written again: the bucket's lock rules keep the
+# version paths write-once (ADR 0021 point 10), so other bytes there fail the job.
 #
 # Needs the R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets: an R2 API token with
 # Object Read & Write on the happydwarf-dl bucket only. Without them the job warns
 # and mirrors nothing.
+#
+# Every Monday the check job downloads AnvilManager.exe and SHA256SUMS.txt of each
+# published release, and of latest/, through dl.happydwarf.dev and compares them
+# with the GitHub release: the mirror is checked against GitHub, not against its
+# own SHA256SUMS.txt. A version that was never mirrored is passed by. A difference
+# comments on the open issue labelled mirror-check, or opens one; the maintainer
+# closes it. It reads public URLs only and needs no R2 secret.
 on:
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_call:
     inputs:
       tag:
@@ -40,6 +51,7 @@ permissions: {}
 
 jobs:
   mirror:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     concurrency:
       group: mirror
@@ -99,8 +111,24 @@ jobs:
             echo "uploaded ${MIRROR}/$2"
           }
           versioned='public, max-age=31536000, immutable'
-          put AnvilManager.exe "anvil/${VERSION}/AnvilManager.exe" application/octet-stream "$versioned"
-          put SHA256SUMS.txt "anvil/${VERSION}/SHA256SUMS.txt" 'text/plain; charset=utf-8' "$versioned"
+          # A version path is written once: the same bytes there already are left
+          # as they are, other bytes fail the job (the lock rules would refuse the
+          # write with HTTP 409 anyway).
+          put_once() { # <file> <key> <content type>
+            if aws s3api get-object --endpoint-url "$R2_ENDPOINT" --bucket "$BUCKET" --key "$2" \
+                "$RUNNER_TEMP/existing" > /dev/null 2>&1; then
+              if cmp -s "$1" "$RUNNER_TEMP/existing"; then
+                echo "already mirrored with the same bytes: ${MIRROR}/$2"
+                return
+              fi
+              echo "::error::${MIRROR}/$2 holds other bytes than the release's $1; a mirrored version is never written again"
+              exit 1
+            fi
+            put "$1" "$2" "$3" "$versioned"
+          }
+          put_once AnvilManager.exe "anvil/${VERSION}/AnvilManager.exe" application/octet-stream
+          put_once SHA256SUMS.txt "anvil/${VERSION}/SHA256SUMS.txt" 'text/plain; charset=utf-8'
+          rm -f "$RUNNER_TEMP/existing"
           if [ "$LATEST" = true ]; then
             put AnvilManager.exe anvil/latest/AnvilManager.exe application/octet-stream 'public, max-age=300'
             put SHA256SUMS.txt anvil/latest/SHA256SUMS.txt 'text/plain; charset=utf-8' 'public, max-age=300'
@@ -133,3 +161,87 @@ jobs:
           done
           rm -f mirrored
           exit "$failed"
+
+  # The weekly check (ADR 0021 point 10): the mirror against GitHub, never
+  # against the mirror's own files.
+  check:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MIRROR: https://dl.happydwarf.dev
+      LABEL: mirror-check
+    steps:
+      - name: Compare the mirror with the GitHub releases
+        id: compare
+        run: |
+          report="$RUNNER_TEMP/report.md"
+          : > "$report"
+          failed=0
+          latest="$(gh release view --json tagName --jq .tagName)"
+          # Prints the HTTP status; the body goes to $2.
+          fetch() { # <url> <file>
+            curl -sS --retry 5 --retry-delay 10 --retry-all-errors -A 'happy-dwarf-team/anvil mirror check' \
+              -o "$2" -w '%{http_code}' "$1?check=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          }
+          check() { # <tag> <mirror folder> <whether it must be there>
+            local tag="$1" dir="$2" required="$3" work
+            work="$(mktemp -d)"
+            if ! gh release download "$tag" --dir "$work" --pattern SHA256SUMS.txt 2> /dev/null; then
+              echo "$tag: no SHA256SUMS.txt on GitHub; not compared"
+              return
+            fi
+            want="$(grep ' AnvilManager.exe$' "$work/SHA256SUMS.txt" | cut -d' ' -f1)"
+            status="$(fetch "${MIRROR}/anvil/${dir}/SHA256SUMS.txt" "$work/mirrored-sums")"
+            if [ "$status" = 404 ] && [ "$required" = no ]; then
+              echo "anvil/${dir}: not mirrored"
+              return
+            fi
+            if [ "$status" != 200 ] || ! cmp -s "$work/SHA256SUMS.txt" "$work/mirrored-sums"; then
+              echo "- \`anvil/${dir}/SHA256SUMS.txt\` (HTTP ${status}) is not the one of the GitHub release ${tag}" >> "$report"
+              failed=1
+            fi
+            status="$(fetch "${MIRROR}/anvil/${dir}/AnvilManager.exe" "$work/mirrored-exe")"
+            got="$(sha256sum < "$work/mirrored-exe" | cut -d' ' -f1)"
+            if [ "$status" != 200 ] || [ -z "$want" ] || [ "$got" != "$want" ]; then
+              echo "- \`anvil/${dir}/AnvilManager.exe\` (HTTP ${status}) has SHA-256 \`${got}\`; the GitHub release ${tag} has \`${want}\`" >> "$report"
+              failed=1
+            else
+              echo "ok anvil/${dir}/AnvilManager.exe ${got} (${tag})"
+            fi
+            rm -rf "$work"
+          }
+          check "$latest" latest yes
+          for tag in $(gh release list --limit 200 --exclude-drafts --json tagName --jq '.[].tagName'); do
+            case "$tag" in
+              v[0-9]*.[0-9]*.[0-9]*) check "$tag" "${tag#v}" no ;;
+            esac
+          done
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          if [ "$failed" = 1 ]; then cat "$report"; fi
+
+      - name: Report a difference
+        if: steps.compare.outputs.failed == '1'
+        run: |
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "The weekly check of \`mirror.yml\` found files on ${MIRROR} that differ from the GitHub releases"
+            echo "([run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})):"
+            echo
+            cat "$RUNNER_TEMP/report.md"
+            echo
+            echo "GitHub Releases is the source. Until this is explained, players should download from GitHub, and the"
+            echo "install page's SHA-256 (taken from the GitHub release) tells them which file is right (ADR 0021 point 10)."
+          } > "$body"
+          gh label create "$LABEL" --color B60205 --description "The download mirror differs from GitHub" 2> /dev/null || true
+          number="$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file "$body"
+          else
+            gh issue create --title "The download mirror differs from GitHub" --label "$LABEL" --body-file "$body"
+          fi
+          exit 1

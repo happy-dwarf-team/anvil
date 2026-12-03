@@ -355,6 +355,14 @@ Releases are automated with
    repository secrets (an R2 token with Object Read & Write on the
    `happydwarf-dl` bucket only) and warns without them. Run it by hand with a
    tag to mirror an earlier release; `latest/` moves only for the latest one.
+   A version already on the mirror is compared and never written again: the
+   same bytes are left as they are, other bytes fail the job (the bucket's
+   lock rules keep the version paths write-once, ADR 0021 point 10). Every
+   Monday its `check` job downloads both files of every mirrored release and
+   of `latest/` through `dl.happydwarf.dev` and compares them with the GitHub
+   release, not with the mirror's own `SHA256SUMS.txt`; a difference comments
+   on the open issue labelled `mirror-check`, or opens one. It reads public
+   URLs only and needs no secret.
 
 The first version of `anvil-sdk` is published by hand, after a game test of
 the Rust examples and the maintainer's explicit approval; until it is on
