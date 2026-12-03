@@ -31,6 +31,7 @@ struct Recorded {
     bindings: Vec<(i64, u32, usize, usize)>, // code, flags, handler, context
     day_ends: Vec<(usize, usize, usize)>,    // (self, callback, context)
     effects: Vec<(usize, String, usize, usize, usize)>, // (self, key, execute, describe, context)
+    runs: Vec<ScriptedRun>,
     commands: Vec<String>,
 }
 
@@ -172,6 +173,7 @@ unsafe extern "C" fn fake_get_service(
         ("anvil-overlay.input", 1) => ptr::from_ref(&*FAKE_INPUT).cast(),
         ("anvil-script.day_end", 1) => ptr::from_ref(&*FAKE_DAY_END).cast(),
         ("anvil-script.effects", 1) => ptr::from_ref(&*FAKE_EFFECTS).cast(),
+        ("anvil-script.scripted_effects", 1) => ptr::from_ref(&*FAKE_SCRIPTED).cast(),
         ("anvil-game.commands", 1..=3) => ptr::from_ref(&*FAKE_COMMANDS).cast(),
         ("anvil-log-throttle.messages", 1) => ptr::from_ref(&*FAKE_LOG_MESSAGES).cast(),
         ("anvil-game.camera", 1) => ptr::from_ref(&*FAKE_CAMERA).cast(),
@@ -653,6 +655,56 @@ static FAKE_EFFECTS: Shared<AnvilScriptEffectsService> = Shared(AnvilScriptEffec
     size: std::mem::size_of::<AnvilScriptEffectsService>() as u32,
     register_effect: Some(effects_register),
 });
+
+// --- a fake scripted effects service: records the run, knows no effect "missing" -------
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ScriptedRun {
+    plugin: usize,
+    effect: String,
+    arguments: Vec<(String, String)>,
+    province: i32,
+    country: String,
+}
+
+unsafe extern "C" fn scripted_run(
+    plugin: *mut AnvilPlugin,
+    run: *const AnvilScriptRun,
+) -> AnvilResult {
+    let run = unsafe { &*run };
+    if run.size as usize != std::mem::size_of::<AnvilScriptRun>()
+        || (run.argument_count == 0) != run.arguments.is_null()
+    {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    let effect = text(run.effect);
+    if effect == "missing" {
+        return ANVIL_ERROR_NOT_FOUND;
+    }
+    let arguments = (0..run.argument_count as usize)
+        .map(|i| {
+            let argument = unsafe { &*run.arguments.add(i) };
+            (text(argument.name), text(argument.value))
+        })
+        .collect();
+    let country = text(run.country.as_ptr());
+    with(|r| {
+        r.runs.push(ScriptedRun {
+            plugin: plugin as usize,
+            effect,
+            arguments,
+            province: run.province,
+            country,
+        });
+    });
+    ANVIL_OK
+}
+
+static FAKE_SCRIPTED: Shared<AnvilScriptScriptedEffectsService> =
+    Shared(AnvilScriptScriptedEffectsService {
+        size: std::mem::size_of::<AnvilScriptScriptedEffectsService>() as u32,
+        run: Some(scripted_run),
+    });
 
 // --- a fake world: a province name that grows between the calls, a list ------------
 
@@ -2591,6 +2643,77 @@ fn day_end_subscribes_with_the_plugin_and_passes_the_day() {
             new_month: true,
             new_year: true
         }
+    );
+}
+
+#[test]
+fn scripted_effects_run_passes_the_name_the_arguments_and_one_target() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    assert_eq!(
+        script::SCRIPTED_EFFECTS_SERVICE.to_bytes_with_nul(),
+        ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE
+    );
+    let scripted = script::ScriptedEffects::get(&host).unwrap();
+    let province = script::Target::Province(295);
+    scripted
+        .run(
+            &host,
+            "hello_add_base_tax",
+            &[("AMOUNT", "2"), ("WHO", "RUS")],
+            province,
+        )
+        .unwrap();
+    scripted
+        .run(
+            &host,
+            "hello_new_year",
+            &[],
+            script::Target::Country(Tag::new("RUS").unwrap()),
+        )
+        .unwrap();
+    // The service's answer comes back as the error's code.
+    assert_eq!(
+        scripted
+            .run(&host, "missing", &[], province)
+            .unwrap_err()
+            .code(),
+        ErrorCode::NotFound
+    );
+    // A text with a NUL never reaches the service.
+    for (effect, arguments) in [
+        ("a\0b", &[][..]),
+        ("x", &[("A\0", "1")][..]),
+        ("x", &[("A", "1\0")][..]),
+    ] {
+        assert_eq!(
+            scripted
+                .run(&host, effect, arguments, province)
+                .unwrap_err()
+                .code(),
+            ErrorCode::InvalidArgument
+        );
+    }
+    let argument = |name: &str, value: &str| (name.to_string(), value.to_string());
+    assert_eq!(
+        with(|r| r.runs.clone()),
+        [
+            ScriptedRun {
+                plugin: SELF as usize,
+                effect: "hello_add_base_tax".to_string(),
+                arguments: vec![argument("AMOUNT", "2"), argument("WHO", "RUS")],
+                province: 295,
+                country: String::new(),
+            },
+            ScriptedRun {
+                plugin: SELF as usize,
+                effect: "hello_new_year".to_string(),
+                arguments: Vec::new(),
+                province: 0,
+                country: "RUS".to_string(),
+            },
+        ]
     );
 }
 

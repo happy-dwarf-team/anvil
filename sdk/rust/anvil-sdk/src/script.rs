@@ -26,9 +26,20 @@
 //! deterministic for multiplayer, and is not called while Anvil suspends the
 //! plugin.
 //!
+//! **`anvil-script.scripted_effects`** ([`ScriptedEffects`], ADR 0018): how a
+//! gameplay plugin changes the world. Inside its own Day end handler or its
+//! own effect's `execute` it runs a scripted effect of a mod (a file in
+//! `common/scripted_effects`) on a province or on a country, with the values
+//! it computed as the effect's arguments. The game's own effects make the
+//! change, at a point every multiplayer client reaches in the same order, so
+//! what the plugin passes must not depend on what differs between clients.
+//! Not in a tooltip handler, not after a frame, and not while Anvil suspends
+//! the plugin (its handlers are not called then).
+//!
 //! Depend on anvil-script in plugin.toml (`[[dependencies]] id =
 //! "anvil-script"`, `version = "^1.16"` for the effects, `"^1.18"` for the Day
-//! end) and look the services up with [`Effects::get`] and [`DayEnd::get`].
+//! end, `"^1.29"` for the scripted effects) and look the services up with
+//! [`Effects::get`], [`DayEnd::get`] and [`ScriptedEffects::get`].
 //!
 //! ```no_run
 //! use anvil::script::{Call, Effects};
@@ -59,9 +70,11 @@ use crate::event::read_sized;
 use crate::host::Host;
 use crate::panic::run_callback;
 use crate::sys::{
-    AnvilGameTag, AnvilScriptCall, AnvilScriptDay, AnvilScriptDayEndService, AnvilScriptEffect,
-    AnvilScriptEffectsService, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION, ANVIL_SCRIPT_DAY_NEW_MONTH,
-    ANVIL_SCRIPT_DAY_NEW_YEAR, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION,
+    AnvilGameTag, AnvilScriptArgument, AnvilScriptCall, AnvilScriptDay, AnvilScriptDayEndService,
+    AnvilScriptEffect, AnvilScriptEffectsService, AnvilScriptRun,
+    AnvilScriptScriptedEffectsService, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION,
+    ANVIL_SCRIPT_DAY_NEW_MONTH, ANVIL_SCRIPT_DAY_NEW_YEAR, ANVIL_SCRIPT_EFFECTS_SERVICE_VERSION,
+    ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION,
 };
 use crate::table::Table;
 use crate::Tag;
@@ -70,6 +83,11 @@ use crate::Tag;
 pub const SERVICE: &CStr = c"anvil-script.day_end";
 /// The Day end service's major version.
 pub const VERSION: u32 = ANVIL_SCRIPT_DAY_END_SERVICE_VERSION;
+
+/// The scripted effects service's name.
+pub const SCRIPTED_EFFECTS_SERVICE: &CStr = c"anvil-script.scripted_effects";
+/// The scripted effects service's major version.
+pub const SCRIPTED_EFFECTS_VERSION: u32 = ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION;
 
 /// The effects service's name.
 pub const EFFECTS_SERVICE: &CStr = c"anvil-script.effects";
@@ -422,5 +440,124 @@ impl DayEnd {
             },
             || "day end subscribe".to_string(),
         )
+    }
+}
+
+// ---- a mod's scripted effects -------------------------------------------------
+
+/// What a scripted effect runs on: the scope and its `ROOT`. There is no
+/// `FROM`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// A province, by its ID (above 0). Needs anvil-game, which checks the ID.
+    Province(i32),
+    /// A country, by its tag in upper case, as the game writes it.
+    Country(Tag),
+}
+
+/// The `anvil-script.scripted_effects` service.
+#[derive(Clone, Copy)]
+pub struct ScriptedEffects {
+    table: Table<AnvilScriptScriptedEffectsService>,
+}
+
+impl fmt::Debug for ScriptedEffects {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScriptedEffects")
+            .field("size", &self.table.size())
+            .finish()
+    }
+}
+
+impl ScriptedEffects {
+    /// The service; `None` without anvil-script, on an Anvil older than 1.29,
+    /// or on a build without the service's symbols.
+    pub fn get(host: &Host) -> Option<Self> {
+        // SAFETY: the table type of anvil-script.scripted_effects version 1.
+        let table = unsafe {
+            host.service::<AnvilScriptScriptedEffectsService>(
+                SCRIPTED_EFFECTS_SERVICE,
+                SCRIPTED_EFFECTS_VERSION,
+            )
+        }?;
+        Some(Self { table })
+    }
+
+    /// The C table, for what this crate does not wrap.
+    pub fn c_api(&self) -> Table<AnvilScriptScriptedEffectsService> {
+        self.table
+    }
+
+    /// Runs the mod's scripted effect `effect` on `target`, with each
+    /// `(name, value)` of `arguments` in place of `$name$`. The effect has run
+    /// when this returns `Ok`.
+    ///
+    /// A name is `[A-Za-z0-9_]`, a value `[A-Za-z0-9_.:@-]` (a number, a name
+    /// or a tag), at most 16 of them. anvil-script keeps each effect it has
+    /// built, by name and arguments, so round computed numbers to few values.
+    /// A random choice inside the effect comes from a seed anvil-script
+    /// derives, the same on every client.
+    ///
+    /// Results, in the order anvil-script checks them: `WrongKind` for a
+    /// plugin with `affects_gameplay = false`; `WrongPhase` outside the
+    /// plugin's own Day end handler or effect `execute`; `Limit` for more than
+    /// 16 arguments, or a run from inside a run more than 4 deep;
+    /// `InvalidArgument` for a name or a value that is not as above (or holds
+    /// a NUL), the same argument twice, or a province ID that is not above 0;
+    /// `Unsupported` for a province without anvil-game's world to check it
+    /// (also while a save loads); `NotFound` for a scripted effect, a country
+    /// or a province the game does not have; `OutOfMemory`.
+    pub fn run(
+        &self,
+        host: &Host,
+        effect: &str,
+        arguments: &[(&str, &str)],
+        target: Target,
+    ) -> Result<()> {
+        let f = function!(self.table, AnvilScriptScriptedEffectsService, run)?;
+        let text = |what: &str, text: &str| {
+            CString::new(text).map_err(|_| {
+                Error::new(
+                    ErrorCode::InvalidArgument,
+                    format!("run scripted effect {effect:?}: {what} holds a NUL"),
+                )
+            })
+        };
+        let c_effect = text("the name", effect)?;
+        let mut texts = Vec::with_capacity(arguments.len());
+        for (name, value) in arguments {
+            texts.push((
+                text("an argument's name", name)?,
+                text("an argument's value", value)?,
+            ));
+        }
+        let raw: Vec<AnvilScriptArgument> = texts
+            .iter()
+            .map(|(name, value)| AnvilScriptArgument {
+                name: name.as_ptr(),
+                value: value.as_ptr(),
+            })
+            .collect();
+        let (province, country) = match target {
+            Target::Province(id) => (id, [0; 4]),
+            Target::Country(tag) => (0, tag.to_raw().text),
+        };
+        let run = AnvilScriptRun {
+            size: std::mem::size_of::<AnvilScriptRun>() as u32,
+            argument_count: raw.len() as u32,
+            effect: c_effect.as_ptr(),
+            arguments: if raw.is_empty() {
+                ptr::null()
+            } else {
+                raw.as_ptr()
+            },
+            province,
+            country,
+        };
+        // SAFETY: this plugin's handle and a run whose texts live until the
+        // call returns; anvil-script reads them during the call only.
+        check(unsafe { f(host.raw_plugin(), &run) }, || {
+            format!("run scripted effect {effect:?}")
+        })
     }
 }

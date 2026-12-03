@@ -57,9 +57,30 @@
  *   - None in the menu, on a pause, while a save loads, or in a session before
  *     its first day has passed.
  *
- * Each of the two services is there only when the game build has what it
- * needs: get_service answers NULL for one that is not, and the other still
- * works.
+ * A mod's scripted effects (docs/adr/0018-scripted-effect-runs.md): a third
+ * service, anvil-script.scripted_effects, is how a gameplay plugin changes the
+ * world. Inside its own Day end callback or its own effect's execute it runs
+ * a scripted effect of a mod (common/scripted_effects) on a province or on a
+ * country, with the values it computed as the effect's arguments. The change
+ * is made by the game's own effects, at a point every multiplayer client
+ * reaches in the same order.
+ *
+ *   - Who: a plugin with affects_gameplay = true, which depends on
+ *     anvil-script.
+ *   - When: only inside the caller's own Day end callback or execute. Not in
+ *     describe (a tooltip changes nothing), not after a frame, and not in
+ *     another plugin's callback.
+ *   - What: a scripted effect by its name, as its file has it. The mod with
+ *     that file must be in the playset; the game's checksum covers it.
+ *   - Suspension: a suspended plugin's callbacks are not called, so it runs
+ *     nothing.
+ *   - Multiplayer: every client runs the same scripted effect with the same
+ *     arguments, so what a plugin passes must not depend on what differs
+ *     between clients. Not tried in a multiplayer game.
+ *
+ * Each of the three services is there only when the game build has what it
+ * needs: get_service answers NULL for one that is not, and the others still
+ * work.
  *
  * For modders, not a service (docs/spec/has-dlc-v1.md): the game's own trigger
  * `has_dlc = "anvil:<plugin id>"` is true while that plugin is loaded and not
@@ -167,6 +188,68 @@ typedef struct AnvilScriptDayEndService {
      *   OUT_OF_MEMORY     64 subscriptions are there already */
     AnvilResult (*subscribe)(AnvilPlugin *self, AnvilScriptDayEnd callback, void *context);
 } AnvilScriptDayEndService;
+
+/* ---- a mod's scripted effects ---------------------------------------------- */
+
+#define ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE "anvil-script.scripted_effects"
+#define ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION 1
+
+/* One argument: `value` takes the place of $name$ in the scripted effect.
+ *   name   [A-Za-z0-9_], 1-63 bytes, without the '$'
+ *   value  [A-Za-z0-9_.:@-], 1-255 bytes: a number, a name or a tag */
+typedef struct AnvilScriptArgument {
+    const char *name;
+    const char *value;
+} AnvilScriptArgument;
+
+/* One run of one scripted effect. The texts are read during the call only. */
+typedef struct AnvilScriptRun {
+    uint32_t size;           /* sizeof(AnvilScriptRun) as known by the caller */
+    uint32_t argument_count; /* at most 16 */
+    const char *effect;      /* the scripted effect's name: [A-Za-z0-9_.-], 1-63 bytes */
+    const AnvilScriptArgument *arguments; /* argument_count of them; NULL with 0 */
+    int32_t province;        /* the province to run on, or 0 */
+    char country[4];         /* or the country to run on, "RUS"; "" with a province */
+} AnvilScriptRun;
+
+typedef struct AnvilScriptScriptedEffectsService {
+    uint32_t size; /* sizeof(AnvilScriptScriptedEffectsService) as known by anvil-script */
+    /* Runs the scripted effect on a scope of its own: the province or the
+     * country is the scope and its ROOT, and there is no FROM. The effect has
+     * run when the call returns ANVIL_OK; what the game's parser makes of the
+     * arguments is the game's (a value an effect does not take is a line in
+     * error.log and an effect left out).
+     *
+     * The service keeps each effect it has built, by name and arguments, and
+     * runs it again from there: the first run of a new set of arguments costs
+     * the game's parser. It keeps 256 sets; past that the one unused longest
+     * goes. A plugin that passes computed numbers should round them to few
+     * values.
+     *
+     * A random choice inside the effect (random_list, random) comes from a
+     * seed the service derives from the date, or from the scope of the
+     * caller's effect, and from the place of the run in the callback: the
+     * same on every client.
+     *
+     * Results, in the order they are checked:
+     *   INVALID_ARGUMENT  NULL arguments, a size that does not cover country,
+     *                     or a caller the core does not know
+     *   WRONG_KIND        the caller has affects_gameplay = false
+     *   WRONG_PHASE       not inside the caller's own Day end callback or
+     *                     execute
+     *   LIMIT             more than 16 arguments, or a run from inside a run
+     *                     more than 4 deep
+     *   INVALID_ARGUMENT  a name or a value that is not as above, the same
+     *                     argument twice, or not exactly one of province and
+     *                     country
+     *   UNSUPPORTED       a province, without anvil-game.world to check it:
+     *                     no anvil-game 1.29, or a save that loads (an
+     *                     on_startup effect), when the world is closed
+     *   NOT_FOUND         no scripted effect of that name, no country with
+     *                     that tag, or no province with that ID
+     *   OUT_OF_MEMORY */
+    AnvilResult (*run)(AnvilPlugin *self, const AnvilScriptRun *run);
+} AnvilScriptScriptedEffectsService;
 
 #ifdef __cplusplus
 }

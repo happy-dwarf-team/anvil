@@ -163,6 +163,8 @@ pub const ANVIL_SCRIPT_DAY_END_SERVICE: &[u8; 21] = b"anvil-script.day_end\0";
 pub const ANVIL_SCRIPT_DAY_END_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_SCRIPT_DAY_NEW_MONTH: u32 = 1;
 pub const ANVIL_SCRIPT_DAY_NEW_YEAR: u32 = 2;
+pub const ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE: &[u8; 30] = b"anvil-script.scripted_effects\0";
+pub const ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_LOG_THROTTLE_ID: &[u8; 19] = b"anvil-log-throttle\0";
 pub const ANVIL_LOG_MESSAGES_SERVICE: &[u8; 28] = b"anvil-log-throttle.messages\0";
 pub const ANVIL_LOG_MESSAGES_SERVICE_VERSION: u32 = 1;
@@ -2991,6 +2993,86 @@ const _: () = {
     [
         "Offset of field: AnvilScriptDayEndService::subscribe",
     ][::core::mem::offset_of!(AnvilScriptDayEndService, subscribe) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilScriptArgument {
+    pub name: *const core::ffi::c_char,
+    pub value: *const core::ffi::c_char,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of AnvilScriptArgument",
+    ][::core::mem::size_of::<AnvilScriptArgument>() - 16usize];
+    [
+        "Alignment of AnvilScriptArgument",
+    ][::core::mem::align_of::<AnvilScriptArgument>() - 8usize];
+    [
+        "Offset of field: AnvilScriptArgument::name",
+    ][::core::mem::offset_of!(AnvilScriptArgument, name) - 0usize];
+    [
+        "Offset of field: AnvilScriptArgument::value",
+    ][::core::mem::offset_of!(AnvilScriptArgument, value) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilScriptRun {
+    pub size: u32,
+    pub argument_count: u32,
+    pub effect: *const core::ffi::c_char,
+    pub arguments: *const AnvilScriptArgument,
+    pub province: i32,
+    pub country: [core::ffi::c_char; 4usize],
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AnvilScriptRun"][::core::mem::size_of::<AnvilScriptRun>() - 32usize];
+    ["Alignment of AnvilScriptRun"][::core::mem::align_of::<AnvilScriptRun>() - 8usize];
+    [
+        "Offset of field: AnvilScriptRun::size",
+    ][::core::mem::offset_of!(AnvilScriptRun, size) - 0usize];
+    [
+        "Offset of field: AnvilScriptRun::argument_count",
+    ][::core::mem::offset_of!(AnvilScriptRun, argument_count) - 4usize];
+    [
+        "Offset of field: AnvilScriptRun::effect",
+    ][::core::mem::offset_of!(AnvilScriptRun, effect) - 8usize];
+    [
+        "Offset of field: AnvilScriptRun::arguments",
+    ][::core::mem::offset_of!(AnvilScriptRun, arguments) - 16usize];
+    [
+        "Offset of field: AnvilScriptRun::province",
+    ][::core::mem::offset_of!(AnvilScriptRun, province) - 24usize];
+    [
+        "Offset of field: AnvilScriptRun::country",
+    ][::core::mem::offset_of!(AnvilScriptRun, country) - 28usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilScriptScriptedEffectsService {
+    pub size: u32,
+    pub run: ::core::option::Option<
+        unsafe extern "C" fn(
+            self_: *mut AnvilPlugin,
+            run: *const AnvilScriptRun,
+        ) -> AnvilResult,
+    >,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of AnvilScriptScriptedEffectsService",
+    ][::core::mem::size_of::<AnvilScriptScriptedEffectsService>() - 16usize];
+    [
+        "Alignment of AnvilScriptScriptedEffectsService",
+    ][::core::mem::align_of::<AnvilScriptScriptedEffectsService>() - 8usize];
+    [
+        "Offset of field: AnvilScriptScriptedEffectsService::size",
+    ][::core::mem::offset_of!(AnvilScriptScriptedEffectsService, size) - 0usize];
+    [
+        "Offset of field: AnvilScriptScriptedEffectsService::run",
+    ][::core::mem::offset_of!(AnvilScriptScriptedEffectsService, run) - 8usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

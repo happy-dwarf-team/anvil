@@ -216,3 +216,152 @@ size = 54
 rva = 0xBB27C2
 sha256 = "76DEE15501D63421D8CCF82893E821921CF2C8406D6A835FD737A34BF1E49A02"
 size = 54
+
+# --- a mod's scripted effects (docs/adr/0018-scripted-effect-runs.md) ---
+# What the game does when a script names a scripted effect, function by
+# function: the template by its name, the effect object and its arguments, its
+# children from the game's parser, the validation, and a scope to execute it on.
+
+[symbol.scripted_effect_templates]
+# the prologue, the load of the instance pointer and its test
+sha256 = "236DC08EC9DE789E3ABE460238833532FCF54E4700A7807A7CDE837122E6808D"
+size = 25
+any = [18, 19, 20, 21]
+memory = "code"
+signature = "void* ()"
+note = "the database of scripted effect templates (common/scripted_effects), made on the first call"
+build."eu4-1.37.5-steam-win64" = { rva = 0xACB870 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xACA400 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xACA400 }
+
+[symbol.scripted_effect_find]
+# the whole function: a hash of the name, the map's find, the null template for an unknown name,
+# and the destruction of the name it got by value
+sha256 = "824E703811AD573C278AA7820735D54BC360F7758CF73708B98AC6EA23BCD523"
+size = 170
+any = [102, 103, 104, 105, 137, 138, 139, 140, 142, 143, 144, 145]
+memory = "code"
+signature = "void* (void* templates, void* name)"
+note = "a scripted effect's template by name (templates, the game's string by value, which the callee destroys); an unknown name gives the null template, whose validity slot answers false"
+build."eu4-1.37.5-steam-win64" = { rva = 0xACC3C0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xACAF50 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xACAF50 }
+
+[symbol.scripted_effect_make_site]
+# asks the template whether it is valid (vtable slot 0x40), then allocates 0x80 bytes for the effect
+sha256 = "17C34139F70BF7D64FE668E4BB2B3D13E1108F5C35A4A9D929A7548C95029061"
+size = 18
+memory = "code"
+values.valid = { at = 8, size = 1, is = 0x40 }
+values.size = { at = 14, size = 4, is = 0x80 }
+note = "the member reader's branch for a scripted effect: a template is usable when its vtable slot 0x40 answers true; a scripted effect's object is 0x80 bytes"
+build."eu4-1.37.5-steam-win64" = { rva = 0x5E4E36 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x5E4906 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x5E4906 }
+
+[symbol.scripted_effect_ctor]
+# the whole function: the effect constructor, the vtable, an empty key (+0x38), the array of
+# arguments (+0x58), the wanted result (+0x70) and the template (+0x78)
+sha256 = "EF2407D53A22FAE2D93079FC9EF614138E99374DD630BF7FC936499091E28D95"
+size = 93
+any = [17, 18, 19, 20, 26, 27, 28, 29, 36, 37, 38, 39]
+memory = "code"
+signature = "void* (void* effect, void* scripted_effect_template)"
+values.arguments = { at = 62, size = 1, is = 0x58 }
+note = "the scripted effect's constructor (effect, template): its arguments are an array of pairs of the game's strings at effect+0x58"
+build."eu4-1.37.5-steam-win64" = { rva = 0xDD3BF0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xDD2340 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xDD2340 }
+
+[symbol.argument_append]
+# the whole function: it moves both strings of the pair into the array and leaves the pair empty
+sha256 = "AA728E4BB27AA5E08A29663FCDCF7AE4FBD31B6F3056D7DB2E53BA40C5B6C07E"
+size = 203
+any = [66, 67, 68, 69, 80, 81, 82, 83]
+memory = "code"
+signature = "void (void* arguments, void* pair)"
+note = "the array of argument pairs, append (array, pair of two of the game's strings): the strings are moved out of the pair, so the array owns their memory"
+build."eu4-1.37.5-steam-win64" = { rva = 0xB9DE40 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xB9C5F0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xB9C5F0 }
+
+[symbol.scripted_effect_build]
+# the prologue: two register saves, five pushes, the frame pointer, 0x9D0 bytes of locals and two more moves
+sha256 = "64AC0102F05676CAE07BF920EC37B048459487D8A5D8CE0070C5CAF80F18FD23"
+size = 42
+memory = "code"
+signature = "void (void* effect)"
+note = "builds a scripted effect's children: the template's source with the effect's arguments put in, read by the game's parser into the effect"
+build."eu4-1.37.5-steam-win64" = { rva = 0xDD47B0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xDD2F00 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xDD2F00 }
+
+[symbol.effect_validate]
+# the whole function: the effect's vtable slot 0x50, then itself for every child (effect+0x10 to +0x18)
+sha256 = "F511AD05F2A3F551EB17BFF2D35517633D97A791BA9F61355F558B3B0AAAB86D"
+size = 62
+memory = "code"
+signature = "void (void* effect)"
+note = "an effect's validation after parsing, for itself and its children: what the game runs on every effect it has read before the effect may execute"
+build."eu4-1.37.5-steam-win64" = { rva = 0x5EDDD0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x5ED8A0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x5ED8A0 }
+
+[symbol.scope_ctor]
+# the whole function: the tag (+0x2C), the vtable, root, from and previous scope as itself,
+# the province (+0x28), no override tag, empty lists and the seed three times (+0x38, +0x3C, +0x40)
+sha256 = "2807CBD6386575D2257DBE60CCC054858589FCB7348918E7616681940B9E4D13"
+size = 185
+any = [7, 8, 9, 10]
+memory = "code"
+signature = "void* (void* scope, unsigned long long tag, int province, int seed)"
+values.tag = { at = 3, size = 1, is = 0x2C }
+values.province = { at = 38, size = 1, is = 0x28 }
+values.seed = { at = 176, size = 1, is = 0x38 }
+note = "the script scope's constructor (scope, country tag by value, province, seed): a scope of its own root with nothing else in it"
+build."eu4-1.37.5-steam-win64" = { rva = 0x94590 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x945C0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x945C0 }
+
+[symbol.scope_dtor]
+# the prologue, the first owned sub-scope's destruction and its size, 0xD0
+sha256 = "8E1CF1632D52B80B72242EAFF1F117DA3E0360446D9F038D30C86701BC307D83"
+size = 38
+memory = "code"
+signature = "void (void* scope)"
+values.size = { at = 34, size = 4, is = 0xD0 }
+note = "the script scope's destructor: frees the sub-scopes and lists the scope owns; a scope is 0xD0 bytes"
+build."eu4-1.37.5-steam-win64" = { rva = 0x947F0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x94820 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x94820 }
+
+[symbol.country_tag_find]
+# the prologue and the answer for an empty text: the tag "---", not valid
+sha256 = "9E0B7A529B5DEDFAB93AACADC26D6636673AA587AEFD019300AAA34DB6620313"
+size = 53
+memory = "code"
+signature = "void* (void* countries, void* tag, const char* text, bool exact)"
+note = "a country's tag from its three letters (countries, the 8-byte tag to write, text, exact case): an unknown text gives the tag of three dashes with its valid byte (+7) clear"
+build."eu4-1.37.5-steam-win64" = { rva = 0x286120 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x2860D0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x2860D0 }
+
+[symbol.country_database_site]
+memory = "code"
+values.countries = { at = 3, rip_relative = 7, type = "void*" }
+note = "a load of the country database's instance pointer (the same place anvil-game reads it)"
+
+[symbol.country_database_site.build."eu4-1.37.5-steam-win64"]
+rva = 0x75B78A
+sha256 = "1C5D55424325E744B8CE5C5F522B329C57999D9D9782F27C29A7B013DFF10FAE"
+size = 7
+
+[symbol.country_database_site.build."eu4-1.37.5.2-gog-win64"]
+rva = 0x75A94A
+sha256 = "1006EA40911300A91790CF3505B3B50ACD7CBC89576C8927351D576EBB4543C7"
+size = 7
+
+[symbol.country_database_site.build."eu4-1.37.5.0-gog-win64"]
+rva = 0x75A94A
+sha256 = "1006EA40911300A91790CF3505B3B50ACD7CBC89576C8927351D576EBB4543C7"
+size = 7
