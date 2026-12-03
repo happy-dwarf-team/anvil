@@ -159,4 +159,27 @@ LoadState cannot_load(std::string reason);
 // without the mod's name, which the detail already says.
 std::string reason_text(const i18n::Message& reason);
 
+// ADR 0023 in the words of docs/ui-forge-2.md (§6.6, §7): what both apps say of
+// the player's own choices over a settings profile, in the player's language.
+//
+// The profile under the player's own choices as the selector names it:
+// "Automatic (Default)", or a profile's label.
+std::string profile_base_label(const PluginSnap& plugin);
+// The line under the selector. Without choices of the player's own: why
+// Automatic chose its profile, and that a change of their own makes it Custom
+// while the rest keeps following the profile. With them: "Custom: your own
+// choices. They differ from Automatic (Default) in 3 places."
+std::string profile_line(const PluginSnap& plugin);
+// After a setting's control. The player's own value: "changed by you · default:
+// 16", or over a value the profile gives, which a Reset goes back to, "changed
+// by you · Fixture mod 2: 20". A value the profile gives over the default: "set
+// by Fixture mod 2 · default: 16". "" for a value that is the default.
+// `shown_default` and `shown_underneath` are the two values as the app shows them.
+std::string setting_source_note(const PluginSnap& plugin, const SettingSnap& setting, const std::string& shown_default,
+                                const std::string& shown_underneath);
+// On a module's row: "changed by you" for a switch of the player's own, "on by
+// Fixture mod 2" or "off by ..." where the profile set it against plugin.toml's
+// `default`, "" otherwise.
+std::string module_source_fact(const PluginSnap& plugin, const ModuleSnap& module);
+
 }  // namespace anvil::ui

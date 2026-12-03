@@ -636,6 +636,56 @@ PluginSnap profiled(const std::string& own_x = "") {
 }
 
 void selector_tests() {
+    run("profiles: the words for the player's own choices over a profile (ADR 0023, Forge 2)", [] {
+        // Under Automatic with nothing of the player's own: why, and what a change does.
+        PluginSnap p = profiled();
+        p.profile.reason = "No profile matches.";
+        CHECK(profile_base_label(p) == "Automatic (Default)");
+        CHECK(profile_line(p) == "No profile matches. A change of your own makes it Custom; the rest keeps following the profile.");
+        // A value the profile gives over the default names the profile; the selector on Automatic says nothing.
+        CHECK(setting_source_note(p, p.settings[1], "1", "2") == "set by Default \xC2\xB7 default: 1");
+        CHECK(setting_source_note(p, p.settings[0], "Automatic (Default)", "Automatic (Default)").empty());
+        // A module the profile set against the plugin's default says so; one at its default says nothing.
+        CHECK(module_source_fact(p, p.modules[0]).empty() && module_source_fact(p, p.modules[1]) == "off by Default");
+        p.modules[1].default_on = false;
+        p.modules[1].saved.on = true;
+        CHECK(module_source_fact(p, p.modules[1]) == "on by Default");
+
+        // One value of the player's own: Custom, counted against the profile underneath.
+        PluginSnap own = profiled("5");
+        CHECK(profile_line(own) == "Custom: your own choices. They differ from Automatic (Default) in 1 place.");
+        own.profile.own = 3;
+        own.profile.differs = 3;
+        CHECK(profile_line(own) == "Custom: your own choices. They differ from Automatic (Default) in 3 places.");
+        own.profile.differs = 0;
+        CHECK(profile_line(own) == "Custom: your own choices. They match Automatic (Default) now.");
+        // A Reset goes back to the profile's value, so the note names it; over the default it says "default".
+        CHECK(setting_source_note(own, own.settings[1], "1", "2") == "changed by you \xC2\xB7 Default: 2");
+        own.settings[1].underneath = "1";
+        CHECK(setting_source_note(own, own.settings[1], "1", "1") == "changed by you \xC2\xB7 default: 1");
+        CHECK(setting_source_note(own, own.settings[0], "Automatic (Default)", "Automatic (Default)") ==
+              "changed by you \xC2\xB7 default: Automatic (Default)");
+        own.modules[0].own = true;
+        CHECK(module_source_fact(own, own.modules[0]) == "changed by you");
+        // Over a profile the player named, the line counts against that profile.
+        own.profile.differs = 2;
+        own.profile.base = "\"big\"";
+        own.profile.underneath = "big";
+        own.profile.underneath_label = "Big mods";
+        CHECK(profile_base_label(own) == "Big mods");
+        CHECK(profile_line(own) == "Custom: your own choices. They differ from Big mods in 2 places.");
+        // A source that does not say which profile is underneath (a core before 1.29): Automatic's.
+        own.profile.base.clear();
+        own.profile.underneath_label.clear();
+        CHECK(profile_base_label(own) == "Automatic (Default)");
+
+        // Without a profile: the player's own value against the default, and nothing for a module at its default.
+        PluginSnap plain = plugin("q");
+        plain.settings = {setting("x", "5", "1")};
+        plain.modules = {module("m"), module("n", false)};
+        CHECK(setting_source_note(plain, plain.settings[0], "1", "1") == "changed by you \xC2\xB7 default: 1");
+        CHECK(module_source_fact(plain, plain.modules[0]).empty() && module_source_fact(plain, plain.modules[1]) == "changed by you");
+    });
     run("profiles: a profile's value is set by profile, not changed, and has no reset", [] {
         const PluginSnap p = profiled();
         CHECK(profile_selector(p) == &p.settings[0] && profile_selector(plugin("q")) == nullptr);

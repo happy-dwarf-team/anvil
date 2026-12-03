@@ -195,4 +195,55 @@ std::string reason_text(const i18n::Message& reason) {
     return i18n::text(reason.code == "from_mod" && reason.args.size() == 3 ? reason.args[2] : reason);
 }
 
+namespace {
+
+// The profile underneath by its label: the one Automatic gives while the source
+// does not say which is underneath (a core before 1.29).
+const std::string& underneath_label(const ProfileSnap& profile) {
+    return profile.underneath_label.empty() ? profile.automatic_label : profile.underneath_label;
+}
+
+}  // namespace
+
+std::string profile_base_label(const PluginSnap& plugin) {
+    const ProfileSnap& profile = plugin.profile;
+    const std::string& label = underneath_label(profile);
+    if (profile.base.empty() || profile.base == profile.auto_value) return i18n::trf("Automatic ({0})", {label});
+    return label;
+}
+
+std::string profile_line(const PluginSnap& plugin) {
+    const ProfileSnap& profile = plugin.profile;
+    if (profile.own == 0) {
+        return profile.reason + " " + i18n::tr("A change of your own makes it Custom; the rest keeps following the profile.");
+    }
+    const std::string base = profile_base_label(plugin);
+    if (profile.differs == 0) return i18n::trf("Custom: your own choices. They match {0} now.", {base});
+    return i18n::trn("Custom: your own choices. They differ from {1} in {0} place.|"
+                     "Custom: your own choices. They differ from {1} in {0} places.",
+                     static_cast<long long>(profile.differs), {base});
+}
+
+std::string setting_source_note(const PluginSnap& plugin, const SettingSnap& setting, const std::string& shown_default,
+                                const std::string& shown_underneath) {
+    // The value under the player's own, or the saved one, is the profile's and not the default.
+    const bool profiled = plugin.profile.active() && !setting.selector;
+    if (setting.own) {
+        if (profiled && setting.underneath != setting.default_value) {
+            return i18n::trf("changed by you · {0}: {1}", {underneath_label(plugin.profile), shown_underneath});
+        }
+        return i18n::trf("changed by you · default: {0}", {shown_default});
+    }
+    if (profiled && setting.by_profile && setting.saved != setting.default_value) {
+        return i18n::trf("set by {0} · default: {1}", {underneath_label(plugin.profile), shown_default});
+    }
+    return {};
+}
+
+std::string module_source_fact(const PluginSnap& plugin, const ModuleSnap& module) {
+    if (module.own) return i18n::tr("changed by you");
+    if (!plugin.profile.active() || !module.by_profile || module.saved.on == module.default_on) return {};
+    return i18n::trf(module.saved.on ? i18n::N_("on by {0}") : i18n::N_("off by {0}"), {underneath_label(plugin.profile)});
+}
+
 }  // namespace anvil::ui
