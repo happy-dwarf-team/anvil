@@ -290,6 +290,62 @@ int main() {
         }
     });
 
+    run("harmful and cleared marks (ADR 0016 A1, A5)", [] {
+        const std::string crash = "\"kind\": \"crash\"";
+        const std::string withdrawal_reason = "\"reason\": \"Crashes on load with another plugin.\"";
+        const std::string block_reason = "\"reason\": \"Sends Steam session files to a remote server.\"";
+        const std::string cleared = ", \"cleared\": {\"date\": \"2026-12-04\", \"reason\": \"The report was wrong.\"}";
+
+        // A block holds its hash; a crash withdrawal does not; a security one marked harmful does.
+        trusted::List list = *trusted::parse_list(fixture()).list;
+        std::optional<trusted::HarmfulMark> mark = list.harmful(kBlockedHash);
+        CHECK(mark && mark->why == trusted::HarmfulMark::Why::Blocked && mark->id == "free-ducats" && mark->version.empty());
+        CHECK(mark && mark->date == "2026-12-01" && mark->reason == "Sends Steam session files to a remote server.");
+        CHECK(!list.harmful(kOldHash) && !list.harmful(kNewHash) && !list.harmful("") && !list.withdrawn(kOldHash)->harmful);
+        list = *trusted::parse_list(changed(crash, "\"kind\": \"security\", \"harmful\": true")).list;
+        mark = list.harmful(kOldHash);
+        CHECK(mark && mark->why == trusted::HarmfulMark::Why::Withdrawn && mark->id == "demo" && mark->version == "1.0.0");
+        CHECK(mark && mark->reason == "Crashes on load with another plugin." && list.withdrawn(kOldHash)->harmful);
+        CHECK(!trusted::parse_list(changed(crash, "\"kind\": \"security\", \"harmful\": false")).list->harmful(kOldHash));
+        CHECK(std::string(trusted::why_name(trusted::HarmfulMark::Why::Blocked)) == "blocked" &&
+              std::string(trusted::why_name(trusted::HarmfulMark::Why::Withdrawn)) == "withdrawn");
+        CHECK(refused(changed(crash, "\"kind\": \"crash\", \"harmful\": true"), "harmful goes only with kind security"));
+        CHECK(refused(changed(crash, "\"kind\": \"security\", \"harmful\": 1"), "harmful is not true or false"));
+
+        // A cleared withdrawal: no withdrawal, no hold, the version still listed; facts_of says it was taken back.
+        list = *trusted::parse_list(changed(withdrawal_reason, withdrawal_reason + cleared)).list;
+        CHECK(list.withdrawn(kOldHash) == nullptr && list.listed(kOldHash) && !list.harmful(kOldHash));
+        std::optional<trusted::Cleared> c = list.cleared(kOldHash);
+        CHECK(c && c->date == "2026-12-04" && c->reason == "The report was wrong.");
+        const trusted::ListedVersion& old = *list.listed(kOldHash)->version;
+        CHECK(!old.withdrawn && old.cleared_withdrawal && old.cleared_withdrawal->kind == trusted::WithdrawalKind::Crash);
+        trusted::HashFacts f = trusted::facts_of(kOldHash, "", list);
+        CHECK(!f.withdrawn && f.cleared && f.cleared->reason == "The report was wrong.");
+        CHECK(!list.cleared(kNewHash) && !list.cleared(kBlockedHash) && !list.cleared(""));
+        list = *trusted::parse_list(changed(crash, "\"kind\": \"security\", \"harmful\": true" + cleared)).list;
+        CHECK(!list.harmful(kOldHash) && list.cleared(kOldHash));
+
+        // A cleared block: not blocked, not held, and its hash stays unlisted.
+        list = *trusted::parse_list(changed(block_reason, block_reason + cleared)).list;
+        CHECK(list.blocked_hash(kBlockedHash) == nullptr && !list.harmful(kBlockedHash) && !list.listed(kBlockedHash));
+        CHECK(list.blocked.empty() && list.cleared_blocks.size() == 1 && list.cleared(kBlockedHash));
+        f = trusted::facts_of(kBlockedHash, "", list);
+        CHECK(!f.blocked && f.cleared && f.source.level == trusted::Level::None);
+        // Its hash still counts for uniqueness.
+        CHECK(refused(changed(block_reason, block_reason + cleared).replace(
+                          changed(block_reason, block_reason + cleared).find(kBlockedHash), 64, kNewHash),
+                      "its hash is there twice"));
+
+        // `cleared` as update.py writes it.
+        CHECK(refused(changed(block_reason, block_reason + ", \"cleared\": {\"date\": \"2026-11-30\", \"reason\": \"x\"}"),
+                      "date is before the mark's"));
+        CHECK(refused(changed(withdrawal_reason, withdrawal_reason + ", \"cleared\": {\"date\": \"2026-12-04\"}"),
+                      "reason is missing"));
+        CHECK(refused(changed(withdrawal_reason, withdrawal_reason + ", \"cleared\": \"2026-12-04\""), "cleared: not an object"));
+        CHECK(refused(changed(block_reason, block_reason + ", \"cleared\": {\"date\": \"2026-12-04\", \"reason\": \"\"}"),
+                      "reason is not one line"));
+    });
+
     run("the built-in copy: this build's catalog/trusted.json, or an empty list until it exists", [] {
         const fs::path file = fs::path(ANVIL_SOURCE_DIR) / "catalog" / "trusted.json";
         const trusted::ParseResult r = trusted::parse_list(trusted::built_in_json());

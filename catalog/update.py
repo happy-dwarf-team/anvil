@@ -8,6 +8,10 @@ catalog/trusted.json, the team's trusted list (ADR 0016, design §14.2).
         withdraw a listed version; a pin of it moves to the newest version left
     python catalog/update.py --block <folder> [--workshop N] --reason "..."
         block the folder hash of a harmful plugin version that was never listed
+    python catalog/update.py --withdraw <id> <version> --kind security --harmful --reason "..."
+        withdraw a listed version that is malicious: Anvil holds it (ADR 0016 A1, A2)
+    python catalog/update.py --clear <hash> --reason "..."
+        take back a withdrawal or a block the team got wrong (ADR 0016 A5)
     python catalog/update.py --check --base F
         verify every pin and the trusted list against the base commit's, as CI does
     python catalog/update.py --check --all [--report F]
@@ -37,7 +41,9 @@ downloaded and verified: the release asset and its SHA-256, the attestation with
 the repository id, signer workflow, GitHub-hosted runner and commit pinned, the
 tag's commit, the zip's layout and folder hash, plugin.toml and symbols.toml,
 the `basis` rules and, for a `reviewed` version, an immutable release. A
-withdrawal, a withdrawn version or a blocked entry can never be removed.
+withdrawal, a withdrawn version or a blocked entry can never be removed; neither can
+`harmful` (only on a `security` withdrawal) or `cleared`, and a cleared mark never
+changes again (ADR 0016 A1, A5).
 `--all` verifies every version that is not withdrawn (a reviewed one as an
 immutable release) and looks each
 plugin's repository up by its id; the rules that compare with the base need
@@ -580,8 +586,15 @@ def version_problems(version: object, where: str) -> list[str]:
         problems.append(f"{where}: basis is not one of {', '.join(BASES)}")
     if "withdrawn" in version:
         withdrawn = version["withdrawn"]
-        sub = keys_problems(withdrawn, f"{where}.withdrawn", ("date", "kind", "reason"))
+        sub = keys_problems(withdrawn, f"{where}.withdrawn", ("date", "kind", "reason"), ("harmful", "cleared"))
         if not sub:
+            if "harmful" in withdrawn and withdrawn["harmful"] is not True:
+                sub.append(f"{where}.withdrawn: harmful is true or absent")
+            elif "harmful" in withdrawn and withdrawn["kind"] != "security":
+                sub.append(f"{where}.withdrawn: harmful goes only with kind security (malice with evidence, "
+                           "ADR 0016 A1)")
+            if "cleared" in withdrawn:
+                sub += cleared_problems(withdrawn["cleared"], f"{where}.withdrawn.cleared", withdrawn["date"])
             if not valid_date(withdrawn["date"]):
                 sub.append(f"{where}.withdrawn: date is not a date (YYYY-MM-DD)")
             elif valid_date(version["listed"]) and withdrawn["date"] < version["listed"]:
@@ -592,6 +605,30 @@ def version_problems(version: object, where: str) -> list[str]:
                 sub.append(f"{where}.withdrawn: reason is not one line of 1 to {MAX_REASON} characters")
         problems += sub
     return problems
+
+
+def cleared_problems(cleared: object, where: str, marked: object) -> list[str]:
+    """ADR 0016 A5: {"date", "reason"} on a withdrawal or a block, the date not before the mark's."""
+    problems = keys_problems(cleared, where, ("date", "reason"))
+    if problems:
+        return problems
+    if not valid_date(cleared["date"]):
+        problems.append(f"{where}: date is not a date (YYYY-MM-DD)")
+    elif valid_date(marked) and cleared["date"] < marked:
+        problems.append(f"{where}: date is before the mark's")
+    if not valid_reason(cleared["reason"]):
+        problems.append(f"{where}: reason is not one line of 1 to {MAX_REASON} characters")
+    return problems
+
+
+def in_force(mark: dict) -> bool:
+    """A withdrawal or a block the team has not cleared (ADR 0016 A5)."""
+    return "cleared" not in mark
+
+
+def withdrawn_now(version: dict) -> bool:
+    """Withdrawn, and not cleared: a cleared withdrawal warns about nothing, and the list may approve the version."""
+    return "withdrawn" in version and in_force(version["withdrawn"])
 
 
 def plugin_problems(plugin: object, where: str) -> list[str]:
@@ -620,7 +657,7 @@ def plugin_problems(plugin: object, where: str) -> list[str]:
 
 
 def blocked_problems(entry: object, where: str) -> list[str]:
-    problems = keys_problems(entry, where, ("game", "id", "hash", "date", "reason"), ("workshop",))
+    problems = keys_problems(entry, where, ("game", "id", "hash", "date", "reason"), ("workshop", "cleared"))
     if problems:
         return problems
     if entry["game"] not in GAMES:
@@ -635,6 +672,8 @@ def blocked_problems(entry: object, where: str) -> list[str]:
         problems.append(f"{where}: date is not a date (YYYY-MM-DD)")
     if not valid_reason(entry["reason"]):
         problems.append(f"{where}: reason is not one line of 1 to {MAX_REASON} characters")
+    if "cleared" in entry:
+        problems += cleared_problems(entry["cleared"], f"{where}.cleared", entry["date"])
     return problems
 
 
@@ -708,7 +747,7 @@ def whole_file_problems(trusted: object, catalog: dict | None) -> list[str]:
                 if version["zip"]["sha256"] != entry.get("zip", {}).get("sha256"):
                     problems.append(f"{name(plugin)} {version['version']}: zip.sha256 differs from the pin in "
                                     "plugins.json")
-                if "withdrawn" in version:
+                if withdrawn_now(version):
                     problems.append(f"plugins.json pins {entry['id']} {version['version']}, which trusted.json "
                                     "withdraws; move the pin to the newest version that is not withdrawn, or "
                                     "remove it")
@@ -716,11 +755,11 @@ def whole_file_problems(trusted: object, catalog: dict | None) -> list[str]:
 
 
 def refused_hashes(trusted: dict | None) -> dict[str, str]:
-    """The folder hashes the catalog never pins: withdrawn versions and blocked entries."""
+    """The folder hashes the catalog never pins: withdrawn versions and blocked entries, unless cleared."""
     if not trusted:
         return {}
-    refused = {v["hash"]: "withdrawn" for p in trusted["plugins"] for v in p["versions"] if "withdrawn" in v}
-    refused.update({b["hash"]: "blocked" for b in trusted["blocked"]})
+    refused = {v["hash"]: "withdrawn" for p in trusted["plugins"] for v in p["versions"] if withdrawn_now(v)}
+    refused.update({b["hash"]: "blocked" for b in trusted["blocked"] if in_force(b)})
     return refused
 
 
@@ -748,9 +787,13 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
 
     # Withdrawals and blocks are final (ADR 0016 point 7).
     head_blocked = {b["hash"] for b in trusted["blocked"]}
+    head_blocks = {b["hash"]: b for b in trusted["blocked"]}
     for entry in (base or {}).get("blocked", []):
         if entry["hash"] not in head_blocked:
             problems.append(f"blocked {entry['game']}/{entry['id']} {entry['hash']} is removed; a block is final")
+        elif "cleared" in entry and head_blocks[entry["hash"]] != entry:
+            problems.append(f"blocked {entry['game']}/{entry['id']} {entry['hash']}: it is cleared, and a cleared "
+                            "block never changes (ADR 0016 A5)")
     base_hashes = {v["hash"]: f"{name(p)} {v['version']}" for p in (base or {}).get("plugins", [])
                    for v in p["versions"]}
     base_blocked = {b["hash"] for b in (base or {}).get("blocked", [])}
@@ -771,6 +814,12 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
                 problems.append(f"{where}: its withdrawal is removed; a withdrawal is final")
             elif new["hash"] != version["hash"]:
                 problems.append(f"{where}: the hash of a withdrawn version changed")
+            elif "cleared" in version["withdrawn"] and new["withdrawn"] != version["withdrawn"]:
+                problems.append(f"{where}: its withdrawal is cleared, and a cleared withdrawal never changes "
+                                "(ADR 0016 A5)")
+            elif version["withdrawn"].get("harmful") and not new["withdrawn"].get("harmful"):
+                problems.append(f"{where}: harmful is removed; a security withdrawal may gain it, never lose it "
+                                "(a mistake is cleared: --clear)")
 
     to_verify: list[ToVerify] = []
     renamed: list[dict] = []
@@ -812,7 +861,7 @@ def base_problems(trusted: dict, base: dict | None, catalog: dict | None,
             if changed:
                 problems.append(f"{where}: its {', '.join(changed)} changed; a listed version never changes except "
                                 "for its withdrawal (list a new version instead)")
-            elif new_workflow and not new_repository and "withdrawn" not in version:
+            elif new_workflow and not new_repository and not withdrawn_now(version):
                 # A new signer workflow: the versions that stay must be attested by it too.
                 to_verify.append(ToVerify(plugin, version, False))
     return problems, to_verify, renamed
@@ -1121,6 +1170,8 @@ def withdraw(args: argparse.Namespace, catalog: dict, trusted: dict | None) -> i
     if "withdrawn" in version:
         raise SystemExit(f"{plugin_id} {text} is already withdrawn")
     version["withdrawn"] = {"date": today(), "kind": args.kind, "reason": args.reason}
+    if args.harmful:
+        version["withdrawn"]["harmful"] = True
     entries = [e for e in catalog["plugins"] if e["id"] == plugin_id]
     problems: list[str] = []
     if not entries:
@@ -1128,7 +1179,7 @@ def withdraw(args: argparse.Namespace, catalog: dict, trusted: dict | None) -> i
     elif entries[0].get("version") != text:
         pin_note = f"{entries[0].get('version')} (unchanged)"
     else:
-        remaining = [v for v in plugin["versions"] if "withdrawn" not in v]
+        remaining = [v for v in plugin["versions"] if not withdrawn_now(v)]
         if remaining:
             target = remaining[0]
             fill_pin(entries[0], target["zip"]["url"], download(target["zip"]["url"], MAX_ZIP_BYTES))
@@ -1149,22 +1200,27 @@ def withdraw(args: argparse.Namespace, catalog: dict, trusted: dict | None) -> i
         return 1
     write_json(args.catalog, catalog)
     write_json(args.trusted, trusted)
-    print(f"{plugin_id} {text}: withdrawn ({args.kind}); catalog pin: {pin_note}")
+    harmful = ", harmful" if args.harmful else ""
+    print(f"{plugin_id} {text}: withdrawn ({args.kind}{harmful}); catalog pin: {pin_note}")
     rows = [("Version", f"{plugin_id} {text}, folder hash `{version['hash']}`, listed {version['listed']} "
                         f"(`basis` {version['basis']})"),
-            ("Kind", f"`{args.kind}`"), ("Reason", args.reason), ("Date", version["withdrawn"]["date"]),
-            ("Catalog pin", pin_note)]
+            ("Kind", f"`{args.kind}`" + (", `harmful`: Anvil holds it, so it does not load until the player "
+                                          "overrules the hold in the Manager (ADR 0016 A2)" if args.harmful else "")),
+            ("Reason", args.reason), ("Date", version["withdrawn"]["date"]), ("Catalog pin", pin_note)]
+    malice = ("\n**Of malice** (required for `harmful`, [catalog/REVIEW.md]"
+              f"({MAIN_BLOB}catalog/REVIEW.md#withdrawals-and-blocks)): _the sample, how it was obtained, what it "
+              "does._\n" if args.harmful else "")
     write_pr(args, f"chore(catalog): withdraw {plugin_id} {text}", f"""`catalog/update.py --withdraw` withdraws {plugin_id} {text} from the team's list.
 
 {MERGE_RULE}
 
 {table(rows)}
 
-A withdrawal is final: CI refuses a later pull request that removes it, and a mistake is answered by a new release.
-Anvil warns the players who run, installed or would approve this version and never revokes anything by itself.
+A withdrawal is final: CI refuses a later pull request that removes it, and a mistake is cleared (`--clear`).
+{"Anvil holds this version: the loader does not load it, and the player can overrule the hold in the Manager only." if args.harmful else "Anvil warns the players who run, installed or would approve this version and never revokes anything by itself."}
 
 ## Evidence
-
+{malice}
 The `Catalog` step takes the fast path for the withdrawal: the whole-file checks, finality against the base branch,
 and no download of the listed versions{"; the moved pin is downloaded and verified like every pin" if "→" in pin_note else ""}.
 `update.py` ran the whole-file checks before writing.
@@ -1224,6 +1280,59 @@ item or the sample, how it was obtained, what it does._
 
 **Of the hash:** `update.py --block` hashed the folder `{folder.root}` as design §14.1 does ({len(folder.files)}
 files, {size} bytes; links refused, never followed). The `Catalog` step runs the whole-file checks without downloads.
+""")
+    return 0
+
+
+def clear(args: argparse.Namespace, trusted: dict | None) -> int:
+    """`--clear <hash>`: take back a withdrawal or a block the team got wrong (ADR 0016 A5). The mark stays in the
+    file with `cleared`, for good; Anvil lifts the holds it set and warns about the version no more."""
+    if trusted is None:
+        raise SystemExit("catalog/trusted.json does not exist yet")
+    target = args.clear.lower()
+    if not fullmatch(HEX64, target):
+        raise SystemExit(f"{args.clear} is not a folder hash (64 hex digits)")
+    mark, what = None, ""
+    for plugin in trusted["plugins"]:
+        for version in plugin["versions"]:
+            if version["hash"] == target:
+                if "withdrawn" not in version:
+                    raise SystemExit(f"{target} is {name(plugin)} {version['version']}, which is not withdrawn")
+                mark, what = version["withdrawn"], f"the withdrawal of {name(plugin)} {version['version']}"
+    for entry in trusted["blocked"]:
+        if entry["hash"] == target:
+            mark, what = entry, f"the block of {entry['game']}/{entry['id']}"
+    if mark is None:
+        raise SystemExit(f"{target} is neither withdrawn nor blocked in the team's list")
+    if "cleared" in mark:
+        raise SystemExit(f"{what} is already cleared, which is final")
+    mark["cleared"] = {"date": today(), "reason": args.reason}
+    problems = whole_file_problems(trusted, None)
+    if problems:
+        print(f"clear {target}: FAIL, nothing is written")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1
+    write_json(args.trusted, trusted)
+    print(f"cleared {what} ({target})")
+    rows = [("Mark", what), ("Folder hash", f"`{target}`"), ("Marked", mark["date"]), ("Cleared", mark["cleared"]["date"]),
+            ("Reason", args.reason)]
+    write_pr(args, f"chore(catalog): clear {target[:8]}", f"""`catalog/update.py --clear` takes back {what} in the team's list (ADR 0016 A5).
+
+{MERGE_RULE}
+
+{table(rows)}
+
+The mark stays in the file with `cleared`, and a cleared mark is final: no later withdrawal or block of this hash.
+Anvil lifts the holds it set for this hash at its next signed fetch (or with the next release), warns about it no
+more, and says once "The Anvil team took back its mark". A cleared block's hash stays unlisted. Name the mark in the
+next release's notes.
+
+## Evidence
+
+**Of the mistake** (required): _why the mark was wrong._
+
+The `Catalog` step takes the fast path: the whole-file checks and finality against the base branch, no download.
 """)
     return 0
 
@@ -1703,8 +1812,8 @@ def check_trusted(trusted_path: pathlib.Path, catalog: dict,
     ok = not problems
     total = sum(len(p["versions"]) for p in trusted["plugins"])
     if everything:
-        withdrawn = [item for item in to_verify if "withdrawn" in item.version]
-        to_verify = [item for item in to_verify if "withdrawn" not in item.version]
+        withdrawn = [item for item in to_verify if withdrawn_now(item.version)]
+        to_verify = [item for item in to_verify if not withdrawn_now(item.version)]
         for item in withdrawn:
             # Nobody installs a withdrawn version through the list; after a new repository its old attestation
             # no longer matches, and a removed release is no reason to fail.
@@ -1772,9 +1881,12 @@ def main() -> int:
     parser.add_argument("--report", type=pathlib.Path, help="with --check: also write the output as Markdown")
     parser.add_argument("--withdraw", nargs=2, metavar=("ID", "VERSION"), help="withdraw a listed version")
     parser.add_argument("--kind", choices=KINDS, help="with --withdraw: why")
+    parser.add_argument("--harmful", action="store_true",
+                        help="with --withdraw --kind security: malice with evidence; Anvil holds it (ADR 0016 A1)")
+    parser.add_argument("--clear", metavar="HASH", help="take back a withdrawal or a block (ADR 0016 A5)")
     parser.add_argument("--block", metavar="FOLDER", help="block the folder hash of a harmful plugin folder")
     parser.add_argument("--workshop", help="with --block: the Workshop item it came from")
-    parser.add_argument("--reason", help="with --withdraw or --block: one line of English for players")
+    parser.add_argument("--reason", help="with --withdraw, --block or --clear: one line of English for players")
     parser.add_argument("--base-signed", type=pathlib.Path,
                         help="with --check: a folder with the base commit's keys.json, trusted.json, plugins.json "
                              "and envelopes (those it has)")
@@ -1788,8 +1900,8 @@ def main() -> int:
     parser.add_argument("--trusted", type=pathlib.Path, default=TRUSTED, help=argparse.SUPPRESS)
     parser.add_argument("--keys", type=pathlib.Path, default=KEYS, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if sum(map(bool, (args.id, args.check, args.withdraw, args.block, args.sign, args.add_key))) != 1:
-        parser.error("give one of: a plugin id, --check, --withdraw, --block, --sign, --add-key")
+    if sum(map(bool, (args.id, args.check, args.withdraw, args.block, args.clear, args.sign, args.add_key))) != 1:
+        parser.error("give one of: a plugin id, --check, --withdraw, --block, --clear, --sign, --add-key")
     if (args.base or args.all or args.report or args.base_signed) and not args.check:
         parser.error("--base, --base-signed, --all and --report go with --check")
     if args.base_signed and args.all:
@@ -1804,8 +1916,10 @@ def main() -> int:
         parser.error("--tag goes with a plugin id")
     if bool(args.kind) != bool(args.withdraw):
         parser.error("--withdraw needs --kind, and --kind goes with --withdraw")
-    if bool(args.reason) != bool(args.withdraw or args.block):
-        parser.error("--withdraw and --block need --reason, and --reason goes with them")
+    if bool(args.reason) != bool(args.withdraw or args.block or args.clear):
+        parser.error("--withdraw, --block and --clear need --reason, and --reason goes with them")
+    if args.harmful and args.kind != "security":
+        parser.error("--harmful goes with --withdraw --kind security")
     if args.workshop and not (args.block and WORKSHOP.fullmatch(args.workshop)):
         parser.error("--workshop goes with --block and is a Workshop item id")
     if args.reason and not valid_reason(args.reason):
@@ -1845,6 +1959,8 @@ def main() -> int:
             return withdraw(args, catalog, trusted)
         if args.block:
             return block(args, catalog, trusted)
+        if args.clear:
+            return clear(args, trusted)
         return list_release(args, catalog, trusted)
     except Problem as problem:
         print(f"FAIL, nothing is written: {problem}")

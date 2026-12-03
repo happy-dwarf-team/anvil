@@ -200,6 +200,18 @@ const Json& object(const Json& value, const std::string& where) {
     return value;
 }
 
+// ADR 0016 A5: {"date", "reason"}, the date not before the mark's.
+Cleared read_cleared(const Json& value, const std::string& marked, const std::string& where) {
+    object(value, where);
+    Cleared c;
+    c.date = text(value, "date", where);
+    if (!is_date(c.date)) fail(where + ": date is not a date (YYYY-MM-DD)");
+    if (c.date < marked) fail(where + ": date is before the mark's");
+    c.reason = text(value, "reason", where);
+    if (!is_reason(c.reason)) fail(where + ": reason is not one line of 1 to 500 characters");
+    return c;
+}
+
 Withdrawal read_withdrawal(const Json& value, const std::string& listed, const std::string& where) {
     object(value, where);
     Withdrawal w;
@@ -214,6 +226,12 @@ Withdrawal read_withdrawal(const Json& value, const std::string& listed, const s
     else fail(where + ": kind is not one of security, crash, gameplay, other");
     w.reason = text(value, "reason", where);
     if (!is_reason(w.reason)) fail(where + ": reason is not one line of 1 to 500 characters");
+    if (const Json* harmful = value.find("harmful")) {
+        if (!harmful->is_bool()) fail(where + ": harmful is not true or false");
+        w.harmful = harmful->as_bool();
+        if (w.harmful && w.kind != WithdrawalKind::Security) fail(where + ": harmful goes only with kind security");
+    }
+    if (const Json* cleared = value.find("cleared")) w.cleared = read_cleared(*cleared, w.date, where + ".cleared");
     return w;
 }
 
@@ -237,7 +255,10 @@ ListedVersion read_version(const Json& value, const std::string& where) {
     if (basis == "reviewed") v.basis = Basis::Reviewed;
     else if (basis == "baseline") v.basis = Basis::Baseline;
     else fail(where + ": basis is not one of reviewed, baseline");
-    if (const Json* withdrawn = value.find("withdrawn")) v.withdrawn = read_withdrawal(*withdrawn, v.listed, where + ".withdrawn");
+    if (const Json* withdrawn = value.find("withdrawn")) {
+        Withdrawal w = read_withdrawal(*withdrawn, v.listed, where + ".withdrawn");
+        (w.cleared ? v.cleared_withdrawal : v.withdrawn) = std::move(w);
+    }
     return v;
 }
 
@@ -280,6 +301,7 @@ BlockedHash read_blocked(const Json& value, const std::string& where) {
     if (!is_date(b.date)) fail(where + ": date is not a date (YYYY-MM-DD)");
     b.reason = text(value, "reason", where);
     if (!is_reason(b.reason)) fail(where + ": reason is not one line of 1 to 500 characters");
+    if (const Json* cleared = value.find("cleared")) b.cleared = read_cleared(*cleared, b.date, where + ".cleared");
     return b;
 }
 
@@ -292,7 +314,8 @@ List read_list(const Json& document) {
         list.plugins.push_back(read_plugin(plugins.items()[i], "plugins[" + std::to_string(i) + "]"));
     }
     for (size_t i = 0; i < blocked.items().size(); ++i) {
-        list.blocked.push_back(read_blocked(blocked.items()[i], "blocked[" + std::to_string(i) + "]"));
+        BlockedHash b = read_blocked(blocked.items()[i], "blocked[" + std::to_string(i) + "]");
+        (b.cleared ? list.cleared_blocks : list.blocked).push_back(std::move(b));
     }
     // What makes a lookup by hash, or a plugin, ambiguous.
     std::set<std::pair<std::string, std::string>> plugin_ids;
@@ -306,8 +329,10 @@ List read_list(const Json& document) {
             if (!hashes.insert(v.hash).second) fail(name + " " + v.version + ": its hash is there twice");
         }
     }
-    for (const BlockedHash& b : list.blocked) {
-        if (!hashes.insert(b.hash).second) fail("blocked " + b.game + "/" + b.id + ": its hash is there twice");
+    for (const auto* entries : {&list.blocked, &list.cleared_blocks}) {
+        for (const BlockedHash& b : *entries) {
+            if (!hashes.insert(b.hash).second) fail("blocked " + b.game + "/" + b.id + ": its hash is there twice");
+        }
     }
     return list;
 }
@@ -330,6 +355,8 @@ const char* kind_name(WithdrawalKind kind) {
     }
     return "other";
 }
+
+const char* why_name(HarmfulMark::Why why) { return why == HarmfulMark::Why::Withdrawn ? "withdrawn" : "blocked"; }
 
 const char* level_name(Level level) {
     switch (level) {
@@ -362,6 +389,28 @@ const BlockedHash* List::blocked_hash(std::string_view hash) const {
         if (b.game == kGame && b.hash == hash) return &b;
     }
     return nullptr;
+}
+
+std::optional<HarmfulMark> List::harmful(std::string_view hash) const {
+    if (const BlockedHash* b = blocked_hash(hash)) {
+        return HarmfulMark{HarmfulMark::Why::Blocked, b->id, "", b->date, b->reason};
+    }
+    if (const auto listing = listed(hash); listing && listing->version->withdrawn && listing->version->withdrawn->harmful) {
+        const Withdrawal& w = *listing->version->withdrawn;
+        return HarmfulMark{HarmfulMark::Why::Withdrawn, listing->plugin->id, listing->version->version, w.date, w.reason};
+    }
+    return std::nullopt;
+}
+
+std::optional<Cleared> List::cleared(std::string_view hash) const {
+    if (hash.empty()) return std::nullopt;
+    if (const auto listing = listed(hash); listing && listing->version->cleared_withdrawal) {
+        return listing->version->cleared_withdrawal->cleared;
+    }
+    for (const BlockedHash& b : cleared_blocks) {
+        if (b.game == kGame && b.hash == hash) return b.cleared;
+    }
+    return std::nullopt;
 }
 
 ParseResult parse_list(std::string_view json) {
@@ -421,6 +470,7 @@ HashFacts facts_of(std::string_view folder_hash, std::string_view declared_repos
     facts.source = source_of(folder_hash, declared_repository, list, standard);
     if (const Withdrawal* w = list.withdrawn(folder_hash)) facts.withdrawn = *w;
     if (const BlockedHash* b = list.blocked_hash(folder_hash)) facts.blocked = *b;
+    facts.cleared = list.cleared(folder_hash);
     return facts;
 }
 
