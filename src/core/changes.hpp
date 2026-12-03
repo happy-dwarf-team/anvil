@@ -1,5 +1,7 @@
 #pragma once
 
+#include "change_memory.hpp"
+
 #include <anvil/anvil_plugin.h>
 
 #include <windows.h>
@@ -135,6 +137,10 @@ inline constexpr size_t kMaxChangeBytes = 4096;
 class ChangeRegistry {
 public:
     ChangeRegistry(uintptr_t image_base, uint32_t image_size);
+    // With the memory its requests are made in instead of this process's own
+    // (change_memory.hpp): a test's, which records or refuses what a request
+    // writes. `memory` outlives the registry.
+    ChangeRegistry(uintptr_t image_base, uint32_t image_size, ChangeMemory& memory);
     // The registry lives for the process. Destroying it (tests) removes every
     // change but frees no executable memory.
     ~ChangeRegistry();
@@ -282,7 +288,6 @@ private:
     struct Dispatch;
     struct CpuStub;
     struct Plan;
-    struct Window;
 
     static void dispatch(AnvilCpuContext* cpu);
     static void dispatch_counted(AnvilCpuContext* cpu);
@@ -347,19 +352,10 @@ private:
     std::mutex notice_mutex_;  // not the registry's lock: the sink runs inside game code
     NoticeSink notice_;
     bool profile_ = false;
-    struct Arena {
-        uint8_t* base;
-        size_t used;
-        size_t size;
-    };
-    std::vector<Arena> arenas_;
     std::vector<uint8_t*> context_stubs_;  // shared copies of the context stub, never freed
-    std::unique_ptr<Window> window_;       // the room a request's window needs, made before it
+    std::unique_ptr<ChangeMemory> own_memory_;  // this process's, unless one was given
+    ChangeMemory* memory_;                      // where every request is made
 };
-
-// Writes to code/data pages with a temporary protection change and flushes the
-// instruction cache. Returns false when the protection cannot be changed.
-bool write_memory(void* address, const void* data, size_t size);
 
 // The most bytes a hook's jump takes from a code site: whole instructions
 // that cover SafetyHook's longer form, 14 bytes.
