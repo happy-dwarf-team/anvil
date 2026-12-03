@@ -43,12 +43,13 @@ use crate::sys::{
     AnvilGameCountry, AnvilGameDate, AnvilGameDiplomacyStatus, AnvilGameFlag, AnvilGameMonarch,
     AnvilGamePendingEvent, AnvilGamePlayer, AnvilGameProvince, AnvilGameRelation,
     AnvilGameStatisticPoint, AnvilGameTag, AnvilGameTimedModifier, AnvilGameUnit, AnvilGameUnitRef,
-    AnvilGameWar, AnvilGameWorldService, ANVIL_GAME_COUNTRY_OBSERVER, ANVIL_GAME_DIPLOMACY_TRUCE,
-    ANVIL_GAME_EXPLORE_COAST, ANVIL_GAME_EXPLORE_SEA, ANVIL_GAME_MONARCH_CONSORT,
-    ANVIL_GAME_MONARCH_FEMALE, ANVIL_GAME_MONARCH_HEIR, ANVIL_GAME_MONARCH_REGENCY,
-    ANVIL_GAME_MONARCH_RULER, ANVIL_GAME_PENDING_HIDDEN, ANVIL_GAME_PLAYER_OBSERVER,
-    ANVIL_GAME_PROVINCE_CITY, ANVIL_GAME_PROVINCE_COASTAL, ANVIL_GAME_PROVINCE_HRE,
-    ANVIL_GAME_PROVINCE_LAND, ANVIL_GAME_PROVINCE_STATE, ANVIL_GAME_PROVINCE_VALUE_DEVASTATION,
+    AnvilGameWar, AnvilGameWorldService, ANVIL_GAME_COUNTRIES_ALL, ANVIL_GAME_COUNTRIES_ON_MAP,
+    ANVIL_GAME_COUNTRY_OBSERVER, ANVIL_GAME_DIPLOMACY_TRUCE, ANVIL_GAME_EXPLORE_COAST,
+    ANVIL_GAME_EXPLORE_SEA, ANVIL_GAME_MONARCH_CONSORT, ANVIL_GAME_MONARCH_FEMALE,
+    ANVIL_GAME_MONARCH_HEIR, ANVIL_GAME_MONARCH_REGENCY, ANVIL_GAME_MONARCH_RULER,
+    ANVIL_GAME_PENDING_HIDDEN, ANVIL_GAME_PLAYER_OBSERVER, ANVIL_GAME_PROVINCE_CITY,
+    ANVIL_GAME_PROVINCE_COASTAL, ANVIL_GAME_PROVINCE_HRE, ANVIL_GAME_PROVINCE_LAND,
+    ANVIL_GAME_PROVINCE_STATE, ANVIL_GAME_PROVINCE_VALUE_DEVASTATION,
     ANVIL_GAME_PROVINCE_VALUE_LOCAL_AUTONOMY, ANVIL_GAME_PROVINCE_VALUE_TRADE_POWER,
     ANVIL_GAME_PROVINCE_WASTELAND, ANVIL_GAME_RELATION_ALLIANCE, ANVIL_GAME_RELATION_DEPENDENCY,
     ANVIL_GAME_RELATION_GIVING_MILITARY_ACCESS, ANVIL_GAME_RELATION_GUARANTEE,
@@ -707,6 +708,31 @@ impl World {
             || format!("world country_provinces {tag}"),
             |out, capacity, count| unsafe { f(text.as_ptr(), out, capacity, count) },
         )
+    }
+
+    /// The game's countries, in the order of its own list (anvil-game
+    /// 1.29.0): those that own no province now included (rebels, pirates,
+    /// nations to release or form, spare tags for nations made in play), and
+    /// never the observer's pseudo-country.
+    pub fn countries(&self) -> Result<Vec<Tag>> {
+        self.countries_of(ANVIL_GAME_COUNTRIES_ALL)
+    }
+
+    /// The countries that own a province now, in the order of the game's list
+    /// (anvil-game 1.29.0).
+    pub fn countries_on_map(&self) -> Result<Vec<Tag>> {
+        self.countries_of(ANVIL_GAME_COUNTRIES_ON_MAP)
+    }
+
+    fn countries_of(&self, which: u32) -> Result<Vec<Tag>> {
+        let f = function!(self.table, AnvilGameWorldService, countries)?;
+        // SAFETY: the service fills at most `capacity` tags.
+        let raw = read_list(
+            EMPTY_TAG,
+            || format!("world countries {which}"),
+            |out, capacity, count| unsafe { f(which, out, capacity, count) },
+        )?;
+        Ok(raw.iter().filter_map(Tag::from_raw).collect())
     }
 
     /// The ids of the running wars.

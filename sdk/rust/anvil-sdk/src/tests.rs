@@ -1367,11 +1367,33 @@ static FAKE_WORLD_FULL: Shared<AnvilGameWorldService> = Shared({
     table.province_key = Some(world_province_key);
     table.country_key = Some(world_country_key);
     table.supports = Some(world_supports);
+    table.countries = Some(world_countries);
     table
 });
 
 unsafe extern "C" fn world_supports(capability: u32) -> core::ffi::c_int {
     core::ffi::c_int::from((1..=4).contains(&capability))
+}
+
+// RUS and TUR, of which only RUS owns a province.
+unsafe extern "C" fn world_countries(
+    which: u32,
+    out: *mut AnvilGameTag,
+    capacity: u32,
+    count: *mut u32,
+) -> AnvilResult {
+    let all: &[&str] = match which {
+        0 => &["RUS", "TUR"],
+        1 => &["RUS"],
+        _ => return ANVIL_ERROR_INVALID_ARGUMENT,
+    };
+    unsafe {
+        *count = all.len() as u32;
+        for (i, tag) in all.iter().take(capacity as usize).enumerate() {
+            *out.add(i) = Tag::new(tag).unwrap().to_raw();
+        }
+    }
+    ANVIL_OK
 }
 
 /// A fresh host table and record; the crate's host is this one afterwards.
@@ -2061,6 +2083,7 @@ fn world_reads_grow_their_buffers_and_old_services_answer_unsupported() {
     assert_eq!(country.stability, None);
     // war_ids is in the table's size but not set; the 1.15 calls are past it.
     assert_eq!(w.war_ids().unwrap_err().code(), ErrorCode::Unsupported);
+    assert_eq!(w.countries().unwrap_err().code(), ErrorCode::Unsupported);
     assert_eq!(
         w.selected_units().unwrap_err().code(),
         ErrorCode::Unsupported
@@ -2217,6 +2240,8 @@ fn world_reads_diplomacy() {
     let w = world::World::get(&host).unwrap();
     let rus = Tag::new("RUS").unwrap();
     let tur = Tag::new("TUR").unwrap();
+    assert_eq!(w.countries().unwrap(), [rus, tur]);
+    assert_eq!(w.countries_on_map().unwrap(), [rus]);
     let alliances = w
         .country_relations(rus, world::RelationKind::Alliance)
         .unwrap();

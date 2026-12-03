@@ -384,6 +384,10 @@ typedef struct AnvilGameWarChange {
 /* AnvilGameCountry.flags */
 #define ANVIL_GAME_COUNTRY_OBSERVER 0x1u   /* the observer's pseudo-country */
 
+/* The `which` of countries (since anvil-game 1.29.0). */
+#define ANVIL_GAME_COUNTRIES_ALL 0u    /* every country of the game's list */
+#define ANVIL_GAME_COUNTRIES_ON_MAP 1u /* those that own a province now: AnvilGameCountry.province_count > 0 */
+
 /* AnvilGameCountry.values: the fields below this game build has. */
 #define ANVIL_GAME_VALUE_TREASURY 0x1u
 #define ANVIL_GAME_VALUE_STABILITY 0x2u
@@ -1015,6 +1019,16 @@ typedef struct AnvilGameWorldService {
      * does not change while the process runs; callable from any thread, also
      * outside a session. */
     int (*supports)(uint32_t capability);
+    /* Since anvil-game 1.29.0. The game's countries, in the order of its own
+     * list, as the game walks them in its updates: the tags it loaded with the
+     * game, those that own no province now included (rebels, pirates, nations
+     * a player may release or form, and the spare tags of colonial, custom and
+     * other nations made in play), and never the observer's pseudo-country.
+     * `which` ANVIL_GAME_COUNTRIES_ALL for all of them,
+     * ANVIL_GAME_COUNTRIES_ON_MAP for those that own a province now. A read
+     * walks the list once. ANVIL_ERROR_INVALID_ARGUMENT for another `which`;
+     * ANVIL_ERROR_NOT_DECLARED when a port declared its symbol absent. */
+    AnvilResult (*countries)(uint32_t which, AnvilGameTag *out, uint32_t capacity, uint32_t *count);
 } AnvilGameWorldService;
 
 /* Nonzero when `service` provides `field`. */
