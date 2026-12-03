@@ -25,6 +25,17 @@ bool list_warns_about_id(const trusted::List& list, std::string_view id);
 // withdrawn; "" for none (the overlay's "Update it in Anvil Manager").
 std::string newer_listed(const trusted::List& list, std::string_view id, std::string_view version);
 
+// The listed plugin that a plugin from a mod presents itself as, by its id or
+// by plugin.toml's `repository`, when the mod is not the Workshop item the list
+// names for that plugin and its files are no version on the list; nullptr
+// otherwise. A plugin.toml says what it likes, so this is what an approval
+// prompt can check it against, also where there is no catalog (the overlay).
+// `workshop_id` is "" for a local mod. An entry that names no Workshop item
+// says nothing of where the plugin comes from, and a listed hash is the
+// listed bytes whatever mod holds them (ADR 0016 point 19): neither is a claim.
+const trusted::ListedPlugin* imitated_listed(const trusted::List& list, std::string_view id, std::string_view repository,
+                                             std::string_view workshop_id, std::string_view hash);
+
 // The newest date a copy holds (a listing, a withdrawal or a block): the
 // "Withdrawals after {date} aren't checked" of a `schema` bump; "" for none.
 std::string newest_date(const trusted::List& list);

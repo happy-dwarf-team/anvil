@@ -1503,6 +1503,13 @@ anvil::ui::ModEntry mod_entry_of(const ModRow& m) {
     e.changes_game = m.gameplay;
     e.modules = m.modules.size();
     e.hooks = m.symbols;
+    // The overlay has no catalog: the copy of the team's list in use says which
+    // Workshop item a listed plugin comes from.
+    if (const auto& list = ui().lists.list) {
+        if (const anvil::trusted::ListedPlugin* listed = anvil::ui::imitated_listed(*list, m.id, m.repository, m.workshop_id, m.hash)) {
+            e.imitates = listed->id;
+        }
+    }
     return e;
 }
 

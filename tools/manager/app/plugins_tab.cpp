@@ -96,6 +96,11 @@ mui::ModEntry mod_entry_of(const cli::GameReport& report, const cli::GameModPlug
         e.changes_game = manifest.affects_gameplay ||
                          std::any_of(manifest.modules.begin(), manifest.modules.end(), [](const Module& mod) { return mod.affects_gameplay; });
         e.modules = manifest.modules.size();
+        // A listed plugin the catalog does not have: the team's list names its Workshop item.
+        if (const trusted::ListedPlugin* listed =
+                mui::imitated_listed(*trusted::run_copies().freshest(), m.id, manifest.repository, m.workshop_id, m.hash)) {
+            e.imitates = listed->id;
+        }
     }
     e.hooks = offered.has_symbols ? static_cast<size_t>(offered.symbols) : 0;
     return e;
