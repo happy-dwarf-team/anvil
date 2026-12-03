@@ -525,6 +525,33 @@ int main() {
         CHECK(contains(error, "cannot be approved"));
     });
 
+    run("decisions: a mod cannot supply 'anvil' or a standard plugin's id, also without the local copy", [] {
+        Playground g("withheld");
+        const fs::path a = g.mod("Mod A", "7");
+        Playground::plugin(a, "anvil-game");
+        Playground::plugin(a, "anvil");
+        ModDiscovery d = g.discover();  // no local plugins: anvil-game was removed from anvil/plugins
+        CHECK(d.plugins.size() == 2);
+        const ModPlugin* game = find(d, "anvil-game", "Mod A");
+        const ModPlugin* core = find(d, "anvil", "Mod A");
+        CHECK(game != nullptr && game->state == ModPluginState::Invalid &&
+              contains(game->reason, "one of Anvil's standard plugins"));
+        CHECK(core != nullptr && core->state == ModPluginState::Invalid && contains(core->reason, "reserved"));
+        CHECK(!approve(g, "anvil-game", "Mod A") && !approve(g, "anvil", "Mod A"));
+        // An approval written by hand does not make it loadable.
+        if (game != nullptr) {
+            write(g.anvil / "trust.toml", "[[plugin]]\nid = \"anvil-game\"\nversion = \"1.0.0\"\nmod = \"" +
+                                              game->mod.descriptor + "\"\nmod_name = \"Mod A\"\nworkshop_id = \"7\"\nhash = \"" +
+                                              game->hash + "\"\napproved = 2026-12-03T00:00:00Z\n");
+        }
+        d = g.discover();
+        CHECK(d.warnings.empty() && find(d, "anvil-game", "Mod A")->state == ModPluginState::Invalid &&
+              find(d, "anvil-game", "Mod A")->load_folder.empty());
+        // With the local copy there, the mod's is shadowed, as before.
+        d = g.discover({"anvil-game"});
+        CHECK(find(d, "anvil-game", "Mod A")->state == ModPluginState::Shadowed);
+    });
+
     run("decisions: a broken update keeps the approved copy; a broken trust.toml approves nothing", [] {
         Playground g("broken-update");
         const fs::path mod = g.mod("M");

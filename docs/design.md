@@ -122,7 +122,7 @@ Knowledge that only some plugins need (GUI tree, console, text) stays in those p
 ### 5.1 `plugin.toml` (manifest v2)
 
 ```toml
-id = "hello"                        # [a-z0-9-]+, max 64, unique, not a Windows device name (con, nul, com1, …)
+id = "hello"                        # [a-z0-9-]+, max 64, unique, not a Windows device name (con, nul, com1, …), not "anvil"
 name = "Hello"
 version = "0.1.0"                   # SemVer
 authors = ["Your Name"]
@@ -743,7 +743,7 @@ Decided in [Workshop discovery and trust](https://github.com/happy-dwarf-team/an
   - **approved:** the approval binds the id to this mod with this hash. The plugin loads from `anvil/data/anvil/approved/<id>/<hash>/`. A missing copy is one of the start plan's writes (§10): the start makes it again from the mod folder and checks it against the approved hash before any plugin loads. A copy that cannot be made leaves the plugin failed at load time, with the reason, not skipped.
   - **update pending:** the approval binds the id to this mod with another hash, and that hash's approved copy exists. The approved copy loads until the new hash is approved; this is also the case when the new version is broken.
   - **pending:** no approval, or one bound to another mod.
-  - **invalid:** the folder name is not a plugin id, or `plugin.toml` does not parse, has another id, or its entry is missing, or the folder cannot be hashed.
+  - **invalid:** the folder name is not a plugin id, or `plugin.toml` does not parse, has another id, or its entry is missing, or the folder cannot be hashed. So is a folder named `anvil` (reserved: `anvil/data/anvil` is Anvil's own data folder, and no `plugin.toml` may take the id either) or a standard plugin's id, which comes only with Anvil's release: with the local copy in `anvil/plugins` the mod's is shadowed as above, without it invalid, so no approval in `trust.toml` loads it.
 - **Loading**
   - Approved plugins go through the resolver with the local ones, from their copies (§7, §10).
   - The plugin inventory hashes each mod's plugin folder, and an approved copy it checks, with every file open and no write or delete sharing, and reads `plugin.toml`, the `symbols` and `settings` files and the entry's presence through those handles while they are open (`HeldFolder`, T3 of #545). So the manifest, symbols and settings a plugin loads with are the bytes its hash covered: a Workshop update between the hash and the reads can no longer pair an approved DLL with a manifest nobody approved, and a file added after the hash counts as missing.

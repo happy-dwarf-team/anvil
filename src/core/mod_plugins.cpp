@@ -6,6 +6,8 @@
 #include "files.hpp"
 #include "log.hpp"
 #include "plugin_hash.hpp"
+#include "plugin_id.hpp"
+#include "trusted_list.hpp"
 
 #include <windows.h>
 
@@ -39,6 +41,16 @@ void set_reason(ModPlugin& p, i18n::Message why) {
 void set_problem(ModPlugin& p, i18n::Message why) {
     p.problem = i18n::english(why);
     p.problem_why = std::move(why);
+}
+
+// An id a mod can never supply: "anvil" (Anvil's own data folder) and the ids
+// of Anvil's standard plugins, which come only with Anvil's release, also when
+// the player removed or turned off the local copy.
+bool is_withheld_id(std::string_view id) { return is_reserved_plugin_id(id) || trusted::is_standard_plugin(id); }
+
+std::string withheld_reason(std::string_view id) {
+    return is_reserved_plugin_id(id) ? "the id 'anvil' is reserved for Anvil's own data folder"
+                                     : "the id '" + std::string(id) + "' is one of Anvil's standard plugins, which come only with Anvil";
 }
 
 // The plugin as the approval in its `approval` (bound to its mod) decides it.
@@ -193,6 +205,8 @@ ModDiscovery find_mod_plugins(const fs::path& user_dir, const WhileHeld& while_h
             const HeldFolder held(folder);
             if (!is_valid_plugin_id(p.id)) {
                 set_problem(p, i18n::Message("bad_folder_id", {}));
+            } else if (is_withheld_id(p.id)) {
+                set_problem(p, withheld_reason(p.id));
             } else {
                 const ManifestResult parsed = held.ok() ? load_manifest(held) : load_manifest(folder);
                 if (!parsed.manifest) {
@@ -228,7 +242,9 @@ void decide_mod_plugins(std::vector<ModPlugin>& plugins, const TrustFile& trust,
         p.load_folder.clear();
         p.copy_missing = false;
         p.others.clear();
-        if (!is_valid_plugin_id(p.id)) {
+        // A withheld id is invalid whatever trust.toml says, so an approval cannot
+        // make it loadable; with the local copy there it stays shadowed, as before.
+        if (!is_valid_plugin_id(p.id) || (is_withheld_id(p.id) && !local_ids.contains(p.id))) {
             p.state = ModPluginState::Invalid;
             set_reason(p, p.problem_why);
             continue;

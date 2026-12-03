@@ -18,4 +18,6 @@ bool is_valid_plugin_id(std::string_view id) {
     return true;
 }
 
+bool is_reserved_plugin_id(std::string_view id) { return id == "anvil"; }
+
 }  // namespace anvil
