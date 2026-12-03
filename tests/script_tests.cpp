@@ -13,6 +13,7 @@
 #include "../plugins/anvil-script/src/dlc_gate.hpp"
 #include "../plugins/anvil-game/src/world_window.h"
 #include "../plugins/anvil-script/src/registry.hpp"
+#include "../plugins/anvil-script/src/scripted.hpp"
 #include "anvil_control.h"
 
 #include <anvil/anvil_game.h>
@@ -28,8 +29,11 @@
 #include <functional>
 #include <map>
 #include <new>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -224,6 +228,216 @@ void gate_tests() {
     });
 }
 
+// ---- a mod's scripted effects: the checks, the callback, the seed, the table ------
+
+void scripted_tests() {
+    using namespace anvil_script;
+    auto* chisel = reinterpret_cast<AnvilPlugin*>(0x10);
+    auto* late = reinterpret_cast<AnvilPlugin*>(0x30);
+
+    run("scripted effects: a name, an argument and a tag", [] {
+        CHECK(valid_effect_name("chisel_add_base_tax") && valid_effect_name("a.b-c_1") &&
+              valid_effect_name(std::string(63, 'a')));
+        CHECK(!valid_effect_name("") && !valid_effect_name(std::string(64, 'a')) && !valid_effect_name("a b") &&
+              !valid_effect_name("a{") && !valid_effect_name("a=b") && !valid_effect_name("$a$"));
+        CHECK(valid_argument_name("AMOUNT") && valid_argument_name("who_2") && !valid_argument_name("") &&
+              !valid_argument_name("A-B") && !valid_argument_name("A.B") && !valid_argument_name("$A$") &&
+              !valid_argument_name(std::string(64, 'A')));
+        CHECK(valid_argument_value("2") && valid_argument_value("-0.5") && valid_argument_value("ROOT") &&
+              valid_argument_value("event_target:hello") && valid_argument_value("@size") &&
+              valid_argument_value(std::string(255, '1')) && !valid_argument_value(std::string(256, '1')));
+        // Nothing that could close the block the value is put into, start a
+        // comment or a string, or name another argument.
+        for (const char* bad : {"", "a b", "{", "}", "2 }", "#", "\"x\"", "$X$", "a=b", "a\nb", "a\tb"}) {
+            CHECK(!valid_argument_value(bad));
+        }
+        CHECK(valid_tag("RUS") && valid_tag("C12") && !valid_tag("rus") && !valid_tag("RU") && !valid_tag("RUSS") &&
+              !valid_tag("R-S") && !valid_tag(""));
+    });
+
+    run("scripted effects: the checks of a run come in the header's order", [&] {
+        const AnvilScriptArgument amount[] = {{"AMOUNT", "2"}};
+        AnvilScriptRun good{};
+        good.size = sizeof good;
+        good.effect = "chisel_add";
+        good.arguments = amount;
+        good.argument_count = 1;
+        good.province = 295;
+        Frame frame;
+        frame.owner = chisel;
+        frame.callback = Callback::Execute;
+        RunRequest out;
+        std::string why;
+        const auto check = [&](const AnvilScriptRun& r, Frame* f, bool known = true, bool gameplay = true) {
+            return check_run(known, gameplay, chisel, &r, f, out, why);
+        };
+
+        // What the call itself must be, before who calls and where.
+        CHECK(check_run(true, true, nullptr, &good, &frame, out, why) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(check_run(true, true, chisel, nullptr, &frame, out, why) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(check(good, nullptr, false, false) == ANVIL_ERROR_INVALID_ARGUMENT);  // a caller the core does not know
+        AnvilScriptRun bad = good;
+        bad.size = offsetof(AnvilScriptRun, country);
+        CHECK(check(bad, nullptr, true, false) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad = good;
+        bad.effect = nullptr;
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad = good;
+        bad.arguments = nullptr;
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+
+        // Who: a gameplay plugin. Where: its own Day end or execute.
+        CHECK(check(good, nullptr, true, false) == ANVIL_ERROR_WRONG_KIND);
+        const std::vector<AnvilScriptArgument> many(17, AnvilScriptArgument{"not a name", "{"});
+        AnvilScriptRun crowded = good;
+        crowded.arguments = many.data();
+        crowded.argument_count = 17;
+        CHECK(check(crowded, nullptr) == ANVIL_ERROR_WRONG_PHASE);
+        Frame of_another = frame;
+        of_another.owner = late;
+        CHECK(check(good, &of_another) == ANVIL_ERROR_WRONG_PHASE);
+        Frame describing = frame;
+        describing.callback = Callback::Describe;
+        CHECK(check(good, &describing) == ANVIL_ERROR_WRONG_PHASE);
+
+        // The limits, before the texts are read.
+        CHECK(check(crowded, &frame) == ANVIL_ERROR_LIMIT);
+        Frame deep = frame;
+        deep.depth = kMaxRunDepth;
+        bad = good;
+        bad.effect = "not a name";
+        CHECK(check(bad, &deep) == ANVIL_ERROR_LIMIT);
+        deep.depth = kMaxRunDepth - 1;
+        CHECK(check(good, &deep) == ANVIL_OK && deep.runs == 1);
+
+        // The texts and the target.
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        for (const AnvilScriptArgument wrong : {AnvilScriptArgument{"A-B", "2"}, AnvilScriptArgument{"AMOUNT", "2 }"},
+                                                AnvilScriptArgument{nullptr, "2"}, AnvilScriptArgument{"AMOUNT", nullptr},
+                                                AnvilScriptArgument{"AMOUNT", ""}}) {
+            bad = good;
+            bad.arguments = &wrong;
+            CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        }
+        const AnvilScriptArgument twice[] = {{"AMOUNT", "2"}, {"OTHER", "x"}, {"AMOUNT", "3"}};
+        bad = good;
+        bad.arguments = twice;
+        bad.argument_count = 3;
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT && why == "the same argument twice");
+        bad = good;
+        std::memcpy(bad.country, "RUS", 3);  // a province and a country
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad.province = 0;
+        std::memcpy(bad.country, "rus", 3);
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        std::memcpy(bad.country, "RUSS", 4);  // no end in its four bytes
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        std::memset(bad.country, 0, sizeof bad.country);  // neither
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad.province = -1;
+        CHECK(check(bad, &frame) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(frame.runs == 0);  // a refused run is not counted
+
+        // A run that passes: the request, the key of what the game builds for it, and the count.
+        CHECK(check(good, &frame) == ANVIL_OK && frame.runs == 1);
+        CHECK(out.effect == "chisel_add" && out.province == 295 && out.country[0] == '\0' &&
+              out.arguments.size() == 1 && out.arguments[0].first == "AMOUNT" && out.arguments[0].second == "2");
+        CHECK(out.key == "chisel_add\x1f" "AMOUNT=2");
+        AnvilScriptRun plain{};
+        plain.size = sizeof plain;
+        plain.effect = "chisel_plain";
+        std::memcpy(plain.country, "RUS", 3);
+        CHECK(check(plain, &frame) == ANVIL_OK && frame.runs == 2);
+        CHECK(out.key == "chisel_plain" && out.arguments.empty() && out.province == 0 &&
+              std::string(out.country) == "RUS");
+    });
+
+    run("scripted effects: the callback a thread is in, and the runs open around it", [&] {
+        CHECK(current_frame() == nullptr && open_runs() == 0);
+        {
+            const InCallback outer(chisel, Callback::DayEnd, 11);
+            Frame* day = current_frame();
+            CHECK(day != nullptr && day->owner == chisel && day->callback == Callback::DayEnd && day->seed == 11 &&
+                  day->depth == 0 && day->runs == 0 && day->outer == nullptr);
+            // No other thread is in it.
+            Frame* elsewhere = day;
+            std::thread([&] { elsewhere = current_frame(); }).join();
+            CHECK(elsewhere == nullptr);
+            {
+                // A run, and inside it the game executes another plugin's effect.
+                const InRun open;
+                CHECK(open_runs() == 1);
+                const InCallback inner(late, Callback::Execute, 12);
+                Frame* execute = current_frame();
+                CHECK(execute != day && execute->owner == late && execute->depth == 1 && execute->outer == day);
+            }
+            CHECK(current_frame() == day && open_runs() == 0);
+        }
+        CHECK(current_frame() == nullptr);
+    });
+
+    run("scripted effects: a run's seed comes from the callback, the run's place and its target", [&] {
+        CHECK(day_seed(hours_of(1444, 11, 11)) == day_seed(hours_of(1444, 11, 11)) &&
+              day_seed(hours_of(1444, 11, 11)) != day_seed(hours_of(1444, 11, 12)));
+        std::set<std::uint32_t> seeds;
+        for (std::uint32_t place = 0; place < 64; ++place) {
+            for (int province : {0, 1, 295, 4000}) {
+                const std::uint32_t seed = run_seed(1234, place, province, province == 0 ? "RUS" : "");
+                CHECK(static_cast<int>(seed) >= 0);  // the game takes it as an int
+                seeds.insert(seed);
+            }
+        }
+        CHECK(seeds.size() == 256);
+        CHECK(run_seed(1, 0, 0, "RUS") != run_seed(1, 0, 0, "SWE") && run_seed(1, 0, 295, "") != run_seed(2, 0, 295, ""));
+
+        // Two machines in the same callback of the same day ask for the same runs: the same seeds.
+        AnvilScriptRun plain{};
+        plain.size = sizeof plain;
+        plain.effect = "chisel_plain";
+        std::memcpy(plain.country, "RUS", 3);
+        const auto seeds_of = [&](std::uint32_t callback_seed) {
+            Frame frame;
+            frame.owner = chisel;
+            frame.callback = Callback::DayEnd;
+            frame.seed = callback_seed;
+            std::vector<std::uint32_t> list;
+            for (int i = 0; i < 3; ++i) {
+                RunRequest out;
+                std::string why;
+                CHECK(check_run(true, true, chisel, &plain, &frame, out, why) == ANVIL_OK);
+                list.push_back(out.seed);
+            }
+            return list;
+        };
+        const auto here = seeds_of(day_seed(hours_of(1500, 6, 1))), there = seeds_of(day_seed(hours_of(1500, 6, 1)));
+        CHECK(here == there && here[0] != here[1] && here[1] != here[2]);
+        CHECK(here != seeds_of(day_seed(hours_of(1500, 6, 2))));
+    });
+
+    run("scripted effects: built effects are kept; the one unused longest goes, one in use stays", [] {
+        BuiltTable table(2);
+        int a = 0, b = 0, c = 0, d = 0;
+        void* evicted = &d;
+        CHECK(table.acquire("a") == nullptr);
+        CHECK(table.add("a", &a, evicted) && evicted == nullptr && table.size() == 1);
+        CHECK(!table.add("a", &b, evicted) && evicted == nullptr);  // the key is there
+        CHECK(table.add("b", &b, evicted) && evicted == nullptr);
+        // A new effect is in use until released: both are, so there is no room and nothing goes.
+        CHECK(!table.add("c", &c, evicted) && evicted == nullptr && table.size() == 2);
+        table.release("a");
+        table.release("b");
+        // "a" was used after "b": "b" goes.
+        CHECK(table.acquire("a") == &a);
+        table.release("a");
+        CHECK(table.add("c", &c, evicted) && evicted == &b && table.size() == 2);
+        CHECK(table.acquire("b") == nullptr && table.acquire("c") == &c);
+        // "c" is in use, twice; "a" is not.
+        CHECK(table.add("d", &d, evicted) && evicted == &a && table.size() == 2);
+        table.release("missing");  // nothing to release
+        CHECK(table.acquire("c") == &c && table.acquire("d") == &d);
+    });
+}
+
 // ---- the plugin end to end ------------------------------------------------------
 
 // An MSVC std::string as eu4.exe lays it out.
@@ -374,12 +588,115 @@ void fake_set_session(void* root, void* session) {
     std::memcpy(static_cast<std::uint8_t*>(root) + 0x1E00, &session, sizeof session);
 }
 
+// ---- stand-ins for the game's scripted effects (docs/adr/0018-scripted-effect-runs.md)
+
+// A scripted effect's template: the game asks its vtable's slot 8 whether it is usable.
+struct FakeTemplate {
+    const void* vtable = nullptr;
+    bool valid = false;
+};
+FakeTemplate g_template, g_null_template;   // the template of every known name, and of an unknown one
+int g_templates_object = 0, g_countries_object = 0;
+std::vector<std::string> g_scripted_names;  // what common/scripted_effects holds
+std::vector<std::string> g_scripted_found;  // the names scripted_effect_find got
+std::string g_scripted_last;                // the name the last usable template was found by
+
+// What the stand-ins saw of one scripted effect object.
+struct FakeScripted {
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> arguments;
+    int built = 0, validated = 0, executed = 0;
+};
+std::map<void*, FakeScripted> g_scripted;
+int g_scripted_ctors = 0, g_scripted_dtors = 0;
+std::vector<unsigned> g_scripted_dtor_flags;
+std::uintptr_t g_scripted_vtable_address = 0;
+
+// A scope the game's constructor made for a run.
+struct ScopeMade {
+    std::string tag;  // empty for the tag of no country
+    int province = 0;
+    int seed = 0;
+};
+std::vector<ScopeMade> g_scopes;
+int g_scope_dtors = 0;
+std::function<void(void* effect, void* scope)> g_inside_scripted;  // runs inside a scripted effect's execution
+
+void* fake_templates() { return &g_templates_object; }
+bool fake_template_valid(void* scripted_template) { return static_cast<FakeTemplate*>(scripted_template)->valid; }
+// scripted_effect_find(templates, name): the game destroys the name it got by value.
+void* fake_scripted_find(void* templates, void* name) {
+    CHECK(templates == &g_templates_object);
+    auto* s = static_cast<GameString*>(name);
+    const std::string text = s->text();
+    if (s->capacity > 15) std::free(s->pointer);
+    g_scripted_found.push_back(text);
+    if (!contains(g_scripted_names, text)) return &g_null_template;
+    g_scripted_last = text;
+    return &g_template;
+}
+void* fake_scripted_ctor(void* effect, void* scripted_template) {
+    CHECK(scripted_template == &g_template);
+    ++g_scripted_ctors;
+    *static_cast<const void**>(effect) = reinterpret_cast<const void*>(g_scripted_vtable_address);
+    g_scripted[effect] = FakeScripted{g_scripted_last, {}};
+    return effect;
+}
+// argument_append(the array at effect + 0x58, pair): both strings are moved out of the pair.
+void fake_argument_append(void* arguments, void* pair) {
+    auto* strings = static_cast<GameString*>(pair);
+    void* effect = static_cast<std::uint8_t*>(arguments) - 0x58;
+    g_scripted[effect].arguments.emplace_back(strings[0].text(), strings[1].text());
+    for (int i = 0; i < 2; ++i) {
+        if (strings[i].capacity > 15) std::free(strings[i].pointer);
+        std::memset(&strings[i], 0, sizeof(GameString));
+        strings[i].capacity = 15;
+    }
+}
+void fake_scripted_build(void* effect) { ++g_scripted[effect].built; }
+void fake_validate(void* effect) { ++g_scripted[effect].validated; }
+// scope_ctor(scope, tag, province, seed): the province at +0x28, the tag at +0x2C, the seed at +0x38.
+void* fake_scope_ctor(void* scope, unsigned long long tag, int province, int seed) {
+    auto* bytes = static_cast<std::uint8_t*>(scope);
+    std::memcpy(bytes + 0x28, &province, sizeof province);
+    std::memcpy(bytes + 0x2C, &tag, sizeof tag);
+    std::memcpy(bytes + 0x38, &seed, sizeof seed);
+    char text[4] = {};
+    if ((tag >> 56) != 0) std::memcpy(text, &tag, 3);
+    g_scopes.push_back({text, province, seed});
+    return scope;
+}
+void fake_scope_dtor(void*) { ++g_scope_dtors; }
+// country_tag_find(countries, tag, text, exact): the tag with its valid byte (+7), or "---" without it.
+void* fake_country_tag_find(void* countries, void* tag, const char* text, bool exact) {
+    CHECK(countries == &g_countries_object && exact);
+    char out[8] = {'-', '-', '-'};
+    if (std::strcmp(text, "RUS") == 0 || std::strcmp(text, "SWE") == 0) {
+        std::memcpy(out, text, 3);
+        out[7] = 1;
+    }
+    std::memcpy(tag, out, sizeof out);
+    return tag;
+}
+void fake_scripted_execute(void* effect, void* scope, int) {
+    ++g_scripted[effect].executed;
+    if (g_inside_scripted) g_inside_scripted(effect, scope);
+}
+void* fake_scripted_dtor(void* effect, unsigned flags) {
+    ++g_scripted_dtors;
+    g_scripted_dtor_flags.push_back(flags);
+    return effect;
+}
+
 // eu4.exe's size and sections (Steam), reserved; pages are committed only
 // where the symbols of anvil-script lie.
 struct FakeEu4 {
     static constexpr uint32_t kSize = 0x25E0000;
     static constexpr uint32_t kVtable = 0x1C9E548;
     static constexpr uint32_t kDlcVtable = 0x1D172B0;
+    static constexpr uint32_t kScriptedVtable = 0x1C9E700;  // a scripted effect's vtable
+    static constexpr uint32_t kTemplateVtable = 0x1C9E800;  // a scripted effect template's
+    static constexpr uint32_t kCountries = 0x1FB1000;       // the country database's instance pointer
     uint8_t* base = nullptr;
 
     // `known_effect_vtable` false: the effect vtable's member reader slot is
@@ -389,10 +706,12 @@ struct FakeEu4 {
         commit(0x0, PAGE_READWRITE);
         for (uint32_t page :
              {0xC9000u, 0x5DE000u, 0x5E0000u, 0x5E4000u, 0x5ED000u, 0x5EF000u, 0x623000u, 0x758000u, 0x1703000u,
-              0xBB4000u, 0xCC5000u, 0x756000u})
+              0xBB4000u, 0xCC5000u, 0x756000u, 0x94000u, 0x286000u, 0xACB000u, 0xACC000u, 0xB9D000u, 0xDD3000u,
+              0xDD4000u})
             commit(page, PAGE_EXECUTE_READWRITE);
         commit(0x1C9E000, PAGE_READWRITE);
         commit(0x1D17000, PAGE_READWRITE);
+        commit(kCountries, PAGE_READWRITE);
         write_headers();
         // The functions the plugin hooks or runs: after their declared bytes (laid
         // out by tests/synthetic_symbols.hpp when the plugin is added), jumps to
@@ -418,6 +737,32 @@ struct FakeEu4 {
         put_pointer(kDlcVtable + 8 * 6, address(0xCC5C00));
         put_pointer(kDlcVtable + 8 * 7, address(0xCC5BA0));
         g_dlc_vtable_address = address(kDlcVtable);
+        // What a run of a scripted effect calls, in its order: the templates, one
+        // by name, the effect's constructor, an argument, the build, the
+        // validation, a country's tag, and a scope made and destroyed.
+        jump(0xACB870 + 25, &fake_templates);
+        jump(0xACC3C0 + 170, &fake_scripted_find);
+        jump(0xDD3BF0 + 93, &fake_scripted_ctor);
+        jump(0xB9DE40 + 203, &fake_argument_append);
+        jump(0xDD47B0 + 42, &fake_scripted_build);
+        jump(0x5EDDD0 + 62, &fake_validate);
+        jump(0x286120 + 53, &fake_country_tag_find);
+        jump(0x94590 + 185, &fake_scope_ctor);
+        jump(0x947F0 + 38, &fake_scope_dtor);
+        // The scripted effect's vtable (slot 0 destroys, slot 15 executes) and its
+        // template's (slot 8 says whether it is usable).
+        jump(0x5ED300, &fake_scripted_dtor);
+        jump(0x5ED400, &fake_scripted_execute);
+        jump(0x5ED500, &fake_template_valid);
+        for (int i = 0; i < 19; ++i) put_pointer(kScriptedVtable + 8 * i, address(0x5ED200));
+        put_pointer(kScriptedVtable, address(0x5ED300));
+        put_pointer(kScriptedVtable + 8 * 15, address(0x5ED400));
+        g_scripted_vtable_address = address(kScriptedVtable);
+        for (int i = 0; i < 16; ++i) put_pointer(kTemplateVtable + 8 * i, address(0x5ED200));
+        put_pointer(kTemplateVtable + 8 * 8, address(0x5ED500));
+        g_template = {reinterpret_cast<const void*>(address(kTemplateVtable)), true};
+        g_null_template = {reinterpret_cast<const void*>(address(kTemplateVtable)), false};
+        put_pointer(kCountries, reinterpret_cast<uintptr_t>(&g_countries_object));
     }
     ~FakeEu4() { VirtualFree(base, 0, MEM_RELEASE); }
 
@@ -572,15 +917,21 @@ struct DayCalled {
 std::string g_line = "Mountains ahead";
 // A plugin that breaks the contract: its callbacks throw.
 bool g_throw = false;
+// What a test does from inside the consumer's callbacks.
+std::function<void(const AnvilScriptCall*)> g_in_execute;
+std::function<void()> g_in_describe;
+std::function<void(const char* who)> g_in_day_end;
 
 void consumer_execute(void* context, const AnvilScriptCall* call) {
     CHECK(context == &g_executed && call->size == sizeof(AnvilScriptCall));
     g_executed.push_back({call->key, call->value, call->scope.country, call->scope.province, g_window_depth});
+    if (g_in_execute) g_in_execute(call);
     if (g_throw) throw std::runtime_error("execute");
 }
 uint32_t consumer_describe(void*, const AnvilScriptCall* call, char* utf8, uint32_t capacity) {
     CHECK(std::string(call->value) == "mountains" && call->scope.province == 295);
     g_described_window = g_window_depth;
+    if (g_in_describe) g_in_describe();
     if (g_throw) throw std::bad_alloc();
     std::snprintf(utf8, capacity, "%s", g_line.c_str());
     return static_cast<uint32_t>(g_line.size());
@@ -603,7 +954,9 @@ int unknown_effect_vtable_tests(const fs::path& plugins_dir) {
         const auto dir = plugins_dir / "anvil-script";
         const std::filesystem::path laid_out = synthetic::synthetic_plugin(
             dir, image.base, FakeEu4::kSize, kBuild,
-            {{"effect_vtable_site.vtable", FakeEu4::kVtable}, {"has_dlc_make.dlc_vtable", FakeEu4::kDlcVtable}});
+            {{"effect_vtable_site.vtable", FakeEu4::kVtable},
+             {"has_dlc_make.dlc_vtable", FakeEu4::kDlcVtable},
+             {"country_database_site.countries", FakeEu4::kCountries}});
         CHECK(!laid_out.empty());
         if (laid_out.empty()) return;
         CHECK(start.add(laid_out) != nullptr);
@@ -675,6 +1028,7 @@ int main(int argc, char** argv) {
     registry_tests();
     day_end_tests();
     gate_tests();
+    scripted_tests();
 
     // As in the game, the image and the host outlive the plugin.
     FakeEu4& image = *new FakeEu4;
@@ -697,14 +1051,17 @@ int main(int argc, char** argv) {
         CHECK(parsed.manifest && parsed.manifest->phase == Phase::Early && !parsed.manifest->affects_gameplay);
         if (!parsed.manifest) return;
         // The values that differ between builds: the effect's and the has_dlc
-        // trigger's vtables, where the sites point on Steam.
+        // trigger's vtables and the country database's pointer, where the sites
+        // point on Steam.
         const std::filesystem::path laid_out = synthetic::synthetic_plugin(
             dir, image.base, FakeEu4::kSize, kBuild,
-            {{"effect_vtable_site.vtable", FakeEu4::kVtable}, {"has_dlc_make.dlc_vtable", FakeEu4::kDlcVtable}});
+            {{"effect_vtable_site.vtable", FakeEu4::kVtable},
+             {"has_dlc_make.dlc_vtable", FakeEu4::kDlcVtable},
+             {"country_database_site.countries", FakeEu4::kCountries}});
         CHECK(!laid_out.empty());
         if (laid_out.empty()) return;
         anvil::ResolvedPlugin* resolved = start.add(laid_out);
-        CHECK(resolved != nullptr && resolved->symbols.size() == 16);
+        CHECK(resolved != nullptr && resolved->symbols.size() == 27);
         if (resolved == nullptr) return;
         // After it, a stand-in for anvil-game: never loaded, it publishes the
         // session events through its handle below.
@@ -870,6 +1227,111 @@ int main(int argc, char** argv) {
         CHECK(g_executed.size() == 1);
     });
 
+    // A mod's scripted effects, run by a plugin from inside its own callbacks.
+    const auto* scripted = static_cast<const AnvilScriptScriptedEffectsService*>(
+        bus.get_service(ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE, ANVIL_SCRIPT_SCRIPTED_EFFECTS_SERVICE_VERSION));
+    CHECK(scripted != nullptr && scripted->size == sizeof(AnvilScriptScriptedEffectsService));
+    if (scripted == nullptr) return 1;
+    g_scripted_names = {"chisel_add", "chisel_plain", "chisel_nested"};
+    const auto scripted_run = [&](AnvilPlugin* self, const char* name, const std::vector<AnvilScriptArgument>& arguments,
+                                  int province, const char* country = "") {
+        AnvilScriptRun request{};
+        request.size = sizeof request;
+        request.effect = name;
+        request.arguments = arguments.empty() ? nullptr : arguments.data();
+        request.argument_count = static_cast<std::uint32_t>(arguments.size());
+        request.province = province;
+        std::snprintf(request.country, sizeof request.country, "%s", country);
+        return scripted->run(self, &request);
+    };
+    // The game executes chisel's effect on a province of Russia; `inside` runs in the plugin's execute.
+    const auto in_execute = [&](std::function<void(const AnvilScriptCall*)> inside) {
+        FakeScope scope{295, "RUS"};
+        g_in_execute = std::move(inside);
+        reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
+        g_in_execute = nullptr;
+    };
+    const std::string refused = "anvil-script: chisel: run of the scripted effect ";
+
+    run("scripted effects: a run is the caller's own, inside its execute, and never in a description", [&] {
+        // Outside every callback: after a frame, in a plugin's load.
+        CHECK(scripted_run(chisel, "chisel_plain", {}, 0, "RUS") == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(scripted_run(reader_only, "chisel_plain", {}, 0, "RUS") == ANVIL_ERROR_WRONG_KIND);
+        CHECK(scripted_run(reinterpret_cast<AnvilPlugin*>(0x40), "chisel_plain", {}, 0, "RUS") ==
+              ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(scripted->run(chisel, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+        AnvilResult another = ANVIL_OK, crowded = ANVIL_OK, closing = ANVIL_OK, described = ANVIL_OK;
+        in_execute([&](const AnvilScriptCall*) {
+            another = scripted_run(late, "chisel_plain", {}, 0, "RUS");  // not the plugin whose execute this is
+            crowded = scripted_run(chisel, "chisel_plain", std::vector<AnvilScriptArgument>(17, {"A", "1"}), 0, "RUS");
+            closing = scripted_run(chisel, "chisel_plain", {{"AMOUNT", "2 }"}}, 0, "RUS");
+        });
+        CHECK(another == ANVIL_ERROR_WRONG_PHASE && crowded == ANVIL_ERROR_LIMIT &&
+              closing == ANVIL_ERROR_INVALID_ARGUMENT);
+        // A tooltip is built on one client: nothing runs from it.
+        FakeScope scope{295, "RUS"};
+        GameString prefix{}, out{};
+        g_in_describe = [&] { described = scripted_run(chisel, "chisel_plain", {}, 0, "RUS"); };
+        reinterpret_cast<DescribeFn*>(slots[13])(effect, &out, &scope, &prefix, 0, false);
+        g_in_describe = nullptr;
+        CHECK(described == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(g_scripted_found.empty() && g_scopes.empty() && g_scripted_ctors == 0);  // nothing reached the game
+        CHECK(contains(log, refused + "chisel_plain refused: a run is allowed only inside the plugin's own Day end "
+                                      "callback or its own effect's execute (logged once per reason)"));
+        CHECK(contains(log, "anvil-script: stats: run of the scripted effect chisel_plain refused: the plugin has "
+                            "affects_gameplay = false; only gameplay plugins change the world (logged once per "
+                            "reason)"));
+    });
+
+    run("scripted effects: the game builds the effect once per set of arguments and executes it on a scope of its own",
+        [&] {
+            AnvilResult province = ANVIL_OK, country = ANVIL_ERROR_INTERNAL, again = ANVIL_ERROR_INTERNAL,
+                        other_value = ANVIL_ERROR_INTERNAL;
+            in_execute([&](const AnvilScriptCall*) {
+                // anvil-game.world is found at anvil-game.ready; until then nothing checks a province's ID.
+                province = scripted_run(chisel, "chisel_add", {{"AMOUNT", "2"}}, 295);
+                country = scripted_run(chisel, "chisel_add", {{"AMOUNT", "2"}, {"WHO", "ROOT"}}, 0, "RUS");
+                again = scripted_run(chisel, "chisel_add", {{"AMOUNT", "2"}, {"WHO", "ROOT"}}, 0, "SWE");
+                other_value = scripted_run(chisel, "chisel_add", {{"AMOUNT", "3"}, {"WHO", "ROOT"}}, 0, "RUS");
+            });
+            CHECK(province == ANVIL_ERROR_UNSUPPORTED && country == ANVIL_OK && again == ANVIL_OK &&
+                  other_value == ANVIL_OK);
+            CHECK(contains(log, refused + "chisel_add refused: a run on a province needs anvil-game.world, which checks "
+                                          "the ID (logged once per reason)"));
+            // Two sets of arguments: two objects of the game, each built and validated once. The first ran twice.
+            CHECK(g_scripted.size() == 2 && g_scripted_ctors == 2 && g_scripted_dtors == 0);
+            CHECK((g_scripted_found == std::vector<std::string>{"chisel_add", "chisel_add"}));
+            int ran_twice = 0;
+            for (const auto& [object, seen] : g_scripted) {
+                CHECK(seen.name == "chisel_add" && seen.built == 1 && seen.validated == 1 && seen.arguments.size() == 2);
+                if (seen.arguments.size() != 2) continue;
+                CHECK(seen.arguments[0].first == "AMOUNT" && seen.arguments[1].first == "WHO" &&
+                      seen.arguments[1].second == "ROOT");
+                if (seen.executed == 2) {
+                    ++ran_twice;
+                    CHECK(seen.arguments[0].second == "2");
+                } else {
+                    CHECK(seen.executed == 1 && seen.arguments[0].second == "3");
+                }
+            }
+            CHECK(ran_twice == 1);
+            // Each run had a scope of its own, made by the game for that country and destroyed after the run.
+            CHECK(g_scopes.size() == 3 && g_scope_dtors == 3);
+            if (g_scopes.size() != 3) return;
+            CHECK(g_scopes[0].tag == "RUS" && g_scopes[1].tag == "SWE" && g_scopes[2].tag == "RUS" &&
+                  g_scopes[0].province == 0);
+            // The seed is not negative and holds the run's place in the callback and its target.
+            CHECK(g_scopes[0].seed >= 0 && g_scopes[1].seed >= 0 && g_scopes[2].seed >= 0 &&
+                  g_scopes[0].seed != g_scopes[1].seed && g_scopes[0].seed != g_scopes[2].seed);
+        });
+
+    // anvil-game's world, as far as a run asks it: how many provinces the game has.
+    static AnvilGameWorldService world{};
+    world.size = sizeof world;
+    world.province_limit = [] { return std::int32_t{5000}; };
+    CHECK(bus.register_service("anvil-game", ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION, &world) ==
+          ANVIL_OK);
+
     run("script plugin: anvil-game's world window is open in execute and describe, once the game is ready", [&] {
         FakeScope scope{295, "RUS"};
         GameString prefix{}, out{};
@@ -969,6 +1431,76 @@ int main(int argc, char** argv) {
         CHECK(g_strings.empty() && out.size == 0);
     });
 
+    run("scripted effects: a province, and a name, a tag and an ID the game does not have", [&] {
+        g_scopes.clear();
+        g_scripted_found.clear();
+        const int built = g_scripted_ctors;
+        AnvilResult province = ANVIL_ERROR_INTERNAL, no_effect = ANVIL_OK, no_country = ANVIL_OK, no_province = ANVIL_OK,
+                    last = ANVIL_ERROR_INTERNAL;
+        in_execute([&](const AnvilScriptCall*) {
+            province = scripted_run(chisel, "chisel_add", {{"AMOUNT", "2"}}, 295);
+            no_effect = scripted_run(chisel, "chisel_missing", {}, 295);
+            no_country = scripted_run(chisel, "chisel_plain", {}, 0, "XXZ");
+            no_province = scripted_run(chisel, "chisel_plain", {}, 5000);
+            last = scripted_run(chisel, "chisel_plain", {}, 4999);
+        });
+        CHECK(province == ANVIL_OK && no_effect == ANVIL_ERROR_NOT_FOUND && no_country == ANVIL_ERROR_NOT_FOUND &&
+              no_province == ANVIL_ERROR_NOT_FOUND && last == ANVIL_OK);
+        // A province's scope has no country of its own.
+        CHECK(g_scopes.size() == 2);
+        if (g_scopes.size() == 2) {
+            CHECK(g_scopes[0].province == 295 && g_scopes[0].tag.empty() && g_scopes[1].province == 4999);
+        }
+        // The unknown name built nothing; the unknown tag and ID were refused before the game was asked for the effect.
+        CHECK(g_scripted_ctors == built + 2);
+        CHECK((g_scripted_found == std::vector<std::string>{"chisel_add", "chisel_missing", "chisel_plain"}));
+        CHECK(contains(log, refused + "chisel_missing refused: the game has no scripted effect of that name (logged "
+                                      "once per reason)"));
+    });
+
+    run("scripted effects: a plugin's effect inside a run may run another, four deep", [&] {
+        // The scripted effect chisel_nested uses the plugin's own effect, so the game
+        // executes that from inside the run, on the run's scope; and it runs chisel_nested again.
+        g_inside_scripted = [&](void* object, void* scope) {
+            if (g_scripted[object].name == "chisel_nested") reinterpret_cast<ExecuteFn*>(slots[15])(effect, scope, 0);
+        };
+        std::vector<int> provinces;
+        std::vector<AnvilResult> results;
+        in_execute([&](const AnvilScriptCall* call) {
+            provinces.push_back(call->scope.province);
+            results.push_back(scripted_run(chisel, "chisel_nested", {}, 33));
+        });
+        g_inside_scripted = nullptr;
+        // The fifth run, from inside four, is refused; the four around it ran.
+        CHECK((provinces == std::vector<int>{295, 33, 33, 33, 33}));
+        CHECK((results == std::vector<AnvilResult>{ANVIL_ERROR_LIMIT, ANVIL_OK, ANVIL_OK, ANVIL_OK, ANVIL_OK}));
+        // One object of the game, built once and executed while it was already running.
+        int nested = 0;
+        for (const auto& [object, seen] : g_scripted) {
+            if (seen.name != "chisel_nested") continue;
+            ++nested;
+            CHECK(seen.built == 1 && seen.executed == 4);
+        }
+        CHECK(nested == 1);
+    });
+
+    run("scripted effects: 256 built effects are kept; the game destroys the one unused longest", [&] {
+        g_scripted_dtor_flags.clear();
+        const int built = g_scripted_ctors;
+        int failed = 0;
+        in_execute([&](const AnvilScriptCall*) {
+            for (int i = 0; i < 300; ++i) {
+                const std::string value = std::to_string(1000 + i);
+                if (scripted_run(chisel, "chisel_add", {{"AMOUNT", value.c_str()}}, 295) != ANVIL_OK) ++failed;
+            }
+        });
+        CHECK(failed == 0 && g_scripted_ctors == built + 300);
+        CHECK(g_scripted_ctors - g_scripted_dtors == 256);
+        // Through the object's own slot 0 with flags 0: the game destroys, and the memory is the plugin's to free.
+        CHECK(!g_scripted_dtor_flags.empty() &&
+              std::all_of(g_scripted_dtor_flags.begin(), g_scripted_dtor_flags.end(), [](unsigned f) { return f == 0; }));
+    });
+
     run("script plugin: the game deletes it through slot 0", [&] {
         g_dtors = 0;
         reinterpret_cast<DeletingDtorFn*>(slots[0])(effect, 1);
@@ -985,6 +1517,7 @@ int main(int argc, char** argv) {
     const auto record = [](void* context, const AnvilScriptDay* d) {
         CHECK(d->size == sizeof(AnvilScriptDay));
         called.push_back({static_cast<const char*>(context), d->year, d->month, d->day, d->flags, g_window_depth});
+        if (g_in_day_end) g_in_day_end(static_cast<const char*>(context));
         if (g_throw && std::string(static_cast<const char*>(context)) == "chisel") throw std::runtime_error("day");
     };
     static char chisel_name[] = "chisel", late_name[] = "late", chisel2_name[] = "chisel2";
@@ -1051,6 +1584,37 @@ int main(int argc, char** argv) {
             return l.rfind("anvil-script: day end: a subscriber of chisel threw a C++ exception", 0) == 0;
         });
         CHECK(lines == 1);
+    });
+
+    run("scripted effects: a run at the Day end takes its seed from the day and the subscriber", [&] {
+        std::vector<AnvilResult> results;
+        g_in_day_end = [&](const char* who) {
+            AnvilPlugin* self = std::string(who) == "late" ? late : chisel;
+            results.push_back(scripted_run(self, "chisel_plain", {}, 0, "RUS"));
+            results.push_back(scripted_run(self, "chisel_plain", {}, 0, "RUS"));
+            // Not the plugin whose callback this is.
+            results.push_back(scripted_run(self == late ? chisel : late, "chisel_plain", {}, 0, "RUS"));
+        };
+        const auto seeds_of_day = [&](std::int32_t date) {
+            g_scopes.clear();
+            game_state.date = date;
+            daily_tick(&game_state);
+            std::vector<int> seeds;
+            for (const ScopeMade& made : g_scopes) seeds.push_back(made.seed);
+            return seeds;
+        };
+        const std::vector<int> day = seeds_of_day(hours_of(1500, 6, 1));
+        const std::vector<int> same_day = seeds_of_day(hours_of(1500, 6, 1));
+        const std::vector<int> next_day = seeds_of_day(hours_of(1500, 6, 2));
+        g_in_day_end = nullptr;
+        // Three subscribers on three days: two runs each, and one refused.
+        CHECK(results.size() == 27);
+        for (std::size_t i = 0; i < results.size(); ++i) {
+            CHECK(results[i] == (i % 3 == 2 ? ANVIL_ERROR_WRONG_PHASE : ANVIL_OK));
+        }
+        // Six runs a day, each with its own seed. The same day gives every machine the same six; the next day others.
+        CHECK(day.size() == 6 && std::set<int>(day.begin(), day.end()).size() == 6);
+        CHECK(day == same_day && day != next_day);
     });
 
     run("day end: no subscription once a day has ended", [&] {
