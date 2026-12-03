@@ -11,6 +11,55 @@ namespace {
 using detail::in_file_order;
 
 constexpr const char* kKept = "; ignored and kept in the file";
+// Of a reserved name that does not hold what format 2 puts there: nothing a
+// copy of the plugin could have written, so no writer carries it on.
+constexpr const char* kDropped = "; ignored, and the next change of these choices removes it";
+
+bool reserved(std::string_view name) {
+    return name == kPlayerFormatKey || name == kModuleSwitchKey || name == kSetAsideKey || name == kDroppedPinsKey;
+}
+
+void make_inline(toml::node& node) {
+    if (toml::table* table = node.as_table()) {
+        table->is_inline(true);
+        for (auto&& [key, value] : *table) make_inline(value);
+    } else if (toml::array* array = node.as_array()) {
+        for (toml::node& value : *array) make_inline(value);
+    }
+}
+
+// A node as one TOML value, to write after `name = ` on a line of its own.
+std::string inline_toml(const toml::node& node) {
+    toml::table wrap;
+    node.visit([&](const auto& concrete) { wrap.insert("v", concrete); });
+    make_inline(*wrap.get("v"));
+    std::ostringstream out;
+    // Basic strings on one line, so the value's text is the same each time it is written.
+    const toml::format_flags plain = toml::format_flags::allow_multi_line_strings | toml::format_flags::allow_literal_strings;
+    out << toml::toml_formatter{wrap, toml::toml_formatter::default_flags & ~plain};
+    std::string text = out.str();
+    const size_t at = text.find(" = ");
+    text = at == std::string::npos ? std::string() : text.substr(at + 3);
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+    return text;
+}
+
+// A name as a TOML key: bare where TOML allows it.
+std::string toml_key(std::string_view name) {
+    const bool bare = !name.empty() && std::all_of(name.begin(), name.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    });
+    return bare ? std::string(name) : toml_string(name);
+}
+
+// Only the field the type uses, as a value read from a file has it.
+SettingValue normalized(const Setting& s, const SettingValue& v) {
+    SettingValue out;
+    if (s.type == SettingType::Float) out.real = v.real;
+    else if (s.type == SettingType::String) out.text = v.text;
+    else out.integer = v.integer;
+    return out;
+}
 
 ChoiceLayer empty_layer(const SettingsFile& schema, const Manifest& manifest) {
     ChoiceLayer layer;
@@ -41,47 +90,54 @@ bool same(const Setting& s, const SettingValue& a, const SettingValue& b) {
 std::string at_line(uint32_t line) { return "line " + std::to_string(line) + ": "; }
 
 // module-switch.<module id> = true|false, of the file or of set-aside.
-void read_switches(const toml::node& node, uint32_t line, const Manifest& manifest, std::vector<std::optional<bool>>& out,
+void read_switches(const toml::node& node, uint32_t line, const Manifest& manifest, ChoiceLayer& out,
                    std::vector<std::string>& warnings) {
     const toml::table* table = node.as_table();
     if (table == nullptr) {
         warnings.push_back(at_line(line) + std::string(kModuleSwitchKey) + " must hold a line per module, such as " +
-                           std::string(kModuleSwitchKey) + ".<module> = false" + kKept);
+                           std::string(kModuleSwitchKey) + ".<module> = false" + kDropped);
         return;
     }
     for (const auto& [id, value, value_line] : in_file_order(*table)) {
         const std::optional<size_t> index = module_index(manifest, id);
         if (!index) {
             warnings.push_back(at_line(value_line) + "'" + id + "' is not a module of this plugin" + kKept);
+            out.kept_modules.push_back({id, inline_toml(*value)});
             continue;
         }
         const auto* on = value->as_boolean();
         if (on == nullptr) {
             warnings.push_back(at_line(value_line) + std::string(kModuleSwitchKey) + "." + id + " must be true or false" + kKept);
+            out.kept_modules.push_back({id, inline_toml(*value)});
             continue;
         }
-        out[*index] = on->get();
+        out.modules[*index] = on->get();
     }
 }
 
 // set-aside.value.<setting> = value
-void read_values(const toml::node& node, uint32_t line, const SettingsFile& schema,
-                 std::vector<std::optional<SettingValue>>& out, std::vector<std::string>& warnings) {
+void read_values(const toml::node& node, uint32_t line, const SettingsFile& schema, ChoiceLayer& out,
+                 std::vector<std::string>& warnings) {
     const toml::table* table = node.as_table();
     if (table == nullptr) {
         warnings.push_back(at_line(line) + std::string(kSetAsideKey) + "." + std::string(kSetAsideValueKey) +
-                           " must hold a line per setting" + kKept);
+                           " must hold a line per setting" + kDropped);
         return;
     }
     for (const auto& [name, value, value_line] : in_file_order(*table)) {
         const Setting* s = schema.find(name);
         if (s == nullptr || s->profile_selector) {
             warnings.push_back(at_line(value_line) + "'" + name + "' is not a setting of this plugin" + kKept);
+            out.kept_values.push_back({name, inline_toml(*value)});
             continue;
         }
         std::string error;
-        if (const auto v = detail::setting_from_toml(*s, *value, error)) out[s->id] = *v;
-        else warnings.push_back(at_line(value_line) + error + kKept);
+        if (const auto v = detail::setting_from_toml(*s, *value, error)) {
+            out.values[s->id] = *v;
+        } else {
+            warnings.push_back(at_line(value_line) + error + kKept);
+            out.kept_values.push_back({name, inline_toml(*value)});
+        }
     }
 }
 
@@ -173,29 +229,29 @@ PlayerFile parse_player_file(const SettingsFile& schema, const Manifest& manifes
     for (const auto& [name, node, line] : in_file_order(table)) {
         if (name == kPlayerFormatKey) continue;
         if (layered && name == kModuleSwitchKey) {
-            read_switches(*node, line, manifest, out.own.modules, out.warnings);
+            read_switches(*node, line, manifest, out.own, out.warnings);
             continue;
         }
         if (layered && name == kSetAsideKey) {
             const toml::table* aside_table = node->as_table();
             if (aside_table == nullptr) {
-                out.warnings.push_back(at_line(line) + std::string(kSetAsideKey) + " must hold values and switches" + kKept);
+                out.warnings.push_back(at_line(line) + std::string(kSetAsideKey) + " must hold values and switches" + kDropped);
                 continue;
             }
             ChoiceLayer aside = empty_layer(schema, manifest);
             for (const auto& [key, item, item_line] : in_file_order(*aside_table)) {
-                if (key == kSetAsideValueKey) read_values(*item, item_line, schema, aside.values, out.warnings);
-                else if (key == kModuleSwitchKey) read_switches(*item, item_line, manifest, aside.modules, out.warnings);
-                else out.warnings.push_back(at_line(item_line) + "'" + std::string(kSetAsideKey) + "." + key + "' is not known" + kKept);
+                if (key == kSetAsideValueKey) read_values(*item, item_line, schema, aside, out.warnings);
+                else if (key == kModuleSwitchKey) read_switches(*item, item_line, manifest, aside, out.warnings);
+                else out.warnings.push_back(at_line(item_line) + "'" + std::string(kSetAsideKey) + "." + key + "' is not known" + kDropped);
             }
-            if (!aside.empty()) out.set_aside = std::move(aside);
+            if (!aside.empty() || !aside.kept_values.empty() || !aside.kept_modules.empty()) out.set_aside = std::move(aside);
             continue;
         }
         if (layered && name == kDroppedPinsKey) {
             const toml::array* ids = node->as_array();
             const bool strings = ids != nullptr && std::all_of(ids->begin(), ids->end(), [](const toml::node& id) { return id.is_string(); });
             if (!strings) {
-                out.warnings.push_back(at_line(line) + std::string(kDroppedPinsKey) + " must be a list of module ids" + kKept);
+                out.warnings.push_back(at_line(line) + std::string(kDroppedPinsKey) + " must be a list of module ids" + kDropped);
                 continue;
             }
             for (const toml::node& id : *ids) {
@@ -208,13 +264,20 @@ PlayerFile parse_player_file(const SettingsFile& schema, const Manifest& manifes
         if (s == nullptr) {
             // A retired setting's value is read below, by the reader the move used.
             if (schema.find_retired(name) != nullptr) continue;
+            if (reserved(name)) {
+                out.warnings.push_back(at_line(line) + "'" + name + "' is read only in a file that says " +
+                                       std::string(kPlayerFormatKey) + " = " + std::to_string(kPlayerFileFormat) + kDropped);
+                continue;
+            }
             out.warnings.push_back(at_line(line) + "'" + name + "' is not a setting of this plugin" + kKept);
+            out.own.kept_values.push_back({name, inline_toml(*node)});
             continue;
         }
         std::string error;
         const std::optional<SettingValue> v = detail::setting_from_toml(*s, *node, error);
         if (!v) {
             out.warnings.push_back(at_line(line) + error + kKept);
+            out.own.kept_values.push_back({name, inline_toml(*node)});
             continue;
         }
         if (s->profile_selector) out.selector = s->options[static_cast<size_t>(v->integer)].name;
@@ -249,6 +312,7 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
     const size_t modules = manifest.modules.size();
     s.has_selector = selector != nullptr;
     s.usable = file.usable();
+    s.on_disk = file.read != PlayerFile::Read::Missing;
     s.warnings = file.warnings;
     s.own = empty_layer(schema, manifest);
     s.pins.resize(modules);
@@ -315,6 +379,7 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
     const bool as_1_28_kept_it = selector != nullptr && (file.read == PlayerFile::Read::Ok || inputs.earlier_start);
     if (!as_1_28_kept_it) {
         s.own.values = file.own.values;
+        s.own.kept_values = file.own.kept_values;
         for (size_t i = 0; i < modules; ++i) {
             if (retired[i]) {
                 s.own.modules[i] = retired[i];
@@ -348,6 +413,8 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
     ChoiceLayer differs = differences(schema, manifest, set_values, set_modules, underneath);
     if (custom) s.own = std::move(differs);
     else if (any && !differs.empty()) s.set_aside = std::move(differs);
+    // What this copy of the plugin cannot use stays where it was, at the top of the file.
+    s.own.kept_values = file.own.kept_values;
     if (file.read == PlayerFile::Read::Missing) s.migrates = !s.dropped_pins.empty();
     return s;
 }
@@ -422,6 +489,292 @@ EffectiveChoices effective_choices(const SettingsFile& schema, const Manifest& m
     e.values[selector->id].integer = selector_index(*selector, r.resolved).value_or(0);
     e.profile = std::move(r);
     return e;
+}
+
+// ---- edits (ADR 0023, point 9) -------------------------------------------------------
+
+PlayerEdit PlayerEdit::set_value(uint32_t setting, SettingValue value) {
+    PlayerEdit e;
+    e.kind = Kind::SetValue;
+    e.setting = setting;
+    e.value = std::move(value);
+    return e;
+}
+
+PlayerEdit PlayerEdit::reset_value(uint32_t setting) {
+    PlayerEdit e;
+    e.kind = Kind::ResetValue;
+    e.setting = setting;
+    return e;
+}
+
+PlayerEdit PlayerEdit::switch_module(size_t module, bool on) {
+    PlayerEdit e;
+    e.kind = Kind::SwitchModule;
+    e.module = module;
+    e.on = on;
+    return e;
+}
+
+PlayerEdit PlayerEdit::reset_switch(size_t module) {
+    PlayerEdit e;
+    e.kind = Kind::ResetSwitch;
+    e.module = module;
+    return e;
+}
+
+PlayerEdit PlayerEdit::choose_profile(std::string profile) {
+    PlayerEdit e;
+    e.kind = Kind::ChooseProfile;
+    e.profile = std::move(profile);
+    return e;
+}
+
+PlayerEdit PlayerEdit::reset_module(size_t module) {
+    PlayerEdit e;
+    e.kind = Kind::ResetModule;
+    e.module = module;
+    return e;
+}
+
+PlayerEdit PlayerEdit::reset_plugin() {
+    PlayerEdit e;
+    e.kind = Kind::ResetPlugin;
+    return e;
+}
+
+namespace {
+
+// The profile under the player's layer as saved: an id, or "" without a selector.
+std::string underneath_of(const SettingsFile& schema, const PlayerState& state) {
+    if (schema.selector() == nullptr) return {};
+    return state.base == kProfileAuto || schema.find_profile(state.base) == nullptr ? state.automatic.resolved : state.base;
+}
+
+void forget(std::vector<KeptEntry>& kept, std::string_view name) {
+    std::erase_if(kept, [&](const KeptEntry& e) { return e.name == name; });
+}
+
+// The module's entry in anvil.toml stops counting, and the next save removes it.
+void drop_pin(const Manifest& manifest, PlayerState& state, size_t module) {
+    if (module >= state.pins.size() || !state.pins[module]) return;
+    state.pins[module].reset();
+    const std::string& id = manifest.modules[module].id;
+    if (!listed(state.dropped_pins, id)) state.dropped_pins.push_back(id);
+}
+
+void choose_profile(const SettingsFile& schema, const Manifest& manifest, PlayerState& state, const std::string& profile) {
+    const Setting* selector = schema.selector();
+    if (profile == kProfileCustom) {
+        // The choices come back; over an own layer there is nothing to bring.
+        if (state.has_own() || !state.set_aside) return;
+        // What was kept with it has no other place left, and joins what is kept at the top.
+        ChoiceLayer back = std::move(*state.set_aside);
+        state.set_aside.reset();
+        for (KeptEntry& e : back.kept_values) state.own.kept_values.push_back(std::move(e));
+        for (KeptEntry& e : back.kept_modules) state.own.kept_modules.push_back(std::move(e));
+        state.own.values = std::move(back.values);
+        state.own.modules = std::move(back.modules);
+        return;
+    }
+    // A selector's value the reader kept for not being a profile goes: this one replaces it.
+    forget(state.own.kept_values, selector->name);
+    state.base = profile;
+    // The player's layer, pins over own switches as they apply, waits for Custom.
+    // The entries kept on either side stay where they are.
+    if (!state.has_own()) return;
+    ChoiceLayer aside = empty_layer(schema, manifest);
+    aside.values = std::move(state.own.values);
+    aside.modules = std::move(state.own.modules);
+    for (size_t i = 0; i < state.pins.size(); ++i) {
+        if (!state.pins[i]) continue;
+        aside.modules[i] = state.pins[i];
+        drop_pin(manifest, state, i);
+    }
+    if (state.set_aside) {
+        aside.kept_values = std::move(state.set_aside->kept_values);
+        aside.kept_modules = std::move(state.set_aside->kept_modules);
+    }
+    state.own.values.assign(schema.settings.size(), std::nullopt);
+    state.own.modules.assign(manifest.modules.size(), std::nullopt);
+    state.set_aside = std::move(aside);
+}
+
+}  // namespace
+
+bool apply_player_edit(const SettingsFile& schema, const Manifest& manifest, PlayerState& state, const PlayerEdit& edit,
+                       std::string& error) {
+    if (!state.usable) {
+        error = "the plugin's settings.toml in anvil/data was not read, so its choices cannot be changed";
+        return false;
+    }
+    const Setting* selector = schema.selector();
+    const auto setting = [&]() -> const Setting* {
+        const Setting* s = schema.get(edit.setting);
+        if (s == nullptr) error = "setting " + std::to_string(edit.setting) + " is not declared";
+        return s;
+    };
+    const auto module = [&]() {
+        if (edit.module < manifest.modules.size()) return true;
+        error = "module " + std::to_string(edit.module) + " is not declared";
+        return false;
+    };
+    switch (edit.kind) {
+    case PlayerEdit::Kind::SetValue: {
+        const Setting* s = setting();
+        if (s == nullptr) return false;
+        const SettingValue value = normalized(*s, edit.value);
+        if (const std::string problem = check_setting_value(*s, value); !problem.empty()) {
+            error = s->name + ": " + problem;
+            return false;
+        }
+        if (s->profile_selector) {
+            choose_profile(schema, manifest, state, s->options[static_cast<size_t>(value.integer)].name);
+            return true;
+        }
+        const std::string under = underneath_of(schema, state);
+        forget(state.own.kept_values, s->name);
+        if (same(*s, value, profile_values(schema, under, under)[s->id])) state.own.values[s->id].reset();
+        else state.own.values[s->id] = value;
+        return true;
+    }
+    case PlayerEdit::Kind::ResetValue: {
+        const Setting* s = setting();
+        if (s == nullptr) return false;
+        if (s->profile_selector) {
+            choose_profile(schema, manifest, state, std::string(kProfileAuto));
+            return true;
+        }
+        forget(state.own.kept_values, s->name);
+        state.own.values[s->id].reset();
+        return true;
+    }
+    case PlayerEdit::Kind::SwitchModule: {
+        if (!module()) return false;
+        drop_pin(manifest, state, edit.module);
+        forget(state.own.kept_modules, manifest.modules[edit.module].id);
+        if (edit.on == profile_modules_on(schema, manifest, underneath_of(schema, state))[edit.module]) state.own.modules[edit.module].reset();
+        else state.own.modules[edit.module] = edit.on;
+        return true;
+    }
+    case PlayerEdit::Kind::ResetSwitch:
+        if (!module()) return false;
+        drop_pin(manifest, state, edit.module);
+        forget(state.own.kept_modules, manifest.modules[edit.module].id);
+        state.own.modules[edit.module].reset();
+        return true;
+    case PlayerEdit::Kind::ChooseProfile:
+        if (selector == nullptr) {
+            error = "the plugin has no settings profiles";
+            return false;
+        }
+        if (!selector_index(*selector, edit.profile)) {
+            error = "'" + edit.profile + "' is not a settings profile of this plugin";
+            return false;
+        }
+        choose_profile(schema, manifest, state, edit.profile);
+        return true;
+    case PlayerEdit::Kind::ResetModule: {
+        if (!module()) return false;
+        const std::string& id = manifest.modules[edit.module].id;
+        for (const Setting& s : schema.settings) {
+            if (s.profile_selector || s.module != id) continue;
+            forget(state.own.kept_values, s.name);
+            state.own.values[s.id].reset();
+        }
+        return true;
+    }
+    case PlayerEdit::Kind::ResetPlugin: {
+        for (size_t i = 0; i < state.pins.size(); ++i) drop_pin(manifest, state, i);
+        // What this copy cannot use stays, unless it is a value or a switch of something it declares.
+        ChoiceLayer own = empty_layer(schema, manifest);
+        for (KeptEntry& e : state.own.kept_values) {
+            if (schema.find(e.name) == nullptr) own.kept_values.push_back(std::move(e));
+        }
+        for (KeptEntry& e : state.own.kept_modules) {
+            if (!module_index(manifest, e.name)) own.kept_modules.push_back(std::move(e));
+        }
+        state.own = std::move(own);
+        state.set_aside.reset();
+        state.grants.clear();
+        if (selector != nullptr) state.base = kProfileAuto;
+        return true;
+    }
+    }
+    error = "unknown edit";
+    return false;
+}
+
+bool drop_grants(PlayerState& state, std::string_view module, bool ironman) {
+    bool changed = false;
+    for (RetiredGrant& g : state.grants) {
+        bool& grants = ironman ? g.ironman : g.multiplayer;
+        if (g.module != module || !grants) continue;
+        grants = false;
+        changed = true;
+    }
+    // A value that granted both keeps the other, which the next save hands to anvil.toml.
+    std::erase_if(state.grants, [](const RetiredGrant& g) { return !g.ironman && !g.multiplayer; });
+    return changed;
+}
+
+// ---- the file (point 6) --------------------------------------------------------------
+
+namespace {
+
+// The lines of one layer: `values.` + name and `switches.` + module id.
+void layer_lines(std::string& body, const SettingsFile& schema, const Manifest& manifest, const ChoiceLayer& layer,
+                 const std::string& values, const std::string& switches, bool top_level, bool selector_written) {
+    // `top_level`: the names are the file's own, next to the reserved ones and the selector's line.
+    std::vector<std::string> written;
+    const auto line = [&](const std::string& key, const std::string& value) {
+        // One line per name: a second would not parse.
+        if (listed(written, key)) return;
+        written.push_back(key);
+        body += key + " = " + value + "\n";
+    };
+    for (const Setting& s : schema.settings) {
+        if (s.profile_selector || s.id >= layer.values.size() || !layer.values[s.id]) continue;
+        line(values + s.name, setting_toml(s, *layer.values[s.id]));
+    }
+    for (const KeptEntry& e : layer.kept_values) {
+        if (top_level && reserved(e.name)) continue;
+        const Setting* s = schema.find(e.name);
+        if (top_level && selector_written && s != nullptr && s->profile_selector) continue;
+        line(values + toml_key(e.name), e.value);
+    }
+    for (size_t i = 0; i < manifest.modules.size() && i < layer.modules.size(); ++i) {
+        if (layer.modules[i]) line(switches + manifest.modules[i].id, *layer.modules[i] ? "true" : "false");
+    }
+    for (const KeptEntry& e : layer.kept_modules) line(switches + toml_key(e.name), e.value);
+}
+
+}  // namespace
+
+std::string player_file_text(const SettingsFile& schema, const Manifest& manifest, const PlayerState& state) {
+    const Setting* selector = schema.selector();
+    std::string body;
+    const bool named = selector != nullptr && state.base != kProfileAuto && schema.find_profile(state.base) != nullptr;
+    if (named) body += selector->name + " = " + toml_string(state.base) + "\n";
+    layer_lines(body, schema, manifest, state.own, "", std::string(kModuleSwitchKey) + ".", true, named);
+    if (state.set_aside) {
+        const std::string aside = std::string(kSetAsideKey) + ".";
+        layer_lines(body, schema, manifest, *state.set_aside, aside + std::string(kSetAsideValueKey) + ".",
+                    aside + std::string(kModuleSwitchKey) + ".", false, named);
+    }
+    if (!state.dropped_pins.empty()) {
+        std::string ids;
+        for (const std::string& id : state.dropped_pins) ids += (ids.empty() ? "" : ", ") + toml_string(id);
+        body += std::string(kDroppedPinsKey) + " = [" + ids + "]\n";
+    }
+    if (body.empty() && !state.on_disk) return {};
+    // The plugin's name on one line, whatever plugin.toml put in it.
+    std::string name = manifest.name.empty() ? manifest.id : manifest.name;
+    for (char& c : name) {
+        if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+    }
+    return "# " + name + ": your own choices. Anvil Manager and the overlay write this file.\n" +
+           std::string(kPlayerFormatKey) + " = " + std::to_string(kPlayerFileFormat) + "\n" + body;
 }
 
 }  // namespace anvil
