@@ -2742,7 +2742,11 @@ fn world_reads_pending_events_and_statistics() {
     let read = unsafe { game::Save::read(ptr::from_ref(&save).cast()) }.unwrap();
     assert!(!read.written() && (read.flags & game::SAVE_AUTOSAVE) != 0);
     assert_eq!(
-        (read.status, read.name.as_str(), read.date.map(|d| d.to_string())),
+        (
+            read.status,
+            read.name.as_str(),
+            read.date.map(|d| d.to_string())
+        ),
         (2, "autosave", Some("1720.1.1".to_owned()))
     );
     // Outside a session the date is all 0.
