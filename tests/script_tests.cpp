@@ -1432,6 +1432,19 @@ int main(int argc, char** argv) {
         block(other, "chisel_set_terrain", {{"terrain", "mountains"}});
         CHECK((g_read_keys == std::vector<std::string>{"chisel_set_terrain"}) && g_block_reads == 0 &&
               other.children() == 0);
+        const std::string line = "anvil-script: chisel_set_terrain: a block value (key = { ... }) on an effect that was "
+                                 "not registered to take one; the game reads it as its own";
+        CHECK(std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.rfind(line, 0) == 0; }) == 1);
+        // A quoted "{" on a block effect's key is no opening brace (another
+        // token id): it goes to the game too, and no block is read.
+        g_read_keys.clear();
+        std::snprintf(reader.lhs.text, sizeof reader.lhs.text, "%s", "chisel_shape");
+        std::snprintf(reader.rhs.text, sizeof reader.rhs.text, "%s", "{");
+        reader.lhs.id = 0xF;
+        reader.rhs.id = 0xF;
+        read_member(&other.effect, &reader, 0xF);
+        reader.rhs.id = 0;
+        CHECK((g_read_keys == std::vector<std::string>{"chisel_shape"}) && g_block_reads == 0 && other.children() == 0);
     });
 
     if (parent.children() != 1) return 1;

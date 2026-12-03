@@ -389,11 +389,12 @@ void detour_read_member(void* self, void* reader, int token) noexcept {
         return g_read_member.next(self, reader, token);
     }
     // A block: only for a key registered for one, and only when the value's
-    // token is the lexer's opening brace (a quoted "{" is a value).
+    // token is the lexer's opening brace. Any other "{" (a key registered
+    // without the flag, a quoted "{") goes to the game, as in version 1.
     const bool brace = value[0] == '{' && value[1] == 0;
     const bool block = brace && g_registry.entry(index).block && read_at<std::int32_t>(rhs, 0) == kOpenBraceToken;
     if (brace && !block) {
-        log_once(index, kBlock, "a block value (key = { ... }) is not an effect of version 1");
+        log_once(index, kBlock, "a block value (key = { ... }) on an effect that was not registered to take one");
         return g_read_member.next(self, reader, token);
     }
     if (strnlen(value, kMaxValue + 1) > kMaxValue) {
