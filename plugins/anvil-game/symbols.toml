@@ -3090,3 +3090,68 @@ note = "where tech and idea modifiers are summed: adds the modifiers of a group'
 build."eu4-1.37.5-steam-win64" = { rva = 0x930FD0 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0x930200 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0x930200 }
+
+# --- the game's primitives (anvil-game.primitives, 1.29.0) -----------------------
+# The same functions Tongs, Etch, Hamweard and anvil-model-reload declare; with
+# command_new (operator new) above they are the service's allocator, strings
+# and console.
+
+[symbol.memory_free]
+sha256 = "307D2F0D1FA3D6AA7E3DDCE12396553915E0FEEB9A7D95E95FFEAFED031DDF76"
+size = 5
+memory = "code"
+signature = "void (void* memory)"
+note = "the game's operator delete: a jump to the C runtime's free, which frees what operator new (command_new) gave"
+build."eu4-1.37.5-steam-win64" = { rva = 0x17394F0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x1723170 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x1723170 }
+
+[symbol.string_assign]
+sha256 = "B92F8EAF3AFEF23527B24D5813C7E530A92C3271DF89BB1D17333F36ED4E0B3C"
+size = 25
+memory = "code"
+signature = "void* (void* text, const char* chars, uint64_t count)"
+note = "the game's std::string assign (chars, count), with the game's allocator; returns text"
+build."eu4-1.37.5-steam-win64" = { rva = 0x95110 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x95140 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x95140 }
+
+[symbol.string_free]
+sha256 = "DC903CD914BB214A13EFAE1C640150B1F9DD18B8ACB197868053E46D7DCBF224"
+size = 22
+memory = "code"
+signature = "void (void* text)"
+note = "the game's std::string clear: frees a long string's buffer and leaves an empty string (length 0, capacity 15)"
+build."eu4-1.37.5-steam-win64" = { rva = 0x95660 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x95690 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x95690 }
+
+[symbol.console_manager_get]
+memory = "code"
+values.console_manager = { at = 7, rip_relative = 11, type = "uintptr_t" }
+note = "the console manager's getter: its global, read directly (the getter would make the manager when there is none)"
+
+[symbol.console_manager_get.build."eu4-1.37.5-steam-win64"]
+rva = 0x6E74C0
+sha256 = "52E0D56F1825FCE1E7C929F8A42825ED5EEF5D52D094F74BCA761D2163B39650"
+size = 16
+
+[symbol.console_manager_get.build."eu4-1.37.5.2-gog-win64"]
+rva = 0x6E6F50
+sha256 = "B99D1DA95C12325AB9D54DDEEDF8D3D896470FBAEBF1E2777F34D7BEEAAFFB1D"
+size = 16
+
+[symbol.console_manager_get.build."eu4-1.37.5.0-gog-win64"]
+rva = 0x6E6F50
+sha256 = "B99D1DA95C12325AB9D54DDEEDF8D3D896470FBAEBF1E2777F34D7BEEAAFFB1D"
+size = 16
+
+[symbol.console_dispatch]
+sha256 = "E4CC13A880AE51124F30C516A9734F01F7920CCF073567696AE9AC3F6A2163BB"
+size = 42
+memory = "code"
+signature = "void* (void* manager, void* result, const void* tokens)"
+note = "the console's dispatcher: runs one line given as a vector of the game's strings and builds the answer (a success byte, then a string at +8) in `result`, which it returns; the player's console calls it"
+build."eu4-1.37.5-steam-win64" = { rva = 0x1721320 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x170AFA0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x170AFA0 }

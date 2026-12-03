@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::sys::*;
 use crate::{
-    camera, commands, game, input, log_throttle, map, modset, panel, script, world, Change,
-    ErrorCode, FunctionHook, Host, Payload, Plugin, PointerSwap, Tag,
+    camera, commands, game, input, log_throttle, map, modset, panel, primitives, script, world,
+    Change, ErrorCode, FunctionHook, Host, Payload, Plugin, PointerSwap, Tag,
 };
 
 /// One test at a time: the host is global to the crate, as in a plugin DLL.
@@ -194,6 +194,7 @@ unsafe extern "C" fn fake_get_service(
         ("anvil-game.commands", 1..=3) => ptr::from_ref(&*FAKE_COMMANDS).cast(),
         ("anvil-log-throttle.messages", 1) => ptr::from_ref(&*FAKE_LOG_MESSAGES).cast(),
         ("anvil-game.camera", 1) => ptr::from_ref(&*FAKE_CAMERA).cast(),
+        ("anvil-game.primitives", 1) => ptr::from_ref(&*FAKE_PRIMITIVES).cast(),
         ("anvil.modset", 1) => ptr::from_ref(&*FAKE_MODSET).cast(),
         _ => ptr::null(),
     }
@@ -503,6 +504,105 @@ static FAKE_CAMERA: Shared<AnvilGameCameraService> = Shared(AnvilGameCameraServi
     size: std::mem::size_of::<AnvilGameCameraService>() as u32,
     view: Some(camera_view),
     pan: Some(camera_pan),
+});
+
+// --- a fake primitives service --------------------------------------------------
+
+static PRIMITIVE_CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn primitive_call(call: String) {
+    PRIMITIVE_CALLS.lock().unwrap().push(call);
+}
+
+unsafe extern "C" fn prim_alloc(size: u64) -> *mut c_void {
+    primitive_call(format!("alloc {size}"));
+    0x5000 as *mut c_void
+}
+
+unsafe extern "C" fn prim_free(memory: *mut c_void) {
+    primitive_call(format!("free {:#x}", memory as usize));
+}
+
+unsafe extern "C" fn prim_assign(
+    text: *mut AnvilGameString,
+    chars: *const c_char,
+    count: u64,
+) -> *mut AnvilGameString {
+    let bytes = unsafe { std::slice::from_raw_parts(chars.cast::<u8>(), count as usize) };
+    primitive_call(format!("assign {}", String::from_utf8_lossy(bytes)));
+    unsafe { (*text).length = count };
+    text
+}
+
+unsafe extern "C" fn prim_clear(text: *mut AnvilGameString) {
+    primitive_call("clear".to_string());
+    unsafe {
+        (*text).length = 0;
+        (*text).capacity = 15;
+    }
+}
+
+unsafe extern "C" fn prim_root(out: *mut usize) -> AnvilResult {
+    unsafe { *out = 0x7000 };
+    ANVIL_OK
+}
+
+unsafe extern "C" fn prim_date_now(out: *mut AnvilGameDate, hours: *mut i32) -> AnvilResult {
+    unsafe {
+        *out = AnvilGameDate {
+            size: std::mem::size_of::<AnvilGameDate>() as u32,
+            year: 1719,
+            month: 3,
+            day: 19,
+            session: 4,
+        };
+        *hours = 58_860_288;
+    }
+    ANVIL_OK
+}
+
+unsafe extern "C" fn prim_console(
+    tokens: *const *const c_char,
+    count: u32,
+    utf8: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+    success: *mut i32,
+) -> AnvilResult {
+    let words: Vec<String> = (0..count as usize)
+        .map(|i| {
+            unsafe { CStr::from_ptr(*tokens.add(i)) }
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    if words.iter().any(String::is_empty) {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    let (ok, answer) = match words[0].as_str() {
+        "echo" => (true, words[1..].join(" ")),
+        "wrong_phase" => return ANVIL_ERROR_WRONG_PHASE,
+        other => (false, format!("Unknown command: {other}")),
+    };
+    let fits = answer.len().min(capacity as usize - 1);
+    unsafe {
+        ptr::copy_nonoverlapping(answer.as_ptr().cast::<c_char>(), utf8, fits);
+        *utf8.add(fits) = 0;
+        *length = answer.len() as u32;
+        *success = i32::from(ok);
+    }
+    ANVIL_OK
+}
+
+static FAKE_PRIMITIVES: Shared<AnvilGamePrimitivesService> = Shared(AnvilGamePrimitivesService {
+    size: std::mem::size_of::<AnvilGamePrimitivesService>() as u32,
+    alloc: Some(prim_alloc),
+    free: Some(prim_free),
+    string_assign: Some(prim_assign),
+    string_free: Some(prim_clear),
+    root: Some(prim_root),
+    date_now: Some(prim_date_now),
+    console: Some(prim_console),
 });
 
 // --- a fake panel service -------------------------------------------------------
@@ -2892,7 +2992,7 @@ fn milli_tags_and_errors_read_as_people_write_them() {
 
 #[test]
 fn event_and_service_names_are_the_headers() {
-    let pairs: [(&CStr, &[u8]); 13] = [
+    let pairs: [(&CStr, &[u8]); 14] = [
         (crate::PLUGINS_LOADED.name(), ANVIL_EVENT_PLUGINS_LOADED),
         (crate::SUSPENDED.name(), ANVIL_EVENT_SUSPENDED),
         (crate::RESUMED.name(), ANVIL_EVENT_RESUMED),
@@ -2902,6 +3002,7 @@ fn event_and_service_names_are_the_headers() {
         (world::SERVICE, ANVIL_GAME_WORLD_SERVICE),
         (commands::SERVICE, ANVIL_GAME_COMMANDS_SERVICE),
         (camera::SERVICE, ANVIL_GAME_CAMERA_SERVICE),
+        (primitives::SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE),
         (panel::SERVICE, ANVIL_PANEL_SERVICE),
         (input::SERVICE, ANVIL_INPUT_SERVICE),
         (crate::benchmark::SERVICE, ANVIL_BENCHMARK_SERVICE),
@@ -3770,6 +3871,53 @@ fn camera_reads_the_view_and_pans() {
     );
     assert!(c.pan(1.0, -0.5).is_ok());
     assert_eq!(c.pan(0.0, 1.0).unwrap_err().code(), ErrorCode::WrongPhase);
+}
+
+#[test]
+fn primitives_hand_out_the_game_functions_and_run_a_console_line() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    let p = primitives::Primitives::get(&host).unwrap();
+    PRIMITIVE_CALLS.lock().unwrap().clear();
+    let block = p.alloc(0x40).unwrap();
+    assert_eq!(block as usize, 0x5000);
+    unsafe { p.free(block) }.unwrap();
+    let mut text = primitives::empty_string();
+    assert_eq!((text.length, text.capacity), (0, 15));
+    unsafe { p.string_assign(&mut text, b"Moskva") }.unwrap();
+    assert_eq!(text.length, 6);
+    unsafe { p.string_free(&mut text) }.unwrap();
+    assert_eq!((text.length, text.capacity), (0, 15));
+    assert_eq!(
+        *PRIMITIVE_CALLS.lock().unwrap(),
+        ["alloc 64", "free 0x5000", "assign Moskva", "clear"]
+    );
+    assert_eq!(p.root().unwrap(), 0x7000);
+    let (date, hours) = p.date_now().unwrap();
+    assert_eq!(
+        (date.year, date.month, date.day, date.session),
+        (1719, 3, 19, 4)
+    );
+    assert_eq!(hours, 58_860_288);
+    assert_eq!(
+        p.console(&["echo", "a", "line"]).unwrap(),
+        primitives::ConsoleAnswer {
+            success: true,
+            text: "a line".to_string(),
+        }
+    );
+    let unknown = p.console(&["no_such_command"]).unwrap();
+    assert!(!unknown.success && unknown.text == "Unknown command: no_such_command");
+    assert_eq!(
+        p.console(&["echo", ""]).unwrap_err().code(),
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        p.console(&["wrong_phase"]).unwrap_err().code(),
+        ErrorCode::WrongPhase
+    );
+    assert_eq!(primitives::CONSOLE_MAX_TOKENS, 64);
 }
 
 /// A host table for the life of the test process, as Anvil keeps its own.

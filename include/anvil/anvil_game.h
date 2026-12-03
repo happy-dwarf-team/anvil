@@ -1419,6 +1419,123 @@ typedef struct AnvilGameCameraService {
 #define ANVIL_GAME_CAMERA_HAS(service, field) \
     ((service)->size >= offsetof(AnvilGameCameraService, field) + sizeof((service)->field))
 
+/* --- Since anvil-game 1.29.0: the game's primitives -------------------------
+ *
+ * The game's own building blocks, which a plugin with hooks of its own needs
+ * to hand the game memory and text it frees itself: its allocator, its
+ * std::string, its console and the root of its state with the live date.
+ * anvil-game declares their addresses for every supported build and checks
+ * their bytes, so a plugin takes them from here instead of declaring them
+ * again in its own symbols.toml.
+ *
+ * Two kinds of member. alloc, free, string_assign and string_free are the
+ * game's functions themselves, not wrappers: call them wherever the game
+ * would, on any thread and inside a hook of your own, or hand them on. A fault
+ * inside one is the caller's, as in any call into the game. root, date_now
+ * and console are anvil-game's: they check what they read and answer
+ * AnvilResult.
+ *
+ * In multiplayer and ironman (Anvil's ADR 0017). The allocator and the
+ * strings are this process's memory and change nothing of the campaign. root
+ * and date_now only read; what a plugin reads through the root at offsets of
+ * its own is its own read, outside the rules anvil-game.world keeps. console
+ * is one player's input outside the game's update; see there. */
+
+/* The game's std::string (MSVC x64): the text in `buffer` while `capacity` is
+ * below 16, else at `pointer`; `length` bytes, then a NUL. An empty string is
+ * all zero with capacity 15. Pass one only to the game or to string_assign and
+ * string_free. */
+typedef struct AnvilGameString {
+    union {
+        char buffer[16];
+        char *pointer;
+    } text;
+    uint64_t length;
+    uint64_t capacity;
+} AnvilGameString;
+
+#define ANVIL_GAME_PRIMITIVES_SERVICE "anvil-game.primitives"
+#define ANVIL_GAME_PRIMITIVES_SERVICE_VERSION 1
+
+/* At most this many tokens in one console line. */
+#define ANVIL_GAME_CONSOLE_MAX_TOKENS 64u
+
+/* NULL from get_service with an older anvil-game, or on a game build whose
+ * symbols for it are declared absent.
+ *
+ * Within version 1 functions are only appended to the end of the service;
+ * check with ANVIL_GAME_PRIMITIVES_HAS. */
+typedef struct AnvilGamePrimitivesService {
+    uint32_t size; /* sizeof(AnvilGamePrimitivesService) as known by anvil-game */
+
+    /* The game's operator new: `size` bytes from the game's heap, for memory
+     * the game frees itself (a command it deletes after it ran, a node of one
+     * of its lists). It never answers NULL: out of memory it throws the
+     * std::bad_alloc of the game's runtime, as for the game's own allocations. */
+    void *(*alloc)(uint64_t size);
+    /* The game's operator delete: frees what alloc or the game gave. NULL does
+     * nothing. */
+    void (*free)(void *memory);
+    /* The game's std::string assign: `text` becomes a copy of `count` bytes at
+     * `chars` (which may lie inside `text`), with the game's allocator, and the
+     * call returns `text`. `text` must be a valid string: one the game made, or
+     * an empty one (all zero, capacity 15). */
+    AnvilGameString *(*string_assign)(AnvilGameString *text, const char *chars, uint64_t count);
+    /* The game's std::string clear: frees the text a long string holds and
+     * leaves `text` an empty string (length 0, capacity 15), which may be
+     * assigned again. */
+    void (*string_free)(AnvilGameString *text);
+
+    /* The game's root object, which holds its state (the date, the session,
+     * the countries' and provinces' databases): *out set and ANVIL_OK, or
+     * ANVIL_ERROR_WRONG_PHASE before the game made it. The object stays for
+     * the whole process; a load replaces what it holds. Callable from any
+     * thread. ANVIL_ERROR_INVALID_ARGUMENT for a NULL `out`. */
+    AnvilResult (*root)(uintptr_t *out);
+    /* The date in the root now, not as of the last frame as anvil-game.game's
+     * date() answers it: inside the game's update (a hook of the plugin's own,
+     * a Day end) it is the day the update works on. `hours` gets the game's
+     * own number, hours since 1 January of year -5000 in 365-day years, which
+     * grows by 24 a day; `out` the same date as AnvilGameDate, with the
+     * session date() reports. Either may be NULL. ANVIL_ERROR_WRONG_PHASE when
+     * no game is loaded, also while a save is read into the root. Callable
+     * from any thread; another thread may see the day before. */
+    AnvilResult (*date_now)(AnvilGameDate *out, int32_t *hours);
+    /* Runs one console command, as the player's console runs a line: the
+     * command's name and its arguments as `count` tokens (1 to
+     * ANVIL_GAME_CONSOLE_MAX_TOKENS), each a NUL-terminated string. The game's
+     * answer goes to `utf8` in UTF-8, cut at a whole character to `capacity`
+     * bytes with its NUL (capacity 0: nothing is written); *length gets its
+     * whole size and *success the game's verdict (nonzero: the command did
+     * what it was asked; an unknown command and a refused one are 0). `utf8`,
+     * `length` and `success` may be NULL.
+     *
+     * The game's own gates stay: where the game refuses the player a command
+     * (most of them in multiplayer and ironman, and those it keeps for
+     * development), it refuses this call the same way, with *success 0 and
+     * its answer, because it is the same dispatcher. A command that the
+     * game lets through and that changes the campaign (add_treasury in single
+     * player) changes it on this machine only, at once and outside the game's
+     * update, as the player's console does: a gameplay plugin changes the
+     * world through anvil-script's scripted effects instead (ADR 0018).
+     *
+     * Thread and moment. Only on the game's main thread, after an outer frame
+     * (from a handler of an anvil-game event or from run_on_main_thread work),
+     * in a session or in the menus; anywhere else ANVIL_ERROR_WRONG_PHASE, and
+     * also before the game made its console. ANVIL_ERROR_INVALID_ARGUMENT for
+     * no tokens, too many, a NULL or empty token (or one over 4096 bytes);
+     * ANVIL_ERROR_INTERNAL when the game's answer is not a string (anvil-game
+     * logs it). A fault inside the command goes on to the crash handler, as
+     * from the player's console: the command may have changed the game and
+     * allocated, so anvil-game does not swallow it. */
+    AnvilResult (*console)(const char *const *tokens, uint32_t count, char *utf8, uint32_t capacity,
+                           uint32_t *length, int32_t *success);
+} AnvilGamePrimitivesService;
+
+/* Nonzero when `service` provides `field`. */
+#define ANVIL_GAME_PRIMITIVES_HAS(service, field) \
+    ((service)->size >= offsetof(AnvilGamePrimitivesService, field) + sizeof((service)->field))
+
 #ifdef __cplusplus
 }
 #endif

@@ -57,6 +57,7 @@ const synthetic::Values kSteamValues = {
     {"resign_check.resign", 0x12E9},
     {"ready_store.ready_flag", 0x233FF4E},
     {"root_and_date.root", 0x233FE78},
+    {"console_manager_get.console_manager", 0x2357B58},
     {"speed_object.speed", 0x418},
     {"oos_handler.handler", 0x4D8},
     {"gui_text_receiver.gui", 0x23494F0},
@@ -1438,6 +1439,93 @@ void* fake_command_new(size_t size) {
     std::memcpy(p, &vtable, sizeof vtable);
     return p;
 }
+// anvil-game.primitives: stand-ins of the game's operator new and delete (command_new,
+// memory_free), its std::string assign and clear (MSVC's layout) and the console's
+// dispatcher, which answers "help", "echo <words>" and nothing else.
+struct FakePrimitives {
+    static inline int news = 0, deletes = 0, assigns = 0, clears = 0;
+    static inline bool fault = false, bad_answer = false;
+    static inline std::string line;  // the last line the dispatcher read, its tokens joined by spaces
+    static inline void* manager = nullptr;
+};
+void* fake_operator_new(uint64_t size) {
+    ++FakePrimitives::news;
+    return std::malloc(size);
+}
+void fake_operator_delete(void* memory) {
+    if (memory != nullptr) ++FakePrimitives::deletes;
+    std::free(memory);
+}
+AnvilGameString* fake_string_assign(AnvilGameString* text, const char* chars, uint64_t count) {
+    ++FakePrimitives::assigns;
+    char* old = text->capacity >= 16 ? text->text.pointer : nullptr;
+    if (count < 16) {
+        char copy[16];
+        std::memcpy(copy, chars, count);  // chars may lie in the old text
+        std::memcpy(text->text.buffer, copy, count);
+        text->text.buffer[count] = '\0';
+        text->capacity = 15;
+    } else {
+        char* p = static_cast<char*>(std::malloc(count + 1));
+        std::memcpy(p, chars, count);
+        p[count] = '\0';
+        text->text.pointer = p;
+        text->capacity = count;
+    }
+    text->length = count;
+    std::free(old);
+    return text;
+}
+void fake_string_clear(AnvilGameString* text) {
+    ++FakePrimitives::clears;
+    if (text->capacity >= 16) std::free(text->text.pointer);
+    text->text.buffer[0] = '\0';
+    text->length = 0;
+    text->capacity = 15;
+}
+struct FakeConsoleResult {
+    uint8_t success;
+    uint8_t padding[7];
+    AnvilGameString text;
+};
+struct FakeTokens {
+    const AnvilGameString* begin;
+    const AnvilGameString* end;
+    const AnvilGameString* capacity_end;
+};
+std::string fake_text(const AnvilGameString& s) {
+    return std::string(s.capacity >= 16 ? s.text.pointer : s.text.buffer, static_cast<size_t>(s.length));
+}
+void* fake_console_dispatch(void* manager, FakeConsoleResult* result, const FakeTokens* tokens) {
+    if (FakePrimitives::fault) *reinterpret_cast<volatile int*>(static_cast<uintptr_t>(8)) = 0;
+    if (FakePrimitives::bad_answer) {
+        std::memset(result, 0, sizeof *result);
+        result->text.length = 99;  // longer than its capacity: not a string
+        return result;
+    }
+    std::vector<std::string> words;
+    for (const AnvilGameString* t = tokens->begin; t != tokens->end; ++t) words.push_back(fake_text(*t));
+    FakePrimitives::line.clear();
+    for (const std::string& w : words) FakePrimitives::line += (FakePrimitives::line.empty() ? "" : " ") + w;
+    std::memset(result, 0, sizeof *result);
+    result->text.capacity = 15;
+    std::string answer;
+    if (manager != FakePrimitives::manager) {
+        answer = "wrong manager";
+    } else if (words[0] == "help") {
+        result->success = 1;
+        answer = "\xA7GCommands\xA7!: help, echo";  // the game's colour codes
+    } else if (words[0] == "echo") {
+        result->success = 1;
+        answer = FakePrimitives::line.substr(5);
+    } else {
+        answer = "Unknown command: " + words[0];
+    }
+    fake_string_assign(&result->text, answer.data(), answer.size());
+    --FakePrimitives::assigns;  // the answer is the game's own, not one of the tokens
+    return result;
+}
+
 void* fake_drill_command(void* command, const void* unit, uint8_t reason) {
     char text[64];
     std::snprintf(text, sizeof text, "drill %s %x", pointer_text(unit).c_str(), reason);
@@ -2632,7 +2720,7 @@ int main(int argc, char** argv) {
         start.add(gp_toml);
         start.add(plugin_toml("other"));
         start.make();
-        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 218);
+        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 223);
         AnvilPlugin* p = start.load(ANVIL_GAME_ID);
         CHECK(p != nullptr);
         if (p == nullptr) return;
@@ -3313,6 +3401,154 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         CHECK(ran);
         set_camera(0);
+    });
+
+    run("anvil-game.primitives: the game's allocator, strings, root, live date and console", [&] {
+        const auto* prim = static_cast<const AnvilGamePrimitivesService*>(
+            bus.get_service(ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION));
+        CHECK(prim != nullptr && prim->size == sizeof(AnvilGamePrimitivesService) &&
+              ANVIL_GAME_PRIMITIVES_HAS(prim, console));
+        CHECK(contains(log, "anvil-game: service anvil-game.primitives v1"));
+        CHECK(bus.get_service(ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION + 1) == nullptr);
+        if (prim == nullptr) return;
+        // The four game functions are handed out as they are: their addresses in the image.
+        CHECK(reinterpret_cast<uintptr_t>(prim->alloc) == image.address(0x1A332D4));
+        CHECK(reinterpret_cast<uintptr_t>(prim->free) == image.address(0x17394F0));
+        CHECK(reinterpret_cast<uintptr_t>(prim->string_assign) == image.address(0x95110));
+        CHECK(reinterpret_cast<uintptr_t>(prim->string_free) == image.address(0x95660));
+        const auto jump = [&](uint32_t rva, const void* target) {
+            image.put(rva, {0x48, 0xB8});
+            image.put_pointer(rva + 2, reinterpret_cast<uintptr_t>(target));
+            image.put(rva + 10, {0xFF, 0xE0});
+        };
+        jump(0x1A332D4, reinterpret_cast<const void*>(&fake_operator_new));
+        jump(0x17394F0, reinterpret_cast<const void*>(&fake_operator_delete));
+        jump(0x95110, reinterpret_cast<const void*>(&fake_string_assign));
+        jump(0x95660, reinterpret_cast<const void*>(&fake_string_clear));
+        jump(0x1721320, reinterpret_cast<const void*>(&fake_console_dispatch));
+
+        // Called straight, from any thread.
+        void* block = prim->alloc(0x40);
+        CHECK(block != nullptr && FakePrimitives::news == 1);
+        prim->free(block);
+        prim->free(nullptr);
+        CHECK(FakePrimitives::deletes == 1);
+        AnvilGameString text{};
+        text.capacity = 15;
+        CHECK(prim->string_assign(&text, "short", 5) == &text && text.length == 5 && text.capacity == 15 &&
+              std::string(text.text.buffer) == "short");
+        const std::string long_text = "a text longer than the sixteen bytes of the buffer";
+        prim->string_assign(&text, long_text.data(), long_text.size());
+        CHECK(text.length == long_text.size() && text.capacity >= 16 && fake_text(text) == long_text);
+        prim->string_free(&text);
+        CHECK(text.length == 0 && text.capacity == 15 && FakePrimitives::clears == 1);
+
+        // The root from its global, and the live date in it.
+        uintptr_t root = 0;
+        CHECK(prim->root(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(prim->root(&root) == ANVIL_OK && root == reinterpret_cast<uintptr_t>(game.root));
+        AnvilGameDate date{};
+        int32_t hours = 0;
+        game.set_date(58'860'240 + 48);  // two days past the last frame's date
+        CHECK(prim->date_now(&date, &hours) == ANVIL_OK && hours == 58'860'240 + 48);
+        AnvilGameSession session{};
+        CHECK(service->session(&session) == 1);
+        CHECK(date.year == 1719 && date.month == 3 && date.day == 19 && date.session == session.number);
+        AnvilGameDate as_of_frame{};
+        CHECK(service->date(&as_of_frame) == 1 && as_of_frame.day == 17);  // date() keeps the frame's
+        CHECK(prim->date_now(nullptr, nullptr) == ANVIL_OK);
+        game.set_date(43'800'000 + 365 * 24);  // the root's date with no game
+        CHECK(prim->date_now(&date, &hours) == ANVIL_ERROR_WRONG_PHASE);
+        game.set_date(58'860'240);
+        std::thread([&] {
+            uintptr_t r = 0;
+            int32_t h = 0;
+            CHECK(prim->root(&r) == ANVIL_OK && prim->date_now(nullptr, &h) == ANVIL_OK && h == 58'860'240);
+        }).join();
+        image.put_pointer(0x233FE78, 0);
+        CHECK(prim->root(&root) == ANVIL_ERROR_WRONG_PHASE && prim->date_now(nullptr, &hours) == ANVIL_ERROR_WRONG_PHASE);
+        image.put_pointer(0x233FE78, reinterpret_cast<uintptr_t>(game.root));
+
+        // The console: wrong arguments anywhere, then only after an outer frame on the main thread.
+        const char* help[] = {"help"};
+        char answer[64] = {};
+        uint32_t length = 0;
+        int32_t success = -1;
+        const char* none[] = {nullptr};
+        const char* empty[] = {""};
+        std::vector<const char*> many(ANVIL_GAME_CONSOLE_MAX_TOKENS + 1, "echo");
+        CHECK(prim->console(nullptr, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(prim->console(help, 0, answer, sizeof answer, &length, &success) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(prim->console(many.data(), static_cast<uint32_t>(many.size()), answer, sizeof answer, &length,
+                            &success) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(prim->console(none, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(prim->console(empty, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(prim->console(help, 1, nullptr, 8, &length, &success) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(FakePrimitives::line.empty() && success == -1);
+
+        constexpr uint32_t kManagerGlobal = 0x2357B58;
+        image.commit(kManagerGlobal & ~0xFFFu, PAGE_READWRITE);
+        alignas(16) static uint8_t manager[0x80] = {};
+        FakePrimitives::manager = manager;
+        bool ran = false;
+        g_in_frame_handler = [&] {
+            ran = true;
+            // Before the game made its console.
+            CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_WRONG_PHASE);
+            image.put_pointer(kManagerGlobal, reinterpret_cast<uintptr_t>(manager));
+            FakePrimitives::assigns = FakePrimitives::clears = 0;
+            // The game's answer as UTF-8, without its colour codes.
+            CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
+            CHECK(success == 1 && std::string(answer) == "Commands: help, echo" && length == 20);
+            CHECK(FakePrimitives::line == "help");
+            // A long token and a long answer: the game's strings hold them outside their buffer.
+            const char* echo[] = {"echo", "a token longer than sixteen bytes", "and", "more"};
+            CHECK(prim->console(echo, 4, answer, sizeof answer, &length, &success) == ANVIL_OK);
+            CHECK(success == 1 && std::string(answer) == "a token longer than sixteen bytes and more");
+            CHECK(FakePrimitives::line == "echo a token longer than sixteen bytes and more");
+            // Cut at the caller's buffer; the length is the whole answer's. NULLs are allowed.
+            char small[8] = {};
+            CHECK(prim->console(echo, 4, small, sizeof small, &length, nullptr) == ANVIL_OK);
+            CHECK(std::string(small) == "a token" && length == 42);
+            CHECK(prim->console(echo, 4, nullptr, 0, nullptr, nullptr) == ANVIL_OK);
+            // A command the game does not know: its own verdict and answer.
+            const char* unknown[] = {"no_such_command"};
+            CHECK(prim->console(unknown, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
+            CHECK(success == 0 && std::string(answer) == "Unknown command: no_such_command");
+            // Every string built for a line was cleared again: the tokens and the answers.
+            CHECK(FakePrimitives::assigns == 1 + 4 + 4 + 4 + 1);
+            CHECK(FakePrimitives::clears == FakePrimitives::assigns + 5);
+            // A fault inside the command goes on to the crash handler, as in the player's
+            // console: the command may have changed the game and allocated (design.md, Faults).
+            FakePrimitives::fault = true;
+            CHECK(faults_through(
+                [](void* p) {
+                    const char* line[] = {"help"};
+                    (void)static_cast<const AnvilGamePrimitivesService*>(p)->console(line, 1, nullptr, 0, nullptr,
+                                                                                     nullptr);
+                },
+                const_cast<AnvilGamePrimitivesService*>(prim)));
+            FakePrimitives::fault = false;
+            // An answer that is not a string: ANVIL_ERROR_INTERNAL, logged, and the answer left alone.
+            FakePrimitives::bad_answer = true;
+            const int clears_before = FakePrimitives::clears;
+            CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_INTERNAL);
+            CHECK(FakePrimitives::clears == clears_before + 1);  // the token only
+            FakePrimitives::bad_answer = false;
+            CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK && success == 1);
+            // Off the main thread, also during the frame.
+            std::thread([&] {
+                char a[8];
+                CHECK(prim->console(help, 1, a, sizeof a, nullptr, nullptr) == ANVIL_ERROR_WRONG_PHASE);
+            }).join();
+        };
+        frame(game.app, 1);
+        CHECK(ran);
+        CHECK(contains(log, "anvil-game: console: the game's answer to 'help' was not a string; it is left as it is"));
+        // Between frames again.
+        CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_WRONG_PHASE);
+        image.put_pointer(kManagerGlobal, 0);
     });
 
     run("anvil-game: only anvil-game publishes its events", [&] {

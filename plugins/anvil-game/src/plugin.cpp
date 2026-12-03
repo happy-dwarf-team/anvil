@@ -44,6 +44,7 @@
 #include "capabilities.hpp"
 #include "commands.hpp"
 #include "crash_hints.hpp"
+#include "primitives.hpp"
 #include "restart.hpp"
 #include "session.hpp"
 #include "user_dir.hpp"
@@ -2867,6 +2868,94 @@ void load_camera(anvil::Host& host) {
               g_layout.camera_speed.time_cap);
 }
 
+// ---- anvil-game.primitives (1.29.0) --------------------------------------------------
+
+anvil_game::PrimitivesLayout g_primitives;
+constexpr std::size_t kMaxConsoleToken = 4096;  // a longer token is refused
+
+AnvilResult primitives_root(std::uintptr_t* out) {
+    if (out == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    return anvil_game::read_root(g_primitives, *out);
+}
+
+AnvilResult primitives_date_now(AnvilGameDate* out, std::int32_t* hours) {
+    std::int32_t now = 0;
+    if (const AnvilResult r = anvil_game::read_date_now(g_primitives, now); r != ANVIL_OK) return r;
+    if (hours != nullptr) *hours = now;
+    if (out != nullptr) {
+        AnvilGameDate date = anvil_game::decode_date(now);
+        AnvilGameSession session{};
+        if (service_session(&session) != 0) date.session = session.number;
+        *out = date;
+    }
+    return ANVIL_OK;
+}
+
+// The player's console runs a line between frames, on the main thread: so
+// does this, after an outer frame, in a session or in the menus.
+AnvilResult primitives_console(const char* const* tokens, std::uint32_t count, char* utf8, std::uint32_t capacity,
+                               std::uint32_t* length, std::int32_t* success) {
+    if (tokens == nullptr || count == 0 || count > ANVIL_GAME_CONSOLE_MAX_TOKENS || (capacity != 0 && utf8 == nullptr)) {
+        return ANVIL_ERROR_INVALID_ARGUMENT;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (tokens[i] == nullptr || tokens[i][0] == '\0' || std::strlen(tokens[i]) > kMaxConsoleToken) {
+            return ANVIL_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (GetCurrentThreadId() != g_main_thread.load(std::memory_order_acquire) ||
+        !g_after_frame.load(std::memory_order_acquire)) {
+        return ANVIL_ERROR_WRONG_PHASE;
+    }
+    try {
+        bool ok = false;
+        std::string answer;
+        const AnvilResult r = anvil_game::run_console(g_primitives, tokens, count, ok, answer);
+        if (r == ANVIL_ERROR_INTERNAL) {
+            const anvil::Host host;
+            host.warn("console: the game's answer to '{}' was not a string; it is left as it is", tokens[0]);
+        }
+        if (r != ANVIL_OK) return r;
+        if (success != nullptr) *success = ok ? 1 : 0;
+        return give_text(answer, utf8, capacity, length);
+    } catch (const std::bad_alloc&) {
+        return ANVIL_ERROR_OUT_OF_MEMORY;
+    }
+}
+
+AnvilGamePrimitivesService g_primitives_service{};
+
+// anvil-game.primitives: registered only when a build has all of its symbols.
+void load_primitives(anvil::Host& host) {
+    if (!host.present(sym::command_new) || !host.present(sym::memory_free) || !host.present(sym::string_assign) ||
+        !host.present(sym::string_free) || !host.present(sym::console_manager_get) ||
+        !host.present(sym::console_dispatch)) {
+        host.info("the primitives' symbols are absent on this build: no service {}", ANVIL_GAME_PRIMITIVES_SERVICE);
+        return;
+    }
+    g_primitives.alloc = host.function(sym::command_new);
+    g_primitives.free = host.function(sym::memory_free);
+    g_primitives.string_assign = reinterpret_cast<decltype(g_primitives.string_assign)>(
+        reinterpret_cast<void*>(host.function(sym::string_assign)));
+    g_primitives.string_free =
+        reinterpret_cast<decltype(g_primitives.string_free)>(reinterpret_cast<void*>(host.function(sym::string_free)));
+    g_primitives.console_manager = host.data(sym::console_manager);
+    g_primitives.console_dispatch = reinterpret_cast<decltype(g_primitives.console_dispatch)>(
+        reinterpret_cast<void*>(host.function(sym::console_dispatch)));
+    g_primitives.root = g_layout.root;
+    g_primitives.date = g_layout.date;
+    g_primitives_service = {sizeof(AnvilGamePrimitivesService),
+                            g_primitives.alloc,
+                            g_primitives.free,
+                            g_primitives.string_assign,
+                            g_primitives.string_free,
+                            primitives_root,
+                            primitives_date_now,
+                            primitives_console};
+    host.register_service(ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION, g_primitives_service);
+    host.info("service {} v{}", ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION);
+}
+
 struct AnvilGame : anvil::Plugin {
     void load(anvil::Host& host) override {
         g_layout.frame_counter = sym::frame_counter.counter;
@@ -2942,6 +3031,7 @@ struct AnvilGame : anvil::Plugin {
         load_world(host);
         load_commands(host);
         load_camera(host);
+        load_primitives(host);
         host.hook(g_frame, sym::frame, on_frame);
         host.hook(g_set_session, sym::set_session, on_set_session);
         host.info("frame hook staged; events {}, {}, {}, {}; service {} v{}", ANVIL_GAME_EVENT_READY,
