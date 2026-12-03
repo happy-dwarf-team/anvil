@@ -14,100 +14,11 @@ namespace fs = std::filesystem;
 using i18n::tr;
 using i18n::trf;
 
-namespace {
-
-const char* consent_words(TeamListConsent consent) {
-    switch (consent) {
-    case TeamListConsent::ReleaseCheck: return "release check";
-    case TeamListConsent::GetCurrentList: return "Get the current list";
-    case TeamListConsent::OptIn: return "Approve from the team's list";
-    case TeamListConsent::TurnOn: return "Approve from the team's list, turned on";
-    }
-    return "?";
-}
-
-std::string two(int n) {
-    char text[8];
-    std::snprintf(text, sizeof(text), "%02d", n);
-    return text;
-}
-
-std::string clock_text(const LocalTime& t) { return two(t.hour) + ":" + two(t.minute); }
-
-}  // namespace
-
-bool approves(TeamListConsent consent) { return consent == TeamListConsent::OptIn || consent == TeamListConsent::TurnOn; }
-
-TeamListTaken take_team_list(const TeamListFetch& fetch, TeamListConsent consent, trusted::Copies& copies, int64_t seen) {
-    TeamListTaken out;
-    std::string line = "team's list: GET ";
-    line += trusted::catalog_fetch_url(trusted::CatalogFile::Trusted);
-    line += " (";
-    line += consent_words(consent);
-    line += ") -> ";
-    if (!fetch.body) {
-        out.error = fetch.error;
-        out.level = ANVIL_LOG_WARNING;
-        line += "no list (" + (fetch.english_error.empty() ? fetch.error : fetch.english_error) +
-                "); the copy in use stays";
-        out.log = std::move(line);
-        return out;
-    }
-    // Only the opt-in's list approves; the release check's shows and warns.
-    const trusted::ParseResult parsed = copies.offer_download(
-        *fetch.body, approves(consent) ? trusted::Copies::Consent::OptIn : trusted::Copies::Consent::ReleaseCheck, seen);
-    if (!parsed.list) {
-        out.error = parsed.error;
-        out.signature_refused = parsed.signature != trusted::Refusal::None;
-        out.level = ANVIL_LOG_WARNING;
-        line += "200, " + (out.signature_refused ? parsed.signature_log : "refused: " + parsed.error) +
-                "; the copy in use stays";
-        out.log = std::move(line);
-        return out;
-    }
-    out.sequence = parsed.sequence;
-    size_t versions = 0;
-    for (const trusted::ListedPlugin& plugin : parsed.list->plugins) versions += plugin.versions.size();
-    out.replaced = true;
-    line += "200, " + std::to_string(versions) + " versions of " + std::to_string(parsed.list->plugins.size()) +
-            " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; " +
-            (approves(consent) ? "it approves listed versions" : "it shows and warns, approves nothing") + "; " +
-            parsed.signature_log;
-    out.log = std::move(line);
-    return out;
-}
-
 std::string team_list_not_requested_log(std::string_view manager_version) {
     std::string line = "team's list: not requested at start (the release check is off); using the copy that came with "
                        "Anvil Manager ";
     line += manager_version;
     return line;
-}
-
-TeamListLine team_list_line(const TeamListState& state, const LocalTime& now, std::string_view anvil_version) {
-    TeamListLine out;
-    if (state.signature_refused) {
-        out.text = tr("The team's list didn't pass Anvil's signature check, so it approved nothing.");
-        out.warning = true;
-        return out;
-    }
-    if (state.fetched_at) {
-        const LocalTime& at = *state.fetched_at;
-        if (at.year == now.year && at.month == now.month && at.day == now.day) {
-            out.text = trf("The team's list: from GitHub, today {0}.", {clock_text(at)});
-        } else {
-            const std::string when = std::to_string(at.year) + "-" + two(at.month) + "-" + two(at.day) + " " + clock_text(at);
-            out.text = trf("The team's list: from GitHub, {0}.", {when});
-        }
-        return out;
-    }
-    if (!state.error.empty()) {
-        out.text = trf("The team's list: couldn't download it ({0}). Using the copy from Anvil {1}.", {state.error, anvil_version});
-        out.warning = true;
-        return out;
-    }
-    out.text = trf("The team's list: the copy that came with Anvil {0}.", {anvil_version});
-    return out;
 }
 
 std::string manager_log_line(AnvilLogLevel level, double ms, std::string_view message) {

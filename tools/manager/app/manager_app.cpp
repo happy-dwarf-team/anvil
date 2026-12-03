@@ -242,9 +242,9 @@ ManagerApp::ManagerApp(HWND window, std::optional<Package> package, std::string 
     if (screenshot_) {
         settings_.asked_releases = !screenshot_->ask_releases;
         // The From mods line's sample cases; nothing is fetched in this mode.
-        if (screenshot_->list == "fetched") team_list_.fetched_at = LocalTime{2026, 12, 2, 18, 2};
-        if (screenshot_->list == "failed") team_list_.error = trf("cannot reach {0} (error {1})", {"GitHub", "12007"});
-        if (screenshot_->list == "unsigned") team_list_.signature_refused = catalog_signature_refused_ = true;
+        if (screenshot_->list == "fetched") list_requests_.state.fetched_at = LocalTime{2026, 12, 2, 18, 2};
+        if (screenshot_->list == "failed") list_requests_.state.error = trf("cannot reach {0} (error {1})", {"GitHub", "12007"});
+        if (screenshot_->list == "unsigned") list_requests_.state.signature_refused = catalog_signature_refused_ = true;
     }
     if (!game.empty() && package_) choose_game(game);
     if (settings_.check_releases) check_for_updates();
@@ -384,7 +384,8 @@ void ManagerApp::poll() {
             trusted::note_accepted(trusted::CatalogFile::Plugins, fetch.sequence);
             record_seen(trusted::CatalogFile::Plugins, fetch.sequence);
         }
-        take_list(fetch.list, catalog_by_check_ ? TeamListConsent::ReleaseCheck : TeamListConsent::GetCurrentList);
+        take_list(list_requests_.take(fetch.list, catalog_by_check_ ? TeamListConsent::ReleaseCheck : TeamListConsent::GetCurrentList,
+                                      trusted::run_copies(), local_time_now(), seen_floor(trusted::CatalogFile::Trusted)));
     }
     if (download_pending_.valid() && download_pending_.wait_for(0s) == std::future_status::ready) {
         downloaded(download_pending_.get());
@@ -439,15 +440,13 @@ void ManagerApp::list_step() {
     using namespace std::chrono;
     if (screenshot_) return;  // nothing is fetched or written in the screenshot mode
     if (optin_fetch_.valid() && optin_fetch_.wait_for(0s) == std::future_status::ready) {
-        const TeamListFetch fetch = optin_fetch_.get();
-        take_list(fetch, optin_consent_);
-        if (trusted::run_copies().approving() == nullptr) {
+        const TeamListTaken taken = list_requests_.finish(optin_fetch_.get(), trusted::run_copies(), local_time_now(),
+                                                          seen_floor(trusted::CatalogFile::Trusted));
+        take_list(taken);
+        if (taken.approved_nothing) {
             // Offline, or a list that does not validate: plugins wait for the player (ADR 0016 point 18).
-            optin_error_ = team_list_.error.empty() ? fetch.error : team_list_.error;
             list_due_ = false;
-            log_to_folder(ANVIL_LOG_INFO, "team's list: approved nothing, since no list was fetched under the opt-in");
-        } else {
-            optin_error_.clear();
+            log_to_folder(ANVIL_LOG_INFO, mui::kTeamListApprovedNothing);
         }
     }
     if (list_approving_.valid() && list_approving_.wait_for(0s) == std::future_status::ready) {
@@ -460,7 +459,7 @@ void ManagerApp::list_step() {
         for (const ListApproved& a : run.failed) log_to_folder(ANVIL_LOG_WARNING, list_approval_line(a));
         if (!run.approved.empty() || !run.failed.empty()) refresh();
     }
-    if (!list_due_ || optin_fetch_.valid() || list_approving_.valid()) return;
+    if (!list_due_ || list_requests_.busy() || list_approving_.valid()) return;
     // The folder read, its processes checked: the Manager approves only while the game of the folder
     // does not run and no benchmark series is on (ADR 0013 point 6).
     const bool checked = running_checked_ != steady_clock::time_point{};
@@ -480,8 +479,7 @@ void ManagerApp::list_step() {
             return;
         }
         optin_requested_ = true;
-        optin_consent_ = TeamListConsent::OptIn;
-        optin_fetch_ = std::async(std::launch::async, fetch_team_list);
+        if (list_requests_.begin(TeamListConsent::OptIn)) optin_fetch_ = std::async(std::launch::async, fetch_team_list);
         return;
     }
     list_due_ = false;
@@ -522,26 +520,15 @@ void ManagerApp::list_opt_in_written(bool on) {
     if (on) {
         offer_id_.clear();  // the offer of the switch is answered
         // Turning it on requests the list and approves at once (ADR 0016 point 24).
-        if (!optin_fetch_.valid()) {
-            optin_consent_ = TeamListConsent::TurnOn;
-            optin_fetch_ = std::async(std::launch::async, fetch_team_list);
-        }
+        if (list_requests_.begin(TeamListConsent::TurnOn)) optin_fetch_ = std::async(std::launch::async, fetch_team_list);
         list_due_ = true;
     }
 }
 
-void ManagerApp::take_list(const TeamListFetch& fetch, TeamListConsent consent) {
-    const TeamListTaken taken =
-        take_team_list(fetch, consent, trusted::run_copies(), seen_floor(trusted::CatalogFile::Trusted));
+void ManagerApp::take_list(const TeamListTaken& taken) {
     log_to_folder(taken.level, taken.log);
-    team_list_.signature_refused = taken.signature_refused;
-    if (!taken.replaced) {
-        team_list_.error = taken.error;
-        return;
-    }
+    if (!taken.replaced) return;
     record_seen(trusted::CatalogFile::Trusted, taken.sequence);
-    team_list_.error.clear();
-    team_list_.fetched_at = local_time_now();
     refresh();  // the source levels and warnings of the Plugins page come from the freshest copy
 }
 
@@ -644,7 +631,9 @@ void ManagerApp::draw() {
             for (const cli::GameModPlugin& m : snapshot_->report->mod_plugins) approved += m.approved_by == "list" ? 1 : 0;
             plugins_tab_.ask(mui::list_off_confirm(std::max<size_t>(approved, 1)));
         }
-        if (shot_dialog_ == "list-failed") optin_error_ = team_list_.error.empty() ? std::string("12007") : team_list_.error;
+        if (shot_dialog_ == "list-failed") {
+            list_requests_.optin_error = list_requests_.state.error.empty() ? std::string("12007") : list_requests_.state.error;
+        }
         for (const cli::GameModPlugin& m : snapshot_->report->mod_plugins) {
             if (m.id != selected) continue;
             if (shot_dialog_ == "list-offer") {

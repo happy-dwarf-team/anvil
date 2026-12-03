@@ -234,7 +234,7 @@ struct ManagerApp::PluginsHost final : mui::ModsHost {
         }
         o.mods = mods.size();
         // The copy of the team's list in use (ADR 0016 point 30, design §15), always shown.
-        const TeamListLine line = team_list_line(app.team_list_, app.shown_now(), ANVIL_VERSION);
+        const TeamListLine line = team_list_line(app.list_requests_.state, app.shown_now(), ANVIL_VERSION);
         o.copy_line = line.text;
         o.copy_warning = line.warning;
         return o;
@@ -434,7 +434,7 @@ void ManagerApp::draw_plugins_tab() {
     // What the team's list did at this start, and its offer (design §15).
     mui::ListNews news;
     for (const ListApproved& a : list_approved_) news.approved.push_back(a.id);
-    news.failed = report->choices.anvil_toml.trusted_list && !optin_error_.empty();
+    news.failed = report->choices.anvil_toml.trusted_list && !list_requests_.optin_error.empty();
     plugins_tab_.draw_list_lines(model, host, news);
     plugins_tab_.draw_pending(model, host);
     ImGui::Spacing();

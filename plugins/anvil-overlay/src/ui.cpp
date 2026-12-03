@@ -18,6 +18,7 @@
 #include "ui/plugins_host.hpp"
 #include "ui/plugins_view.hpp"
 #include "ui/setting_field.hpp"
+#include "ui/team_list.hpp"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -100,13 +101,11 @@ struct Ui {
     // request when the game is ready and one when the player turns it on, each
     // on a thread of its own; only such a list approves.
     bool list_planned = false;  // the start's request was decided
-    bool list_running = false;  // a request is out: the plugins that need a look wait for it
+    // The run's requests and what they left (src/ui/team_list.hpp). While one is
+    // out, the plugins that need a look wait for it.
+    anvil::ui::TeamListRequests list_requests;
     std::vector<std::string> list_approved;        // ids the list approved in this game
     std::vector<std::string> list_approved_names;  // "Bellows 2.4.0", for the start notice
-    bool list_failed = false;   // the last request brought no list, so it approved nothing
-    std::string list_error;     // why, in the player's language
-    bool list_signature_refused = false;  // the last request's list failed the signature check (ADR 0021)
-    std::optional<SYSTEMTIME> list_fetched_at;  // when the list in use was fetched
     // The offer after a hand approval of a listed version with the opt-in off.
     std::string offer_id, offer_version;
 
@@ -491,17 +490,10 @@ void answer_release_question(bool yes) {
 
 const AnvilGameService* restart_service();  // the restart of anvil-game (ADR 0012), below
 
-// catalog/trusted.json on main, as the Manager requests it: its signed envelope
-// once this build knows a signing key (ADR 0021), the plain file before.
-constexpr const wchar_t* kTeamListHost = L"raw.githubusercontent.com";
-constexpr size_t kMaxTeamListBytes = 4u << 20;
-
 // What the request's thread hands to the frame.
 struct ListFetch {
     std::mutex mutex;
-    std::optional<std::string> body;    // the reply, when GitHub answered 200
-    std::string error, english_error;  // why there is none
-    bool turn_on = false;               // the player turned the opt-in on
+    anvil::ui::TeamListFetch fetch;
     std::atomic<bool> done{false};
 };
 ListFetch& list_fetch() {
@@ -519,52 +511,53 @@ bool list_request_allowed(bool turn_on) {
     return false;
 }
 
-// One GET, no retries; the game's threads never wait for the network.
+void take_list_result(anvil::ui::TeamListFetch fetch);
+
+// One GET, no retries; the game's threads never wait for the network. This is
+// the overlay's transport of the shared request (src/ui/team_list.hpp).
 void start_list_fetch(bool turn_on) {
     Ui& u = ui();
-    if (u.list_running) return;
-    u.list_running = true;
+    using anvil::ui::TeamListConsent;
+    if (!u.list_requests.begin(turn_on ? TeamListConsent::TurnOn : TeamListConsent::OptIn)) return;
     const std::string version = running_version();
     std::wstring agent = L"anvil-overlay/";
     for (const char c : version) agent += static_cast<wchar_t>(static_cast<unsigned char>(c));
     try {
-        std::thread([agent, turn_on] {
-            std::optional<std::string> body;
-            std::string error, english;
+        std::thread([agent] {
+            anvil::ui::TeamListFetch fetch;
             // A thread of its own: an exception that left it would end the game.
             try {
                 // winhttp.dll is delay-loaded: only from System32, and only here.
                 if (LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) == nullptr) {
-                    english = "winhttp.dll cannot be loaded (error " + std::to_string(GetLastError()) + ")";
-                    error = english;
+                    fetch.english_error = "winhttp.dll cannot be loaded (error " + std::to_string(GetLastError()) + ")";
+                    fetch.error = fetch.english_error;
                 } else {
                     const std::wstring path = anvil::trusted::catalog_fetch_path(anvil::trusted::CatalogFile::Trusted);
-                    body = anvil::net::https_get(kTeamListHost, path.c_str(), nullptr, kMaxTeamListBytes,
-                                                 anvil::net::small_request_timeouts(), "GitHub", agent, error, &english);
+                    fetch.body = anvil::net::https_get(anvil::ui::kTeamListHost, path.c_str(), nullptr,
+                                                       anvil::ui::kMaxTeamListBytes, anvil::net::small_request_timeouts(), "GitHub",
+                                                       agent, fetch.error, &fetch.english_error);
                 }
             } catch (...) {
                 try {
-                    body.reset();
-                    error = english = "the request failed";
+                    fetch.body.reset();
+                    fetch.error = fetch.english_error = "the request failed";
                 } catch (...) {
                 }
             }
             try {
                 ListFetch& f = list_fetch();
                 std::lock_guard lock(f.mutex);
-                f.body = std::move(body);
-                f.error = std::move(error);
-                f.english_error = std::move(english);
-                f.turn_on = turn_on;
+                f.fetch = std::move(fetch);
             } catch (...) {
             }
             list_fetch().done.store(true, std::memory_order_release);
             shared().mark_dirty();
         }).detach();
     } catch (const std::exception&) {
-        u.list_running = false;
-        u.list_failed = true;
-        log_warning("team's list: cannot start the thread of its request; it approves nothing");
+        // No thread: the request ends as one that brought no list.
+        anvil::ui::TeamListFetch none;
+        none.error = none.english_error = "cannot start the thread of the request";
+        take_list_result(std::move(none));
     }
 }
 
@@ -589,92 +582,51 @@ void approve_listed(const anvil::trusted::List& list) {
     }
 }
 
-// The request's answer: offered to the copies under the opt-in, one anvil.log
-// line, and the approvals.
-void take_list_result() {
+anvil::ui::LocalTime local_now() {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    return {t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute};
+}
+
+// The request's answer: offered to the copies under its consent, one anvil.log
+// line, and the approvals of the list this run fetched under the opt-in
+// (ADR 0016 point 18).
+void take_list_result(anvil::ui::TeamListFetch fetch) {
     Ui& u = ui();
-    ListFetch& f = list_fetch();
-    std::optional<std::string> body;
-    std::string error, english;
-    bool turn_on = false;
-    {
-        std::lock_guard lock(f.mutex);
-        body = std::move(f.body);
-        f.body.reset();
-        error = f.error;
-        english = f.english_error;
-        turn_on = f.turn_on;
-    }
-    u.list_running = false;
-    std::string line = "team's list: GET " + anvil::trusted::catalog_fetch_url(anvil::trusted::CatalogFile::Trusted) +
-                       (turn_on ? " (Approve from the team's list, turned on) -> " : " (Approve from the team's list) -> ");
-    if (!body) {
-        u.list_failed = true;
-        u.list_error = error;
-        log_warning((line + "no list (" + (english.empty() ? error : english) + "); it approves nothing").c_str());
-        u.model_stale = true;
-        return;
-    }
+    // This game folder's floor for the signature check (ADR 0021 point 4).
     const std::filesystem::path anvil_dir = shared().data_dir.parent_path().parent_path();
-    const anvil::trusted::ParseResult parsed = anvil::trusted::run_copies().offer_download(
-        *body, anvil::trusted::Copies::Consent::OptIn, anvil::trusted::read_catalog_seen(anvil_dir).trusted);
-    u.list_signature_refused = parsed.signature != anvil::trusted::Refusal::None;
-    if (!parsed.list) {
-        u.list_failed = true;
-        u.list_error = parsed.error;
-        log_warning((line + "200, " + (u.list_signature_refused ? parsed.signature_log : "refused: " + parsed.error) +
-                     "; it approves nothing")
-                        .c_str());
-        u.model_stale = true;
-        return;
-    }
+    const anvil::ui::TeamListTaken taken = u.list_requests.finish(fetch, anvil::trusted::run_copies(), local_now(),
+                                                                  anvil::trusted::read_catalog_seen(anvil_dir).trusted);
+    (taken.level == ANVIL_LOG_WARNING ? log_warning : log_info)(taken.log.c_str());
     // The game is catalog-seen.toml's writer while it runs (ADR 0013); the core records it.
-    if (parsed.sequence > 0) {
-        const std::string unrecorded = shared().control.record_catalog_seen("trusted.json", parsed.sequence);
+    if (taken.sequence > 0) {
+        const std::string unrecorded = shared().control.record_catalog_seen("trusted.json", taken.sequence);
         if (!unrecorded.empty()) log_warning(("team's list: its sequence is not recorded: " + unrecorded).c_str());
     }
-    size_t versions = 0;
-    for (const anvil::trusted::ListedPlugin& plugin : parsed.list->plugins) versions += plugin.versions.size();
-    log_info((line + "200, " + std::to_string(versions) + " versions of " + std::to_string(parsed.list->plugins.size()) +
-              " plugins, " + std::to_string(parsed.list->blocked.size()) + " blocked; it approves listed versions; " +
-              parsed.signature_log)
-                 .c_str());
-    u.list_failed = false;
-    u.list_error.clear();
-    SYSTEMTIME at{};
-    GetLocalTime(&at);
-    u.list_fetched_at = at;
-    approve_listed(*parsed.list);
+    if (taken.approved_nothing) log_info(anvil::ui::kTeamListApprovedNothing);
+    u.model_stale = true;
+    const std::shared_ptr<const anvil::trusted::List> list = anvil::trusted::run_copies().approving();
+    if (list == nullptr) return;
+    approve_listed(*list);
     refresh(true);
 }
 
-// The From mods line naming the copy of the list in use (ADR 0016 point 30), in the Manager's words.
-anvil::ui::ListOptIn list_copy_line(anvil::ui::ListOptIn o) {
-    const Ui& u = ui();
-    const std::string version = running_version();
-    if (u.list_signature_refused) {
-        o.copy_line = tr("The team's list didn't pass Anvil's signature check, so it approved nothing.");
-        o.copy_warning = true;
-    } else if (u.list_fetched_at) {
-        const SYSTEMTIME& at = *u.list_fetched_at;
-        SYSTEMTIME now{};
-        GetLocalTime(&now);
-        char clock[16];
-        std::snprintf(clock, sizeof(clock), "%02u:%02u", static_cast<unsigned>(at.wHour), static_cast<unsigned>(at.wMinute));
-        if (at.wYear == now.wYear && at.wMonth == now.wMonth && at.wDay == now.wDay) {
-            o.copy_line = trf("The team's list: from GitHub, today {0}.", {clock});
-        } else {
-            char when[32];
-            std::snprintf(when, sizeof(when), "%04u-%02u-%02u %s", static_cast<unsigned>(at.wYear), static_cast<unsigned>(at.wMonth),
-                          static_cast<unsigned>(at.wDay), clock);
-            o.copy_line = trf("The team's list: from GitHub, {0}.", {when});
-        }
-    } else if (!u.list_error.empty()) {
-        o.copy_line = trf("The team's list: couldn't download it ({0}). Using the copy from Anvil {1}.", {u.list_error, version});
-        o.copy_warning = true;
-    } else {
-        o.copy_line = trf("The team's list: the copy that came with Anvil {0}.", {version});
+void take_list_result() {
+    ListFetch& f = list_fetch();
+    anvil::ui::TeamListFetch fetch;
+    {
+        std::lock_guard lock(f.mutex);
+        fetch = std::move(f.fetch);
+        f.fetch = {};
     }
+    take_list_result(std::move(fetch));
+}
+
+// The From mods line naming the copy of the list in use (ADR 0016 point 30).
+anvil::ui::ListOptIn list_copy_line(anvil::ui::ListOptIn o) {
+    const anvil::ui::TeamListLine line = anvil::ui::team_list_line(ui().list_requests.state, local_now(), running_version());
+    o.copy_line = line.text;
+    o.copy_warning = line.warning;
     return o;
 }
 
@@ -740,7 +692,7 @@ void build_start_notices() {
         }
         plan_release_check();
     }
-    if (u.list_running) return;  // the answer marks the frame dirty
+    if (u.list_requests.busy()) return;  // the answer marks the frame dirty
     // The team's list's warnings need the model, and a local plugin's folder hash
     // its thread: the notice waits for both (a few files' hashes, once per start).
     refresh(false);
@@ -762,7 +714,7 @@ void build_start_notices() {
     }
     facts.mod_plugins = control.mod_plugins();
     facts.list_approved = u.list_approved_names;
-    facts.list_failed = u.list_failed && control.trusted_list();
+    facts.list_failed = !u.list_requests.optin_error.empty() && control.trusted_list();
     facts.unlisted_updates = unlisted_updates(facts.mod_plugins);
     facts.can_restart = restart_service() != nullptr;
     const size_t before = u.start.size();
@@ -1923,7 +1875,7 @@ void draw_plugins() {
     // What the team's list did in this game, and its offer (design §15).
     anvil::ui::ListNews news;
     news.approved = u.list_approved;
-    news.failed = u.list_failed && shared().control.trusted_list();
+    news.failed = !u.list_requests.optin_error.empty() && shared().control.trusted_list();
     news.in_game = true;
     u.plugins_tab.draw_list_lines(u.model->model, host, news);
     u.plugins_tab.draw_pending(u.model->model, host);

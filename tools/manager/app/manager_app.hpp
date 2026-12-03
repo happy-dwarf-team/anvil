@@ -280,13 +280,15 @@ private:
     std::future<ReleaseCheck> release_pending_;
     std::optional<ReleaseCheck> release_;
 
-    // The team's list (ADR 0016): what this run's requests for it brought, for
-    // the From mods line; the copies themselves are trusted::run_copies().
-    TeamListState team_list_;
+    // The team's list (ADR 0016): this run's requests for it and what they
+    // brought (src/ui/team_list.hpp), for the From mods line and the strip; the
+    // copies themselves are trusted::run_copies(). The request under the opt-in
+    // rides on optin_fetch_; the catalog's request brings a list of its own.
+    TeamListRequests list_requests_;
     LocalTime shown_now() const;  // the local time the From mods line compares with
     // Offers a reply to the run's copies, logs the request and, when the copy
     // in use changed, reads the folder again for its source levels and warnings.
-    void take_list(const TeamListFetch& fetch, TeamListConsent consent);
+    void take_list(const TeamListTaken& taken);
     // ADR 0021 point 4: this game folder's floor for `file` (catalog-seen.toml),
     // and an accepted envelope's sequence recorded there while no game of the
     // folder runs (ADR 0013's one-writer rule; the overlay records it meanwhile).
@@ -299,9 +301,7 @@ private:
     // on; it requests the list at most once for its start, and again on each
     // turn-on. Nothing is retried.
     std::future<TeamListFetch> optin_fetch_;
-    TeamListConsent optin_consent_ = TeamListConsent::OptIn;
     bool optin_requested_ = false;  // the request for the Manager's start was made
-    std::string optin_error_;       // the last opt-in request brought no list that approves
     bool list_due_ = false;         // approvals still to run in game_
     std::future<ListApprovalRun> list_approving_;
     std::vector<ListApproved> list_approved_;  // approved by the list in game_ since it was chosen
