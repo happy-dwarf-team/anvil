@@ -71,3 +71,13 @@ The overlay's multiplayer code is the start of a SHA-256 over `<plugin>[.<module
 ## Limits
 
 - Nothing of this is built. The prototype shows the UI on real manifests with guessed `module` keys and two sample plugins from mods; no game was started for this ADR.
+
+## Amendment: a module's switch lives in the plugin's file (2026-12-03)
+
+[ADR 0023](0023-player-choices-in-layers.md) keeps a player's choices for a plugin as one layer in the plugin's file. From the release that implements it:
+
+- **Point 4.** A retired setting's value in `off` or `on` no longer moves into the lists of `anvil.toml`. The core reads it from the player's file as the switch of its module, at that same start, and the next write of that file stores it there as a switch. A value in `ironman` or `multiplayer` still becomes the opt-in in `anvil.toml`, by two writes ordered so that neither needs a record (ADR 0023, point 11). `retired-moved.toml` goes.
+- **Points 6 and 7.** The call that sets a module's switch writes the plugin's file (`anvil/data/<id>/settings.toml`), not `enabled_modules` and `disabled_modules`. The plugin's switch and the opt-ins are written to `anvil.toml` as before. The two lists are still read: an entry is a pin, which wins over the plugin's file (ADR 0023, point 8). At the start the core writes `anvil.toml` only to remove entries that a plugin's file replaced and to add the opt-in of a retired value.
+- **Point 8.** `last-start.toml` also records the switch of every module in effect, and "at the next start" and undo compare what is in effect with it (ADR 0023, point 14).
+- **Point 9.** What an edit writes is a rule of the core, one function that both apps call (ADR 0023, point 9). The view model keeps what is about the screen: what is pending, what a dependency chain turns on, what a reset lists, the search and the filters.
+- **Compatibility, "Players' files".** They change shape once, by the migration of ADR 0023, points 12 and 13.
