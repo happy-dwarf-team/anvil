@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forge v2: type, colour, icons, components</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./forge.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="af" style="width: 1600px; min-height: 3300px; padding: 40px; display: flex; flex-direction: column; gap: 32px">
+
+<section class="col" style="gap: 14px">
+<h2 class="t1">Type</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+<div class="col" style="gap: 8px">
+<p class="weak">Today: one size for almost everything. ImGui 17 px is 12.8 px of em.</p>
+<div class="old" style="background: #181716; border: 1px solid #2c2926; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 6px; min-height: 196px">
+<p style="font-size: 15.1px; font-weight: 600">Province Tooltips</p>
+<p>It doesn't load until you approve it.</p>
+<p style="color: #a39e96">2.1.0 · mapstaring · changes the game</p>
+<p style="color: #8a857e">A plugin that changes the game changes what happens in it, so in multiplayer every player needs the same ones.</p>
+<p style="font-family: Consolas, monospace">21:14:00  trade-fix  A hook was refused: the bytes there differ</p>
+</div>
+</div>
+<div class="col" style="gap: 8px">
+<p class="weak">Proposed: four sizes, each with a job. Body is ImGui 19 px, 14.3 px of em.</p>
+<div class="pane" style="padding: 16px; display: flex; flex-direction: column; gap: 6px; min-height: 196px">
+<p class="t1">Plugins</p>
+<p class="t2">Province Tooltips</p>
+<p>It doesn't load until you approve it.</p>
+<p class="weak" style="font-size: 12px">2.1.0 · mapstaring · changes the game</p>
+<p class="weak">A plugin that changes the game changes what happens in it, so in multiplayer every player needs the same ones.</p>
+<p class="mono" style="font-size: 13.5px">21:14:00  trade-fix  A hook was refused: the bytes there differ</p>
+</div>
+</div>
+</div>
+<div class="pane rows">
+<sc-for list="{{ scale }}" as="r" hint-placeholder-count="5">
+<div class="arow" style="flex-wrap: nowrap"><span class="weak" style="width: 220px; flex: none">{{ r.role }}</span><span class="grow" style="font-size: {{ r.size }}; font-weight: {{ r.weight }}; font-family: {{ r.family }}">{{ r.sample }}</span><span class="num" style="width: 110px; flex: none">{{ r.css }}</span><span class="num weak" style="width: 150px; flex: none">{{ r.imgui }}</span></div>
+</sc-for>
+</div>
+</section>
+
+<section class="col" style="gap: 14px">
+<h2 class="t1">Text on surfaces</h2>
+<p class="weak">Every pair the interface uses, with its contrast. Body text needs 4.5:1.</p>
+<div class="row" style="gap: 6px"><span style="width: 250px; flex: none"></span><sc-for list="{{ surfaces }}" as="sf" hint-placeholder-count="4"><span class="meta grow">{{ sf.name }}</span></sc-for></div>
+<sc-for list="{{ matrix }}" as="r" hint-placeholder-count="7">
+<div class="row" style="gap: 6px"><div style="width: 250px; flex: none"><p class="b">{{ r.name }}</p><p class="meta">{{ r.use }}</p></div>
+<sc-for list="{{ r.cells }}" as="c" hint-placeholder-count="4"><div class="grow row" style="background: {{ c.bg }}; color: {{ c.fg }}; border: 1px solid #3d3833; border-radius: 6px; padding: 8px 12px; justify-content: space-between"><span>Sample text</span><span class="num">{{ c.ratio }}</span></div></sc-for>
+</div>
+</sc-for>
+<p class="weak" style="margin-top: 8px">Today's weakest pairs</p>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{ fails }}" as="f" hint-placeholder-count="4">
+<div class="col" style="gap: 6px"><div class="old row" style="background: {{ f.bg }}; color: {{ f.fg }}; border: 1px solid #2c2926; border-radius: 6px; padding: 10px 12px; justify-content: space-between; min-height: 40px"><span>{{ f.sample }}</span><span class="num">{{ f.ratio }}</span></div><p class="meta">{{ f.label }}</p></div>
+</sc-for>
+</div>
+</section>
+
+<section class="col" style="gap: 14px">
+<h2 class="t1">Surfaces</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+<div class="col" style="gap: 8px">
+<p class="weak">Today: the steps are too small to see, so panels merge into one plane.</p>
+<div class="old" style="background: #121110; border: 1px solid #2c2926; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<p style="color: #a39e96">window</p>
+<div style="background: #181716; border: 1px solid #2c2926; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<p style="color: #a39e96">panel, {{ ramp.oPanel }} against the window; its line, {{ ramp.oLine }}</p>
+<div style="background: #1f1d1b; border: 1px solid #2c2926; border-radius: 8px; padding: 14px; display: flex; gap: 12px; align-items: center">
+<p style="color: #a39e96; flex: 1">raised, {{ ramp.oRaised }} against the panel</p>
+<span style="background: #2a2724; border: 1px solid #4a4540; border-radius: 6px; padding: 5px 12px">Button</span>
+</div>
+</div>
+</div>
+</div>
+<div class="col" style="gap: 8px">
+<p class="weak">Proposed: the same hues, each step visible, lines at 1.4:1 and control outlines at 3:1.</p>
+<div style="background: var(--win); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<p class="weak">window</p>
+<div style="background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<p class="weak">panel, {{ ramp.nPanel }} against the window; its line, {{ ramp.nLine }}</p>
+<div style="background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; gap: 12px; align-items: center">
+<p class="weak grow">raised, {{ ramp.nRaised }} against the panel</p>
+<button class="btn">Button</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="col" style="gap: 14px">
+<h2 class="t1">Icons</h2>
+<p class="weak">One family: 24 px grid, 1.75 px stroke, round joins. A state always has an icon and a word, never a colour alone.</p>
+<div class="row wrap" style="gap: 10px">
+<sc-for list="{{ states }}" as="i" hint-placeholder-count="12">
+<div class="pane row" style="width: 242px; padding: 8px 10px; gap: 10px"><span class="bi {{ i.tone }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ i.d }}"></path></svg></span><span>{{ i.name }}</span></div>
+</sc-for>
+</div>
+<div class="row wrap" style="gap: 10px">
+<sc-for list="{{ glyphs }}" as="i" hint-placeholder-count="18">
+<div class="row weak" style="width: 158px; gap: 8px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ i.d }}"></path></svg><span class="meta">{{ i.name }}</span></div>
+</sc-for>
+</div>
+</section>
+
+<section class="col" style="gap: 14px">
+<h2 class="t1">Components</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start">
+
+<div class="card col" style="gap: 12px">
+<p class="t2">Buttons</p>
+<div class="row wrap"><button class="btn solid"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.play }}"></path></svg>Play EU4</button><span class="meta">solid: one per window. Play, or a dialog's answer.</span></div>
+<div class="row wrap"><button class="btn tonal">Review and approve...</button><span class="meta">tonal: the main action of a page or a banner.</span></div>
+<div class="row wrap"><button class="btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.folder }}"></path></svg>Open the folder</button><button class="btn ghost"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.undo }}"></path></svg>Undo</button><button class="btn ghost sq" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button><span class="meta">plain, quiet, icon only (32 px target)</span></div>
+<div class="row wrap"><button class="btn danger">Turn it off</button><button class="btn" disabled>Start the series</button><button class="lnk">Why it was withdrawn<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ext }}"></path></svg></button><span class="meta">danger, disabled (still readable), link</span></div>
+</div>
+
+<div class="card col" style="gap: 12px">
+<p class="t2">A filter is not a fact</p>
+<div class="row wrap"><button class="chip on" aria-pressed="true">All<span class="n">8</span></button><button class="chip">Needs a look<span class="n">2</span></button><button class="chip">Off<span class="n">1</span></button></div>
+<p class="meta">Filter chip: rounded, outlined, 30 px high. It can be clicked.</p>
+<div class="row wrap"><span class="tag info"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.pencil }}"></path></svg>changes the game</span><span class="tag info"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.clock }}"></path></svg>at the next start</span><span class="tag">comes with Anvil</span><span class="tag warn">its own claim, not checked</span><span class="tag bad">withdrawn</span></div>
+<p class="meta">Tag: square, filled, no outline. It states a fact and is never clickable.</p>
+<div class="row wrap"><span class="count warn">2</span><span class="count info">1</span><span class="count">12</span><span class="meta">Counts: on a section, on a tab.</span></div>
+</div>
+
+<div class="card col" style="gap: 12px">
+<p class="t2">Controls</p>
+<div class="row wrap" style="gap: 20px"><button class="tog big on" role="switch" aria-checked="true" aria-label="Plugin"><span>On</span><i></i></button><button class="tog on" role="switch" aria-checked="true" aria-label="Module"><span>On</span><i></i></button><button class="tog" role="switch" aria-checked="false" aria-label="Module"><span>Off</span><i></i></button><span class="meta">A toggle acts at once and always says its state.</span></div>
+<div class="row wrap" style="gap: 20px"><span class="row"><span class="box on"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="{{ I.check }}"></path></svg></span>Bellows</span><span class="row"><span class="box"></span>Tongs</span><span class="meta">A checkbox is a choice you confirm later.</span></div>
+<div class="row wrap"><div class="seg" role="group" aria-label="Used for"><button class="on">Until the main menu</button><button>Whole session</button></div><button class="sel"><span>English</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.down }}"></path></svg></button></div>
+<div class="row wrap"><label class="inp" style="width: 260px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.search }}"></path></svg><input type="text" placeholder="Search plugins" aria-label="Search plugins"></label><span class="meta">Two to five choices: segments. More: a list.</span></div>
+<div class="row wrap"><div class="numf" role="group" aria-label="Interval"><button aria-label="Less"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.minus }}"></path></svg></button><span class="v">100 ms</span><button aria-label="More"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.plus }}"></path></svg></button></div><span class="meta">A number: the value with its unit, and steps of the size the plugin declares. Typing a value still works.</span></div>
+</div>
+
+<div class="card col" style="gap: 12px">
+<p class="t2">Rows</p>
+<div class="pane" style="background: var(--win); padding: 6px; display: flex; flex-direction: column; gap: 2px">
+<button class="lrow"><svg class="ic good" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg><span class="grow"><span class="n b">Anvil Map</span><span class="l2">0.4.1 · Happy Dwarf</span></span><span class="meta" style="margin-top: 2px">On</span></button>
+<button class="lrow on"><svg class="ic warn" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.clock }}"></path></svg><span class="grow"><span class="n b">Province Tooltips</span><span class="l2">2.1.0 · mapstaring · changes the game</span></span><span class="meta" style="margin-top: 2px">Waits for you</span></button>
+</div>
+<div class="pane rows" style="background: var(--raised)">
+<div class="mrow"><div class="grow"><p class="b">Memory budget<span class="dot" title="Changed by you"></span></p><p class="d">RAM for unpacked files the game has not taken yet.</p></div><button class="btn ghost sm"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.undo }}"></path></svg>Reset</button><div class="numf" role="group" aria-label="Memory budget"><button aria-label="Less"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.minus }}"></path></svg></button><span class="v">2048 MB</span><button aria-label="More"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.plus }}"></path></svg></button></div></div>
+</div>
+<p class="meta">A setting: the name and one line at the left, the control at the right. Reset shows only after a change.</p>
+</div>
+
+<div class="col" style="gap: 10px; grid-column: 1 / 3">
+<p class="t2">Banners</p>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start">
+<div class="ban warn"><span class="bi warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.clock }}"></path></svg></span><div class="grow col"><p class="b">It waits for you</p><p class="weak">Anvil doesn't load it until you approve it.</p><div class="row" style="margin-top: 4px"><button class="btn tonal">Review and approve...</button></div></div></div>
+<div class="ban bad"><span class="bi bad"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.ban }}"></path></svg></span><div class="grow col"><p class="b">Known to be harmful</p><p class="weak">The team's list withdrew this version.</p><div class="row" style="margin-top: 4px"><button class="btn danger">Turn it off</button></div></div></div>
+<div class="ban info"><span class="bi info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.clock }}"></path></svg></span><div class="grow col"><p class="b">2 changes wait for the next start</p><p class="weak">The running game keeps its plugins.</p><div class="row" style="margin-top: 4px"><button class="btn ghost">Undo</button></div></div></div>
+</div>
+<p class="meta">A banner: an icon in a tinted square, a title, one sentence in the readable weak colour, the action below. The tone is carried by the icon, the border and the words.</p>
+</div>
+
+</div>
+</section>
+
+<section class="col" style="gap: 14px">
+<h2 class="t1">Second round: the window, work in progress, modules</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start">
+
+<div class="card col" style="gap: 12px">
+<p class="t2">Window title bar</p>
+<div style="border: 1px solid var(--border); border-radius: 8px; overflow: hidden"><div class="tbar"><svg class="appic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><span>Anvil Manager</span><span class="grow"></span><span class="cb"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"></path></svg></span><span class="cb"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5 .5h9v9h-9z"></path></svg></span><span class="cb x"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"></path></svg></span></div></div>
+<div style="border: 1px solid var(--line); border-radius: 8px; overflow: hidden"><div class="tbar idle"><svg class="appic" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.anvil }}"></path></svg><span>Anvil Manager</span><span class="grow"></span><span class="cb"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"></path></svg></span><span class="cb"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5 .5h9v9h-9z"></path></svg></span><span class="cb x"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"></path></svg></span></div></div>
+<p class="meta">The system's caption, coloured by the app: the sidebar's colour with a hairline under it. Active: text and a border at 3:1. Not active: dim text and the quiet line.</p>
+</div>
+
+<div class="card col" style="gap: 12px">
+<p class="t2">Tabs, pills, a quote</p>
+<div class="row wrap"><div class="seg" role="tablist" aria-label="Parts of this plugin"><button class="on" role="tab" aria-selected="true">About</button><button role="tab" aria-selected="false">Modules<span class="meta" style="margin-left: 6px">31 of 38</span></button></div><span class="meta">Tabs in a plugin's detail: only above six modules.</span></div>
+<div class="row wrap"><button class="pill on"><svg class="ic s good" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.shieldCheck }}"></path></svg>Team's list<span class="k">on</span></button><button class="pill sm" aria-label="Take back: Frame pacing at speed 5 off">Frame pacing at speed 5: off<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.x }}"></path></svg></button><span class="meta">Pill: a state you can open, or a change you can take back.</span></div>
+<p class="quote">Crashes at the month end when a trade node has no owner.</p>
+<p class="meta">A quote: words that are not Anvil's, such as the list's reason or a plugin's own claim.</p>
+</div>
+
+<div class="card col hero" style="gap: 12px">
+<p class="t2">Work in progress</p>
+<div class="prog" role="progressbar" aria-label="Sample progress" aria-valuenow="55" aria-valuemin="0" aria-valuemax="100"><span style="width: 55%"></span></div>
+<div class="steps">
+<p class="st done"><svg class="ic good" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.check }}"></path></svg><span>version.dll</span></p>
+<p class="st now"><svg class="ic info spin" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.refresh }}"></path></svg><span>Plugins that come with Anvil: 5 of 8</span></p>
+<p class="st"><svg class="ic dim" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.minus }}"></path></svg><span>Check of the installed files</span></p>
+</div>
+<p class="meta">The one card with the ember border is the thing to do now. Steps say what is done, what runs and what is left, with an icon and words; the spinner stands still under reduced motion.</p>
+</div>
+
+<div class="card col" style="gap: 12px">
+<p class="t2">Facts on a module</p>
+<div class="row wrap"><span class="tag info">changes the game</span><span class="tag">prototype</span><span class="tag good">on by Default</span><span class="tag em">changed by you</span><span class="tag good">applies at once</span><span class="tag">2 settings</span></div>
+<p class="meta">Tags on a module or a setting, in this order. "changed by you" is the only ember one, so a glance down the list finds your own changes.</p>
+<div class="ckg"><span class="ck on"><span class="box on"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 3"><path d="{{ I.check }}"></path></svg></span><span>Modifier merge index</span></span><span class="ck"><span class="box"></span><span>Port table</span></span></div>
+<p class="meta">Many yes-or-no settings of one kind (Diagnostics has 42): a folded block with its count and a grid of checkboxes, not 42 rows.</p>
+</div>
+
+<div class="col" style="gap: 10px; grid-column: 1 / 3">
+<p class="t2">A group of modules</p>
+<section class="mgrp">
+<button class="mghd" aria-expanded="true"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.down }}"></path></svg><span class="b">Simulation</span><span class="meta grow clip">While the days pass</span><span class="cnt">13 of 17 on</span></button>
+<div class="mrow2">
+<div class="row top" style="gap: 12px"><div class="grow"><p><span class="b nm">Frame pacing at speed 5</span><span class="tag">2 settings</span></p><p class="d">Draws fewer frames at speed 5 while you do nothing; a year passes about 10% sooner.</p></div><button class="tog on" role="switch" aria-checked="true" aria-label="Frame pacing at speed 5"><span>On</span><i></i></button></div>
+<div class="sets">
+<div class="srow"><div class="grow"><p><span class="b">Interval</span><span class="tag good">applies at once</span></p><p class="d">Shortest time between frames at speed 5 while you do nothing (the game's is 50 ms); 0 keeps the game's.</p></div><div class="numf" role="group" aria-label="Interval"><button aria-label="Less"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.minus }}"></path></svg></button><span class="v">100 ms</span><button aria-label="More"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ I.plus }}"></path></svg></button></div></div>
+<div class="srow"><div class="grow"><p><span class="b">When you press a key or click</span><span class="tag good">applies at once</span></p><p class="d">React at once draws a frame for every input; waiting skips more frames.</p></div><div class="seg" role="group" aria-label="When you press a key or click"><button class="on">React at once</button><button>Wait for the interval</button></div></div>
+</div>
+</div>
+<div class="mrow2 off">
+<div class="row top" style="gap: 12px"><div class="grow"><p><span class="b nm">Full speed while minimized</span></p><p class="d">Keeps speed 5 at full pace while the game is minimized. Single player; uses more CPU.</p></div><button class="tog" role="switch" aria-checked="false" aria-label="Full speed while minimized"><span>Off</span><i></i></button></div>
+</div>
+</section>
+<p class="meta">A group keeps its name, when it runs and its count when folded. A module is two lines and a toggle; its settings sit under it, inside a panel, and only while it is on. A module that is off is named in the weak colour, never hidden.</p>
+</div>
+
+</div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":3300}}'>
+class Component extends DCLogic {
+renderVals() {
+const I = {
+play: 'M7 4.5v15l12-7.5z',
+home: 'M4 11l8-7 8 7M6 10v9h12v-9M10 19v-5h4v5',
+blocks: 'M4 4h7v7H4zM13 13h7v7h-7zM4 13h7v7H4zM16.5 4v6M13.5 7h6',
+box: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
+timer: 'M12 8a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM12 11v3.5l2 1.5M10 3h4M12 3v5',
+bolt: 'M13 3L5 13.5h6l-1 7.5 8-10.5h-6z',
+file: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7',
+info: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 11v6M12 7.5v.5',
+search: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l4.5 4.5',
+check: 'M5 12.5l4.5 4.5L19 7.5',
+alert: 'M12 4L2.5 20h19zM12 10v4.5M12 17.5v.5',
+x: 'M6 6l12 12M18 6L6 18',
+cross: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6',
+clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 7.5V12l3 2',
+shieldCheck: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM9 12l2.2 2.2L15.2 10',
+shieldAlert: 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6zM12 8.5v4M12 15.5v.5',
+ban: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+minus: 'M5 12h14',
+plus: 'M12 5v14M5 12h14',
+down: 'M6 9l6 6 6-6',
+ext: 'M14 4h6v6M20 4l-9 9M18 13.5V20H4V6h6.5',
+folder: 'M3 6h6l2 2.5h10V19H3z',
+copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+refresh: 'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5',
+undo: 'M8 6L3.5 10.5 8 15M3.5 10.5H14a5.5 5.5 0 0 1 0 11h-3',
+up: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 16.5V8M8.5 11.5L12 8l3.5 3.5',
+pencil: 'M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19zM14 6.5l3.5 3.5',
+eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z',
+anvil: 'M3 8h17v2a3 3 0 0 1-3 3h-2v2l2 3v1H8v-1l2-3v-2H9a6 6 0 0 1-6-5z',
+users: 'M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7zM2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.2a3.5 3.5 0 0 1 0 6.6M18 14.3c2 .8 3.5 2.9 3.5 5.7',
+bell: 'M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4',
+layout: 'M4 5h16v14H4zM4 10h16M10 10v9'
+};
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const lum = (h) => { const c = rgb(h).map((x) => { const v = x / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const cr = (a, b) => { const la = lum(a); const lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+const mix = (f, b, a) => { const fb = rgb(b); return '#' + rgb(f).map((x, i) => Math.round(x * a + fb[i] * (1 - a)).toString(16).padStart(2, '0')).join(''); };
+const fmt = (n) => n.toFixed(n < 3 ? 2 : 1) + ':1';
+const N = { bg0: '#0b0a09', win: '#121110', panel: '#211f1c', raised: '#2b2824', line: '#3d3833', text: '#ece8e1', weak: '#b6b1a8', dim: '#a19b92', ember: '#e8853d', good: '#6cc48a', warn: '#e5c04b', bad: '#f0776b', info: '#8ab4ea' };
+const O = { win: '#121110', panel: '#181716', raised: '#1f1d1b', line: '#2c2926', weak: '#a39e96', dim: '#8a857e', ember: '#e8853d', onEmber: '#1a1209' };
+const surfaces = [{ name: 'window', bg: N.win }, { name: 'panel', bg: N.panel }, { name: 'raised', bg: N.raised }, { name: 'selected row', bg: mix(N.ember, N.panel, 0.14) }];
+const matrix = [['Text', 'names, values, body', N.text], ['Weak', 'explanations, the second line', N.weak], ['Dim', 'meta and 12 px labels only', N.dim],
+['Good', 'on, loaded', N.good], ['Warn', 'waits for you', N.warn], ['Bad', 'failed, harmful', N.bad], ['Info', 'at the next start', N.info]]
+.map(([name, use, fg]) => ({ name, use, cells: surfaces.map((sf) => ({ bg: sf.bg, fg, ratio: fmt(cr(fg, sf.bg)) })) }));
+const oSel = mix(O.ember, O.panel, 0.16);
+const fadedEmber = mix(O.ember, O.win, 0.6);
+const fails = [
+['Dim text on a selected row', O.dim, oSel, '1.4.2 · changes the game'],
+['A whole explanation in dim on raised: 0.1 above the floor, at 12.8 px', O.dim, O.raised, 'A plugin that changes the game...'],
+['A disabled label (60 % alpha)', mix(O.weak, O.panel, 0.6), O.panel, 'Reset'],
+['The disabled primary button', mix(O.onEmber, fadedEmber, 0.6), fadedEmber, 'Start the series']
+].map(([label, fg, bg, sample]) => ({ label, fg, bg, sample, ratio: fmt(cr(fg, bg)) }));
+const ramp = { oPanel: fmt(cr(O.panel, O.win)), oRaised: fmt(cr(O.raised, O.panel)), oLine: fmt(cr(O.line, O.panel)),
+nPanel: fmt(cr(N.panel, N.win)), nRaised: fmt(cr(N.raised, N.panel)), nLine: fmt(cr(N.line, N.panel)) };
+const scale = [
+['Page title', 'Plugins', '22px', '600', 'inherit', '22 px', 'ImGui 29 px'],
+['Section, plugin name', 'Province Tooltips', '16px', '600', 'inherit', '16 px', 'ImGui 21 px'],
+['Body, controls', "It doesn't load until you approve it.", '14px', '400', 'inherit', '14 px', 'ImGui 19 px'],
+['Second line, meta', '2.1.0 · mapstaring · changes the game', '12px', '400', 'inherit', '12 px', 'ImGui 16 px'],
+['Log, code', 'eu4.exe+0x61B2D4', '13.5px', '400', 'Consolas, monospace', '13.5 px', 'ImGui 16 px (Consolas)']
+].map(([role, sample, size, weight, family, css, imgui]) => ({ role, sample, size, weight, family, css, imgui }));
+const states = [
+['On, loaded', I.check, 'good'], ['Waits for you', I.clock, 'warn'], ['At the next start', I.clock, 'info'], ['Failed', I.cross, 'bad'],
+['Off', I.minus, ''], ["On the team's list", I.shieldCheck, 'good'], ["Not on the team's list", I.shieldAlert, 'warn'], ['Withdrawn, harmful', I.ban, 'bad'],
+['Changes the game', I.pencil, 'info'], ["Doesn't change the game", I.eye, ''], ['Multiplayer', I.users, 'info'], ['Comes with Anvil', I.anvil, '']
+].map(([name, d, tone]) => ({ name, d, tone }));
+const glyphs = ['play', 'home', 'blocks', 'box', 'bolt', 'timer', 'file', 'info', 'search', 'plus', 'x', 'undo', 'refresh', 'copy', 'folder', 'ext', 'up', 'down', 'bell', 'layout', 'alert']
+.map((k) => ({ name: k, d: I[k] }));
+return { I, surfaces, matrix, fails, ramp, scale, states, glyphs };
+}
+}
+</script>
+</body>
+</html>
