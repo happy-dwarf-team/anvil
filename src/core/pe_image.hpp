@@ -93,6 +93,15 @@ public:
     // damaged export table.
     std::optional<uint32_t> find_export(std::string_view name, std::string& error) const;
 
+    // The RVA of each 64-bit address the Windows loader rewrites when the
+    // image does not load at its preferred base (IMAGE_REL_BASED_DIR64), in
+    // ascending order: under ASLR those 8 bytes differ from the file at every
+    // start. Empty without a relocation table; nullopt with `error` for a
+    // damaged one or another relocation type.
+    std::optional<std::vector<uint32_t>> relocations(std::string& error) const;
+    // OptionalHeader.ImageBase.
+    uint64_t preferred_base() const { return preferred_base_; }
+
 private:
     explicit PeImage(const ImageReader& reader) : reader_(&reader) {}
 
@@ -100,6 +109,9 @@ private:
     uint32_t size_of_image_ = 0;
     uint32_t export_rva_ = 0;
     uint32_t export_size_ = 0;
+    uint32_t reloc_rva_ = 0;
+    uint32_t reloc_size_ = 0;
+    uint64_t preferred_base_ = 0;
     std::vector<Section> sections_;
 };
 

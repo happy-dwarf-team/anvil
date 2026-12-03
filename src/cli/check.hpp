@@ -120,7 +120,8 @@ CheckReport check_plugin(const CheckOptions& options);
 // The text --dump-bytes writes: a header that says the file holds eu4.exe's
 // code and stays out of Git, `build`, then one [symbol.<name>] table per
 // symbol of `file` (its build selected) that verified and has bytes, with its
-// rva and `bytes` as read through `reader`, "??" at its `any` offsets.
+// rva and `bytes` as read through `reader`, "??" at its `any` offsets and at
+// the bytes of addresses the game's loader relocates (they differ at every start).
 // `count` is the number of symbols written.
 std::string dump_bytes_text(const SymbolFile& file, const SymbolVerification& verification, const ImageReader& reader,
                             const std::string& plugin, const std::string& exe_sha256, size_t& count);

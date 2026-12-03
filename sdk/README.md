@@ -18,7 +18,7 @@ MSVC (Visual Studio 2022) and CMake 3.25 or newer.
 | `include/anvil/anvil_benchmark.h` | `anvil.benchmark` v1, the core's service for plugin fields in the start-up benchmark (C11, Anvil 1.4 and later) |
 | `include/anvil/anvil_benchmark.hpp` | the C++20 wrapper over it |
 | `include/anvil/anvil_modset.h` | `anvil.modset` v1, the core's service with the enabled mods and the plugin's settings profile (C11, Anvil 1.28 and later; ADR 0015) |
-| `bin/anvil.exe` | `anvil gen`, `anvil check` and `anvil port` |
+| `bin/anvil.exe` | `anvil gen`, `anvil check`, `anvil port` and `anvil load-test` |
 | `tools/symbols-to-digest.py` | turns the `bytes` of a `symbols.toml` into `sha256`, `size` and `any` before a commit (Python 3.11 or newer; Anvil 1.28 and later). From 1.29, `anvil check --fill` does this and more: it also fills `sha256` from eu4.exe for a symbol that gives `rva` and `size` |
 | `cmake/AnvilPluginConfig.cmake` | the `AnvilPlugin` CMake package |
 | `third-party/` | licenses of the code compiled into `anvil.exe` |
@@ -61,6 +61,11 @@ It also adds:
   schemas and that `symbols.lock` is current (what CI can do without the game). With
   `-DEU4_EXE=<path to eu4.exe>` it verifies the symbols against that game and
   rewrites `symbols.lock`; commit the lock.
+- `<target>-load-test`: `anvil load-test <plugin folder>` on the built folder: Anvil's
+  loader plans a start with it, verifies `symbols.toml` and runs `anvil_plugin_load`
+  with the real host table, without the game. Against `EU4_EXE` when it is set, else
+  against a synthetic image laid out from `symbols.toml`. Exit 1 when the plugin does
+  not load or logs an error.
 - `<target>-deploy`, when `EU4_DIR` is set: copies the plugin folder to
   `<EU4_DIR>/anvil/plugins/<id>`.
 
@@ -72,7 +77,10 @@ cmake --build build --config Release --target my_plugin-deploy
 ```
 
 CI: build, then `anvil check <plugin folder> --format github` (from
-`bin/anvil.exe`) prints annotations on the repository's files.
+`bin/anvil.exe`) prints annotations on the repository's files, and
+`anvil load-test <built plugin folder> --format github` fails the job when the plugin
+does not load (`--all-modules` turns every module on; `--with <folder>` adds a plugin
+it requires).
 
 ## Rust
 

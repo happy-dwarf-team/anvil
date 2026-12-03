@@ -151,6 +151,11 @@ std::optional<PeImage> PeImage::parse(const ImageReader& reader, std::string& er
         image.export_rva_ = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
         image.export_size_ = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].Size;
     }
+    if (nt.OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC) {
+        image.reloc_rva_ = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress;
+        image.reloc_size_ = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
+    }
+    image.preferred_base_ = nt.OptionalHeader.ImageBase;
     const uint64_t table =
         static_cast<uint64_t>(nt_rva) + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader;
     std::vector<IMAGE_SECTION_HEADER> headers(nt.FileHeader.NumberOfSections);
@@ -178,6 +183,41 @@ const Section* PeImage::section_of(uint32_t rva, uint32_t size) const {
         if (rva >= s.rva && fits(rva - s.rva, size, s.size)) return &s;
     }
     return nullptr;
+}
+
+std::optional<std::vector<uint32_t>> PeImage::relocations(std::string& error) const {
+    error.clear();
+    std::vector<uint32_t> out;
+    if (reloc_rva_ == 0 || reloc_size_ == 0) return out;
+    std::vector<uint8_t> table(reloc_size_);
+    if (!reader_->read(reloc_rva_, table.data(), table.size())) {
+        error = "cannot read the relocation table";
+        return std::nullopt;
+    }
+    for (size_t at = 0; at + sizeof(IMAGE_BASE_RELOCATION) <= table.size();) {
+        IMAGE_BASE_RELOCATION block{};
+        std::memcpy(&block, table.data() + at, sizeof(block));
+        if (block.SizeOfBlock < sizeof(block) || block.SizeOfBlock > table.size() - at) {
+            if (block.SizeOfBlock == 0 && block.VirtualAddress == 0) break;  // padding at the end
+            error = "the relocation table is damaged";
+            return std::nullopt;
+        }
+        const size_t entries = (block.SizeOfBlock - sizeof(block)) / sizeof(uint16_t);
+        for (size_t i = 0; i < entries; ++i) {
+            uint16_t entry = 0;
+            std::memcpy(&entry, table.data() + at + sizeof(block) + i * sizeof(uint16_t), sizeof(entry));
+            const int type = entry >> 12;
+            if (type == IMAGE_REL_BASED_ABSOLUTE) continue;  // alignment
+            if (type != IMAGE_REL_BASED_DIR64) {
+                error = "relocation type " + std::to_string(type) + " in a 64-bit image";
+                return std::nullopt;
+            }
+            out.push_back(block.VirtualAddress + (entry & 0xFFFu));
+        }
+        at += block.SizeOfBlock;
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 std::optional<uint32_t> PeImage::find_export(std::string_view name, std::string& error) const {

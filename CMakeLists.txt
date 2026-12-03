@@ -159,7 +159,8 @@ endif()
 # registry, the plugin API 2 host table, symbols.toml checks against the
 # running image and the verified symbols per plugin, services, SEH guards,
 # crash capture and safe mode).
-# Linked into version.dll and the tests, never into anvil.exe.
+# Linked into version.dll and the tests; anvil.exe takes it only for
+# `anvil load-test` (anvil_load_test), which loads plugins without the game.
 add_library(anvil_loader STATIC
     src/core/benchmark.cpp
     src/core/modset.cpp
@@ -192,8 +193,12 @@ set_target_properties(version_dll PROPERTIES OUTPUT_NAME version)
 # commands live in anvil_tool so the tests can run them in-process.
 add_library(anvil_tool STATIC src/cli/check.cpp src/cli/fill.cpp src/cli/game.cpp src/cli/gen.cpp src/cli/port.cpp src/cli/port_match.cpp)
 target_link_libraries(anvil_tool PUBLIC anvil_core)
+# `anvil load-test`: the loader's start (plan, symbols, plugin set, host
+# table) in anvil.exe, against an image it maps itself.
+add_library(anvil_load_test STATIC src/cli/load_test.cpp)
+target_link_libraries(anvil_load_test PUBLIC anvil_tool anvil_loader)
 add_executable(anvil src/cli/anvil_cli.cpp)
-target_link_libraries(anvil PRIVATE anvil_tool)
+target_link_libraries(anvil PRIVATE anvil_load_test)
 
 # `anvil gen <symbols> <dir>` at build time; <out_var> receives the headers.
 function(anvil_gen_headers out_var symbols dir)
@@ -445,7 +450,7 @@ if(ANVIL_BUILD_TESTS)
     add_test(NAME anvil_manager_check_package COMMAND anvil_manager --check-package)
 
     add_executable(anvil_cli_tests tests/test_cli.cpp)
-    target_link_libraries(anvil_cli_tests PRIVATE anvil_tool)
+    target_link_libraries(anvil_cli_tests PRIVATE anvil_load_test)
     add_dependencies(anvil_cli_tests anvil)
     add_test(NAME anvil_cli_tests COMMAND anvil_cli_tests $<TARGET_FILE:anvil>)
     add_executable(anvil_port_tests tests/port_tests.cpp)
@@ -671,6 +676,15 @@ if(ANVIL_BUILD_TESTS)
     foreach(example hello-c hello-cpp hello-rust)
         add_test(NAME anvil_${example}_symbols_lock COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/examples/${example})
     endforeach()
+    # anvil load-test (design §16): the built examples load as the loader loads
+    # them, against a synthetic image of their symbols, with no warning.
+    if(ANVIL_BUILD_EXAMPLES)
+        foreach(example hello-c hello-cpp)
+            add_test(NAME anvil_load_test_${example} COMMAND anvil load-test ${CMAKE_BINARY_DIR}/plugin/${example} --strict)
+        endforeach()
+        add_test(NAME anvil_load_test_player_cores COMMAND anvil load-test ${CMAKE_BINARY_DIR}/plugin/player-cores
+            --with ${CMAKE_BINARY_DIR}/plugin/anvil-game --with ${CMAKE_BINARY_DIR}/plugin/anvil-map --all-modules --strict)
+    endif()
 
     # The wrapper's signature checks: each source must fail to compile with
     # the static_assert, and the compiler's note must name the symbol. The

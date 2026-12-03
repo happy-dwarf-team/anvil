@@ -90,7 +90,7 @@ cmake --install build --config Release --component anvil --prefix dist   # versi
 ```
 
 The build also makes `anvil.exe`, the authors' tool (`anvil gen`, `anvil check`, `anvil port`,
-documented in the [manifest reference](https://anvil.happydwarf.dev/docs/plugins/manifest/)).
+`anvil load-test`, documented in the [manifest reference](https://anvil.happydwarf.dev/docs/plugins/manifest/)).
 [CONTRIBUTING.md](CONTRIBUTING.md) covers the Rust workspace, tests, commits and releases.
 
 ## License
