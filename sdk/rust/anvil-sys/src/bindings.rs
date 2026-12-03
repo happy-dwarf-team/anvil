@@ -30,6 +30,7 @@ pub const ANVIL_GAME_CAN_EVENT_PENDING: u32 = 11;
 pub const ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER: u32 = 12;
 pub const ANVIL_GAME_CAN_EVENT_SAVE: u32 = 13;
 pub const ANVIL_GAME_CAN_EVENT_LOAD: u32 = 14;
+pub const ANVIL_GAME_CAN_EVENT_PEACE: u32 = 15;
 pub const ANVIL_GAME_KEYBOARD_TEXT: u32 = 1;
 pub const ANVIL_GAME_KEYBOARD_SHORTCUT: u32 = 2;
 pub const ANVIL_GAME_OOS_DETECTED: u32 = 1;
@@ -48,6 +49,9 @@ pub const ANVIL_GAME_SAVE_AUTOSAVE: u32 = 4;
 pub const ANVIL_GAME_SAVE_COMPRESSED: u32 = 8;
 pub const ANVIL_GAME_SAVE_BINARY: u32 = 16;
 pub const ANVIL_GAME_EVENT_LOAD: &[u8; 16] = b"anvil-game.load\0";
+pub const ANVIL_GAME_EVENT_PEACE: &[u8; 17] = b"anvil-game.peace\0";
+pub const ANVIL_GAME_PEACE_DEMAND: u32 = 1;
+pub const ANVIL_GAME_PEACE_WHITE: u32 = 2;
 pub const ANVIL_GAME_PROVINCE_LAND: u32 = 1;
 pub const ANVIL_GAME_PROVINCE_WASTELAND: u32 = 2;
 pub const ANVIL_GAME_PROVINCE_HRE: u32 = 4;
@@ -1149,6 +1153,47 @@ const _: () = {
     [
         "Offset of field: AnvilGameLoad::name",
     ][::core::mem::offset_of!(AnvilGameLoad, name) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilGamePeace {
+    pub size: u32,
+    pub flags: u32,
+    pub war: u64,
+    pub giver: AnvilGameTag,
+    pub taker: AnvilGameTag,
+    pub terms: u32,
+    pub reserved: u32,
+    pub session: u64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AnvilGamePeace"][::core::mem::size_of::<AnvilGamePeace>() - 40usize];
+    ["Alignment of AnvilGamePeace"][::core::mem::align_of::<AnvilGamePeace>() - 8usize];
+    [
+        "Offset of field: AnvilGamePeace::size",
+    ][::core::mem::offset_of!(AnvilGamePeace, size) - 0usize];
+    [
+        "Offset of field: AnvilGamePeace::flags",
+    ][::core::mem::offset_of!(AnvilGamePeace, flags) - 4usize];
+    [
+        "Offset of field: AnvilGamePeace::war",
+    ][::core::mem::offset_of!(AnvilGamePeace, war) - 8usize];
+    [
+        "Offset of field: AnvilGamePeace::giver",
+    ][::core::mem::offset_of!(AnvilGamePeace, giver) - 16usize];
+    [
+        "Offset of field: AnvilGamePeace::taker",
+    ][::core::mem::offset_of!(AnvilGamePeace, taker) - 20usize];
+    [
+        "Offset of field: AnvilGamePeace::terms",
+    ][::core::mem::offset_of!(AnvilGamePeace, terms) - 24usize];
+    [
+        "Offset of field: AnvilGamePeace::reserved",
+    ][::core::mem::offset_of!(AnvilGamePeace, reserved) - 28usize];
+    [
+        "Offset of field: AnvilGamePeace::session",
+    ][::core::mem::offset_of!(AnvilGamePeace, session) - 32usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
