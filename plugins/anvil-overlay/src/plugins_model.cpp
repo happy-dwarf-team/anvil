@@ -194,6 +194,8 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         p.in_game = true;
         p.id = row.id;
         p.name = row.name;
+        p.description = row.description;
+        source.authors = row.authors;
         p.version = row.version;
         p.origin = listed(standard, row.id) ? mui::Origin::WithAnvil : mui::Origin::Own;
         // A local plugin's hash is known only when the list names its id (ListFacts).

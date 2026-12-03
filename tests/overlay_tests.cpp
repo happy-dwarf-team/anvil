@@ -873,7 +873,8 @@ int main() {
         // The plugin set of a start: the overlay with one setting (its load is
         // not what this test is about), and two skipped plugins.
         TestStart start;
-        anvil::ResolvedPlugin& overlay = start.add(plugin_toml("anvil-overlay", "", "1.0.0", "early"));
+        anvil::ResolvedPlugin& overlay = start.add(
+            plugin_toml("anvil-overlay", "description = \"Draws the panel.\"\nauthors = [\"A\", \"B\"]\n", "1.0.0", "early"));
         auto schema = anvil::parse_settings_text(
             "[setting.mode]\ntype = \"enum\"\nvalues = [{ name = \"off\", label = \"Off\" }, { name = \"on\" }]\n"
             "default = \"on\"\nlabel = \"Mode\"\nrestart = false\n");
@@ -888,10 +889,38 @@ int main() {
         sources.language = "de";
         sources.plugins = &start.make();
         sources.overlay = test_overlay();
+        sources.translations["anvil-overlay"].text["Draws the panel."] = "Zeichnet das Panel.";
         anvil::Control control(sources);
         control.loading_done();
         ControlClient client(control.service(), test_overlay());
         CHECK(static_cast<bool>(client) && client.status().plugins == 3);
+        {
+            // A local plugin's description, in the player's language, and its authors reach the Plugins
+            // page (design §15); a skipped plugin whose plugin.toml is not known has neither.
+            const auto told = client.plugins();
+            CHECK(told.size() == 3 && told[0].description == "Zeichnet das Panel." && told[0].authors == "A, B");
+            CHECK(told[1].description.empty() && told[1].authors.empty());
+            const AnvilControlStatus no_status{};
+            const OverlayPlugins page = build_overlay_plugins(client, no_status, told, client.mod_plugins(), {});
+            size_t at = page.model.plugins.size();
+            for (size_t i = 0; i < page.model.plugins.size(); ++i) {
+                if (page.model.plugins[i].id == "anvil-overlay") at = i;
+            }
+            CHECK(at < page.model.plugins.size() && page.model.plugins[at].description == "Zeichnet das Panel." &&
+                  page.sources[at].authors == "A, B");
+            // A core from before the two fields: the page says what it said, the id alone.
+            static const AnvilControlService* newer = nullptr;
+            newer = control.service();
+            AnvilControlService older = *control.service();
+            older.plugin = [](uint32_t index, AnvilControlPlugin* out) -> int {
+                out->size = offsetof(AnvilControlPlugin, description);  // as that core's header declares the struct
+                return newer->plugin(index, out);
+            };
+            const ControlClient old_client(&older, test_overlay());
+            const auto untold = old_client.plugins();
+            CHECK(untold.size() == 3 && untold[0].id == "anvil-overlay" && untold[0].repository.empty() &&
+                  untold[0].description.empty() && untold[0].authors.empty());
+        }
         CHECK(client.language() == anvil::i18n::Language::German && ControlClient().language() == anvil::i18n::Language::English);
         const auto rows = client.plugins();
         CHECK(rows.size() == 3 && rows[0].id == "anvil-overlay" && rows[0].early && rows[0].settings == 1);

@@ -40,6 +40,9 @@ struct PluginRow {
     bool offers_ironman = false;     // plugin.toml offers the opt-in for the plugin's own handle (1.23)
     bool offers_multiplayer = false;
     std::string repository;          // plugin.toml `repository` (1.29); "" when unknown
+    // plugin.toml's description, in the player's language, and its authors, ", " between them; "" when
+    // plugin.toml is unknown or the core does not give them (appended later in 1.29).
+    std::string description, authors;
 
     // The reason in the player's language.
     std::string reason_text() const { return why.empty() ? reason : anvil::i18n::text(why); }

@@ -11,7 +11,8 @@
  * modules, settings and dependencies of plugins that are off (ADR 0013);
  * since 1.24 the next start's plan of each plugin (ADR 0014); since 1.25 the
  * plugins' notes in crash reports (anvil#426); since 1.29 the opt-in Approve
- * from the team's list and who approved a plugin from a mod (ADR 0016).
+ * from the team's list and who approved a plugin from a mod (ADR 0016), and
+ * a plugin's description and authors.
  *
  * anvil.control v2 (Anvil 1.29) keeps reads and writes apart: the table
  * below reads, and every call that changes the player's choices or files is
@@ -151,6 +152,12 @@ typedef struct AnvilControlPlugin {
     /* Appended in 1.29 (ADR 0016): plugin.toml `repository` when plugin.toml
      * is known (the origin card's declared source); may be "". */
     const char *repository;
+    /* Appended in 1.29 (design §15): plugin.toml `description`, in English
+     * (plugin_text gives it in the player's language), and `authors`, ", "
+     * between them, when plugin.toml is known; "" otherwise. A plugin from a
+     * mod has them in mod_plugin too. */
+    const char *description;
+    const char *authors;
 } AnvilControlPlugin;
 
 /* A plugin in <mod>/anvil/<id>/ of an enabled mod, as the start found it

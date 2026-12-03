@@ -116,6 +116,10 @@ std::vector<PluginRow> ControlClient::plugins() const {
             row.offers_multiplayer = p.offers_multiplayer != 0;
         }
         if (p.size > offsetof(AnvilControlPlugin, repository)) row.repository = text_or_empty(p.repository);
+        if (p.size > offsetof(AnvilControlPlugin, authors)) {
+            row.description = text_or_empty(plugin_text(row.id, p.description));
+            row.authors = text_or_empty(p.authors);
+        }
         if (has_modules(service_)) {
             const uint32_t count = service_->module_count(row.id.c_str());
             for (uint32_t k = 0; k < count; ++k) {

@@ -580,6 +580,11 @@ Control::Control(ControlSources sources) : sources_(std::move(sources)) {
         for (const PluginRecord& p : *sources_.plugins) {
             const bool skipped = p.handle() == nullptr;
             versions_.push_back(p.declared() ? p.manifest().version.to_string() : std::string());
+            std::string authors;
+            if (p.declared()) {
+                for (const std::string& a : p.manifest().authors) authors += (authors.empty() ? "" : ", ") + a;
+            }
+            authors_.push_back(std::move(authors));
             messages_.push_back(skipped ? reason_message(*p.outcome()) : std::string());
         }
     }
@@ -849,6 +854,8 @@ bool Control::plugin(uint32_t index, AnvilControlPlugin& out) const {
     }
     out.disabled_next_start = disabled_next_start(p.id()) ? 1 : 0;
     out.repository = p.declared() ? p.manifest().repository.c_str() : "";
+    out.description = p.declared() ? p.manifest().description.c_str() : "";
+    out.authors = authors_[index].c_str();
     return true;
 }
 
