@@ -4,10 +4,13 @@
 #include "ui/plugin_facts.hpp"
 #include "ui/plugin_model.hpp"
 #include "ui/line_breaks.hpp"
+#include "ui/team_list.hpp"
 
 #include "test_support.hpp"
 
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -1136,6 +1139,99 @@ void builder_tests() {
     });
 }
 
+// The request for the team's list as both apps make it (src/ui/team_list.hpp).
+void team_list_tests() {
+    using namespace anvil;
+    using namespace anvil::ui;
+    const auto contains = [](const std::string& text, const char* part) { return text.find(part) != std::string::npos; };
+    std::string fixture;
+    {
+        std::ifstream in(std::string(ANVIL_SOURCE_DIR) + "/tests/fixtures/catalog/trusted.json", std::ios::binary);
+        std::ostringstream all;
+        all << in.rdbuf();
+        fixture = all.str();
+        std::erase(fixture, '\r');
+    }
+    TeamListFetch good;
+    good.body = fixture;
+    TeamListFetch offline;
+    offline.error = "nie można połączyć z GitHub (błąd 12007)";
+    offline.english_error = "cannot reach GitHub (error 12007)";
+    const LocalTime at{2026, 12, 3, 18, 2};
+    const LocalTime later{2026, 12, 3, 19, 30};
+
+    run("team's list: one request at a time, and the consent it rides on", [&] {
+        trusted::Copies copies{trusted::List{}};
+        TeamListRequests requests;
+        CHECK(!requests.busy());
+        CHECK(requests.begin(TeamListConsent::TurnOn) && requests.busy());
+        CHECK(!requests.begin(TeamListConsent::OptIn));  // no second request while one is out
+        const TeamListTaken taken = requests.finish(good, copies, at);
+        CHECK(!requests.busy() && taken.replaced && !taken.approved_nothing && taken.level == ANVIL_LOG_INFO);
+        // The line names the consent the request began with, in both apps' words.
+        CHECK(contains(taken.log, "(Approve from the team's list, turned on) -> 200, ") && contains(taken.log, "it approves listed versions"));
+        CHECK(copies.approving() != nullptr && requests.optin_error.empty());
+        CHECK(requests.begin(TeamListConsent::OptIn));
+    });
+
+    run("team's list: a request under the opt-in that brings no list approved nothing, and says why", [&] {
+        trusted::Copies copies{trusted::List{}};
+        TeamListRequests requests;
+        requests.begin(TeamListConsent::OptIn);
+        TeamListTaken taken = requests.finish(offline, copies, at);
+        CHECK(!taken.replaced && taken.approved_nothing && taken.level == ANVIL_LOG_WARNING);
+        CHECK(taken.log == "team's list: GET " + std::string(kTeamListUrl) +
+                               " (Approve from the team's list) -> no list (cannot reach GitHub (error 12007)); the copy in use stays");
+        // The page's words are the player's language; the From mods line warns.
+        CHECK(requests.optin_error == offline.error && requests.state.error == offline.error && !requests.state.fetched_at);
+        TeamListLine line = team_list_line(requests.state, later, "1.29.0");
+        CHECK(line.warning && contains(line.text, offline.error.c_str()) && contains(line.text, "Anvil 1.29.0"));
+        // A reply that does not validate is refused alike.
+        TeamListFetch bad;
+        bad.body = "{\"schema\": 1}";
+        requests.begin(TeamListConsent::OptIn);
+        taken = requests.finish(bad, copies, at);
+        CHECK(taken.approved_nothing && !requests.optin_error.empty() && contains(taken.log, "-> 200, refused: "));
+        CHECK(copies.approving() == nullptr);
+        // The next one validates: the failure is gone and the line names the time.
+        requests.begin(TeamListConsent::TurnOn);
+        taken = requests.finish(good, copies, at);
+        CHECK(taken.replaced && !taken.approved_nothing && requests.optin_error.empty() && requests.state.error.empty());
+        line = team_list_line(requests.state, later, "1.29.0");
+        CHECK(!line.warning && line.text == "The team's list: from GitHub, today 18:02.");
+        CHECK(team_list_line(requests.state, LocalTime{2026, 12, 4, 9, 0}, "1.29.0").text == "The team's list: from GitHub, 2026-12-03 18:02.");
+    });
+
+    run("team's list: a failed request leaves the list this run fetched under the opt-in approving", [&] {
+        trusted::Copies copies{trusted::List{}};
+        TeamListRequests requests;
+        requests.begin(TeamListConsent::OptIn);
+        requests.finish(good, copies, at);
+        requests.begin(TeamListConsent::TurnOn);
+        const TeamListTaken taken = requests.finish(offline, copies, later);
+        // ADR 0016 point 18: the copy fetched in this run stays and approves.
+        CHECK(!taken.replaced && !taken.approved_nothing && copies.approving() != nullptr && requests.optin_error.empty());
+        CHECK(requests.state.error == offline.error && requests.state.fetched_at.has_value());
+        CHECK(team_list_line(requests.state, later, "1.29.0").text == "The team's list: from GitHub, today 18:02.");
+    });
+
+    run("team's list: a list that came with the catalog shows and warns, and leaves the opt-in's state", [&] {
+        trusted::Copies copies{trusted::List{}};
+        TeamListRequests requests;
+        requests.begin(TeamListConsent::OptIn);
+        requests.finish(offline, copies, at);
+        CHECK(!requests.optin_error.empty());
+        // The Manager's catalog request carries a list while no request of the opt-in is out.
+        const TeamListTaken taken = requests.take(good, TeamListConsent::ReleaseCheck, copies, later);
+        CHECK(taken.replaced && !taken.approved_nothing && copies.approving() == nullptr);
+        CHECK(contains(taken.log, "(release check) -> 200, ") && contains(taken.log, "it shows and warns, approves nothing"));
+        CHECK(!requests.optin_error.empty() && requests.state.error.empty() && requests.state.fetched_at.has_value());
+        CHECK(approves(TeamListConsent::OptIn) && approves(TeamListConsent::TurnOn));
+        CHECK(!approves(TeamListConsent::ReleaseCheck) && !approves(TeamListConsent::GetCurrentList));
+        CHECK(std::wstring(kTeamListHost) + kTeamListPath == L"raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/trusted.json");
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -1153,6 +1249,7 @@ int main() {
     origin_tests();
     warning_tests();
     builder_tests();
+    team_list_tests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
