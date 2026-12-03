@@ -322,6 +322,13 @@ private key is in a repository, a secret, a runner or an agent's environment:
 an agent prepares a catalog pull request, and the maintainer signs it as its
 last commit before merging it.
 
+Until `keys.json` lists a key, as in 1.29.0, neither envelope exists and CI
+asks for none. The Manager and the overlay then read `trusted.json` and
+`plugins.json` as 1.28 did, without a signature check, and say so in
+`anvil.log`: release notes and site text say that the check is built, not that
+it runs. The maintainer's steps in ADR 0021 (the keys and the first signing)
+turn it on, from the first release whose `keys.json` holds the keys.
+
 ```powershell
 $env:ANVIL_CATALOG_SIGNER = '<a command that signs standard input>'
 python -X utf8 -I catalog/update.py --sign                  # both envelopes, the next sequence
