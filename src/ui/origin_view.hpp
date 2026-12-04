@@ -19,8 +19,10 @@
 
 namespace anvil::ui {
 
-// Where the card is drawn: its line and its checkbox depend on it.
-enum class OriginPlace { Prompt, Install, Detail };
+// Where the card is drawn: its line and its checkbox depend on it. Overrule:
+// the Manager's Load it anyway question of a plugin known to be harmful
+// (ADR 0016 A4).
+enum class OriginPlace { Prompt, Install, Detail, Overrule };
 
 // A piece of a line: text, or a link when `url` is set.
 struct Run {
@@ -57,7 +59,7 @@ std::string draw_origin_card(const char* id, const OriginFacts& origin, OriginPl
 // The approval prompt and the zip install dialog decide on a few facts
 // (ui-guidelines §5, "Plugins from mods"; design §14 and §15).
 struct PluginPrompt {
-    OriginPlace place = OriginPlace::Prompt;  // Prompt or Install
+    OriginPlace place = OriginPlace::Prompt;  // Prompt, Install or Overrule
     std::string above;        // the zip's file name, weak above the name; "" for none
     std::string name;
     std::string version;
@@ -69,6 +71,8 @@ struct PluginPrompt {
     std::size_t modules = 0;
     std::size_t hooks = 0;    // game hooks (symbols)
     std::vector<std::pair<std::string, std::string>> details;  // the Details fold: name, value
+    // The footer line's sentence; "" for "Plugins run inside the game with full access to your PC."
+    std::string footer;
 };
 
 // "by Fixture · from the mod Hello" or "by Fixture · from a zip" (`mod` ""), without
@@ -87,11 +91,13 @@ std::vector<FactChip> prompt_chips(const PluginPrompt& prompt);
 std::string draw_prompt_top(const PluginPrompt& prompt, bool* ack);
 // The chips, the footer line and the Details fold.
 void draw_prompt_bottom(const PluginPrompt& prompt);
-// The footer line: a PC and "Plugins run inside the game with full access to your PC."
-void footer_line();
+// The footer line: a PC and "Plugins run inside the game with full access to your PC.",
+// or `text` in its place.
+void footer_line(const std::string& text = {});
 // [Cancel] [Approve], or [Cancel] [Approve anyway] (danger, Cancel the primary)
-// when the team advises against it; for a blocked hash the action waits for
-// `ack`. `enabled` false disables the action (nothing can change now).
+// when the team advises against it, [Cancel] [Load anyway] for Overrule; for a
+// hash known to be harmful the action waits for `ack`. `enabled` false
+// disables the action (nothing can change now).
 DialogAnswer prompt_buttons(const PluginPrompt& prompt, bool ack, bool enabled);
 
 // The "Needs a look" strip's icon of an item (ui-design-system.md, "Pill strip").

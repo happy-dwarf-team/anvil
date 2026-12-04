@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cli/game.hpp"
+#include "core/holds.hpp"
 #include "core/list_approval.hpp"
 
 #include <windows.h>
@@ -31,14 +32,17 @@ DWORD refused_write(const std::vector<std::filesystem::path>& files, std::filesy
 // game is not running, so no approved copy is in use. False with `error`.
 // When Windows refuses a file the approval writes, nothing is changed and
 // `access_denied` is set: running it as administrator may help.
+// `overrule_why` ("blocked" or "withdrawn"): the hash is known to be harmful and
+// the player chose Load anyway, so its hold is written overruled with the
+// approval (ADR 0016 A4); "" for an approval of any other hash.
 bool approve_shown_plugin(const std::filesystem::path& game_dir, const std::filesystem::path& user_dir,
                           const cli::GameReport& report, const cli::GameModPlugin& shown, std::string& error,
-                          bool* access_denied = nullptr);
+                          bool* access_denied = nullptr, std::string_view overrule_why = {});
 // The same with `local_ids`, the ids of anvil/plugins (local_plugin_ids), in
 // place of the report's; only the id, mod descriptor and hash of `shown` count.
 bool approve_shown_plugin(const std::filesystem::path& game_dir, const std::filesystem::path& user_dir,
                           const std::set<std::string>& local_ids, const cli::GameModPlugin& shown, std::string& error,
-                          bool* access_denied = nullptr);
+                          bool* access_denied = nullptr, std::string_view overrule_why = {});
 
 // The ids of anvil/plugins as the plugin inventory has them: plugin.toml's,
 // or the folder's name where it does not parse.
@@ -56,6 +60,15 @@ bool revoke_shown_plugin(const std::filesystem::path& game_dir, const cli::GameM
 // add_withdrawn_kept). `access_denied` as for an approval.
 bool keep_withdrawn_version(const std::filesystem::path& game_dir, std::string_view hash, std::string& error,
                             bool* access_denied = nullptr);
+
+// The plugins a hold may name (ADR 0016 A2): the copy trust.toml approves for
+// each enabled mod of `report`, and each plugin of anvil/plugins.
+std::vector<HoldablePlugin> holdable_plugins(const cli::GameReport& report);
+
+// Load it anyway... (`overrule.overrule`) or Stop loading it (ADR 0016 A4):
+// set_overruled while the game does not run. `access_denied` as for an approval.
+bool overrule_hold(const std::filesystem::path& game_dir, const Overrule& overrule, std::string& error,
+                   bool* access_denied = nullptr);
 
 // The team's list's approvals (ADR 0016 point 17), at the Manager's start and
 // when the player turns the opt-in on, while the game does not run: the

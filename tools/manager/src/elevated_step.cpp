@@ -76,6 +76,7 @@ const char* kind_name(ElevatedStep::Kind kind) {
     case ElevatedStep::Kind::Revoke: return "revoke";
     case ElevatedStep::Kind::KeepWithdrawn: return "keep_withdrawn";
     case ElevatedStep::Kind::RemovePlugin: return "remove_plugin";
+    case ElevatedStep::Kind::Overrule: return "overrule";
     }
     return "";
 }
@@ -83,11 +84,14 @@ const char* kind_name(ElevatedStep::Kind kind) {
 std::optional<ElevatedStep::Kind> kind_named(std::string_view name) {
     using Kind = ElevatedStep::Kind;
     for (const auto kind : {Kind::Plan, Kind::PluginZip, Kind::WriteFile, Kind::Approve, Kind::Revoke, Kind::KeepWithdrawn,
-                            Kind::RemovePlugin}) {
+                            Kind::RemovePlugin, Kind::Overrule}) {
         if (name == kind_name(kind)) return kind;
     }
     return std::nullopt;
 }
+
+// A hold's `why` (trust.toml), or "" for none.
+bool hold_why_known(std::string_view why) { return why.empty() || why == "blocked" || why == "withdrawn"; }
 
 ElevatedResult refused(std::string error) {
     ElevatedResult result;
@@ -192,6 +196,7 @@ ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package)
                    anvil_dir / "data" / "anvil" / "approved" / widen(step.plugin_id)};
         break;
     case ElevatedStep::Kind::KeepWithdrawn: written = {withdrawn_kept_file(anvil_dir)}; break;
+    case ElevatedStep::Kind::Overrule: written = {anvil_dir / "trust.toml"}; break;
     case ElevatedStep::Kind::RemovePlugin:
         written = {anvil_dir / "plugins" / widen(step.plugin_folder), anvil_dir / "data" / "anvil" / "manager"};
         break;
@@ -211,7 +216,11 @@ ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package)
     switch (step.kind) {
     case ElevatedStep::Kind::Approve:
         result.ok = approve_shown_plugin(step.game, step.user_dir, local_plugin_ids(step.game), shown, result.error,
-                                         &result.access_denied);
+                                         &result.access_denied, step.hold_why);
+        break;
+    case ElevatedStep::Kind::Overrule:
+        result.ok = overrule_hold(step.game, Overrule{step.plugin_id, step.plugin_hash, step.hold_why, step.overrule},
+                                  result.error, &result.access_denied);
         break;
     case ElevatedStep::Kind::Revoke:
         result.ok = revoke_shown_plugin(step.game, shown, result.error, step.declined, &result.access_denied);
@@ -288,6 +297,13 @@ std::string write_step_request(const fs::path& folder, ElevatedStep step, const 
         table.insert("plugin_id", step.plugin_id);
         table.insert("mod", step.mod);
         table.insert("plugin_hash", step.plugin_hash);
+        table.insert("hold_why", step.hold_why);
+        break;
+    case ElevatedStep::Kind::Overrule:
+        table.insert("plugin_id", step.plugin_id);
+        table.insert("plugin_hash", step.plugin_hash);
+        table.insert("hold_why", step.hold_why);
+        table.insert("overrule", step.overrule);
         break;
     case ElevatedStep::Kind::Revoke:
         table.insert("plugin_id", step.plugin_id);
@@ -378,10 +394,21 @@ std::optional<ElevatedStep> read_step_request(const fs::path& folder, std::strin
         step.mod_name = value_or<std::string>(table, "mod_name", "");
         step.plugin_hash = value_or<std::string>(table, "plugin_hash", "");
         step.declined = value_or(table, "declined", false);
-        if (!is_valid_plugin_id(step.plugin_id) || step.mod.empty() ||
+        step.hold_why = value_or<std::string>(table, "hold_why", "");
+        if (!is_valid_plugin_id(step.plugin_id) || step.mod.empty() || !hold_why_known(step.hold_why) ||
             (step.kind == ElevatedStep::Kind::Approve &&
              (step.plugin_hash.size() != 64 || !step.user_dir.is_absolute() || !fs::is_directory(step.user_dir, ec)))) {
             error = "the request's plugin is not described";
+            return std::nullopt;
+        }
+        break;
+    case ElevatedStep::Kind::Overrule:
+        step.plugin_id = value_or<std::string>(table, "plugin_id", "");
+        step.plugin_hash = value_or<std::string>(table, "plugin_hash", "");
+        step.hold_why = value_or<std::string>(table, "hold_why", "");
+        step.overrule = value_or(table, "overrule", false);
+        if (!is_valid_plugin_id(step.plugin_id) || step.plugin_hash.size() != 64 || !hold_why_known(step.hold_why)) {
+            error = "the request's hold is not described";
             return std::nullopt;
         }
         break;
@@ -416,7 +443,8 @@ ElevatedResult run_step(const ElevatedStep& step, const fs::path& folder, const 
     case ElevatedStep::Kind::Approve:
     case ElevatedStep::Kind::Revoke:
     case ElevatedStep::Kind::KeepWithdrawn:
-    case ElevatedStep::Kind::RemovePlugin: return run_plugin_step(step, package);
+    case ElevatedStep::Kind::RemovePlugin:
+    case ElevatedStep::Kind::Overrule: return run_plugin_step(step, package);
     }
     return refused("unknown step");
 }

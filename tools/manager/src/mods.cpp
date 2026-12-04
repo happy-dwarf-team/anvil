@@ -80,12 +80,14 @@ std::set<std::string> local_plugin_ids(const fs::path& game_dir) {
 }
 
 bool approve_shown_plugin(const fs::path& game_dir, const fs::path& user_dir, const cli::GameReport& report,
-                          const cli::GameModPlugin& shown, std::string& error, bool* access_denied) {
-    return approve_shown_plugin(game_dir, user_dir, report.inventory.local_ids(), shown, error, access_denied);
+                          const cli::GameModPlugin& shown, std::string& error, bool* access_denied,
+                          std::string_view overrule_why) {
+    return approve_shown_plugin(game_dir, user_dir, report.inventory.local_ids(), shown, error, access_denied, overrule_why);
 }
 
 bool approve_shown_plugin(const fs::path& game_dir, const fs::path& user_dir, const std::set<std::string>& local_ids,
-                          const cli::GameModPlugin& shown, std::string& error, bool* access_denied) {
+                          const cli::GameModPlugin& shown, std::string& error, bool* access_denied,
+                          std::string_view overrule_why) {
     const fs::path anvil_dir = game_dir / "anvil";
     const ModDiscovery now = discover_mod_plugins(anvil_dir, user_dir, local_ids);
     for (const ModPlugin& p : now.plugins) {
@@ -98,7 +100,10 @@ bool approve_shown_plugin(const fs::path& game_dir, const fs::path& user_dir, co
         std::vector<fs::path> files = {approved_copy(anvil_dir, p.id, shown.hash) / "plugin.toml", anvil_dir / "trust.toml"};
         if (read_list_declined(anvil_dir).holds(p.id, p.mod.descriptor)) files.push_back(list_declined_path(anvil_dir));
         if (!may_write(files, error, access_denied)) return false;
-        return approve_mod_plugin(anvil_dir, p, shown.hash, "", error);
+        if (!approve_mod_plugin(anvil_dir, p, shown.hash, "", error)) return false;
+        // Load anyway (ADR 0016 A4): the hold goes in overruled, so the next write of holds keeps it loading.
+        if (overrule_why.empty()) return true;
+        return set_overruled(anvil_dir / "trust.toml", Overrule{p.id, shown.hash, std::string(overrule_why), true}, error);
     }
     error = i18n::tr("the mod no longer has this plugin, or it is not enabled; check again");
     return false;
@@ -120,6 +125,24 @@ bool revoke_shown_plugin(const fs::path& game_dir, const cli::GameModPlugin& sho
     if (!may_write(files, error, access_denied)) return false;
     return revoke_mod_plugin(anvil_dir, shown.id, "", error,
                              declined ? std::string_view(shown.descriptor) : std::string_view());
+}
+
+std::vector<HoldablePlugin> holdable_plugins(const cli::GameReport& report) {
+    std::vector<HoldablePlugin> out;
+    for (const cli::GameModPlugin& m : report.mod_plugins) {
+        if (!m.approved_hash.empty()) out.push_back({m.id, m.approved_version, m.approved_hash, m.mod});
+    }
+    for (const cli::GamePlugin& p : report.plugins) {
+        const std::optional<Manifest>& manifest = p.report.manifest;
+        out.push_back({manifest ? manifest->id : p.folder, manifest ? manifest->version.to_string() : std::string(), p.hash, ""});
+    }
+    return out;
+}
+
+bool overrule_hold(const fs::path& game_dir, const Overrule& overrule, std::string& error, bool* access_denied) {
+    const fs::path file = game_dir / "anvil" / "trust.toml";
+    if (!may_write({file}, error, access_denied)) return false;
+    return set_overruled(file, overrule, error);
 }
 
 bool keep_withdrawn_version(const fs::path& game_dir, std::string_view hash, std::string& error, bool* access_denied) {

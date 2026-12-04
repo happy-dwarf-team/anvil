@@ -136,6 +136,7 @@ std::string entry_line(const EntryLine& line) {
             return tr("withdrawn");
         case K::WithdrawnKept: return tr("withdrawn · kept by you");
         case K::Harmful: return tr("known to be harmful");
+        case K::Held: return tr("known to be harmful · not loaded");
         case K::Summary: break;
     }
     std::string text;
@@ -156,7 +157,8 @@ ImVec4 entry_color(const EntryLine& line) {
     switch (line.kind) {
         case K::CannotLoad:
         case K::Failed:
-        case K::Harmful: return kBad;
+        case K::Harmful:
+        case K::Held: return kBad;
         case K::Withdrawn: return line.withdrawal == WithdrawalKind::Security ? kBad : kWarn;
         case K::WithdrawnKept: return kTextWeak;
         case K::NeedsPlugin:
@@ -1220,8 +1222,11 @@ void PluginsTab::draw_warning(const Snapshot& model, size_t i, PluginsHost& host
     // Revoke (a plugin from a mod) or Disable (a local one), then Keep using it for a
     // withdrawn version that is not kept: never for a blocked hash (#644 point 11).
     // A plugin from a mod keeps only an approved copy; a first approval that waits has the prompt's "anyway".
-    const bool keep = warned->withdrawn && !warned->withdrawn->kept && !warned->blocked && !warned->hash.empty() &&
+    const bool keep = warned->withdrawn && !warned->withdrawn->kept && !known_harmful(*warned) && !warned->hash.empty() &&
                       (!from_mod || p.approved);
+    // A hold keeps it out (ADR 0016 A2), or the player chose to load it anyway (A4).
+    const bool held = p.next.why == LoadState::Why::Held;
+    const bool overruled = p.hold && !p.hold->holds();
     const bool can_revoke = from_mod && host.can_revoke(i);
     ImGui::BeginDisabled(host.read_only());
     bool first = true;
@@ -1255,8 +1260,18 @@ void PluginsTab::draw_warning(const Snapshot& model, size_t i, PluginsHost& host
             host.keep_withdrawn(i, warned->hash);
         }
     }
+    if (p.hold && host.overrules_holds()) {
+        next();
+        host.draw_hold_action(i);
+    }
     ImGui::EndDisabled();
-    if (can_revoke) weak_wrapped(tr("Anvil never revokes a plugin by itself."));
+    if (held) {
+        weak_wrapped(tr("Anvil doesn't load it."));
+    } else if (overruled) {
+        weak_wrapped(trf("You chose to load it anyway on {0}.", {p.hold->overruled.substr(0, 10)}));
+    } else if (can_revoke) {
+        weak_wrapped(tr("Anvil never revokes a plugin by itself."));
+    }
 }
 
 void PluginsTab::draw_confirm(PluginsHost& host) {

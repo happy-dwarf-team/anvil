@@ -316,6 +316,8 @@ void ManagerApp::choose_game(const fs::path& dir) {
     launcher_opened_ = false;
     list_due_ = true;  // the team's list approves here once the folder is read (opt-in on)
     list_approved_.clear();
+    holds_lifted_.clear();
+    overrule_.reset();
     // A player who answered the release question in the game (the overlay's
     // setting) is not asked again here (design §15).
     if (!settings_.asked_releases) {
@@ -423,6 +425,7 @@ void ManagerApp::poll() {
     }
     if (benchmark_busy_ && !benchmark_.busy()) refresh();
     benchmark_busy_ = benchmark_.busy();
+    holds_step();
     list_step();
     // The Manager's lines for anvil.log go into the folder only while no game of it runs (ADR 0013 point 6),
     // once the first check of its processes is made, and never between the starts of a benchmark series.
@@ -487,6 +490,42 @@ void ManagerApp::list_step() {
     list_approving_ = std::async(std::launch::async, [game = game_, user, ids = report.inventory.local_ids(), list] {
         return approve_listed(game, user, ids, *list);
     });
+}
+
+void ManagerApp::holds_step() {
+    using namespace std::chrono;
+    if (screenshot_ || game_.empty() || !snapshot_ || !snapshot_->report || pending_.valid()) return;
+    if (holds_generation_ == snapshot_generation_) return;
+    // The folder read and its processes checked: written only while the game of the folder does not run and
+    // no benchmark series or elevated step is on (ADR 0013 point 6); a later snapshot tries again.
+    const bool checked = running_checked_ != steady_clock::time_point{};
+    if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid()) return;
+    holds_generation_ = snapshot_generation_;
+    std::error_code ec;
+    if (!fs::is_directory(game_ / "anvil", ec) || !snapshot_->report->cannot_check.empty()) return;
+    if (game_running(game_)) {
+        running_ = true;
+        return;
+    }
+    // While catalog/keys.json lists no key, no fetched copy verifies: the built-in copy holds (ADR 0021).
+    const std::shared_ptr<const trusted::List> list = trusted::run_copies().holding();
+    HoldsPlan plan;
+    std::string error;
+    if (!update_holds(game_ / "anvil" / "trust.toml", holdable_plugins(*snapshot_->report), marks_of(*list), plan, error)) {
+        log_to_folder(ANVIL_LOG_WARNING, "team's list: no hold was written into trust.toml: " + error);
+        return;
+    }
+    for (const HoldChange& change : plan.added) log_to_folder(ANVIL_LOG_WARNING, hold_added_line(change));
+    for (const HoldChange& change : plan.lifted) {
+        log_to_folder(ANVIL_LOG_INFO, hold_lifted_line(change));
+        // The entry says it once (A5): on its page for the rest of this run.
+        const std::string date = change.cleared ? change.cleared->date : std::string();
+        const std::string reason = change.cleared ? change.cleared->reason : std::string();
+        holds_lifted_[change.hold.id] = reason.empty() ? trf("The Anvil team took back its mark on {0}.", {date})
+                                                       : trf("The Anvil team took back its mark on {0}: {1}", {date, reason});
+    }
+    for (const Hold& hold : plan.dropped) log_to_folder(ANVIL_LOG_INFO, hold_dropped_line(hold));
+    if (plan.changed()) refresh();
 }
 
 void ManagerApp::set_list_opt_in(bool on) {
@@ -646,6 +685,19 @@ void ManagerApp::draw() {
     }
     if (shot_dialog_.starts_with("zip:") && settled() && snapshot_) {
         open_zip(fs::path(widen(shot_dialog_.substr(4))));
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_ == "load-anyway" && settled() && plugins_) {
+        // The selected plugin's [Load it anyway...] (ADR 0016 A4), on a fixture with its hold (fixture.py --held).
+        for (size_t i = 0; i < plugins_->model.plugins.size(); ++i) {
+            if (plugins_->model.plugins[i].id == plugins_tab_.selected) ask_load_anyway(i);
+        }
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_ == "mark-cleared" && settled()) {
+        // The banner of a hold the team's list lifted in this run (A5), which the screenshot mode never writes.
+        holds_lifted_[plugins_tab_.selected] =
+            trf("The Anvil team took back its mark on {0}: {1}", {"2026-12-09", "The report was about another plugin with the same id."});
         shot_dialog_.clear();
     }
     if (!shot_dialog_.empty() && settled() && snapshot_ && snapshot_->installation && package_) {
@@ -1248,6 +1300,12 @@ void ManagerApp::draw_catalog_tab() {
     }
 }
 
+// The footer of the Load anyway question (ADR 0016 A4).
+std::string load_anyway_footer() {
+    return tr("A plugin runs inside the game with full access to your PC. Anvil loads it at every start until you "
+              "remove it, stop loading it, or the team takes its mark back.");
+}
+
 void ManagerApp::draw_approve_modal() {
     next_modal(40);
     // The question both apps ask (src/ui/plugins_host.hpp): the title, the card, the chips and Details (design §14).
@@ -1256,6 +1314,16 @@ void ManagerApp::draw_approve_modal() {
         const Manifest& offered = *approve_->offered().manifest;
         question = mui::approve_confirm(mod_entry_of(*snapshot_->report, *approve_), offered.name.empty() ? offered.id : offered.name,
                                         shown_origin(approve_->list, approve_->hash));
+    }
+    // A hash the team marks harmful: approving it is loading it anyway, and writes its hold overruled
+    // (ADR 0016 A4), so the next write of holds does not keep it out.
+    std::string overrule_why;
+    if (question && mui::known_harmful(question->prompt->origin)) {
+        const mui::OriginFacts& origin = question->prompt->origin;
+        overrule_why = origin.blocked ? "blocked" : "withdrawn";
+        question->title = trf("Load {0} {1} anyway?", {question->prompt->name, question->prompt->version});
+        question->prompt->place = mui::OriginPlace::Overrule;
+        question->prompt->footer = load_anyway_footer();
     }
     if (!begin_dialog_captioned("###approve", question ? question->title : std::string())) return;
     if (!question) {
@@ -1305,7 +1373,7 @@ void ManagerApp::draw_approve_modal() {
         std::string error;
         bool denied = false;
         const fs::path user = eu4_user_dir(game_);
-        if (!approve_shown_plugin(game_, user, *snapshot_->report, p, error, &denied)) {
+        if (!approve_shown_plugin(game_, user, *snapshot_->report, p, error, &denied, overrule_why)) {
             std::optional<Elevation> retry;
             if (denied) {
                 // The elevated copy reads the playset again and approves only the files the player saw.
@@ -1316,6 +1384,7 @@ void ManagerApp::draw_approve_modal() {
                 e.step.plugin_id = p.id;
                 e.step.mod = p.descriptor;
                 e.step.plugin_hash = p.hash;
+                e.step.hold_why = overrule_why;
                 e.what = tr("The plugin was not approved");
                 e.done = [approved](const ElevatedResult&) { approved(); };
                 retry = std::move(e);
@@ -1328,11 +1397,133 @@ void ManagerApp::draw_approve_modal() {
             return;
         }
         approved();
+        if (!overrule_why.empty()) {
+            log_to_folder(ANVIL_LOG_WARNING, "the player approved " + p.id + " " + p.version + " from mod '" + p.mod +
+                                                 "' and loads it anyway, although the Anvil team's list marks it as harmful");
+        }
         approve_.reset();
         refresh();
         ImGui::CloseCurrentPopup();
     } else if (answer == DialogAnswer::Cancel) {
         approve_.reset();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void ManagerApp::ask_load_anyway(size_t i) {
+    const mui::PluginSnap& p = plugins_->model.plugins[i];
+    if (!p.hold || !p.hold->holds()) return;
+    const PluginSource& src = plugins_->sources[i];
+    OverruleQuestion q;
+    q.id = p.id;
+    q.version = p.version;
+    q.hash = p.hold->hash;
+    q.why = p.hold->why;
+    q.title = trf("Load {0} {1} anyway?", {p.name, p.version});
+    mui::PluginPrompt& prompt = q.prompt;
+    prompt.place = mui::OriginPlace::Overrule;
+    prompt.name = p.name;
+    prompt.version = p.version;
+    const std::string authors = src.manifest ? join(src.manifest->authors) : std::string();
+    if (src.mod != nullptr) prompt.byline = mui::prompt_byline(authors, src.mod->mod);
+    const mui::OriginFacts* warned = mui::warned_origin(p);
+    prompt.origin = warned != nullptr ? *warned : p.source;
+    prompt.changes_game = p.changes_game;
+    prompt.modules = p.modules.size();
+    prompt.details = {{tr("ID"), p.id}, {tr("Files hash"), q.hash}};
+    if (src.mod != nullptr) prompt.details.insert(prompt.details.begin() + 1, {tr("Mod"), mui::mod_detail(src.mod->mod, src.mod->workshop_id)});
+    prompt.footer = load_anyway_footer();
+    overrule_ = std::move(q);
+    overrule_ack_ = false;
+    open_overrule_ = true;
+}
+
+void ManagerApp::stop_loading(size_t i) {
+    const mui::PluginSnap& p = plugins_->model.plugins[i];
+    if (!p.hold || p.hold->holds()) return;
+    if (game_running(game_)) {
+        running_ = true;
+        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
+        return;
+    }
+    const Overrule o{p.id, p.hold->hash, p.hold->why, false};
+    const std::string line = "the player stopped loading " + p.id + " " + p.version +
+                             ", which the Anvil team's list marks as harmful; it does not load from the next start";
+    std::string error;
+    bool denied = false;
+    if (!overrule_hold(game_, o, error, &denied)) {
+        std::optional<Elevation> retry;
+        if (denied) {
+            Elevation e;
+            e.step.kind = ElevatedStep::Kind::Overrule;
+            e.step.game = game_;
+            e.step.plugin_id = o.id;
+            e.step.plugin_hash = o.hash;
+            e.step.hold_why = o.why;
+            e.step.overrule = false;
+            e.what = tr("Nothing changed");
+            e.done = [this, line](const ElevatedResult&) { log_to_folder(ANVIL_LOG_INFO, line); };
+            retry = std::move(e);
+        }
+        failed(tr("Nothing changed"), error, std::move(retry));
+        refresh();
+        return;
+    }
+    log_to_folder(ANVIL_LOG_INFO, line);
+    refresh();
+}
+
+void ManagerApp::draw_overrule_modal() {
+    next_modal(40);
+    if (!begin_dialog_captioned("###overrule", overrule_ ? overrule_->title : std::string())) return;
+    if (!overrule_) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    const mui::PluginPrompt& prompt = overrule_->prompt;
+    if (const std::string link = mui::draw_prompt_top(prompt, &overrule_ack_); !link.empty()) open_url(link);
+    mui::draw_prompt_bottom(prompt);
+    const DialogAnswer answer = mui::prompt_buttons(prompt, overrule_ack_, !read_only());
+    if (answer == DialogAnswer::Act) {
+        const OverruleQuestion q = std::move(*overrule_);
+        overrule_.reset();
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        if (game_running(game_)) {
+            running_ = true;
+            show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
+            return;
+        }
+        const Overrule o{q.id, q.hash, q.why, true};
+        const std::string line = "the player chose to load " + q.id + " " + q.version +
+                                 " anyway, although the Anvil team's list marks it as harmful (Load it anyway)";
+        std::string error;
+        bool denied = false;
+        if (!overrule_hold(game_, o, error, &denied)) {
+            std::optional<Elevation> retry;
+            if (denied) {
+                Elevation e;
+                e.step.kind = ElevatedStep::Kind::Overrule;
+                e.step.game = game_;
+                e.step.plugin_id = o.id;
+                e.step.plugin_hash = o.hash;
+                e.step.hold_why = o.why;
+                e.step.overrule = true;
+                e.what = tr("Nothing changed");
+                e.done = [this, line](const ElevatedResult&) { log_to_folder(ANVIL_LOG_WARNING, line); };
+                retry = std::move(e);
+            }
+            failed(tr("Nothing changed"), error, std::move(retry));
+        } else {
+            log_to_folder(ANVIL_LOG_WARNING, line);
+        }
+        refresh();
+        return;
+    }
+    if (answer == DialogAnswer::Cancel) {
+        overrule_.reset();
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -1814,13 +2005,15 @@ void ManagerApp::draw_modals() {
     if (open_plan_) ImGui::OpenPopup("###plan");
     if (open_zip_) ImGui::OpenPopup("###zip");
     if (open_approve_) ImGui::OpenPopup("###approve");
+    if (open_overrule_) ImGui::OpenPopup("###overrule");
     if (open_download_) ImGui::OpenPopup("###download");
     if (open_message_) ImGui::OpenPopup("###message");
-    open_plan_ = open_zip_ = open_message_ = open_approve_ = open_download_ = false;
+    open_plan_ = open_zip_ = open_message_ = open_approve_ = open_download_ = open_overrule_ = false;
     draw_plan_modal();
     draw_zip_modal();
     draw_download_modal();
     draw_approve_modal();
+    draw_overrule_modal();
     draw_plugins_confirm();
 
     next_modal(36);

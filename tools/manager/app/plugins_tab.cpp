@@ -222,6 +222,17 @@ struct ManagerApp::PluginsHost final : mui::ModsHost {
         }
         if (!source(i).folder.empty() && ImGui::Button(tr("Remove..."))) app.ask_remove(source(i).folder);
     }
+    // ADR 0016 A4: the Manager alone overrules a hold.
+    bool overrules_holds() const override { return true; }
+    void draw_hold_action(size_t i) override {
+        const mui::PluginSnap& p = app.plugins_->model.plugins[i];
+        if (!p.hold) return;
+        if (p.hold->holds()) {
+            if (ImGui::Button(tr("Load it anyway..."))) app.ask_load_anyway(i);
+        } else if (ImGui::Button(tr("Stop loading it"))) {
+            app.stop_loading(i);
+        }
+    }
     void draw_revoked_result(size_t i) override {
         if (app.revoked_entry_.empty() || app.revoked_entry_ != mui::entry_key(app.plugins_->model, i)) return;
         mui::banner("revoked", Tone::Good, trf("{0} revoked. It won't load from the next start.", {app.revoked_name_}));
@@ -267,6 +278,10 @@ struct ManagerApp::PluginsHost final : mui::ModsHost {
         }
         for (const std::string& warning : src.settings_warnings) warnings.push_back(trf("Ignored in your file: {0}", {warning}));
         if (!src.settings_error.empty()) banner("settings-error", Tone::Bad, src.settings_error);
+        // The team took back its mark on it in this run (ADR 0016 A5).
+        if (const auto lifted = app.holds_lifted_.find(p.id); lifted != app.holds_lifted_.end()) {
+            banner("mark-cleared", Tone::Good, lifted->second);
+        }
         if (!warnings.empty()) {
             begin_banner("warnings", Tone::Warn);
             for (const std::string& warning : warnings) wrapped(warning);

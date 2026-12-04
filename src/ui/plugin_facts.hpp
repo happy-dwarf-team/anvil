@@ -116,15 +116,18 @@ struct PluginFacts {
     // Where its bytes come from: the folder that runs, or of a plugin from a mod the files in the mod.
     OriginFacts source;
     std::optional<ModFacts> mod;  // origin FromMod
+    // A hold on the copy that loads (ADR 0016 A2). A copy of the list in hand
+    // that does not mark it leaves the card to the hold's own facts.
+    std::optional<HoldSnap> hold;
 };
 
 PluginSnap plugin_snap(PluginFacts facts);
 
 // The start plan's verdict on a plugin (ADR 0014) as the model takes it. `why`
 // is the core's code (not_loading_name: "", "off", "needs", "not-installed",
-// "approval", "cannot-load"); a plugin that does not load for a reason this
-// Anvil has no code for cannot load. `reason` is shown for a plugin that cannot
-// load, in the player's language (reason_text).
+// "approval", "held", "cannot-load"); a plugin that does not load for a reason
+// this Anvil has no code for cannot load. `reason` is shown for a plugin that
+// cannot load or is held, in the player's language (reason_text).
 LoadState load_state(bool loads, std::string_view why, std::string missing, std::vector<std::string> through,
                      const i18n::Message& reason);
 // It cannot load, with the app's own words.

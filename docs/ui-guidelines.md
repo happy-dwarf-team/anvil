@@ -443,6 +443,10 @@ How a plugin's manifest makes this UI work. `anvil check` enforces what it can.
       `--dialog zip:<out>/zips/army-colors-2.1.0.zip`, a catalog plugin's download prompt (or its
       refusal of a withdrawn pin) with `--dialog download:<id>`, and `--origin <case>` gives them and
       the selected plugin's detail a case of the origin card until the team's list exists.
+      `fixture.py <build> <out> --held held|overruled|lifted` lays out the folder with a hold on
+      Siege overview (ADR 0016 A2), its overrule, or the approval a lifted hold leaves; on it
+      `--dialog load-anyway` opens the overrule's dialog and `--dialog mark-cleared` draws the
+      banner of a hold the team took back.
       `--team-list <file>` (more than once, in order) hands a copy of the team's list over as a
       fetch would, so the warnings come from the fixture's real folder hashes (`anvil check
       --game <out>/game --format json` prints them); a copy with a newer `schema` is refused

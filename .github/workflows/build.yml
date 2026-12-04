@@ -371,6 +371,22 @@ jobs:
               '--lang', 'en', '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', 'approve', '--origin', $origin)
             if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --origin $origin failed ($($manager.ExitCode))" }
           }
+          # A version the team's list marks harmful, held (ADR 0016 A2-A3), its Load anyway dialog (A4), overruled,
+          # and a hold the team took back (A5), in English, German and Japanese.
+          foreach ($held in 'held', 'overruled', 'lifted') {
+            python -I tools/manager/screenshots/fixture.py build "manager-fixture-$held" --held $held
+            $heldGame = (Resolve-Path "manager-fixture-$held/game").Path
+            $dialogs = @{ held = @('', 'load-anyway'); overruled = @(''); lifted = @('mark-cleared') }[$held]
+            foreach ($lang in 'en', 'de', 'ja') {
+              foreach ($dialog in $dialogs) {
+                $shotArgs = @('--screenshot', "manager-screenshots/$lang-100-$held", '--game', "`"$heldGame`"",
+                  '--build', 'eu4-1.37.5-steam-win64', '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges')
+                if ($dialog) { $shotArgs += @('--dialog', $dialog) }
+                $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList $shotArgs
+                if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot $held $dialog $lang failed ($($manager.ExitCode))" }
+              }
+            }
+          }
           # The From mods line naming the copy of the team's list in use (the built-in copy is in every set
           # above), a list and a catalog the signature check refused (ADR 0021) and the release check's
           # question (ADR 0016), in English, German and Japanese.

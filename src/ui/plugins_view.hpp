@@ -101,6 +101,11 @@ public:
     virtual void keep_withdrawn(std::size_t /*plugin*/, const std::string& /*hash*/) {}
     virtual std::string disable_label() const;  // "Disable"
     virtual void draw_local_actions(std::size_t /*plugin*/) {}
+    // A hold on the copy that loads (ADR 0016 A4): the Manager overrules it
+    // (Load it anyway... and Stop loading it, drawn by draw_hold_action); the
+    // overlay never does.
+    virtual bool overrules_holds() const { return false; }
+    virtual void draw_hold_action(std::size_t /*plugin*/) {}
     // What a revocation just did, where the player clicked: drawn under the origin
     // card whether or not a warning stays (the overlay's [Later] [Restart game...]).
     virtual void draw_revoked(std::size_t /*plugin*/) {}

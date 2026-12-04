@@ -19,7 +19,7 @@ namespace anvil::manager {
 // <folder>/request.toml, whose SHA-256 is on the command line Windows asks
 // the player about, so nothing can change it after the player said yes.
 struct ElevatedStep {
-    enum class Kind { Plan, PluginZip, WriteFile, Approve, Revoke, KeepWithdrawn, RemovePlugin };
+    enum class Kind { Plan, PluginZip, WriteFile, Approve, Revoke, KeepWithdrawn, RemovePlugin, Overrule };
     Kind kind = Kind::Plan;
     std::filesystem::path game;  // the game folder; it must hold eu4.exe
 
@@ -54,11 +54,17 @@ struct ElevatedStep {
     // error); `declined` records the player's refusal of the team's list.
     // KeepWithdrawn: the withdrawn version `plugin_hash`.
     // RemovePlugin: the folder anvil/plugins/<plugin_folder>.
+    // Approve with `hold_why`: the hash is known to be harmful, and its hold is
+    // written overruled with the approval (ADR 0016 A4).
+    // Overrule: Load it anyway (`overrule`) or Stop loading it, on the hold of
+    // `plugin_hash` (`plugin_id`, `hold_why` for a hold that is added).
     std::filesystem::path user_dir;
     std::string mod;
     std::string mod_name;
     bool declined = false;
     std::string plugin_folder;
+    std::string hold_why;  // "", "blocked" or "withdrawn"
+    bool overrule = false;
 };
 
 struct ElevatedResult {

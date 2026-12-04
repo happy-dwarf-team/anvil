@@ -2027,6 +2027,39 @@ int main(int argc, char** argv) {
         r = elevated(keep);
         CHECK(r.ok && read_withdrawn_kept(anvil).size() == 1);  // its hash, as the file keeps it
 
+        // ADR 0016 A4: an approval by hand of a harmful hash writes its hold overruled; Stop loading it
+        // and Load it anyway change only `overruled`.
+        ElevatedStep anyway = approve;
+        anyway.hold_why = "blocked";
+        r = elevated(anyway);
+        TrustFile held = read_trust(anvil / "trust.toml");
+        CHECK(r.ok && held.find("probe") != nullptr && held.hold(shown.hash) != nullptr && !held.hold(shown.hash)->holds());
+        ElevatedStep overrule;
+        overrule.kind = ElevatedStep::Kind::Overrule;
+        overrule.game = game;
+        overrule.plugin_id = "probe";
+        overrule.plugin_hash = shown.hash;
+        overrule.hold_why = "blocked";
+        if (!wine) {
+            denied = false;
+            deny(anvil);
+            const bool refused = !overrule_hold(game, Overrule{"probe", shown.hash, "blocked", false}, error, &denied);
+            r = elevated(overrule);
+            allow(anvil);
+            CHECK(refused && denied && contains(error, "nothing was changed"));
+            CHECK(!r.ok && r.access_denied && !read_trust(anvil / "trust.toml").hold(shown.hash)->holds());
+        }
+        r = elevated(overrule);  // overrule = false: Stop loading it
+        CHECK(r.ok && read_trust(anvil / "trust.toml").hold(shown.hash)->holds());
+        overrule.overrule = true;
+        r = elevated(overrule);
+        CHECK(r.ok && !read_trust(anvil / "trust.toml").hold(shown.hash)->holds());
+        overrule.hold_why = "harmful";
+        {
+            const auto bad = read_step_request(step_dir, write_step_request(step_dir, overrule, nullptr, error), error);
+            CHECK(!bad && contains(error, "hold is not described"));
+        }
+
         // Remove: the folder cannot move out of anvil/plugins, so it stays whole.
         ElevatedStep remove;
         remove.kind = ElevatedStep::Kind::RemovePlugin;

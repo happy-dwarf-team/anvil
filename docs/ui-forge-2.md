@@ -278,9 +278,10 @@ Board `Main` with `start-page="plugins"`; `ManagerMods`, `ManagerWithdrawn`, `Ma
   stand on a header today are in the strip.
 - **A list entry** is two lines. The second starts with the version, then the exception when
   there is one, else the author: "2.2.0 · Happy Dwarf", "1.3.0 · withdrawn · crashes the game",
-  "2.1.0 · waits for approval". The state is a word at the right in meta ("On", "Off", "Waits",
-  "Withdrawn", "Harmful"), with a small shield before it when the team's list approved the
-  plugin.
+  "2.1.0 · waits for approval", and for a version that a hold keeps out (ADR 0016 A2) "1.0.2 ·
+  known to be harmful · not loaded". The state is a word at the right in meta ("On", "Off",
+  "Waits", "Withdrawn", "Harmful"), with a small shield before it when the team's list approved
+  the plugin.
 - **The detail's header** is a tile with the plugin's initials, its name as a page title, a
   byline ("by mapstaring · from the mod Better Tooltips · version 2.1.0") and the plugin's
   switch. A plugin that waits for approval has no switch.
@@ -289,7 +290,9 @@ Board `Main` with `start-page="plugins"`; `ManagerMods`, `ManagerWithdrawn`, `Ma
   outside it says "its own claim: changes the game" and "kept out of ironman and multiplayer
   unless you allow it there". The card holds the origin's icon, title, line and "Code:
   owner/repo @commit" link, the team's reason as a quote, the actions on a withdrawn version
-  ("Disable", "Remove...", "Keep using it", "Anvil never revokes a plugin by itself."), then the
+  ("Disable", "Remove...", "Keep using it", "Anvil never revokes a plugin by itself."; for a
+  held version, ADR 0016 A3 and A4, "Anvil doesn't load it." with "Load it anyway..." in the
+  Manager, or "You chose to load it anyway on 2026-12-08." with "Stop loading it"), then the
   approval ("Waits for your approval. It doesn't load yet." with "Approve...", or "Approved by
   you · 3 December · loads at the next start" with "Revoke approval...") and the facts. With
   tabs, About also shows a line that leads to the modules: "31 of 38 modules on", "Settings
@@ -392,7 +395,9 @@ and the question about GitHub. They keep 1.29's words and order. What changes:
   plugin's own claim.
 - A plugin's declaration outside the list is "its own claim: changes the game".
 - One solid button per dialog. For a plugin known to be harmful, Cancel keeps the focus and the
-  danger button wakes after the box is ticked, as in 1.29.
+  danger button wakes after the box is ticked, as in 1.29. A held version's **Load it anyway...**
+  (ADR 0016 A4) is that dialog with the title "Load Free Ducats 1.0.2 anyway?", the box "I know
+  it's harmful and want to load it anyway" and the danger button "Load anyway".
 - Turning the list on names what it approves at once: "Turning it on approves Siege Overview
   2.1.0 now."
 - The catalog's refusal has the title "Can't install Hamweard 1.7.1" in place of "Install

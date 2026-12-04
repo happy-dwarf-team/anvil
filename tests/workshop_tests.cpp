@@ -6,6 +6,7 @@
 // and the descriptors in tests/fixtures/playset; nothing here needs, or
 // touches, a real game or EU4's user folder.
 #include "core/files.hpp"
+#include "core/holds.hpp"
 #include "core/list_approval.hpp"
 #include "core/list_declined.hpp"
 #include "core/log.hpp"
@@ -733,6 +734,91 @@ int main() {
         CHECK(contains(parse_list_declined("[[plugin]]\nid = \"a\"\nmod = \"m\"\nwhy = \"x\"\n").error, "unknown key"));
         CHECK(contains(parse_list_declined("plugin = 1\n").error, "array of [[plugin]]"));
         CHECK(!parse_list_declined("[[plugin").error.empty());
+    });
+
+    // ADR 0016 A2 and A5: what a copy that may hold writes into trust.toml's [[held]].
+    run("holds: a harmful mark holds an approved hash or a local plugin; a cleared one lifts; an unused one goes", [] {
+        const std::string bad(64, 'b'), worse(64, 'w'), fine(64, 'f'), gone(64, '0'), cleared(64, 'c'), other(64, 'e');
+        trusted::List list;
+        list.blocked.push_back({"eu4", "free-ducats", bad, "", "2026-12-05", "sends the save to a server", std::nullopt});
+        list.blocked.push_back({"eu4", "spy", worse, "", "2026-12-06", "", std::nullopt});
+        list.cleared_blocks.push_back(
+            {"eu4", "mistaken", cleared, "", "2026-12-01", "flagged by mistake", trusted::Cleared{"2026-12-09", "a false report"}});
+        const HoldMarks marks = marks_of(list);
+        const std::string since = "2026-12-03T20:00:00Z";
+        const std::vector<Hold> holds = {Hold{"mistaken", cleared, since, "blocked", "2026-12-04T10:00:00Z"},
+                                         Hold{"left", gone, since, "blocked", ""},
+                                         Hold{"kept-elsewhere", other, since, "withdrawn", ""},
+                                         Hold{"unhashed", std::string(64, '9'), since, "blocked", ""}};
+        const std::vector<HoldablePlugin> holding = {{"free-ducats", "1.0.2", bad, "Free Ducats"},
+                                                     {"spy", "", worse, ""},
+                                                     {"mistaken", "0.9.0", cleared, "M"},
+                                                     {"hello", "1.0.0", fine, "Hello"},
+                                                     {"unhashed", "", "", ""}};
+        const HoldsPlan plan = plan_holds(holds, holding, {other}, marks, "2026-12-07T18:05:11Z");
+        CHECK(plan.changed() && plan.added.size() == 2 && plan.lifted.size() == 1 && plan.dropped.size() == 1);
+        CHECK(plan.added[0].hold.id == "free-ducats" && plan.added[0].hold.why == "blocked" &&
+              plan.added[0].hold.since == "2026-12-07T18:05:11Z" && plan.added[0].hold.holds());
+        CHECK(plan.lifted[0].hold.id == "mistaken" && plan.lifted[0].cleared->reason == "a false report");
+        CHECK(plan.dropped[0].id == "left");
+        // Kept: another approval's hash, and a hold whose local plugin could not be hashed.
+        CHECK(plan.holds.size() == 4);
+        CHECK(hold_added_line(plan.added[0]) ==
+              "team's list: free-ducats 1.0.2 from mod 'Free Ducats' is held from the next start: the Anvil team's list "
+              "marks this version as harmful (blocked on 2026-12-05: sends the save to a server)");
+        CHECK(hold_added_line(plan.added[1]) ==
+              "team's list: spy is held from the next start: the Anvil team's list marks this version as harmful (blocked on 2026-12-06)");
+        CHECK(hold_lifted_line(plan.lifted[0]) ==
+              "team's list: the Anvil team took back its mark on mistaken 0.9.0 from mod 'M' on 2026-12-09 (a false report); "
+              "its hold is lifted (the player had overruled it), so from the next start it loads as it did before the mark");
+        CHECK(contains(hold_dropped_line(plan.dropped[0]), "the hold of left (000000000000...) goes: no approval"));
+
+        // Again with what it wrote: nothing changes, and a hold keeps its date and the player's overrule.
+        std::vector<Hold> again = plan.holds;
+        for (Hold& h : again) {
+            if (h.id == "free-ducats") h.overruled = "2026-12-08T09:12:40Z";
+        }
+        const HoldsPlan second = plan_holds(again, holding, {other}, marks, "2026-12-08T10:00:00Z");
+        CHECK(!second.changed() && second.holds.size() == again.size());
+        // A copy that marks nothing (an older built-in one) lifts nothing it does not clear.
+        const HoldsPlan quiet = plan_holds(again, holding, {other}, HoldMarks{}, "2026-12-08T10:00:00Z");
+        CHECK(!quiet.changed());
+    });
+
+    run("holds: trust.toml gets them with its approvals untouched; Load it anyway and Stop loading it", [] {
+        Playground g("holds");
+        const fs::path file = g.anvil / "trust.toml";
+        const std::string bad(64, 'b');
+        TrustEntry approved{"free-ducats", "1.0.2", "mod/ugc_7.mod", "Free Ducats", "7", bad, "2026-12-01T10:00:00Z"};
+        std::string error;
+        CHECK(write_trust(file, {approved}, error));
+        trusted::List list;
+        list.blocked.push_back({"eu4", "free-ducats", bad, "", "2026-12-05", "steals", std::nullopt});
+        HoldsPlan plan;
+        CHECK(update_holds(file, {{"free-ducats", "1.0.2", bad, "Free Ducats"}}, marks_of(list), plan, error));
+        TrustFile back = read_trust(file);
+        CHECK(plan.added.size() == 1 && back.error.empty() && back.entries.size() == 1 && back.holds.size() == 1);
+        CHECK(back.hold(bad) != nullptr && back.hold(bad)->holds() && back.hold(bad)->why == "blocked");
+        const std::string written = read(file);
+        CHECK(update_holds(file, {{"free-ducats", "1.0.2", bad, "Free Ducats"}}, marks_of(list), plan, error));
+        CHECK(!plan.changed() && read(file) == written);  // nothing to write
+
+        CHECK(set_overruled(file, {"free-ducats", bad, "blocked", true}, error));
+        back = read_trust(file);
+        CHECK(!back.hold(bad)->holds() && back.hold(bad)->overruled.size() == 20 && back.entries.size() == 1);
+        CHECK(set_overruled(file, {"free-ducats", bad, "blocked", false}, error) && read_trust(file).hold(bad)->holds());
+        // An approval by hand of a harmful hash that waits writes the hold overruled.
+        const std::string other(64, 'd');
+        CHECK(set_overruled(file, {"other", other, "withdrawn", true}, error));
+        back = read_trust(file);
+        CHECK(back.holds.size() == 2 && back.hold(other)->why == "withdrawn" && !back.hold(other)->holds());
+        CHECK(set_overruled(file, {"none", std::string(64, 'e'), "blocked", false}, error) && read_trust(file).holds.size() == 2);
+
+        // A file that does not parse is never written.
+        write(file, "broken = [");
+        CHECK(!update_holds(file, {{"free-ducats", "1.0.2", bad, ""}}, marks_of(list), plan, error));
+        CHECK(contains(error, "does not parse") && read(file) == "broken = [");
+        CHECK(!set_overruled(file, {"free-ducats", bad, "blocked", true}, error) && read(file) == "broken = [");
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

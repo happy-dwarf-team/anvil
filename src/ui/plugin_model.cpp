@@ -152,7 +152,7 @@ std::vector<LookItem> needs_look(const Snapshot& snapshot) {
         item.version = p.update_waits.empty() ? p.version : p.update_waits;
         const OriginFacts* warned = warned_origin(p);
         if (warned != nullptr) item.version = p.version;  // the copy the warning is about runs or loads
-        if (warned != nullptr && warned->blocked) {
+        if (warned != nullptr && known_harmful(*warned)) {
             item.why = Why::Harmful;
         } else if (warned != nullptr && !warned->withdrawn->kept) {
             item.why = warned->withdrawn->kind == WithdrawalKind::Security ? Why::WithdrawnSecurity : Why::Withdrawn;
@@ -231,6 +231,8 @@ OriginCase origin_case(const OriginFacts& o) {
 
 bool advises_against(const OriginFacts& o) { return o.blocked.has_value() || o.withdrawn.has_value(); }
 
+bool known_harmful(const OriginFacts& o) { return o.blocked.has_value() || (o.withdrawn && o.withdrawn->harmful); }
+
 bool team_backs_claims(const OriginFacts& o) {
     const OriginCase which = origin_case(o);
     return which == OriginCase::Listed || which == OriginCase::Standard;
@@ -295,6 +297,7 @@ PluginView view(const Snapshot& snapshot, const PluginSnap& plugin) {
     switch (v.load.why) {
         case W::CannotLoad: line.kind = K::CannotLoad; break;
         case W::WaitsForApproval: line.kind = K::WaitsForApproval; break;
+        case W::Held: line.kind = K::Held; break;
         case W::Off: line.kind = K::Off; break;
         case W::NeedsPlugin: {
             line.kind = K::NeedsPlugin;
@@ -319,8 +322,8 @@ PluginView view(const Snapshot& snapshot, const PluginSnap& plugin) {
     // The team's warning comes first, after a failure at this start (#644 point 13).
     const OriginFacts* warned = warned_origin(plugin);
     if (warned != nullptr && !failed) {
-        if (warned->blocked) {
-            line.kind = K::Harmful;
+        if (known_harmful(*warned)) {
+            line.kind = v.load.why == W::Held ? K::Held : K::Harmful;
         } else {
             line.kind = warned->withdrawn->kept ? K::WithdrawnKept : K::Withdrawn;
             line.withdrawal = warned->withdrawn->kind;
@@ -335,6 +338,7 @@ PluginView view(const Snapshot& snapshot, const PluginSnap& plugin) {
 
     switch (v.load.why) {
         case W::CannotLoad: v.glyph = Glyph::CannotLoad; break;
+        case W::Held: v.glyph = Glyph::Harmful; break;
         case W::WaitsForApproval:
         case W::NeedsPlugin:
         case W::NotInstalled: v.glyph = Glyph::Attention; break;
@@ -343,7 +347,7 @@ PluginView view(const Snapshot& snapshot, const PluginSnap& plugin) {
     }
     if (failed) v.glyph = Glyph::CannotLoad;
     if (warned != nullptr && !failed) {
-        v.glyph = warned->blocked                                       ? Glyph::Harmful
+        v.glyph = known_harmful(*warned)                                ? Glyph::Harmful
                   : warned->withdrawn->kept                             ? Glyph::Kept
                   : warned->withdrawn->kind == WithdrawalKind::Security ? Glyph::WithdrawnSecurity
                                                                         : Glyph::Withdrawn;
