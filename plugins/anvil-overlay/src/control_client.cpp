@@ -349,7 +349,12 @@ std::optional<SwitchRow> ControlClient::switch_state(const std::string& key, uin
     AnvilControlSwitch s{};
     s.size = sizeof(s);
     if (service_->switch_state(key.c_str(), which, &s) == 0) return std::nullopt;
-    return SwitchRow{s.this_start != 0, s.next_start != 0, s.can_set != 0, text_or_empty(s.refusal)};
+    SwitchRow row{s.this_start != 0, s.next_start != 0, s.can_set != 0, text_or_empty(s.refusal), std::nullopt, false};
+    if (s.size > offsetof(AnvilControlSwitch, underneath)) {
+        row.from = s.from;
+        row.underneath = s.underneath != 0;
+    }
+    return row;
 }
 
 std::string ControlClient::switch_set(const std::string& key, uint32_t which, bool on) const {
@@ -421,15 +426,15 @@ std::optional<ProfileRow> ControlClient::profile(const std::string& plugin) cons
     row.mod_name = p.mod_name != nullptr ? p.mod_name : "";
     row.mod_version = p.mod_version != nullptr ? p.mod_version : "";
     row.has_custom_set = p.has_custom_set != 0;
+    if (p.size > offsetof(AnvilControlProfile, base_at_start)) {
+        row.layers = true;
+        row.base = text_or_empty(p.base);
+        row.base_at_start = text_or_empty(p.base_at_start);
+        row.underneath = text_or_empty(p.underneath);
+        row.own = p.own;
+        row.differs = p.differs;
+    }
     return row;
-}
-
-std::string ControlClient::profile_to_custom(const std::string& plugin) const {
-    if (!has_profiles()) return anvil::i18n::tr("this Anvil has no settings profiles");
-    if (writes_ == nullptr) return kNoWrites;
-    AnvilControlResult out{};
-    out.size = sizeof(out);
-    return result_text(writes_->profile_to_custom(self_, plugin.c_str(), &out), out);
 }
 
 bool ControlClient::has_list_calls() const {

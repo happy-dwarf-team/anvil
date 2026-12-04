@@ -3,8 +3,11 @@
 #include "profiles.hpp"
 
 #include "crash_history.hpp"
+#include "last_start.hpp"
 #include "log.hpp"
+#include "player_save.hpp"
 #include "plugin_hash.hpp"
+#include "semver.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -22,19 +25,35 @@ bool listed(const std::vector<std::string>& list, const std::string& id) {
     return std::find(list.begin(), list.end(), id) != list.end();
 }
 
-// The settings.toml whose retired settings a start moves: a plugin whose
-// settings.toml parses and fits its plugin.toml.
-const SettingsFile* retiring(const PluginCheck& check) {
-    if (!check.manifest.manifest || !check.settings_fit || check.settings->retired.empty()) return nullptr;
-    return &*check.settings;
+// The settings a plugin's choices are read against (ADR 0023): its
+// settings.toml, or none for a plugin that declares no settings file. nullptr
+// without a plugin.toml that parses, and while its settings.toml does not
+// parse or fit plugin.toml: the choices wait until it does.
+const SettingsFile* choices_schema(const PluginCheck& check) {
+    static const SettingsFile none;
+    if (!check.manifest.manifest) return nullptr;
+    if (check.settings_fit && check.settings) return &*check.settings;
+    return check.manifest.manifest->settings.empty() ? &none : nullptr;
 }
 
-// A settings.toml with a profile selector (ADR 0015), whose player's file
-// the plan reads for the selector.
-const SettingsFile* choosing(const PluginCheck& check) {
-    if (!check.manifest.manifest || !check.settings_fit || check.settings->selector() == nullptr) return nullptr;
-    return &*check.settings;
+// Whether a player's file can hold anything for the plugin: it declares a
+// setting, a retired setting or a module.
+bool has_choices(const PluginCheck& check) {
+    const SettingsFile* schema = choices_schema(check);
+    return schema != nullptr &&
+           (!schema->settings.empty() || !schema->retired.empty() || !check.manifest.manifest->modules.empty());
 }
+
+// One of the plugin's modules is in a module list of anvil.toml.
+bool has_list_entries(const AnvilSettings& lists, const Manifest& manifest) {
+    return std::any_of(manifest.modules.begin(), manifest.modules.end(), [&](const Module& m) {
+        const std::string key = module_key(manifest, m);
+        return listed(lists.enabled_modules, key) || listed(lists.disabled_modules, key);
+    });
+}
+
+// The first Anvil whose start reads the player's layers (ADR 0023).
+const Version kLayersSince{1, 29, 0, {}};
 
 // The check a mod's plugin loads with: its approved copy's when that is not
 // the mod's folder (an update waits), else the folder's. The copy's check is
@@ -100,19 +119,30 @@ PlayerChoices read_player_choices(const PluginInventory& inventory, AnvilSetting
         const FolderHash hash = hash_plugin_folder(p.folder);
         if (hash.error.empty()) choices.held_local_hashes.emplace(p.folder, hash.sha256);
     }
-    const auto settings_file = [&](const std::string& id) {
-        if (choices.settings_files.contains(id)) return;
-        std::optional<std::string> text = read_text_file(data_dir(inventory.anvil_dir, id) / "settings.toml", kMaxPluginTomlBytes);
-        choices.settings_files.emplace(id, std::move(text));
+    // What 1.28 could have held as a custom set that was not in use: entries in
+    // the module lists of a plugin with a selector and no file. Only then does
+    // the Anvil of the last start matter (ADR 0023, point 12).
+    bool ask_last_start = false;
+    const auto settings_file = [&](const std::string& id, const PluginCheck& check) {
+        if (!has_choices(check)) return;
+        auto [entry, added] = choices.settings_files.try_emplace(id);
+        if (added) entry->second = read_player_file_text(data_dir(inventory.anvil_dir, id) / "settings.toml");
+        const PlayerFileText& file = entry->second;
+        if (!file.text && !file.unreadable && check.settings_fit && check.settings->selector() != nullptr &&
+            has_list_entries(choices.anvil_toml, *check.manifest.manifest)) {
+            ask_last_start = true;
+        }
     };
-    for (const InventoryPlugin& p : inventory.local) {
-        if (retiring(p.check) != nullptr || choosing(p.check) != nullptr) settings_file(p.id);
-    }
-    for (const InventoryModPlugin& p : inventory.mods) {
-        if (retiring(p.check) != nullptr || choosing(p.check) != nullptr) settings_file(p.found.id);
-    }
+    for (const InventoryPlugin& p : inventory.local) settings_file(p.id, p.check);
+    for (const InventoryModPlugin& p : inventory.mods) settings_file(p.found.id, p.check);
     for (const InventoryCopy& c : inventory.copies) {
-        if (c.check && (retiring(*c.check) != nullptr || choosing(*c.check) != nullptr)) settings_file(c.id);
+        if (c.check) settings_file(c.id, *c.check);
+    }
+    if (ask_last_start) {
+        if (const auto last = read_last_start(inventory.anvil_dir / "data" / "anvil" / "last-start.toml")) {
+            const std::optional<Version> version = Version::parse(last->anvil_version);
+            choices.earlier_start = version && *version < kLayersSince;
+        }
     }
     return choices;
 }
@@ -144,13 +174,6 @@ const PlannedPlugin* StartPlan::find(std::string_view id) const {
     return nullptr;
 }
 
-std::vector<RetiredMoveNote> carry_out_retired_move_now(const PlannedRetiredMove& move, const fs::path& anvil_toml,
-                                                        bool* anvil_toml_written, bool* settled) {
-    AnvilSettings lists = read_anvil_settings(anvil_toml);
-    return move_retired_settings(move.manifest, move.schema, move.player_file, anvil_toml, lists, true, anvil_toml_written,
-                                 moved_retired_file(anvil_toml.parent_path()), settled);
-}
-
 const PluginCheck* check_of(const PluginInventory& inventory, const StartPlan& plan, const PlannedPlugin& plugin) {
     if (plugin.local >= 0) return &inventory.local[static_cast<size_t>(plugin.local)].check;
     if (plugin.mod >= 0) {
@@ -158,6 +181,29 @@ const PluginCheck* check_of(const PluginInventory& inventory, const StartPlan& p
         return load_check(inventory, plan.mods[i], i);
     }
     return nullptr;
+}
+
+bool reads_player_layers(const Version& anvil) {
+    if (!(anvil < kLayersSince)) return true;
+    // A build between two releases carries the version of the last one: an
+    // Anvil of this build's own version reads them as this build does.
+    const std::optional<Version> own = Version::parse(ANVIL_VERSION);
+    return own && !(anvil < *own) && !(*own < anvil);
+}
+
+PlayerState player_state_of(const SettingsFile& schema, const Manifest& manifest, std::string_view id,
+                            const PlayerChoices& choices, const std::vector<PlaysetMod>& mods) {
+    static const PlayerFileText no_file;
+    const auto text = choices.settings_files.find(std::string(id));
+    const PlayerFileText& file = text != choices.settings_files.end() ? text->second : no_file;
+    PlayerInputs inputs;
+    inputs.lists = &choices.anvil_toml;
+    if (const auto recorded = choices.moved_retired.find(std::string(id)); recorded != choices.moved_retired.end()) {
+        inputs.recorded = &recorded->second;
+    }
+    inputs.earlier_start = choices.earlier_start;
+    inputs.mods = &mods;
+    return read_player_state(schema, manifest, player_file_of(schema, manifest, file), inputs);
 }
 
 StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choices, const StartConditions& conditions) {
@@ -390,80 +436,113 @@ StartPlan plan_start(const PluginInventory& inventory, const PlayerChoices& choi
         }
     }
 
-    // Retired settings move into anvil.toml before the modules are resolved,
-    // so the player's choice holds at this start (ADR 0013, point 4): of
-    // every local plugin whose settings.toml fits, loading or not, and of
-    // the mods' plugins that load.
-    if (writes) {
-        std::set<std::string> moved;
-        const auto move = [&](const std::string& id, const Manifest& manifest, const SettingsFile& schema) {
-            if (!moved.insert(id).second) return;
-            const auto text = choices.settings_files.find(id);
-            const std::optional<std::string> player_text = text != choices.settings_files.end() ? text->second : std::nullopt;
-            // A benchmark start writes no file (docs/spec/benchmark-v1.md §2): the
-            // values hold for its lists only and stay for the next start. A value the
-            // record of moved retired settings holds is only removed from the player's file.
-            const auto recorded = choices.moved_retired.find(id);
-            RetiredMovePlan m = plan_retired_settings(manifest, schema, player_text, plan.lists, !conditions.benchmark,
-                                                      recorded != choices.moved_retired.end() ? recorded->second
-                                                                                              : std::vector<MovedRetired>{});
-            if (!m.writes()) {
-                if (m.forget_recorded) plan.writes.forget_moved.push_back(id);
-                for (RetiredMoveNote& note : m.notes) plan.notes.emplace_back(id, std::move(note));
-                return;
-            }
-            plan.writes.retired.push_back({id, data_dir(inventory.anvil_dir, id) / "settings.toml", std::move(m), manifest, schema});
-        };
-        for (const InventoryPlugin& local : inventory.local) {
-            // Not a second folder with the id of another: its data/<id> is the other's.
-            const bool duplicate = std::any_of(plan.skipped.begin(), plan.skipped.end(), [&](const PlannedPlugin& s) {
-                return s.mod < 0 && s.folder == local.folder && s.reason.why().code == "duplicate_id";
-            });
-            if (duplicate) continue;
-            // Of an id that loads, only the folder that loads: a first folder that fails another
-            // check (a newer Anvil) leaves the loaded one's data/<id> alone.
-            const bool other_loads = std::any_of(plan.load.begin(), plan.load.end(), [&](const PlannedPlugin& l) {
-                return l.mod < 0 && l.id == local.id && l.folder != local.folder;
-            });
-            if (other_loads) continue;
-            if (const SettingsFile* schema = retiring(local.check)) move(local.id, *local.check.manifest.manifest, *schema);
-        }
-        for (const PlannedPlugin& p : plan.load) {
-            if (p.mod < 0) continue;
-            const PluginCheck* check = check_of(inventory, plan, p);
-            if (const SettingsFile* schema = check != nullptr ? retiring(*check) : nullptr) move(p.id, *p.manifest, *schema);
-        }
-    }
-
-    // Every module on or off at this start (anvil.toml, `default`; ADR 0011).
-    for (auto* list : {&plan.load, &plan.skipped}) {
-        for (PlannedPlugin& p : *list) {
-            if (!p.manifest) continue;
-            for (const Module& mod : p.manifest->modules) {
-                p.modules_on.push_back(module_enabled(plan.lists, module_key(*p.manifest, mod), mod.enabled_by_default));
-            }
-        }
-    }
-    // Settings profiles (ADR 0015): the selector as the player's file and the
-    // environment say it, resolved against the mod set. Under a profile its
-    // module switches replace anvil.toml's for this plugin, which stay the
-    // custom set.
+    // The player's choices (ADR 0023): for every plugin whose files parse, the
+    // layers its files hold (the player's file, the pins of anvil.toml) and what
+    // they give at this start over the settings profile and the plugin's
+    // defaults: each module on or off, and the profile in effect. A file in an
+    // earlier shape is read as the Anvil that wrote it meant it, and the start
+    // writes it in format 2 (point 13): of every local plugin, loading or not,
+    // and of the mods' plugins that load; not in a benchmark start, which writes
+    // no file (docs/spec/benchmark-v1.md §2) and reads the earlier shape in memory.
+    std::set<std::string> applied;  // by id: the first plugin's choices reach plan.lists and the writes
     for (auto* list : {&plan.load, &plan.skipped}) {
         for (PlannedPlugin& p : *list) {
             if (!p.manifest) continue;
             const PluginCheck* check = check_of(inventory, plan, p);
-            const SettingsFile* schema = check != nullptr ? choosing(*check) : nullptr;
-            if (schema == nullptr) continue;
-            const auto text = choices.settings_files.find(p.id);
+            const SettingsFile* schema = check != nullptr ? choices_schema(*check) : nullptr;
+            if (schema == nullptr) {
+                // Its settings.toml does not parse: the lists alone say its modules, and nothing of it is written.
+                for (const Module& mod : p.manifest->modules) {
+                    p.modules_on.push_back(module_enabled(choices.anvil_toml, module_key(*p.manifest, mod), mod.enabled_by_default));
+                }
+                continue;
+            }
+            p.choices = player_state_of(*schema, *p.manifest, p.id, choices, inventory.playset.mods);
             const auto variable = conditions.profiles.find(p.id);
-            p.profile = resolve_profile(*schema, text != choices.settings_files.end() ? text->second : std::nullopt,
-                                        variable != conditions.profiles.end() ? std::optional<std::string>(variable->second)
-                                                                              : std::nullopt,
-                                        inventory.playset.mods);
-            if (!p.profile->custom()) p.modules_on = profile_modules_on(*schema, *p.manifest, p.profile->resolved);
+            p.effective = effective_choices(*schema, *p.manifest, *p.choices,
+                                            variable != conditions.profiles.end() ? std::optional<std::string>(variable->second)
+                                                                                  : std::nullopt);
+            p.modules_on = p.effective->modules_on;
+            p.profile = p.effective->profile;
+
+            // Of an id, one folder's choices count for the files: not a second folder with the id
+            // of another (its data/<id> is the other's), and of an id that loads only the folder
+            // that loads. A mod's plugin that does not load leaves its files as they are.
+            if (!writes) continue;
+            // The plugins that load come first here, so `applied` gives the id to the folder that loads.
+            const bool duplicate = p.mod < 0 && p.reason.why().code == "duplicate_id";
+            if (duplicate || (p.mod >= 0 && !p.loads()) || !applied.insert(p.id).second) continue;
+            const PlayerState& state = *p.choices;
+            // The lists as they apply at this start, whether or not the files follow.
+            for (const std::string& module : state.dropped_pins) {
+                const std::string key = p.id + "." + module;
+                std::erase(plan.lists.enabled_modules, key);
+                std::erase(plan.lists.disabled_modules, key);
+            }
+            for (const RetiredGrant& g : state.grants) {
+                const std::string key = p.id + "." + g.module;
+                if (g.ironman && !listed(plan.lists.allow_ironman, key)) plan.lists.allow_ironman.push_back(key);
+                if (g.multiplayer && !listed(plan.lists.allow_multiplayer, key)) plan.lists.allow_multiplayer.push_back(key);
+            }
+            if (!state.needs_write()) {
+                if (state.usable && !conditions.benchmark && choices.moved_retired.contains(p.id)) {
+                    plan.writes.forget_moved.push_back(p.id);
+                }
+                continue;
+            }
+            if (conditions.benchmark) {
+                plan.notes.emplace_back(p.id, RetiredMoveNote{ANVIL_LOG_INFO,
+                                                              "a benchmark start writes neither anvil.toml nor settings.toml: "
+                                                              "the player's choices are read from the files as they are, "
+                                                              "which stay for the next start to rewrite"});
+                continue;
+            }
+            const auto text = choices.settings_files.find(p.id);
+            plan.writes.player_files.push_back({p.id, data_dir(inventory.anvil_dir, p.id) / "settings.toml",
+                                                text != choices.settings_files.end() ? text->second : PlayerFileText(),
+                                                *p.manifest, *schema, state});
         }
     }
     return plan;
+}
+
+PlayerFilesOutcome carry_out_player_files(const StartPlan& plan, const PlayerChoices& choices, const fs::path& anvil_dir) {
+    PlayerFilesOutcome out;
+    const PlayerBackup backup = new_player_backup(anvil_dir);
+    const fs::path anvil_toml = anvil_dir / "anvil.toml";
+    MovedRetiredRecord record = choices.moved_retired;
+    for (const PlannedPlayerFile& planned : plan.writes.player_files) {
+        PlayerState state = planned.state;
+        PlayerSaveTarget target;
+        target.player_file = planned.player_file;
+        target.anvil_toml = anvil_toml;
+        target.backup = &backup;
+        target.read_as = &planned.read_as.text;
+        const PlayerSave saved = save_player_state(planned.schema, planned.manifest, state, target);
+        for (const PlayerSave::Note& note : saved.notes) out.notes.push_back({planned.plugin, note.level, note.message});
+        if (!saved.saved) {
+            out.notes.push_back({planned.plugin, ANVIL_LOG_WARNING, saved.error + "; the next start tries again"});
+            continue;
+        }
+        // The file holds no retired value any more, so nothing of the plugin is left to remember as moved.
+        record.erase(planned.plugin);
+        out.states.emplace(planned.plugin, std::move(state));
+    }
+    for (const std::string& id : plan.writes.forget_moved) record.erase(id);
+    if (moved_retired_text(record) != moved_retired_text(choices.moved_retired)) {
+        const fs::path file = moved_retired_file(anvil_dir);
+        std::string error;
+        if (!backup_file(backup, file, "retired-moved.toml", error) || !write_moved_retired(file, record, error)) {
+            out.notes.push_back({"anvil", ANVIL_LOG_WARNING, "data/anvil/retired-moved.toml is left as it is: " + error});
+        } else if (record.empty()) {
+            out.notes.push_back({"anvil", ANVIL_LOG_INFO,
+                                 "data/anvil/retired-moved.toml is removed: no player's file holds a value it recorded; backup in " +
+                                     backup.shown()});
+        }
+    }
+    std::error_code ec;
+    if (fs::exists(backup.dir(), ec)) prune_player_backups(anvil_dir);
+    return out;
 }
 
 NextStart read_next_start(const fs::path& anvil_dir) {

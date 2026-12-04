@@ -135,7 +135,7 @@ void start_steps_tests() {
         const StartPlan plan = plan_start(inv, choices, {});
         CHECK(plan.load.size() == 2 && plan.skipped.size() == 2);
 
-        const PluginSetInput input = plugin_set_input(inv, plan, kAnvil, 0x140000000, {{0, "disk full"}});
+        const PluginSetInput input = plugin_set_input(inv, plan, kAnvil, 0x140000000, {{0, "disk full"}}, {});
         CHECK(input.load.size() == 2 && input.skipped.size() == 2 && input.verified.empty());
         for (const ResolvedPlugin& r : input.load) {
             CHECK(r.data_dir == kAnvil / "data" / widen(r.manifest.id));
@@ -146,20 +146,41 @@ void start_steps_tests() {
             } else {
                 CHECK(r.manifest.id == "a-local" && r.approved_hash.empty() && r.cannot_load.empty());
                 CHECK(r.settings.has_value() && r.profile.has_value());
+                // Its choices are the plan's: no file, so nothing of the player's own (ADR 0023).
+                CHECK(r.choices && !r.choices->on_disk && !r.choices->has_own());
+                CHECK(r.effective && r.effective->base == kProfileAuto);
             }
         }
         // A local plugin that is off keeps its plugin.toml and settings (ADR 0013).
         const Skipped* off = skipped(input, "off");
         CHECK(off != nullptr && off->reason.disabled && off->reason.english() == "disabled in anvil.toml" && off->reason.why().code == "disabled");
         CHECK(off != nullptr && off->manifest && off->settings && off->profile && off->data_dir == kAnvil / "data" / "off");
+        CHECK(off != nullptr && off->choices && off->effective);
         // A mod's plugin keeps its mod and its wait, but no plugin.toml.
         const Skipped* waits = skipped(input, "m-waits");
         CHECK(waits != nullptr && waits->mod == "Two" && waits->reason.awaiting_approval && waits->reason.kind == SkipKind::approval);
         CHECK(waits != nullptr && !waits->manifest && !waits->settings && waits->reason.why().code == "from_mod");
 
         // Without a copy error, the approved copy loads.
-        const PluginSetInput fine = plugin_set_input(inv, plan, kAnvil, 0x140000000, {});
+        const PluginSetInput fine = plugin_set_input(inv, plan, kAnvil, 0x140000000, {}, {});
         for (const ResolvedPlugin& r : fine.load) CHECK(r.cannot_load.empty());
+
+        // The choices the start's writes saved replace the plan's, for a plugin that loads and for one that is off.
+        SavedChoices saved;
+        for (const char* id : {"a-local", "off"}) {
+            PlayerState written;
+            written.has_selector = true;
+            written.on_disk = true;
+            written.base = kProfileAuto;
+            saved[id] = written;
+        }
+        const PluginSetInput after = plugin_set_input(inv, plan, kAnvil, 0x140000000, {}, saved);
+        for (const ResolvedPlugin& r : after.load) {
+            // A mod's plugin has no saved state here and keeps the plan's.
+            CHECK(r.choices && r.choices->on_disk == (r.manifest.id == "a-local"));
+        }
+        const Skipped* off_after = skipped(after, "off");
+        CHECK(off_after != nullptr && off_after->choices && off_after->choices->on_disk);
     });
 
     run("start steps: the last start records the lists, the approvals and each loading plugin's settings", [] {
@@ -176,6 +197,8 @@ void start_steps_tests() {
         r.manifest = *p.manifest;
         r.settings = inv.local[0].check.settings;
         r.profile = p.profile;
+        r.choices = p.choices;
+        r.effective = p.effective;
         start.add(std::move(r));
         start.make();
         const LastStart last = last_start_of(plan, choices.trust, true, start.set(), "9.9.9", "2026-12-03T10:00:00Z");
@@ -185,6 +208,8 @@ void start_steps_tests() {
         CHECK(last.approvals.size() == 1 && last.approvals[0].id == "m-ok" && last.approvals[0].hash == "h1");
         CHECK(last.settings.count("chooser") == 1 && last.settings.at("chooser").at("budget_mb") == "1024");
         CHECK(last.profiles.count("chooser") == 1 && last.profiles.at("chooser").selected == kProfileAuto);
+        // The profile underneath (ADR 0023, point 14): Automatic, with nothing of the player's own over it.
+        CHECK(last.profiles.at("chooser").base == kProfileAuto);
     });
 
     run("start steps: the log's label of a mod's plugin", [] {

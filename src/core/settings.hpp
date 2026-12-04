@@ -245,6 +245,20 @@ inline constexpr const char* kUnreadablePlayerFile =
 // kUnreadablePlayerFile as its warning.
 PlayerSettings load_player_settings(const SettingsFile& schema, const std::filesystem::path& file);
 
+// The player's file as it is on disk, before anything reads it as values.
+struct PlayerFileText {
+    std::optional<std::string> text;  // nullopt: there is none, or it cannot be read
+    bool unreadable = false;          // it exists and cannot be read (locked, no access, larger than 16 MB)
+
+    PlayerFileText() = default;
+    PlayerFileText(std::nullopt_t) {}
+    PlayerFileText(std::optional<std::string> file_text, bool cannot_read = false)
+        : text(std::move(file_text)), unreadable(cannot_read) {}
+    PlayerFileText(std::string file_text) : text(std::move(file_text)) {}
+    PlayerFileText(const char* file_text) : text(std::string(file_text)) {}
+};
+PlayerFileText read_player_file_text(const std::filesystem::path& file);
+
 // The file for `values` (by id): only those that differ from the default, in
 // declaration order.
 std::string player_settings_text(const SettingsFile& schema, const std::vector<SettingValue>& values);

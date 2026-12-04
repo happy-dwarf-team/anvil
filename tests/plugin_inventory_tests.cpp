@@ -11,7 +11,10 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -164,7 +167,7 @@ void plugin_inventory_tests() {
         fs::remove_all(dir);
     });
 
-    run("plugin inventory: a symbols.toml that cannot be read leaves settings.toml checked and its retired values moved", [] {
+    run("plugin inventory: a symbols.toml that cannot be read leaves settings.toml checked and its retired values read", [] {
         // symbols.toml is there (plugin.toml parses) but another program holds it open without
         // sharing it (an antivirus scan, an editor): it cannot be read.
         const fs::path dir = fresh("anvil-inventory-unreadable-symbols");
@@ -185,9 +188,156 @@ void plugin_inventory_tests() {
         CHECK(check.unreadable == "symbols.toml" && check.skip.code == "cannot_read" && !check.loadable());
         CHECK(check.settings.has_value() && check.settings_fit);
         const StartPlan plan = plan_start(inventory, read_player_choices(inventory), {});
-        CHECK(plan.load.empty() && plan.writes.retired.size() == 1 && plan.writes.retired[0].plugin == "lode");
-        CHECK(plan.lists.disabled_modules == std::vector<std::string>{"lode.flows"});
+        // The retired value is the player's own switch of the module (ADR 0023), and the start writes the file in format 2.
+        CHECK(plan.load.empty() && plan.writes.player_files.size() == 1 && plan.writes.player_files[0].plugin == "lode");
+        const PlannedPlugin* planned = plan.find("lode");
+        CHECK(planned != nullptr && planned->modules_on == std::vector<bool>{false} && plan.lists.disabled_modules.empty());
         CloseHandle(held);
+        fs::remove_all(dir);
+    });
+
+    run("plugin inventory: the first start of 1.29 writes the files a 1.28 player has in format 2, once (ADR 0023, point 13)", [] {
+        const fs::path dir = fresh("anvil-inventory-first-start");
+        const fs::path anvil = dir / "anvil";
+        const fs::path user = dir / "user";
+        const auto plugin = [&](const std::string& id, const std::string& manifest_extra, const std::string& settings) {
+            const fs::path folder = anvil / "plugins" / widen(id);
+            write(folder / "plugin.toml", plugin_toml(id, "settings = \"settings.toml\"\n" + manifest_extra));
+            write(folder / (id + ".dll"), "MZ");
+            write(folder / "settings.toml", settings);
+        };
+        const auto player = [&](const std::string& id) { return anvil / "data" / widen(id) / "settings.toml"; };
+        const auto text_of = [](const fs::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        // What differs is printed, so a changed line of a file reads off the test's output.
+        const auto same = [](const std::string& actual, const std::string& expected) {
+            if (actual != expected) std::printf("  got:\n%s<<<\n", actual.c_str());
+            return actual == expected;
+        };
+        const std::string level = "[setting.level]\ntype = \"int\"\ndefault = 1\nmin = 0\nmax = 9\nlabel = \"Level\"\n";
+        // bellows: a selector with a profile for Big Mod; its player made a Custom under 1.28, which
+        // copied the profile into the file and the module lists, then changed one value. A newer
+        // copy of the plugin left a name this one does not know.
+        plugin("bellows",
+               "\n[[modules]]\nid = \"fast\"\nname = \"Fast\"\naffects_gameplay = false\n"
+               "\n[[modules]]\nid = \"big\"\nname = \"Big\"\naffects_gameplay = false\ndefault = false\n",
+               "[setting.profile]\ntype = \"profile\"\nlabel = \"Settings profile\"\n\n[profile.default]\nlabel = \"Default\"\n\n"
+               "[profile.bigmod]\nlabel = \"Big Mod\"\nmatch = [{ name = \"Big Mod\" }]\nmodules = { big = true, fast = false }\n"
+               "values = { budget_mb = 2048 }\n\n"
+               "[setting.budget_mb]\ntype = \"int\"\ndefault = 1024\nmin = 64\nmax = 8192\nlabel = \"Budget\"\n\n"
+               "[setting.interval_ms]\ntype = \"int\"\ndefault = 100\nmin = 0\nmax = 1000\nlabel = \"Interval\"\n");
+        const std::string bellows_before = "# The player's values\nprofile = \"custom\"\nbudget_mb = 2048\ninterval_ms = 5\nfuture_knob = 3\n";
+        write(player("bellows"), bellows_before);
+        // lode: a retired setting that turned its module off, and an entry of anvil.toml for the same module.
+        plugin("lode", "\n[[modules]]\nid = \"flows\"\nname = \"Flows\"\naffects_gameplay = true\nallow_multiplayer = \"opt-in\"\n",
+               "[retired.flows_mode]\nmodule = \"flows\"\noff = [\"off\"]\n\n[retired.flows_mp]\nmodule = \"flows\"\nmultiplayer = [true]\n");
+        write(player("lode"), "flows_mode = \"off\"\nflows_mp = true\n");
+        // prior: a retired value a start before 1.29 moved while it could not write the player's file.
+        plugin("prior", "\n[[modules]]\nid = \"m\"\nname = \"M\"\naffects_gameplay = false\n",
+               "[retired.old_mode]\nmodule = \"m\"\noff = [\"off\"]\n");
+        write(player("prior"), "old_mode = \"off\"\n");
+        const std::string record_before = "format = 1\n\n[moved.prior]\nold_mode = \"\\\"off\\\"\"\n";
+        write(anvil / "data" / "anvil" / "retired-moved.toml", record_before);
+        // plain: one value. broken: a file that does not parse. quiet: no file. off: turned off by the player.
+        plugin("plain", "", level);
+        write(player("plain"), "level = 7\n");
+        plugin("broken", "", level);
+        write(player("broken"), "level = \n");
+        plugin("quiet", "", level);
+        plugin("off", "", level);
+        write(player("off"), "level = 3\n");
+        const std::string toml_before = "# my notes\nenabled = true\ndisabled_plugins = [\"off\"]\n"
+                                        "enabled_modules = [\"bellows.big\", \"lode.flows\"]\n"
+                                        "disabled_modules = [\"bellows.fast\"]  # too fast\nallow_ironman = [\"other\"]\n";
+        write(anvil / "anvil.toml", toml_before);
+        write(user / "mod" / "bigmod.mod", "name=\"Big Mod\"\npath=\"mod/bigmod\"\nversion=\"1.0\"\n");
+        fs::create_directories(user / "mod" / "bigmod");
+        enable_mods(user, {"bigmod"});
+
+        const PluginInventory inventory = take_inventory(anvil, user, GameImage{});
+        const PlayerChoices choices = read_player_choices(inventory);
+        const StartPlan plan = plan_start(inventory, choices, {});
+        // Every plugin has a plan entry, loading or not: the files of a local plugin that is off are written too.
+        CHECK(plan.load.size() + plan.skipped.size() == 7 && plan.find("off") != nullptr && !plan.find("off")->loads());
+        std::vector<std::string> planned;
+        for (const PlannedPlayerFile& f : plan.writes.player_files) planned.push_back(f.plugin);
+        std::sort(planned.begin(), planned.end());
+        CHECK((planned == std::vector<std::string>{"bellows", "lode", "off", "plain", "prior"}));
+        // The plan has this start's choices before any file is written.
+        const PlannedPlugin* bellows = plan.find("bellows");
+        CHECK(bellows != nullptr && bellows->effective && bellows->effective->underneath == "bigmod" && bellows->effective->own == 1 &&
+              bellows->profile->custom() && (bellows->modules_on == std::vector<bool>{false, true}));
+        CHECK(plan.lists.enabled_modules.empty() && plan.lists.disabled_modules.empty() &&
+              plan.lists.allow_multiplayer == std::vector<std::string>{"lode.flows"});
+
+        const PlayerFilesOutcome done = carry_out_player_files(plan, choices, anvil);
+        const std::string head = ": your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n";
+        CHECK(same(text_of(player("bellows")), "# bellows" + head + "interval_ms = 5\nfuture_knob = 3\n"));
+        CHECK(same(text_of(player("lode")), "# lode" + head + "module-switch.flows = false\n"));
+        CHECK(same(text_of(player("prior")), "# prior" + head));
+        CHECK(same(text_of(player("plain")), "# plain" + head + "level = 7\n"));
+        CHECK(same(text_of(player("off")), "# off" + head + "level = 3\n"));
+        CHECK(text_of(player("broken")) == "level = \n" && !fs::exists(player("quiet")));
+        CHECK(same(text_of(anvil / "anvil.toml"), "# my notes\nenabled = true\ndisabled_plugins = [\"off\"]\nenabled_modules = []\n"
+                                                  "disabled_modules = []  # too fast\nallow_ironman = [\"other\"]\n"
+                                                  "allow_multiplayer = [\"lode.flows\"]\n"));
+        CHECK(!fs::exists(anvil / "data" / "anvil" / "retired-moved.toml"));
+        // One backup folder holds every file as it was, byte for byte.
+        std::vector<fs::path> backups;
+        for (const auto& e : fs::directory_iterator(anvil / "data" / "anvil" / "backup")) backups.push_back(e.path());
+        CHECK(backups.size() == 1);
+        if (backups.size() == 1) {
+            CHECK(text_of(backups[0] / "bellows" / "settings.toml") == bellows_before && text_of(backups[0] / "anvil.toml") == toml_before);
+            CHECK(text_of(backups[0] / "lode" / "settings.toml") == "flows_mode = \"off\"\nflows_mp = true\n" &&
+                  text_of(backups[0] / "plain" / "settings.toml") == "level = 7\n" &&
+                  text_of(backups[0] / "retired-moved.toml") == record_before && !fs::exists(backups[0] / "broken"));
+        }
+        // anvil.log says what was done, in each plugin's name.
+        const auto said = [&](const std::string& id, const std::string& part) {
+            return std::any_of(done.notes.begin(), done.notes.end(), [&](const PlayerFilesOutcome::Note& n) {
+                return n.plugin == id && n.message.find(part) != std::string::npos;
+            });
+        };
+        CHECK(said("bellows", "settings.toml is now format 2: Custom was 1 own choice on Automatic 'bigmod'; 2 entries left anvil.toml; "
+                              "backup in data/anvil/backup/20"));
+        CHECK(said("lode", "retired setting flows_mp = true: lode.flows is allowed in multiplayer (anvil.toml)"));
+        CHECK(said("lode", "settings.toml is now format 2: 1 own choice; 1 entry left anvil.toml") &&
+              said("plain", "settings.toml is now format 2: 1 own choice; backup in data/anvil/backup/20") &&
+              said("prior", "settings.toml is now format 2: 0 own choices"));
+        CHECK(said("anvil", "data/anvil/retired-moved.toml is removed"));
+        CHECK(std::none_of(done.notes.begin(), done.notes.end(), [](const PlayerFilesOutcome::Note& n) { return n.level != ANVIL_LOG_INFO; }));
+        if (done.notes.size() != 7) {
+            for (const PlayerFilesOutcome::Note& n : done.notes) std::printf("  note %s: %s\n", n.plugin.c_str(), n.message.c_str());
+        }
+        CHECK(done.states.size() == 5 && done.states.contains("bellows") && !done.states.at("bellows").needs_write());
+
+        // The next start reads the same choices and has nothing to write: no file changes, no second backup.
+        const std::string bellows_after = text_of(player("bellows"));
+        const std::string toml_after = text_of(anvil / "anvil.toml");
+        const PluginInventory again = take_inventory(anvil, user, GameImage{});
+        const PlayerChoices choices_again = read_player_choices(again);
+        const StartPlan second = plan_start(again, choices_again, {});
+        CHECK(second.writes.empty() && second.writes.forget_moved.empty());
+        const PlannedPlugin* bellows_again = second.find("bellows");
+        CHECK(bellows_again != nullptr && bellows_again->effective && bellows_again->effective->values == bellows->effective->values &&
+              bellows_again->modules_on == bellows->modules_on && bellows_again->effective->own == 1);
+        const PlannedPlugin* lode_again = second.find("lode");
+        CHECK(lode_again != nullptr && lode_again->modules_on == std::vector<bool>{false});
+        const PlayerFilesOutcome nothing = carry_out_player_files(second, choices_again, anvil);
+        CHECK(nothing.notes.empty() && nothing.states.empty());
+        CHECK(text_of(player("bellows")) == bellows_after && text_of(anvil / "anvil.toml") == toml_after);
+        size_t folders = 0;
+        for (const auto& e : fs::directory_iterator(anvil / "data" / "anvil" / "backup")) folders += e.is_directory() ? 1 : 0;
+        CHECK(folders == 1);
+        // Without the mod, Automatic follows the mod set under the same one choice of the player's.
+        enable_mods(user, {});
+        const PluginInventory bare = take_inventory(anvil, user, GameImage{});
+        const StartPlan third = plan_start(bare, read_player_choices(bare), {});
+        const PlannedPlugin* bellows_bare = third.find("bellows");
+        CHECK(bellows_bare != nullptr && bellows_bare->effective && bellows_bare->effective->underneath == "default" &&
+              bellows_bare->effective->own == 1 && (bellows_bare->modules_on == std::vector<bool>{true, false}) && third.writes.empty());
         fs::remove_all(dir);
     });
 

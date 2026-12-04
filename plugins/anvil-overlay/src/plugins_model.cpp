@@ -22,9 +22,12 @@ std::string module_id(const ModuleRow& m) {
 
 // A switch as this start read it and as the next start will; `fallback`
 // from a core before 1.23, which has no switch_state (its opt-ins unknown: off).
+// `from` and `underneath` are a module's, from a core with layers (1.29).
 struct SwitchPair {
     mui::Switches saved, in_effect;
     std::string refusal;
+    std::optional<uint32_t> from;
+    bool underneath = false;
 };
 
 SwitchPair switches_of(const ControlClient& control, const std::string& key, bool this_start_on, bool next_start_on) {
@@ -36,6 +39,8 @@ SwitchPair switches_of(const ControlClient& control, const std::string& key, boo
         out.saved.on = on->next_start;
         out.in_effect.on = on->this_start;
         out.refusal = on->refusal;
+        out.from = on->from;
+        out.underneath = on->underneath;
     }
     if (const auto ironman = control.switch_state(key, ANVIL_CONTROL_SWITCH_IRONMAN)) {
         out.saved.allow_ironman = ironman->next_start;
@@ -63,6 +68,13 @@ std::vector<mui::ModuleFacts> modules_of(const ControlClient& control, const std
         const SwitchPair sw = switches_of(control, m.key, m.enabled, m.enabled);
         f.saved = sw.saved;
         f.in_effect = sw.in_effect;
+        if (sw.from) {
+            f.own = *sw.from == ANVIL_CONTROL_FROM_OWN || *sw.from == ANVIL_CONTROL_FROM_PIN;
+            f.by_profile = *sw.from == ANVIL_CONTROL_FROM_PROFILE;
+            f.underneath_on = sw.underneath;
+        } else {
+            f.own = f.saved.on != f.default_on;  // a core before 1.29: the lists of anvil.toml
+        }
         out.push_back(std::move(f));
     }
     return out;
@@ -95,13 +107,20 @@ void fill_settings(const ControlClient& control, mui::PluginFacts& p, OverlaySou
         s.default_value = control.setting_value(p.id, id, ANVIL_CONTROL_VALUE_DEFAULT);
         s.saved = control.setting_value(p.id, id, ANVIL_CONTROL_VALUE_SAVED);
         s.in_effect = control.setting_value(p.id, id, ANVIL_CONTROL_VALUE_CURRENT);
+        if (info->size > offsetof(AnvilControlSetting, from)) {
+            s.own = info->from == ANVIL_CONTROL_FROM_OWN;
+            s.by_profile = info->from == ANVIL_CONTROL_FROM_PROFILE;
+            s.underneath = control.setting_value(p.id, id, ANVIL_CONTROL_VALUE_UNDERNEATH);
+        } else {
+            s.own = s.saved != s.default_value;  // a core before 1.29: the player's file holds what differs
+        }
         p.settings.push_back(std::move(s));
         source.settings.push_back(std::move(o));
     }
 }
 
-// ADR 0015: the selector and what Automatic gives; under a profile the
-// module switches and values are the profile's (switch_state, setting_value).
+// ADR 0015, ADR 0023: the selector, what Automatic gives, and the player's
+// layer over the profile as the core counts it.
 void fill_profile(const ControlClient& control, mui::PluginFacts& p, const OverlaySource& source) {
     const auto row = control.profile(p.id);
     if (!row) return;
@@ -114,11 +133,29 @@ void fill_profile(const ControlClient& control, mui::PluginFacts& p, const Overl
     f.mod_name = row->mod_name;
     f.mod_version = row->mod_version;
     f.has_custom_set = row->has_custom_set;
+    f.base = row->base;
+    f.base_in_effect = row->base_at_start;
+    f.underneath = row->underneath;
+    f.own = row->own;
+    f.differs = row->differs;
+    bool copied = false;  // a core before 1.29 under a profile: every value and switch is the profile's copy
     for (size_t s = 0; s < p.settings.size() && s < source.settings.size(); ++s) {
         if (p.settings[s].name != row->setting) continue;
         // Profile labels: the selector's options are (id, label).
         for (const auto& [name, label] : source.settings[s].options) {
             if (name == row->automatic) f.automatic_label = label;
+            if (name == row->underneath) f.underneath_label = label;
+        }
+        copied = !row->layers && p.settings[s].saved != f.custom_value;
+    }
+    if (copied) {
+        for (mui::SettingFacts& s : p.settings) {
+            s.own = false;
+            s.by_profile = s.name != row->setting;
+        }
+        for (mui::ModuleFacts& m : p.modules) {
+            m.own = false;
+            m.by_profile = true;
         }
     }
     p.profile = std::move(f);

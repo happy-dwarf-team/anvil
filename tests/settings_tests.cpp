@@ -938,7 +938,7 @@ void settings_tests() {
         if (notes.size() == 3) {
             CHECK(notes[0].level == ANVIL_LOG_WARNING &&
                   notes[0].message == "data/ram-prefetch/settings.toml, line 2: scale: 9.0 is above the maximum 2.5; "
-                                      "the default 1.0 applies");
+                                      "ignored and kept in the file");
             CHECK(notes[1].level == ANVIL_LOG_WARNING &&
                   notes[1].message == "ANVIL_RAM_PREFETCH_ENABLED: \"maybe\" is not true or false; ignored");
             CHECK(notes[2].level == ANVIL_LOG_INFO &&
@@ -968,7 +968,7 @@ void settings_tests() {
                                                                                            {"ANVIL_LODE_FLOWS_MODE", "off"}}));
         CHECK(notes.size() == 1 && notes[0].level == ANVIL_LOG_WARNING &&
               notes[0].message == "ANVIL_LODE_FLOWS_MODE: flows_mode is a retired setting, replaced by the switch of module "
-                                  "lode.flows (enabled_modules or disabled_modules in anvil.toml); ignored");
+                                  "lode.flows; ignored");
         CHECK(store.warnings().size() == 1);
         CHECK(store.init(*r.file, dir / "settings.toml", "lode", environment({})).empty());
     });
@@ -1003,9 +1003,10 @@ void settings_tests() {
         CHECK(store.set(42, {}).result == ANVIL_ERROR_NOT_DECLARED);
         CHECK(store.set_text(5, "Alt+F4").applied == false && store.get_int(5) == (kKeyCtrl | kKeyShift | 0x7B));
 
-        // Back to the defaults: the file goes away, and the next start reads them.
+        // Back to the defaults: the file stays, marked with its format (ADR 0023, point 7), and holds no value.
         CHECK(store.reset(4).notified == 2 && store.reset(1).saved && store.reset(5).saved);
-        CHECK(!std::filesystem::exists(file) && std::string(store.get_string(4)) == "hello");
+        CHECK(read(file) == "# p: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n");
+        CHECK(std::string(store.get_string(4)) == "hello" && !store.choices().has_own());
         store.drop_subscriptions();
         CHECK(store.set_text(4, "bye").notified == 0 && a.calls.size() == 2);
 

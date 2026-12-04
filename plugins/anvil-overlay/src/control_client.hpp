@@ -85,6 +85,11 @@ struct SwitchRow {
     bool next_start = false;
     bool can_set = false;
     std::string refusal;  // "needed", "not-offered" or ""
+    // Anvil 1.29 (ADR 0023), a module's switch: where next_start comes from
+    // (ANVIL_CONTROL_FROM_*) and the switch without the player's own; nullopt
+    // from an older core.
+    std::optional<uint32_t> from;
+    bool underneath = false;
 };
 
 // A [[dependencies]] entry, then the implied anvil-game (Anvil 1.23).
@@ -115,6 +120,15 @@ struct ProfileRow {
     std::string automatic;  // what Automatic gives for this start's mod set
     std::string mod_name, mod_version;  // the mod that chose it; "" for none
     bool has_custom_set = false;
+    // Anvil 1.29 (ADR 0023): the profile is a layer under the player's own
+    // choices. `layers` is false from an older core, which copies a profile
+    // into the player's file instead, and the rest is then empty.
+    bool layers = false;
+    std::string base;           // the profile underneath as saved: "auto" or a profile's id
+    std::string base_at_start;  // ... as this start read it
+    std::string underneath;     // its id, Automatic resolved
+    uint32_t own = 0;           // the player's own choices
+    uint32_t differs = 0;       // those that differ from the profile underneath
 };
 
 struct CrashInfo {
@@ -194,7 +208,6 @@ public:
     // older core or for a plugin without a selector.
     bool has_profiles() const;
     std::optional<ProfileRow> profile(const std::string& plugin) const;
-    std::string profile_to_custom(const std::string& plugin) const;  // "" on success, otherwise why
     // Anvil 1.29 (ADR 0016): a local plugin's folder hash, read now (call it
     // off the game's threads; "" for none), and Keep using it, which records a
     // withdrawn version's hash in withdrawn-kept.txt ("" on success, otherwise why).

@@ -1623,8 +1623,11 @@ std::string shown_setting_value(const OverlaySetting& o, const std::string& valu
     }
 }
 
-// The model's edits through anvil.control: switches and opt-ins into anvil.toml
-// for the next start, settings into the player's file (and at once when they can).
+// The model's edits through anvil.control: a plugin's switch and the opt-ins into
+// anvil.toml for the next start, settings and modules' switches into the player's
+// file (settings at once when they can). A value or a switch set to what is
+// underneath removes the player's own entry (ADR 0023), which is how the model
+// writes a reset, so every setting edit is a plain set.
 // The first refusal is reported; a chain stops there, a reset or an Undo goes on.
 void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal on_refusal) {
     Ui& u = ui();
@@ -1637,7 +1640,6 @@ void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal
                                                                           : ANVIL_CONTROL_SWITCH_MULTIPLAYER;
             return control.switch_set(e.key(), which, e.on);
         }
-        if (e.kind == anvil::ui::Edit::Kind::ToCustom) return control.profile_to_custom(e.plugin);
         std::string error;
         const auto& plugins = u.model->model.plugins;
         for (size_t i = 0; i < plugins.size(); ++i) {
@@ -1645,8 +1647,7 @@ void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal
             for (size_t s = 0; s < plugins[i].settings.size(); ++s) {
                 if (plugins[i].settings[s].name != e.setting) continue;
                 const AnvilSetting id = u.model->sources[i].settings[s].id;
-                error = e.value == plugins[i].settings[s].default_value ? control.reset(e.plugin, id)
-                                                                        : control.set_text(e.plugin, id, e.value);
+                error = control.set_text(e.plugin, id, e.value);
                 u.field_edits.erase(edit_key(e.plugin, id));
             }
         }

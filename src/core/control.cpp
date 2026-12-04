@@ -47,12 +47,6 @@ void reset_result(AnvilControlResult* out) {
     out->size = sizeof(*out);
 }
 
-// ADR 0013, point 14: a setting that counts, in a multiplayer session.
-AnvilResult locked(AnvilControlResult* out) {
-    copy_error(out, "locked in a multiplayer game");
-    return ANVIL_ERROR_WRONG_PHASE;
-}
-
 AnvilResult finish_change(const PluginSettings::Change& change, AnvilControlResult* out) {
     if (out != nullptr) {
         out->applied = change.applied ? 1 : 0;
@@ -137,6 +131,7 @@ int svc_setting_value(const char* plugin_id, AnvilSetting setting, uint32_t whic
     case ANVIL_CONTROL_VALUE_CURRENT: value = s->current(setting); break;
     case ANVIL_CONTROL_VALUE_SAVED: value = s->saved(setting); break;
     case ANVIL_CONTROL_VALUE_DEFAULT: value = d->default_value; break;
+    case ANVIL_CONTROL_VALUE_UNDERNEATH: value = s->underneath(setting); break;
     default: return 0;
     }
     if (!value) return 0;
@@ -175,113 +170,59 @@ AnvilResult setting_logged(const AnvilPlugin* self, const char* plugin_id, Anvil
     return r;
 }
 
-// ADR 0015, point 11: a change a profile would override switches to Custom
-// first, and only a change the settings take: `check` is theirs (an unknown
-// setting, a value that does not fit), made before anything is written, so a
-// refused change leaves the profile, anvil.toml and the player's file alone.
-AnvilResult leave_profile(const char* plugin_id, AnvilSetting setting, const PluginSettings::Change& check,
-                          std::string_view by, AnvilControlResult* out) {
-    if (check.result != ANVIL_OK) return finish_change(check, out);
-    if (!g_control->leaves_profile(plugin_id, setting)) return ANVIL_OK;
-    std::string error;
-    const AnvilResult r = g_control->profile_to_custom(plugin_id, by, error);
-    if (r != ANVIL_OK) copy_error(out, error);
-    return r;
-}
-
-// Point 12: choosing Custom with no custom set starts from the profile, its
-// module switches too. True when the selector `setting` is set to Custom so.
-bool starts_custom(const char* plugin_id, AnvilSetting setting, bool to_custom) {
-    if (!to_custom) return false;
-    const PluginSettings* s = settings_of(plugin_id);
-    const Setting* selector = s != nullptr ? s->schema().selector() : nullptr;
-    if (selector == nullptr || selector->id != setting || !s->next_profile()) return false;
-    AnvilControlProfile p{};
-    p.size = sizeof(p);
-    return g_control->profile(plugin_id, p) && p.has_custom_set == 0;
-}
-
-bool is_custom_index(const PluginSettings& s, AnvilSetting setting, int64_t index) {
-    const Setting* selector = s.schema().selector();
-    return selector != nullptr && selector->id == setting && index == static_cast<int64_t>(selector->options.size() - 1);
-}
-
-AnvilResult custom_from_profile(const char* plugin_id, std::string_view by, AnvilControlResult* out) {
-    std::string error;
-    const AnvilResult r = g_control->profile_to_custom(plugin_id, by, error);
-    if (out != nullptr) {
-        out->saved = r == ANVIL_OK ? 1 : 0;
-        copy_error(out, error);
-    }
-    return r;
-}
-
-AnvilResult set_value(const char* plugin_id, AnvilSetting setting, const AnvilControlValue* value, std::string_view by,
-                      AnvilControlResult* out) {
-    PluginSettings* s = settings_of(plugin_id);
-    if (s == nullptr) {
+// A change of one setting (ADR 0023, point 9): the player's own value over the
+// profile and the default, or none where it equals what is underneath.
+AnvilResult set_value(const char* plugin_id, AnvilSetting setting, const AnvilControlValue* value, AnvilControlResult* out) {
+    if (settings_of(plugin_id) == nullptr) {
         copy_error(out, "no such plugin");
         return ANVIL_ERROR_NOT_FOUND;
     }
     if (value == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (g_control->setting_locked(plugin_id, setting)) return locked(out);
     SettingValue v;
     v.integer = value->integer;
     v.real = value->real;
     if (value->text != nullptr) v.text = value->text;
-    if (starts_custom(plugin_id, setting, is_custom_index(*s, setting, v.integer))) {
-        return custom_from_profile(plugin_id, by, out);
-    }
-    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check(setting, v), by, out); r != ANVIL_OK) return r;
-    return finish_change(s->set(setting, v), out);
+    return finish_change(g_control->edit_choices(plugin_id, PlayerEdit::set_value(setting, std::move(v))), out);
 }
 
 AnvilResult svc_setting_set(AnvilPlugin* self, const char* plugin_id, AnvilSetting setting,
                             const AnvilControlValue* value, AnvilControlResult* out) {
     if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
-    return setting_logged(self, plugin_id, setting, "is changed", set_value(plugin_id, setting, value, self->name, out));
+    return setting_logged(self, plugin_id, setting, "is changed", set_value(plugin_id, setting, value, out));
 }
 
-AnvilResult set_text(const char* plugin_id, AnvilSetting setting, const char* text, std::string_view by,
-                     AnvilControlResult* out) {
-    PluginSettings* s = settings_of(plugin_id);
+AnvilResult set_text(const char* plugin_id, AnvilSetting setting, const char* text, AnvilControlResult* out) {
+    const PluginSettings* s = settings_of(plugin_id);
     if (s == nullptr) {
         copy_error(out, "no such plugin");
         return ANVIL_ERROR_NOT_FOUND;
     }
     if (text == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    if (g_control->setting_locked(plugin_id, setting)) return locked(out);
-    if (starts_custom(plugin_id, setting, std::string_view(text) == kProfileCustom)) {
-        return custom_from_profile(plugin_id, by, out);
+    if (const PluginSettings::Change check = s->check_text(setting, text); check.result != ANVIL_OK) {
+        return finish_change(check, out);
     }
-    if (const AnvilResult r = leave_profile(plugin_id, setting, s->check_text(setting, text), by, out); r != ANVIL_OK) {
-        return r;
-    }
-    return finish_change(s->set_text(setting, text), out);
+    std::string error;
+    SettingValue v = *parse_setting_text(*s->schema().get(setting), text, error);
+    return finish_change(g_control->edit_choices(plugin_id, PlayerEdit::set_value(setting, std::move(v))), out);
 }
 
 AnvilResult svc_setting_set_text(AnvilPlugin* self, const char* plugin_id, AnvilSetting setting, const char* text,
                                  AnvilControlResult* out) {
     if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
-    return setting_logged(self, plugin_id, setting, "is changed", set_text(plugin_id, setting, text, self->name, out));
+    return setting_logged(self, plugin_id, setting, "is changed", set_text(plugin_id, setting, text, out));
 }
 
-AnvilResult reset_value(const char* plugin_id, AnvilSetting setting, std::string_view by, AnvilControlResult* out) {
-    PluginSettings* s = settings_of(plugin_id);
-    if (s == nullptr) {
+AnvilResult reset_value(const char* plugin_id, AnvilSetting setting, AnvilControlResult* out) {
+    if (settings_of(plugin_id) == nullptr) {
         copy_error(out, "no such plugin");
         return ANVIL_ERROR_NOT_FOUND;
     }
-    if (g_control->setting_locked(plugin_id, setting)) return locked(out);
-    const Setting* d = s->schema().get(setting);
-    const PluginSettings::Change check = s->check(setting, d != nullptr ? d->default_value : SettingValue{});
-    if (const AnvilResult r = leave_profile(plugin_id, setting, check, by, out); r != ANVIL_OK) return r;
-    return finish_change(s->reset(setting), out);
+    return finish_change(g_control->edit_choices(plugin_id, PlayerEdit::reset_value(setting)), out);
 }
 
 AnvilResult svc_setting_reset(AnvilPlugin* self, const char* plugin_id, AnvilSetting setting, AnvilControlResult* out) {
     if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
-    return setting_logged(self, plugin_id, setting, "is reset to its default", reset_value(plugin_id, setting, self->name, out));
+    return setting_logged(self, plugin_id, setting, "is reset", reset_value(plugin_id, setting, out));
 }
 
 int svc_setting_warning(const char* plugin_id, uint32_t index, AnvilControlSink sink, void* context) {
@@ -457,7 +398,11 @@ int svc_profile(const char* plugin_id, AnvilControlProfile* out) {
 AnvilResult svc_profile_to_custom(AnvilPlugin* self, const char* plugin_id, AnvilControlResult* out) {
     if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
     if (plugin_id == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
-    return custom_from_profile(plugin_id, self->name, out);
+    std::string error;
+    const AnvilResult r = g_control->profile_to_custom(plugin_id, self->name, error);
+    if (out != nullptr) out->saved = r == ANVIL_OK ? 1 : 0;
+    copy_error(out, error);
+    return r;
 }
 
 int svc_plugin_hash(const char* plugin_id, AnvilControlSink sink, void* context) {
@@ -1192,6 +1137,7 @@ bool Control::setting_info(std::string_view plugin_id, AnvilSetting setting, Anv
     out.counts = setting_counts(*d, p->manifest()) ? 1 : 0;
     // A plugin that is off does not act in this game: never locked.
     out.locked = out.counts && p->handle() != nullptr && multiplayer_session() ? 1 : 0;
+    out.from = static_cast<uint32_t>(p->settings().value_from(setting));
     return true;
 }
 
@@ -1242,12 +1188,25 @@ bool Control::state_of(const Target& t, uint32_t which, AnvilControlSwitch& out)
             };
             out.this_start = on(start_);
             out.next_start = on(next_);
-            // ADR 0015: under a profile its switches are the profile's.
+            out.underneath = t.module->enabled_by_default ? 1 : 0;
+            // ADR 0023: the player's own switch or pin, over the profile's, over the default.
             const size_t index = static_cast<size_t>(t.module - t.plugin->manifest().modules.data());
-            if (const auto now = profile_modules(*t.plugin, false); now && index < now->size()) out.this_start = (*now)[index];
-            if (const auto next = profile_modules(*t.plugin, true); next && index < next->size()) out.next_start = (*next)[index];
+            const PluginSettings& settings = t.plugin->settings();
+            if (settings.has_choices()) {
+                const EffectiveChoices next = settings.next();
+                if (index < settings.start().modules_on.size()) out.this_start = settings.start().modules_on[index];
+                if (index < next.modules_on.size()) {
+                    out.next_start = next.modules_on[index];
+                    out.from = static_cast<uint32_t>(next.module_from[index]);
+                }
+                if (index < next.under_modules.size()) out.underneath = next.under_modules[index] ? 1 : 0;
+            } else if (out.next_start != out.underneath) {
+                // Its settings were not read at this start: the lists alone say the switch.
+                out.from = ANVIL_CONTROL_FROM_PIN;
+            }
             out.can_set = 1;
         }
+        if (t.module == nullptr) out.underneath = out.next_start;
         return true;
     }
     if (which != ANVIL_CONTROL_SWITCH_IRONMAN && which != ANVIL_CONTROL_SWITCH_MULTIPLAYER) return false;
@@ -1259,6 +1218,7 @@ bool Control::state_of(const Target& t, uint32_t which, AnvilControlSwitch& out)
     const auto& next = ironman ? next_.ironman : next_.multiplayer;
     out.this_start = start.contains(t.key);
     out.next_start = next.contains(t.key);
+    out.underneath = out.next_start;
     // An opt-in plugin.toml does not offer can still be taken out.
     out.can_set = allow == Allow::OptIn || out.next_start;
     if (!out.can_set) out.refusal = kNotOffered;
@@ -1278,6 +1238,10 @@ AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, s
         error = "no plugin or module '" + std::string(key) + "' at this start";
         return ANVIL_ERROR_NOT_FOUND;
     }
+    // A module's switch is one of the player's choices for its plugin (ADR 0023).
+    if (which == ANVIL_CONTROL_SWITCH_ON && t->module != nullptr && t->plugin->settings().has_choices()) {
+        return module_switch_set(*t, on, by, error);
+    }
     const std::filesystem::path file = sources_.anvil_dir / "anvil.toml";
     std::lock_guard lock(mutex_);
     AnvilControlSwitch now{};
@@ -1286,10 +1250,6 @@ AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, s
         return ANVIL_ERROR_INVALID_ARGUMENT;
     }
     if ((now.next_start != 0) == on) return ANVIL_OK;
-    // ADR 0015, point 11: switching a module under a profile switches to Custom first.
-    if (which == ANVIL_CONTROL_SWITCH_ON && t->module != nullptr && profile_modules(*t->plugin, true)) {
-        if (const AnvilResult r = to_custom_locked(*t->plugin, by, error); r != ANVIL_OK) return r;
-    }
     if (!now.can_set) {
         if (std::string_view(now.refusal) == kNeeded) {
             error = "the overlay needs " + t->key + "; turn it off in Anvil Manager";
@@ -1313,45 +1273,82 @@ AnvilResult Control::switch_set(std::string_view key, uint32_t which, bool on, s
                        : (on ? "is allowed in multiplayer from the next start"
                              : "is no longer allowed in multiplayer from the next start");
     }
+    // ADR 0023, point 11: a retired value that still grants the opt-in leaves the
+    // player's file first, or the next start would grant it again.
+    if (which != ANVIL_CONTROL_SWITCH_ON && !on && t->module != nullptr && t->plugin->settings().has_choices()) {
+        const PluginSettings::Change revoked =
+            t->plugin->settings().revoke_grant(t->module->id, which == ANVIL_CONTROL_SWITCH_IRONMAN);
+        lists_changed(revoked.list_edits);
+        for (const auto& note : revoked.notes) Log::instance().write(note.level, t->plugin->id(), note.message);
+        if (revoked.result != ANVIL_OK) {
+            error = "a retired setting in data/" + t->plugin->id() + "/settings.toml still allows it, and that file cannot be written: " +
+                    revoked.error;
+            Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot change " + t->key + ": " + error);
+            return ANVIL_ERROR_INTERNAL;
+        }
+    }
     if (!set_listed(file, edits, error)) {
         Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot change " + t->key + " in anvil.toml: " + error);
         return ANVIL_ERROR_INTERNAL;
     }
+    lists_changed(edits);
+    Log::instance().write(ANVIL_LOG_INFO, "anvil", by_line(t->key + " " + what + " (anvil.toml)", by));
+    return ANVIL_OK;
+}
+
+void Control::lists_changed(const std::vector<ListEdit>& edits) {
     for (const ListEdit& e : edits) {
         auto* list = e.key == "disabled_plugins"   ? &disabled_next_
                      : e.key == "allow_ironman"    ? &next_.ironman
                      : e.key == "allow_multiplayer" ? &next_.multiplayer
                      : e.key == "enabled_modules"  ? &next_.enabled_modules
-                                                   : &next_.disabled_modules;
+                     : e.key == "disabled_modules" ? &next_.disabled_modules
+                                                   : nullptr;
+        if (list == nullptr) continue;
         if (e.listed) list->insert(e.id);
         else if (const auto it = list->find(e.id); it != list->end()) list->erase(it);
     }
     next_plan_.reset();
-    Log::instance().write(ANVIL_LOG_INFO, "anvil", by_line(t->key + " " + what + " (anvil.toml)", by));
-    return ANVIL_OK;
 }
 
-std::optional<std::vector<bool>> Control::profile_modules(const PluginRecord& plugin, bool next) const {
-    const PluginSettings& settings = plugin.settings();
-    if (settings.schema().selector() == nullptr) return std::nullopt;
-    std::string id;
-    if (next) {
-        const auto chosen = settings.next_profile();
-        if (!chosen) return std::nullopt;
-        id = *chosen;
-    } else {
-        id = settings.profile() ? settings.profile()->resolved : std::string(kProfileDefault);
-        if (id == kProfileCustom) return std::nullopt;
-    }
-    return profile_modules_on(settings.schema(), plugin.manifest(), id);
-}
-
-bool Control::leaves_profile(std::string_view plugin_id, AnvilSetting setting) const {
+PluginSettings::Change Control::edit_choices(std::string_view plugin_id, const PlayerEdit& edit) {
+    PluginSettings::Change change;
     const PluginRecord* p = declared(plugin_id);
-    if (p == nullptr || p->settings().schema().get(setting) == nullptr) return false;
-    const Setting* selector = p->settings().schema().selector();
-    if (selector == nullptr || selector->id == setting) return false;
-    return p->settings().next_profile().has_value();
+    if (p == nullptr || !p->settings().has_choices()) {
+        change.result = ANVIL_ERROR_NOT_FOUND;
+        change.error = "no such plugin";
+        return change;
+    }
+    PluginSettings::EditOptions options;
+    options.files = &mutex_;
+    // ADR 0013, point 14: the settings that count, while a multiplayer session
+    // runs. A plugin that is off does not act in this game: none of its are locked.
+    if (p->handle() != nullptr && multiplayer_session()) {
+        for (const Setting& s : p->settings().schema().settings) options.locked.push_back(setting_counts(s, p->manifest()));
+    }
+    change = p->settings().edit(edit, options);
+    for (const auto& note : change.notes) Log::instance().write(note.level, p->id(), note.message);
+    std::lock_guard lock(mutex_);
+    lists_changed(change.list_edits);
+    return change;
+}
+
+AnvilResult Control::module_switch_set(const Target& t, bool on, std::string_view by, std::string& error) {
+    const size_t index = static_cast<size_t>(t.module - t.plugin->manifest().modules.data());
+    const EffectiveChoices next = t.plugin->settings().next();
+    if (index < next.modules_on.size() && next.modules_on[index] == on) return ANVIL_OK;
+    const PluginSettings::Change change = edit_choices(t.plugin->id(), PlayerEdit::switch_module(index, on));
+    if (change.result != ANVIL_OK || (!change.saved && !change.error.empty())) {
+        error = change.error;
+        if (change.result != ANVIL_OK) return change.result;
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot change " + t.key + ": " + error);
+        return ANVIL_ERROR_INTERNAL;
+    }
+    Log::instance().write(ANVIL_LOG_INFO, "anvil",
+                          by_line(t.key + (on ? " is turned on" : " is turned off") + " from the next start (data/" +
+                                      t.plugin->id() + "/settings.toml)",
+                                  by));
+    return ANVIL_OK;
 }
 
 bool Control::profile(std::string_view plugin_id, AnvilControlProfile& out) const {
@@ -1362,6 +1359,7 @@ bool Control::profile(std::string_view plugin_id, AnvilControlProfile& out) cons
     if (selector == nullptr) return false;
     static const std::string kDefault(kProfileDefault);
     const auto& r = settings.profile();
+    const EffectiveChoices next = settings.next();
     out = AnvilControlProfile{};
     out.size = sizeof(out);
     out.setting = selector->name.c_str();
@@ -1369,54 +1367,23 @@ bool Control::profile(std::string_view plugin_id, AnvilControlProfile& out) cons
     out.automatic = r ? r->automatic.c_str() : kDefault.c_str();
     out.mod_name = r ? r->mod_name.c_str() : "";
     out.mod_version = r ? r->mod_version.c_str() : "";
-    bool custom_set = settings.has_custom_values();
+    out.has_custom_set = next.own != 0 || next.has_set_aside ? 1 : 0;
+    out.own = static_cast<uint32_t>(next.own);
+    out.differs = static_cast<uint32_t>(next.differs);
+    out.has_set_aside = next.has_set_aside ? 1 : 0;
     std::lock_guard lock(mutex_);
-    for (const Module& m : p->manifest().modules) {
-        const std::string key = p->manifest().id + "." + m.id;
-        if (next_.enabled_modules.contains(key) || next_.disabled_modules.contains(key)) custom_set = true;
-    }
-    out.has_custom_set = custom_set ? 1 : 0;
+    out.base = intern(next.base);
+    out.underneath = intern(next.underneath);
+    out.base_at_start = intern(settings.start().base);
     return true;
 }
 
-AnvilResult Control::profile_to_custom(std::string_view plugin_id, std::string_view by, std::string& error) {
-    const PluginRecord* p = declared(plugin_id);
-    if (p == nullptr) {
+AnvilResult Control::profile_to_custom(std::string_view plugin_id, std::string_view, std::string& error) {
+    if (declared(plugin_id) == nullptr) {
         error = "no such plugin";
         return ANVIL_ERROR_NOT_FOUND;
     }
-    std::lock_guard lock(mutex_);
-    return to_custom_locked(*p, by, error);
-}
-
-AnvilResult Control::to_custom_locked(const PluginRecord& plugin, std::string_view by, std::string& error) {
-    const auto on = profile_modules(plugin, true);
-    if (!on) return ANVIL_OK;  // Custom already, or no selector
-    const Manifest& m = plugin.manifest();
-    std::vector<ListEdit> edits;
-    for (size_t k = 0; k < m.modules.size() && k < on->size(); ++k) {
-        const auto e = module_switch_edits(m.id + "." + m.modules[k].id, (*on)[k], m.modules[k].enabled_by_default);
-        edits.insert(edits.end(), e.begin(), e.end());
-    }
-    const std::filesystem::path file = sources_.anvil_dir / "anvil.toml";
-    if (!edits.empty() && !set_listed(file, edits, error)) {
-        Log::instance().write(ANVIL_LOG_WARNING, "anvil", "cannot write " + m.id + "'s modules to anvil.toml: " + error);
-        return ANVIL_ERROR_INTERNAL;
-    }
-    for (const ListEdit& e : edits) {
-        auto* list = e.key == "enabled_modules" ? &next_.enabled_modules : &next_.disabled_modules;
-        if (e.listed) list->insert(e.id);
-        else if (const auto it = list->find(e.id); it != list->end()) list->erase(it);
-    }
-    const PluginSettings::Change change = plugin.settings().to_custom();
-    if (!change.error.empty()) {
-        error = change.error;
-        return ANVIL_ERROR_INTERNAL;
-    }
-    next_plan_.reset();
-    Log::instance().write(ANVIL_LOG_INFO, "anvil",
-                          by_line(m.id + " switches to the Custom settings profile from the next start", by));
-    return ANVIL_OK;
+    return ANVIL_OK;  // ADR 0023: Custom is the player's layer, not a copy to make
 }
 
 uint32_t Control::mod_plugin_module_count(uint32_t index) const {

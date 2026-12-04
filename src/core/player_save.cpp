@@ -100,23 +100,24 @@ PlayerSave save_player_state(const SettingsFile& schema, const Manifest& manifes
     }
 
     // 1. The file as it is now.
-    const PlayerSettings loaded = load_player_settings(schema, target.player_file);
-    const bool had = loaded.file_text.has_value();
-    if (!had && std::find(loaded.warnings.begin(), loaded.warnings.end(), kUnreadablePlayerFile) != loaded.warnings.end()) {
+    const PlayerFileText on_disk = read_player_file_text(target.player_file);
+    const std::optional<std::string>& now = on_disk.text;
+    const bool had = now.has_value();
+    if (on_disk.unreadable) {
         out.error = name + " cannot be read; not rewritten, so the choices in it are kept";
         return out;
     }
-    if (target.read_as != nullptr && (had ? !*target.read_as || **target.read_as != *loaded.file_text : target.read_as->has_value())) {
+    if (target.read_as != nullptr && (had ? !*target.read_as || **target.read_as != *now : target.read_as->has_value())) {
         out.error = std::string(kPlayerFileChanged) + " (the game or another program saved it); not written, so its choices are kept";
         return out;
     }
-    const PlayerFile disk = parse_player_file(schema, manifest, loaded.file_text);
+    const PlayerFile disk = parse_player_file(schema, manifest, now);
     if (!disk.usable()) {
         out.error = name + ": " + (disk.warnings.empty() ? std::string("it cannot be used") : disk.warnings.front()) +
                     "; not rewritten, so the choices in it are kept";
         return out;
     }
-    out.text = loaded.file_text;
+    out.text = now;
 
     std::vector<ListEdit> grants;
     for (const RetiredGrant& g : state.grants) {
@@ -167,7 +168,7 @@ PlayerSave save_player_state(const SettingsFile& schema, const Manifest& manifes
 
     // 4. The plugin's file. It names in dropped-pins what leaves anvil.toml.
     const std::string text = player_file_text(schema, manifest, state);
-    if (text != loaded.file_text.value_or(std::string())) {
+    if (text != now.value_or(std::string())) {
         std::string error;
         if (!replace_text_file(target.player_file, text, error)) {
             out.error = "cannot write " + name + ": " + error;

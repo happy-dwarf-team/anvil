@@ -1,6 +1,7 @@
 #include "plugins_snapshot.hpp"
 
 #include "core/profiles.hpp"
+#include "core/start_plan.hpp"
 #include "core/withdrawn_kept.hpp"
 
 #include "i18n/message.hpp"
@@ -41,11 +42,11 @@ std::optional<mui::HoldSnap> hold_of(const PlannedPlugin* p) {
     return mui::HoldSnap{p->hold->hash, p->hold->why, p->hold->since, p->hold->overruled};
 }
 
-// What plugin.toml and anvil.toml say of a plugin. Each module's switch is the
-// plan's, which is anvil.toml's or the settings profile's (ADR 0015); an entry
-// the plan does not have (a shadowed one) shows anvil.toml's.
-void fill_from_manifest(mui::PluginFacts& p, PluginSource& source, const Manifest& m, const PlannedPlugin* planned,
-                        const AnvilSettings& toml, const PluginText& text) {
+// What plugin.toml and anvil.toml say of a plugin. Each module's switch is
+// anvil.toml's here: fill_choices puts the player's layer and the settings
+// profile over it for a plugin whose choices are read (ADR 0023).
+void fill_from_manifest(mui::PluginFacts& p, PluginSource& source, const Manifest& m, const AnvilSettings& toml,
+                        const PluginText& text) {
     const auto told = [&](const std::string& english) { return english.empty() ? std::string() : text(m.folder, english); };
     p.id = m.id;
     p.name = m.name;  // a plugin's name is not translated (design §5.4)
@@ -56,11 +57,9 @@ void fill_from_manifest(mui::PluginFacts& p, PluginSource& source, const Manifes
     p.saved = {!listed(toml.disabled_plugins, m.id), listed(toml.allow_ironman, m.id), listed(toml.allow_multiplayer, m.id)};
     p.in_effect = p.saved;
     p.required = required(m);
-    const bool planned_modules = planned != nullptr && planned->modules_on.size() == m.modules.size();
-    for (size_t k = 0; k < m.modules.size(); ++k) {
-        const Module& mod = m.modules[k];
+    for (const Module& mod : m.modules) {
         const std::string key = module_key(m, mod);
-        const bool on = planned_modules ? planned->modules_on[k] : module_enabled(toml, key, mod.enabled_by_default);
+        const bool on = module_enabled(toml, key, mod.enabled_by_default);
         mui::ModuleFacts f;
         f.id = mod.id;
         f.name = told(mod.name);
@@ -71,38 +70,55 @@ void fill_from_manifest(mui::PluginFacts& p, PluginSource& source, const Manifes
         f.offers = {mod.allow_ironman == Allow::OptIn, mod.allow_multiplayer == Allow::OptIn};
         f.saved = {on, listed(toml.allow_ironman, key), listed(toml.allow_multiplayer, key)};
         f.in_effect = f.saved;
+        f.own = on != mod.enabled_by_default;  // an entry of the lists is the player's
         p.modules.push_back(std::move(f));
     }
     source.manifest = m;
     source.player_file = fs::path("anvil") / "data" / widen(m.id) / "settings.toml";
 }
 
-// The plugin's settings as the next start reads them (ADR 0015: the profile's
-// values unless the selector is Custom), and its profile selector.
-void fill_settings(mui::PluginFacts& p, PluginSource& source, const fs::path& game_dir, const PlannedPlugin* planned,
-                   const AnvilSettings& toml, const PluginText& text) {
+// The plugin's choices as the next start reads them (ADR 0023): each value and
+// each module's switch in effect, where it comes from and what is underneath,
+// and for a plugin with a selector its profile and the player's layer over it.
+// All of it is the core's answer for the files as the report read them.
+void fill_choices(mui::PluginFacts& p, PluginSource& source, const fs::path& game_dir, const cli::GameReport& report,
+                  const PluginText& text) {
     const Manifest& m = *source.manifest;
     const auto told = [&](const std::string& english) { return english.empty() ? std::string() : text(m.folder, english); };
     source.player_file = game_dir / source.player_file;
-    if (m.settings.empty()) return;
-    const SettingsFileResult schema = load_settings(m.folder / widen(m.settings));
-    if (!schema.file) {
-        source.settings_error = schema.error;
-        return;
+    if (m.settings.empty()) {
+        source.schema.emplace();
+    } else {
+        SettingsFileResult schema = load_settings(m.folder / widen(m.settings));
+        if (!schema.file) {
+            source.settings_error = schema.error;
+            return;
+        }
+        uint32_t line = 0;
+        if (std::string error = settings_module_error(*schema.file, m, line); !error.empty()) {
+            source.settings_error = std::move(error);
+            return;
+        }
+        source.schema = std::move(*schema.file);
     }
-    source.schema = *schema.file;
-    PlayerSettings player = load_player_settings(*source.schema, source.player_file);
-    source.settings_warnings = std::move(player.warnings);
-    source.player_text = std::move(player.file_text);
-    for (const Setting& setting : source.schema->settings) {
-        source.values.push_back(player.values[setting.id].value_or(setting.default_value));
+    const SettingsFile& schema = *source.schema;
+    source.state = player_state_of(schema, m, m.id, report.choices, report.inventory.playset.mods);
+    source.effective = effective_choices(schema, m, *source.state);
+    const EffectiveChoices& e = *source.effective;
+    source.settings_warnings = source.state->warnings;
+    if (const auto file = report.choices.settings_files.find(m.id); file != report.choices.settings_files.end()) {
+        source.player_text = file->second.text;
     }
-    // What Automatic gives for the mod set is the plan's answer.
-    const Setting* selector = source.schema->selector();
-    const ProfileResolution* resolution = planned != nullptr && planned->profile ? &*planned->profile : nullptr;
-    if (selector != nullptr) source.automatic = resolution != nullptr ? resolution->automatic : std::string(kProfileDefault);
-    const std::vector<SettingValue> next = next_values(source);
-    for (const Setting& setting : source.schema->settings) {
+    for (size_t k = 0; k < p.modules.size() && k < e.modules_on.size(); ++k) {
+        mui::ModuleFacts& f = p.modules[k];
+        f.saved.on = e.modules_on[k];
+        f.in_effect.on = f.saved.on;
+        f.own = e.module_from[k] == ChoiceFrom::Own || e.module_from[k] == ChoiceFrom::Pin;
+        f.by_profile = e.module_from[k] == ChoiceFrom::Profile;
+        f.underneath_on = e.under_modules[k];
+    }
+    const Setting* selector = schema.selector();
+    for (const Setting& setting : schema.settings) {
         mui::SettingFacts s;
         s.name = setting.name;
         s.label = told(setting.label);
@@ -113,50 +129,53 @@ void fill_settings(mui::PluginFacts& p, PluginSource& source, const fs::path& ga
         s.counts = setting_counts(setting, m);
         s.restart = setting.restart;
         s.default_value = value_text(setting, setting.default_value);
-        s.saved = value_text(setting, next[setting.id]);
+        if (&setting == selector && e.profile) {
+            // The player's choice ("custom" while they have choices of their own), not the profile in effect.
+            s.saved = selector_text(setting, e.profile->selected);
+        } else {
+            s.saved = value_text(setting, e.values[setting.id]);
+            s.own = e.value_from[setting.id] == ChoiceFrom::Own;
+            s.by_profile = e.value_from[setting.id] == ChoiceFrom::Profile;
+            s.underneath = value_text(setting, e.under_values[setting.id]);
+        }
         s.in_effect = s.saved;
         p.settings.push_back(std::move(s));
     }
-    if (selector == nullptr) return;
+    if (selector == nullptr || !e.profile) return;
     mui::ProfileFacts f;
     f.setting = selector->name;
-    f.automatic = source.automatic;
-    if (const Profile* automatic = source.schema->find_profile(source.automatic)) f.automatic_label = told(automatic->label);
-    if (resolution != nullptr) {
-        f.mod_name = resolution->mod_name;
-        f.mod_version = resolution->mod_version;
-    }
-    // The custom set: a value of the player's file or a module switch of anvil.toml, as the core counts it.
-    for (const Setting& s : source.schema->settings) {
-        if (!s.profile_selector && source.values[s.id] != s.default_value) f.has_custom_set = true;
-    }
-    for (const Module& mod : m.modules) {
-        const std::string key = module_key(m, mod);
-        if (listed(toml.enabled_modules, key) || listed(toml.disabled_modules, key)) f.has_custom_set = true;
-    }
+    f.automatic = e.profile->automatic;
+    if (const Profile* automatic = schema.find_profile(f.automatic)) f.automatic_label = told(automatic->label);
+    f.mod_name = e.profile->mod_name;
+    f.mod_version = e.profile->mod_version;
+    f.has_custom_set = e.own != 0 || e.has_set_aside;
+    f.base = selector_text(*selector, e.base);
+    f.base_in_effect = f.base;  // until the record of the last start is read
+    f.underneath = e.underneath;
+    if (const Profile* under = schema.find_profile(e.underneath)) f.underneath_label = told(under->label);
+    f.own = e.own;
+    f.differs = e.differs;
     p.profile = std::move(f);
 }
 
 }  // namespace
 
-std::vector<SettingValue> next_values(const PluginSource& source) {
-    if (!source.schema) return source.values;
-    return next_start_values(*source.schema, source.values, source.automatic);
-}
-
-void to_custom(PluginSource& source) {
-    if (!source.schema || source.schema->selector() == nullptr) return;
-    source.values = custom_from_profile(*source.schema, source.values, source.automatic);
-}
-
 std::string value_text(const Setting& setting, const SettingValue& value) { return setting_toml(setting, value); }
+
+std::string selector_text(const Setting& selector, std::string_view option) {
+    const std::optional<int64_t> index = selector_index(selector, option);
+    if (!index) return {};
+    SettingValue value;
+    value.integer = *index;
+    return value_text(selector, value);
+}
 
 PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::GameReport& report,
                                        const std::vector<std::string>& standard_plugins, const PluginText& text) {
     PluginsSnapshot out;
-    // anvil.toml as the next start applies it: after the retired settings
-    // move (ADR 0013, point 4), so a module a retired value turns off shows
-    // off before that start, as it will be.
+    // anvil.toml as the next start applies it (ADR 0023, points 8 and 11):
+    // with the opt-in a retired value grants, so it shows before that start
+    // as it will be.
     const AnvilSettings& toml = report.plan.lists;
     // What the team's list says of each folder hash (ADR 0016): the report read
     // it from the freshest copy of this run; the versions kept are the player's.
@@ -172,10 +191,10 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         source.folder = plugin.folder;
         const PlannedPlugin* planned = cli::planned(report, plugin);
         if (planned != nullptr && planned->manifest) {
-            fill_from_manifest(p, source, *planned->manifest, planned, toml, text);
+            fill_from_manifest(p, source, *planned->manifest, toml, text);
             source.standard = listed(standard_plugins, planned->id);
             p.origin = source.standard ? mui::Origin::WithAnvil : mui::Origin::Own;
-            fill_settings(p, source, game_dir, planned, toml, text);
+            fill_choices(p, source, game_dir, report, text);
             p.source = mui::origin_of(plugin.list, plugin.hash, kept);
             p.source.standard = source.standard;
         } else {
@@ -199,8 +218,8 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         // the next start makes does not exist yet.
         if (manifest && mod.report.manifest) manifest->folder = mod.report.manifest->folder;
         if (manifest) {
-            fill_from_manifest(p, source, *manifest, planned, toml, text);
-            fill_settings(p, source, game_dir, planned, toml, text);
+            fill_from_manifest(p, source, *manifest, toml, text);
+            fill_choices(p, source, game_dir, report, text);
         } else {
             p.id = mod.id;
             p.saved.on = !listed(toml.disabled_plugins, mod.id);
@@ -245,17 +264,32 @@ void apply_last_start(PluginsSnapshot& snapshot, const LastStart& last) {
                 return a.id == p.id && (mod == nullptr || a.mod == mod->descriptor);
             });
         }
+        // The record of 1.29 has each module's switch as that start had it; an
+        // earlier one has only the lists, and under a profile the profile's modules.
+        const auto modules = last.modules.find(p.id);
         for (mui::ModuleSnap& m : p.modules) {
             const std::string key = p.id + "." + m.id;
-            m.in_effect = {module_enabled(lists, key, m.default_on), listed(lists.allow_ironman, key), listed(lists.allow_multiplayer, key)};
+            bool on = module_enabled(lists, key, m.default_on);
+            if (modules != last.modules.end()) {
+                if (const auto recorded = modules->second.find(m.id); recorded != modules->second.end()) on = recorded->second;
+            }
+            m.in_effect = {on, listed(lists.allow_ironman, key), listed(lists.allow_multiplayer, key)};
         }
-        // ADR 0015: under a profile the last start's modules were the profile's.
         const auto profile = last.profiles.find(p.id);
         const PluginSource* source = i < snapshot.sources.size() ? &snapshot.sources[i] : nullptr;
-        if (profile != last.profiles.end() && profile->second.resolved != kProfileCustom && source != nullptr &&
-            source->schema && source->manifest) {
+        if (modules == last.modules.end() && profile != last.profiles.end() && profile->second.resolved != kProfileCustom &&
+            source != nullptr && source->schema && source->manifest) {
             const std::vector<bool> on = profile_modules_on(*source->schema, *source->manifest, profile->second.resolved);
             for (size_t k = 0; k < p.modules.size() && k < on.size(); ++k) p.modules[k].in_effect.on = on[k];
+        }
+        // The profile under the player's choices as that start read it: what Undo
+        // goes back to. A record before 1.29 has it only when it was not Custom.
+        if (profile != last.profiles.end() && p.profile.active() && source != nullptr && source->schema) {
+            const std::string& base = !profile->second.base.empty()                  ? profile->second.base
+                                      : profile->second.selected != kProfileCustom ? profile->second.selected
+                                                                                   : profile->second.base;
+            const Setting* selector = source->schema->selector();
+            p.profile.base_in_effect = selector != nullptr && !base.empty() ? selector_text(*selector, base) : std::string();
         }
         // The record has the values of each plugin that resolved; one that did not keeps its own.
         const auto values = last.settings.find(p.id);
@@ -270,47 +304,41 @@ void apply_last_start(PluginsSnapshot& snapshot, const LastStart& last) {
     }
 }
 
-bool apply_setting_edit(PluginSource& source, const mui::Edit& edit, std::string& error) {
-    if (!source.schema) {
+std::optional<PlayerEdit> player_edit_of(const PluginSource& source, const mui::Edit& edit, std::string& error) {
+    if (!source.schema || !source.manifest || !source.state) {
         error = i18n::tr("the plugin has no settings");
-        return false;
+        return std::nullopt;
     }
-    if (edit.kind == mui::Edit::Kind::ToCustom) {
-        to_custom(source);
-        return true;
+    if (edit.kind == mui::Edit::Kind::Switch) {
+        // A module the plugin does not have is the core's to refuse (apply_player_edit).
+        const std::vector<Module>& modules = source.manifest->modules;
+        size_t k = 0;
+        while (k < modules.size() && modules[k].id != edit.module) ++k;
+        return PlayerEdit::switch_module(k, edit.on);
     }
     for (const Setting& setting : source.schema->settings) {
         if (setting.name != edit.setting) continue;
-        // ADR 0015, point 11: an option changed under a profile switches to
-        // Custom from the profile's values first, as the core does.
-        if (const Setting* selector = source.schema->selector(); selector != nullptr && !setting.profile_selector) to_custom(source);
-        SettingValue& value = source.values[setting.id];
-        if (value_text(setting, setting.default_value) == edit.value) {
-            value = setting.default_value;
-            return true;
-        }
-        if (value_text(setting, value) == edit.value) return true;
-        // Any other value (Undo sends the last start's) is read as the player's file would hold it.
-        PlayerSettings parsed = parse_player_settings(*source.schema, toml_string(setting.name) + " = " + edit.value + "\n");
-        if (parsed.values[setting.id]) {
-            value = *parsed.values[setting.id];
-            return true;
-        }
+        // The selector's value is one of its options, which the core takes as the choice of that profile.
+        const PlayerSettings parsed = parse_player_settings(*source.schema, toml_string(setting.name) + " = " + edit.value + "\n");
+        if (parsed.values[setting.id]) return PlayerEdit::set_value(setting.id, *parsed.values[setting.id]);
         error = i18n::trf("unknown value {0} for {1}", {edit.value, setting.name});
-        return false;
+        return std::nullopt;
     }
     error = i18n::trf("no setting {0}", {edit.setting});
-    return false;
+    return std::nullopt;
 }
 
-void reread_player_settings(PluginSource& source, mui::PluginSnap& plugin) {
-    if (!source.schema) return;
-    PlayerSettings player = load_player_settings(*source.schema, source.player_file);
-    source.settings_warnings = std::move(player.warnings);
-    source.player_text = std::move(player.file_text);
+void show_saved_values(PluginSource& source, mui::PluginSnap& plugin) {
+    if (!source.schema || !source.manifest || !source.state) return;
+    source.effective = effective_choices(*source.schema, *source.manifest, *source.state);
+    const EffectiveChoices& e = *source.effective;
     for (const Setting& setting : source.schema->settings) {
-        source.values[setting.id] = player.values[setting.id].value_or(setting.default_value);
-        plugin.settings[setting.id].saved = value_text(setting, source.values[setting.id]);
+        if (setting.profile_selector || setting.id >= plugin.settings.size()) continue;
+        mui::SettingSnap& s = plugin.settings[setting.id];
+        s.saved = value_text(setting, e.values[setting.id]);
+        s.own = e.value_from[setting.id] == ChoiceFrom::Own;
+        s.by_profile = e.value_from[setting.id] == ChoiceFrom::Profile;
+        s.underneath = value_text(setting, e.under_values[setting.id]);
     }
 }
 
