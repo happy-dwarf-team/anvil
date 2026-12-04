@@ -566,6 +566,7 @@ if(ANVIL_BUILD_TESTS)
     # the gameplay policy listening (tests/anvil_game_plugin_tests.cpp).
     add_executable(anvil_game_plugin_tests tests/anvil_game_plugin_tests.cpp plugins/anvil-game/src/commands.cpp
         plugins/anvil-game/src/crash_hints.cpp
+        plugins/anvil-game/src/primitives.cpp
         plugins/anvil-game/src/restart.cpp
         plugins/anvil-game/src/session.cpp
         plugins/anvil-game/src/work_queue.cpp plugins/anvil-game/src/world.cpp)

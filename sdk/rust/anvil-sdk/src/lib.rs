@@ -126,6 +126,7 @@ pub mod log_throttle;
 pub mod map;
 pub mod modset;
 pub mod panel;
+pub mod primitives;
 pub mod script;
 pub mod world;
 
