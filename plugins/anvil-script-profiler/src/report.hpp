@@ -71,13 +71,16 @@ std::string csv(const Report& report);
 // script_profile_2026-11-12_084000.csv.
 std::string csv_name(int year, int month, int day, int hour, int minute, int second);
 
-// The panel's rows: kind, label, value (none when `has_value` is false), id.
+// The panel's rows: kind, label, value (none when `has_value` is false), id,
+// and for a column row its other cells and whether it is the header (`state`).
 struct PanelRow {
-    std::uint32_t kind = 1;  // ANVIL_PANEL_TEXT 1, BUTTON 2, SEPARATOR 3
+    std::uint32_t kind = 1;  // ANVIL_PANEL_TEXT 1, BUTTON 2, SEPARATOR 3, COLUMNS 7
     std::string label;
     std::string value;
     bool has_value = false;
     std::uint64_t id = 0;
+    std::uint32_t state = 0;
+    std::vector<std::string> cells;
 };
 
 enum : std::uint64_t { kStart = 1, kStop = 2, kMeasureDays = 3 };
