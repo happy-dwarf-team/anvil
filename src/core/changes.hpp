@@ -360,6 +360,7 @@ private:
     NoticeSink notice_;
     bool profile_ = false;
     std::vector<uint8_t*> context_stubs_;  // shared copies of the context stub, never freed
+    std::vector<uint8_t*> spare_call_stubs_;  // made for a call that then kept its copy: for a later site in reach
     std::unique_ptr<ChangeMemory> own_memory_;  // this process's, unless one was given
     ChangeMemory* memory_;                      // where every request is made
 };

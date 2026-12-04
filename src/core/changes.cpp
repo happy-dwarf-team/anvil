@@ -1485,6 +1485,10 @@ ChangeStatus ChangeRegistry::code_site(OwnerId owner, const ChangeTarget& target
 // Copy: the call keeps the trampoline's copy, as SafetyHook made it. That is a
 // call through the stack pointer, which the stub's own push would move, and a
 // trampoline or an operand out of rel32 reach of the stub.
+// Near memory is never freed, so a stub that was made and then not used (out
+// of reach, or the memory refused the write into the trampoline) is kept for
+// the next site that can reach it: at most the stubs no site reaches stay
+// unused.
 ChangeRegistry::CallEnd ChangeRegistry::add_call_stub(Site& code, const Site* call, size_t at) {
     const size_t stolen = code.footprint;
     const uint8_t* const shipped = code.original.data() + at;
@@ -1512,10 +1516,44 @@ ChangeRegistry::CallEnd ChangeRegistry::add_call_stub(Site& code, const Site* ca
         }
     }
     const Trampoline trampoline = memory_->trampoline(code.trampoline);
-    if (at != 0 && (trampoline.code == nullptr || at + 5 > trampoline.size)) return CallEnd::Copy;
-
-    auto* stub = static_cast<uint8_t*>(alloc_near_locked(kCallStubSize));
-    if (stub == nullptr) return CallEnd::NoMemory;
+    if (at != 0) {
+        // The copy of the call starts where the call does: only the last stolen
+        // instruction may be one SafetyHook writes longer (stolen_length).
+        // What SafetyHook moves is the distance of a rel32 or of a rip-relative
+        // operand; the bytes before it are the call's own.
+        const size_t same = direct ? 1 : rip_relative ? instruction.raw.disp.offset : size;
+        if (trampoline.code == nullptr || at + 5 > trampoline.size ||
+            std::memcmp(trampoline.code + at, shipped, same) != 0) {
+            return CallEnd::Copy;
+        }
+    }
+    // What a stub has to reach by rel32, and be reached by: a rip-relative
+    // operand of the call, and the trampoline's jump to it.
+    intptr_t operand = 0;
+    if (rip_relative) {
+        int32_t disp = 0;
+        std::memcpy(&disp, shipped + instruction.raw.disp.offset, sizeof(disp));
+        operand = static_cast<intptr_t>(code.address + stolen) + disp;
+    }
+    const auto near32 = [](intptr_t distance) { return distance >= INT32_MIN && distance <= INT32_MAX; };
+    const auto reaches = [&](const uint8_t* candidate) {
+        const auto stub_at = reinterpret_cast<intptr_t>(candidate);
+        return (at == 0 || near32(stub_at - reinterpret_cast<intptr_t>(trampoline.code + at + 5))) &&
+               (!rip_relative || near32(operand - (stub_at + static_cast<intptr_t>(kCallStubJump + size))));
+    };
+    uint8_t* stub = nullptr;
+    const auto spare = std::find_if(spare_call_stubs_.begin(), spare_call_stubs_.end(), reaches);
+    if (spare != spare_call_stubs_.end()) {
+        stub = *spare;
+        spare_call_stubs_.erase(spare);
+    } else {
+        stub = static_cast<uint8_t*>(alloc_near_locked(kCallStubSize));
+        if (stub == nullptr) return CallEnd::NoMemory;
+        if (!reaches(stub)) {
+            spare_call_stubs_.push_back(stub);
+            return CallEnd::Copy;
+        }
+    }
     const uintptr_t back = code.address + stolen;
     uint8_t body[kCallStubSize];
     std::memset(body, 0xCC, sizeof(body));
@@ -1539,38 +1577,27 @@ ChangeRegistry::CallEnd ChangeRegistry::add_call_stub(Site& code, const Site* ca
         std::memcpy(body + kCallStubJump, shipped, size);
         body[kCallStubJump + modrm.offset] = static_cast<uint8_t>((shipped[modrm.offset] & 0xC7) | 0x20);
         if (rip_relative) {
-            int32_t disp = 0;
-            std::memcpy(&disp, shipped + instruction.raw.disp.offset, sizeof(disp));
-            const intptr_t operand = static_cast<intptr_t>(code.address + stolen) + disp;
-            const intptr_t moved = operand - reinterpret_cast<intptr_t>(stub + kCallStubJump + size);
-            if (moved < INT32_MIN || moved > INT32_MAX) return CallEnd::Copy;
-            disp = static_cast<int32_t>(moved);
+            // The same operand, from where the jump stands in the stub.
+            const auto disp = static_cast<int32_t>(operand - reinterpret_cast<intptr_t>(stub + kCallStubJump + size));
             std::memcpy(body + kCallStubJump + instruction.raw.disp.offset, &disp, sizeof(disp));
         }
     }
     std::memcpy(body + kCallStubReturn, &back, sizeof(back));
     std::memcpy(body + kCallStubTarget, &target, sizeof(target));
+    std::memcpy(stub, body, sizeof(body));
+    memory_->flush(stub, kCallStubSize);
     if (at != 0) {
-        // The copy of the call starts where the call does: only the last stolen
-        // instruction may be one SafetyHook writes longer (stolen_length).
-        // What SafetyHook moves is the distance of a rel32 or of a rip-relative
-        // operand; the bytes before it are the call's own.
-        const size_t same = direct ? 1 : rip_relative ? instruction.raw.disp.offset : size;
-        const intptr_t rel = reinterpret_cast<intptr_t>(stub) - reinterpret_cast<intptr_t>(trampoline.code + at + 5);
-        if (rel < INT32_MIN || rel > INT32_MAX || std::memcmp(trampoline.code + at, shipped, same) != 0) {
-            return CallEnd::Copy;
-        }
         uint8_t jump[16];
         std::memset(jump, 0xCC, sizeof(jump));
         jump[0] = 0xE9;
-        const int32_t rel32 = static_cast<int32_t>(rel);
-        std::memcpy(jump + 1, &rel32, sizeof(rel32));
-        std::memcpy(stub, body, sizeof(body));
-        memory_->flush(stub, kCallStubSize);
-        if (!memory_->fill_trampoline(code.trampoline, at, jump, std::max<size_t>(size, 5))) return CallEnd::Copy;
+        const auto rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(stub) -
+                                              reinterpret_cast<intptr_t>(trampoline.code + at + 5));
+        std::memcpy(jump + 1, &rel, sizeof(rel));
+        if (!memory_->fill_trampoline(code.trampoline, at, jump, std::max<size_t>(size, 5))) {
+            spare_call_stubs_.push_back(stub);
+            return CallEnd::Copy;
+        }
     } else {
-        std::memcpy(stub, body, sizeof(body));
-        memory_->flush(stub, kCallStubSize);
         code.terminal = reinterpret_cast<uintptr_t>(stub);
     }
     code.call_stub = stub;
