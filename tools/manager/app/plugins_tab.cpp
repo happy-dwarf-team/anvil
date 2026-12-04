@@ -79,7 +79,7 @@ mui::ModEntry mod_entry_of(const cli::GameReport& report, const cli::GameModPlug
     // The next start's plan says whether the approved copy loads (ADR 0014).
     if (const PlannedPlugin* planned = cli::planned(report, m)) {
         e.loads = planned->loads();
-        if (!e.loads) e.not_loading = mui::reason_text(planned->why);
+        if (!e.loads) e.not_loading = mui::reason_text(planned->reason.why());
     }
     e.approval = !m.approved_hash.empty();
     e.approved_date = m.approved_date;

@@ -158,7 +158,7 @@ void plugin_inventory_tests() {
             const auto [damaged, plan] = plan_of();
             CHECK(damaged && plan.mods.size() == 1 && plan.mods[0].state == ModPluginState::Pending);
             const PlannedPlugin* x = plan.find("x");
-            CHECK(x != nullptr && x->not_loading == NotLoading::WaitsForApproval && x->awaiting_approval);
+            CHECK(x != nullptr && x->not_loading == NotLoading::WaitsForApproval && x->reason.awaiting_approval);
             CHECK(plan.writes.copies.empty());
         }
         fs::remove_all(dir);

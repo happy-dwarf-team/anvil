@@ -609,8 +609,8 @@ int main(int argc, char** argv) {
         CHECK(start.load("hello-c-stale") == nullptr);
         const PluginRecord& stale = start.plugin("hello-c-stale");
         const Outcome* o = stale.outcome();
-        CHECK(o != nullptr && o->kind == Outcome::Kind::failed && o->why.code == "symbols_stale");
-        CHECK(o != nullptr && o->reason == "its DLL was built for another symbols.toml; update the plugin");
+        CHECK(o != nullptr && o->kind == Outcome::Kind::failed && o->reason.why().code == "symbols_stale");
+        CHECK(o != nullptr && o->reason.english() == "its DLL was built for another symbols.toml; update the plugin");
         CHECK(start.logged_containing("anvil: hello-c-stale 0.1.0: its DLL was built from another symbols.toml (the "
                                       "DLL's list: 2 symbol(s), anvil-symbols-1:2:") == 1);
         CHECK(start.logged_containing("Authors: run anvil gen on this symbols.toml and rebuild the DLL. Players: update "

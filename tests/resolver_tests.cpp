@@ -28,7 +28,7 @@ Ids skipped_ids(const ResolveResult& r) {
 
 std::string reason_of(const ResolveResult& r, const std::string& id) {
     for (const auto& s : r.skipped) {
-        if (s.id == id) return s.reason;
+        if (s.id == id) return s.reason.english();
     }
     return {};
 }

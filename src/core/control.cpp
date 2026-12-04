@@ -559,9 +559,6 @@ const AnvilControlService kService{
     c_api<svc_generation>,
 };
 
-// The reason as a message for the overlay (i18n::serialize).
-std::string reason_message(const Outcome& o) { return i18n::serialize(o.why.empty() ? i18n::Message(o.reason) : o.why); }
-
 }  // namespace
 
 // ---- Control ---------------------------------------------------------------------
@@ -590,14 +587,12 @@ const char* Control::mod_plugin_text(uint32_t index, const char* english) const 
 Control::Control(ControlSources sources) : sources_(std::move(sources)) {
     if (sources_.plugins != nullptr) {
         for (const PluginRecord& p : *sources_.plugins) {
-            const bool skipped = p.handle() == nullptr;
             versions_.push_back(p.declared() ? p.manifest().version.to_string() : std::string());
             std::string authors;
             if (p.declared()) {
                 for (const std::string& a : p.manifest().authors) authors += (authors.empty() ? "" : ", ") + a;
             }
             authors_.push_back(std::move(authors));
-            messages_.push_back(skipped ? reason_message(*p.outcome()) : std::string());
         }
     }
     disabled_next_.insert(sources_.disabled.begin(), sources_.disabled.end());
@@ -692,12 +687,6 @@ const AnvilPlugin* shipped_overlay(const PluginSet& plugins, const std::filesyst
 }
 
 void Control::loading_done() {
-    if (sources_.plugins != nullptr && !loading_done_.load(std::memory_order_acquire)) {
-        for (size_t i = 0; i < sources_.plugins->resolved_count(); ++i) {
-            const Outcome* o = sources_.plugins->at(i).outcome();
-            messages_[i] = o != nullptr ? reason_message(*o) : std::string();
-        }
-    }
     loading_done_.store(true, std::memory_order_release);
     changed();
 }
@@ -835,8 +824,9 @@ bool Control::plugin(uint32_t index, AnvilControlPlugin& out) const {
         out.settings = static_cast<uint32_t>(p.settings().size());
         const Outcome* o = loading_done_.load(std::memory_order_acquire) ? p.outcome() : nullptr;
         out.state = outcome_name(o);
-        out.reason = o != nullptr ? o->reason.c_str() : "";
-        out.reason_message = o != nullptr ? messages_[index].c_str() : "";
+        // An outcome never changes once set, so its words stay valid.
+        out.reason = o != nullptr ? o->reason.english().c_str() : "";
+        out.reason_message = o != nullptr ? o->reason.message().c_str() : "";
         out.suspended = sources_.policy != nullptr && sources_.policy->suspended(self->owner) ? 1 : 0;
         out.mod = "";
         if (sources_.mods != nullptr && !p.approved_hash().empty()) {
@@ -862,8 +852,8 @@ bool Control::plugin(uint32_t index, AnvilControlPlugin& out) const {
             out.settings = static_cast<uint32_t>(p.settings().size());
         }
         out.state = "skipped";
-        out.reason = o.reason.c_str();
-        out.reason_message = messages_[index].c_str();
+        out.reason = o.reason.english().c_str();
+        out.reason_message = o.reason.message().c_str();
         out.disabled = o.kind == Outcome::Kind::disabled ? 1 : 0;
         out.mod = p.mod().c_str();
         out.awaiting_approval = p.awaiting_approval() ? 1 : 0;
@@ -1537,8 +1527,8 @@ const char* Control::intern(std::string text) const { return strings_.insert(std
 void Control::fill_next(const PlannedPlugin& p, AnvilControlNextStart& out) const {
     out.loads = p.loads() ? 1 : 0;
     out.why = not_loading_name(p.not_loading);
-    out.reason = intern(p.loads() ? std::string() : p.reason);
-    out.reason_message = intern(p.loads() ? std::string() : i18n::serialize(p.why.empty() ? i18n::Message(p.reason) : p.why));
+    out.reason = intern(p.reason.english());
+    out.reason_message = intern(p.reason.message());
     out.needs = intern(p.missing);
     std::string through;
     for (const std::string& id : p.through) through += (through.empty() ? "" : ", ") + id;

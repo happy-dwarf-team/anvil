@@ -31,7 +31,7 @@ Manifest gameplay(const std::string& id, const std::string& extra = "", const st
 
 bool skipped_with(const ResolveResult& r, const std::string& id, const std::string& part) {
     return std::any_of(r.skipped.begin(), r.skipped.end(), [&](const Skipped& s) {
-        return s.id == id && s.reason.find(part) != std::string::npos;
+        return s.id == id && s.reason.english().find(part) != std::string::npos;
     });
 }
 

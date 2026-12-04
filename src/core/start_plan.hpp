@@ -104,14 +104,12 @@ struct PlannedPlugin {
     std::string approved_hash;  // a mod's plugin: the approved copy's hash
     bool makes_copy = false;    // the start makes its approved copy first (StartWrites::copies)
 
-    // Why it does not load; None in the load order.
+    // Why it does not load; None in the load order. `reason` is what the
+    // plugin set's outcome carries on (disabled: the player's switch, all
+    // plugins off or the arm); `not_loading`, `missing` and `through` are
+    // how the player reads it in the list.
     NotLoading not_loading = NotLoading::None;
-    i18n::Message why;    // the reason by code
-    std::string reason;   // its English words, as the log says it
-    SkipKind kind = SkipKind::other;
-    bool disabled = false;       // the player's switch (or all plugins off, or the arm): not a fault
-    bool benchmark_arm = false;  // left out by the benchmark arm
-    bool awaiting_approval = false;  // a mod's plugin that waits for the player's approval
+    LoadReason reason;
     std::string missing;               // NeedsPlugin, NotInstalled: a plugin id
     std::vector<std::string> through;  // plugin ids from this one to `missing`, both excluded
     // The hold that names the hash it loads from (ADR 0016 A2): it does not

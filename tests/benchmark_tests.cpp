@@ -102,13 +102,13 @@ void benchmark_tests() {
         for (const auto& s : r.skipped) {
             if (s.id == "bellows") bellows = &s;
         }
-        CHECK(bellows != nullptr && bellows->disabled && bellows->benchmark_arm);
-        CHECK(bellows != nullptr && bellows->reason == "left out by the start-up benchmark (ANVIL_BENCHMARK=without:bellows)");
+        CHECK(bellows != nullptr && bellows->reason.disabled && bellows->reason.benchmark_arm);
+        CHECK(bellows != nullptr && bellows->reason.english() == "left out by the start-up benchmark (ANVIL_BENCHMARK=without:bellows)");
         // The player's switch comes first.
         in.disabled = {"bellows"};
         r = resolve(in);
         for (const auto& s : r.skipped) {
-            if (s.id == "bellows") CHECK(s.disabled && !s.benchmark_arm && s.reason == "disabled in anvil.toml");
+            if (s.id == "bellows") CHECK(s.reason.disabled && !s.reason.benchmark_arm && s.reason.english() == "disabled in anvil.toml");
         }
     });
 

@@ -252,8 +252,8 @@ std::vector<BenchmarkRecordPlugin> record_plugins(const PluginSet& plugins, std:
                 if (joined.plugin == p.handle()) r.participant = std::move(joined);
             }
         } else {
-            r.disabled_by_arm = o->by_benchmark_arm;
-            r.skip_reason = skip_kind_name(o->skip);
+            r.disabled_by_arm = o->reason.benchmark_arm;
+            r.skip_reason = skip_kind_name(o->reason.kind);
         }
         out.push_back(std::move(r));
     }

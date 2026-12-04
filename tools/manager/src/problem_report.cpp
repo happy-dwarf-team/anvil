@@ -101,8 +101,8 @@ void plugin_rows(std::string& out, const cli::GameReport& game) {
         std::string status = cli::status_name(planned);
         if (planned != nullptr && planned->loads()) {
             status += planned->manifest && planned->manifest->phase == Phase::Early ? " (early)" : " (main)";
-        } else if (planned != nullptr && !planned->disabled && !planned->reason.empty()) {
-            status += ": " + planned->reason;
+        } else if (planned != nullptr && !planned->reason.disabled && !planned->reason.empty()) {
+            status += ": " + planned->reason.english();
         } else if (planned == nullptr && !p.report.skip_reason.empty()) {
             status += ": " + p.report.skip_reason;
         }
@@ -114,7 +114,7 @@ void plugin_rows(std::string& out, const cli::GameReport& game) {
         const PlannedPlugin* planned = cli::planned(game, p);
         std::string status = cli::status_name(planned);
         if (p.state != ModPluginState::Approved) status += std::string(", ") + state_name(p.state);
-        const std::string& reason = planned != nullptr && !planned->reason.empty() ? planned->reason : p.reason;
+        const std::string& reason = planned != nullptr && !planned->reason.empty() ? planned->reason.english() : p.reason;
         if ((planned == nullptr || !planned->loads()) && !reason.empty()) status += ": " + reason;
         out += "| " + cell(p.id) + " | " + cell(p.version) + " | " + cell(from) + " | " + cell(status) + " |\n";
     }

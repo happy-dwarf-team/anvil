@@ -150,12 +150,12 @@ void start_steps_tests() {
         }
         // A local plugin that is off keeps its plugin.toml and settings (ADR 0013).
         const Skipped* off = skipped(input, "off");
-        CHECK(off != nullptr && off->disabled && off->reason == "disabled in anvil.toml" && off->why.code == "disabled");
+        CHECK(off != nullptr && off->reason.disabled && off->reason.english() == "disabled in anvil.toml" && off->reason.why().code == "disabled");
         CHECK(off != nullptr && off->manifest && off->settings && off->profile && off->data_dir == kAnvil / "data" / "off");
         // A mod's plugin keeps its mod and its wait, but no plugin.toml.
         const Skipped* waits = skipped(input, "m-waits");
-        CHECK(waits != nullptr && waits->mod == "Two" && waits->awaiting_approval && waits->kind == SkipKind::approval);
-        CHECK(waits != nullptr && !waits->manifest && !waits->settings && waits->why.code == "from_mod");
+        CHECK(waits != nullptr && waits->mod == "Two" && waits->reason.awaiting_approval && waits->reason.kind == SkipKind::approval);
+        CHECK(waits != nullptr && !waits->manifest && !waits->settings && waits->reason.why().code == "from_mod");
 
         // Without a copy error, the approved copy loads.
         const PluginSetInput fine = plugin_set_input(inv, plan, kAnvil, 0x140000000, {});

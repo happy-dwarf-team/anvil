@@ -25,8 +25,7 @@ void folder_plugin(cli::GameReport& game, const std::string& id, const std::stri
     planned.local = static_cast<int>(game.plugins.size());
     planned.manifest = p.report.manifest;
     planned.not_loading = not_loading;
-    planned.reason = reason;
-    planned.disabled = not_loading == NotLoading::Off;
+    planned.reason = LoadReason(i18n::Message(reason), SkipKind::other, not_loading == NotLoading::Off);
     (not_loading == NotLoading::None ? game.plan.load : game.plan.skipped).push_back(std::move(planned));
     game.plugins.push_back(std::move(p));
 }
@@ -80,7 +79,7 @@ void manager_report_tests() {
         waiting.id = "hamweard";
         waiting.mod = 0;
         waiting.not_loading = NotLoading::WaitsForApproval;
-        waiting.reason = "waits for the player's approval";
+        waiting.reason = LoadReason("waits for the player's approval");
         game.plan.skipped.push_back(waiting);
 
         ProblemReportInput input;

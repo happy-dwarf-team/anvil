@@ -199,11 +199,8 @@ const char* skip_kind_name(SkipKind kind) {
 Skipped skipped_for(std::string id, i18n::Message why, std::filesystem::path folder, SkipKind kind, bool disabled) {
     Skipped s;
     s.id = std::move(id);
-    s.reason = i18n::english(why);
+    s.reason = LoadReason(std::move(why), kind, disabled);
     s.folder = std::move(folder);
-    s.disabled = disabled;
-    s.kind = kind;
-    s.why = std::move(why);
     return s;
 }
 
@@ -238,7 +235,7 @@ ResolveResult resolve(const ResolveInput& input) {
         }
         if (!input.benchmark_without.empty() && m.id == input.benchmark_without) {
             Skipped s = skipped_for(m.id, i18n::Message("benchmark_without", {m.id}), m.folder, SkipKind::other, true);
-            s.benchmark_arm = true;
+            s.reason.benchmark_arm = true;
             result.skipped.push_back(std::move(s));
             continue;
         }

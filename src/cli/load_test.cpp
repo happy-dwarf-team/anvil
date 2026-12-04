@@ -827,10 +827,7 @@ LoadTestReport load_test(const LoadTestOptions& options) {
         Skipped s;
         s.id = p.id;
         s.reason = p.reason;
-        s.why = p.why;
         s.folder = p.folder;
-        s.disabled = p.disabled;
-        s.kind = p.kind;
         skipped.push_back(std::move(s));
     }
     start.policy->set_opt_ins(GameplayOptIns{plan.lists.allow_ironman, plan.lists.allow_multiplayer});
@@ -892,7 +889,7 @@ LoadTestReport load_test(const LoadTestOptions& options) {
         p.folder = folder_of.contains(p.id) ? folder_of[p.id] : std::string();
         const Outcome* outcome = record.outcome();
         p.outcome = outcome_name(outcome);
-        if (outcome != nullptr && outcome->kind != Outcome::Kind::loaded) p.reason = outcome->reason;
+        if (outcome != nullptr && outcome->kind != Outcome::Kind::loaded) p.reason = outcome->reason.english();
         ok = ok && outcome != nullptr && outcome->kind == Outcome::Kind::loaded;
         if (const auto v = verified.find(p.id); v != verified.end()) p.symbols = v->second;
         if (const AnvilPlugin* handle = record.handle()) {

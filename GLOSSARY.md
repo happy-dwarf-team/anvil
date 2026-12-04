@@ -55,7 +55,7 @@ The plugins Anvil found at one start, in load order, each with its handles and i
 _Avoid_: plugin list, plugin registry, loaded plugins (some are not)
 
 **Outcome**:
-What became of a plugin at one start: loaded, failed, skipped or disabled, with the reason for a failed or a skipped one. A module has no outcome of its own: it is on or off, and shares its plugin's.
+What became of a plugin at one start: loaded, failed, skipped or disabled, with the reason for a failed or a skipped one. The reason is one value, made where Anvil decided it and carried unchanged to the log, `anvil.control` and the Manager. A module has no outcome of its own: it is on or off, and shares its plugin's.
 _Avoid_: state, status, result
 
 **Plugin inventory**:

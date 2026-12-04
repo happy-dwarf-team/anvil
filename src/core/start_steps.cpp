@@ -56,13 +56,8 @@ PluginSetInput plugin_set_input(const PluginInventory& inventory, const StartPla
         Skipped s;
         s.id = p.id;
         s.reason = p.reason;
-        s.why = p.why;
         s.folder = p.folder;
-        s.disabled = p.disabled;
-        s.benchmark_arm = p.benchmark_arm;
         s.mod = p.mod_name;
-        s.awaiting_approval = p.awaiting_approval;
-        s.kind = p.kind;
         if (p.local >= 0 && p.manifest) {
             s.manifest = p.manifest;
             s.data_dir = anvil_dir / "data" / p.id;

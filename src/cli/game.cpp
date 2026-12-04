@@ -316,7 +316,7 @@ GameReport check_game(const GameOptions& options) {
     for (const GameModPlugin& gm : report.mod_plugins) {
         if (gm.state == ModPluginState::Invalid) problems = true;
         const PlannedPlugin* p = planned(report, gm);
-        if (gm.loads_from.empty() || (p != nullptr && p->disabled)) continue;
+        if (gm.loads_from.empty() || (p != nullptr && p->reason.disabled)) continue;
         if (gm.report.exit_code == kExitCannotCheck) {
             report.exit_code = kExitCannotCheck;
             if (report.cannot_check.empty()) report.cannot_check = gm.id + " from mod '" + gm.mod + "': " + gm.report.cannot_check;
@@ -325,7 +325,7 @@ GameReport check_game(const GameOptions& options) {
         }
     }
     for (const PlannedPlugin* s : listed_skipped(report)) {
-        problems = problems || (!s->disabled && !held_by_list(report, *s));
+        problems = problems || (!s->reason.disabled && !held_by_list(report, *s));
     }
     if (report.exit_code != kExitCannotCheck) report.exit_code = problems ? kExitProblems : kExitOk;
     return report;
@@ -350,7 +350,7 @@ const PlannedPlugin* planned(const GameReport& report, const GameModPlugin& plug
 
 const char* status_name(const PlannedPlugin* plugin) {
     if (plugin != nullptr && plugin->loads()) return "loaded";
-    return plugin != nullptr && plugin->disabled ? "disabled" : "skipped";
+    return plugin != nullptr && plugin->reason.disabled ? "disabled" : "skipped";
 }
 
 bool turned_off(const GameReport& report, const GamePlugin& plugin) {
@@ -390,13 +390,13 @@ const CheckReport* report_of(const GameReport& report, const PlannedPlugin& p) {
 std::string skip_reason(const GameReport& report, const GameModPlugin& p) {
     const PlannedPlugin* planned_plugin = planned(report, p);
     if (p.loads_from.empty() || planned_plugin == nullptr || planned_plugin->loads()) return {};
-    return planned_plugin->reason;
+    return planned_plugin->reason.english();
 }
 
 // A plugin from a mod whose problems count: one that loads or should, unless disabled.
 bool mod_problems_count(const GameReport& report, const GameModPlugin& p) {
     const PlannedPlugin* planned_plugin = planned(report, p);
-    return !p.loads_from.empty() && (planned_plugin == nullptr || !planned_plugin->disabled);
+    return !p.loads_from.empty() && (planned_plugin == nullptr || !planned_plugin->reason.disabled);
 }
 
 size_t counted_problems(const GameReport& report) {
@@ -412,7 +412,7 @@ size_t counted_problems(const GameReport& report) {
     // hold is no problem (as for the exit code).
     for (const PlannedPlugin* s : listed_skipped(report)) {
         const CheckReport* checks = report_of(report, *s);
-        if (!s->disabled && !held_by_list(report, *s) && (checks == nullptr || checks->problems.empty())) ++count;
+        if (!s->reason.disabled && !held_by_list(report, *s) && (checks == nullptr || checks->problems.empty())) ++count;
     }
     return count;
 }
@@ -639,8 +639,8 @@ std::string game_json(const GameReport& report) {
     for (size_t i = 0; i < skipped.size(); ++i) {
         const PlannedPlugin& s = *skipped[i];
         out += std::string(i == 0 ? "\n" : ",\n") + "    {\"id\": " + json_string(s.id) + ", \"folder\": " +
-               json_string(folder_of(report, s)) + ", \"reason\": " + json_string(s.reason) +
-               ", \"disabled\": " + (s.disabled ? "true" : "false") +
+               json_string(folder_of(report, s)) + ", \"reason\": " + json_string(s.reason.english()) +
+               ", \"disabled\": " + (s.reason.disabled ? "true" : "false") +
                (s.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(s.mod_name)) + held_member(s) + "}";
     }
     out += skipped.empty() ? "],\n" : "\n  ],\n";
@@ -741,16 +741,16 @@ std::string format_game_report(const GameReport& report, Format format) {
     const std::vector<const PlannedPlugin*> skipped = listed_skipped(report);
     out += "skipped (" + std::to_string(skipped.size()) + "):\n";
     for (const PlannedPlugin* s : skipped) {
-        out += "  " + s->id + (s->mod_name.empty() ? "" : " from mod '" + s->mod_name + "'") + (s->disabled ? " (disabled)" : "") +
-               ": " + s->reason + "\n";
-        if (github && !s->disabled) {
+        out += "  " + s->id + (s->mod_name.empty() ? "" : " from mod '" + s->mod_name + "'") + (s->reason.disabled ? " (disabled)" : "") +
+               ": " + s->reason.english() + "\n";
+        if (github && !s->reason.disabled) {
             // The plugin's own problems already explain a plugin that fails its checks.
             const CheckReport* checks = report_of(report, *s);
             if (checks != nullptr && !checks->problems.empty()) continue;
             const std::string file = s->mod >= 0 ? report.mod_plugins[static_cast<size_t>(s->mod)].folder + "/plugin.toml"
                                                  : report.game_dir + "/anvil/plugins/" + folder_of(report, *s) + "/plugin.toml";
             out += "::error file=" + github_escape(file, true) + ",title=anvil check::" +
-                   github_escape(s->id + " is skipped: " + s->reason, false) + "\n";
+                   github_escape(s->id + " is skipped: " + s->reason.english(), false) + "\n";
         }
     }
     std::vector<Problem> warnings = report.list_warnings;

@@ -120,7 +120,7 @@ std::string conflicts_with(const std::string& id) { return "\n[[conflicts]]\nid 
 
 bool skipped_for(const GameReport& report, const std::string& id, const std::string& reason_part, bool disabled = false) {
     for (const auto& s : report.plan.skipped) {
-        if (s.id == id) return s.disabled == disabled && contains(s.reason, reason_part);
+        if (s.id == id) return s.reason.disabled == disabled && contains(s.reason.english(), reason_part);
     }
     return false;
 }

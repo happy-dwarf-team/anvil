@@ -714,7 +714,7 @@ void log_plan(const StartPlan& plan) {
         log_info("found " + std::to_string(plan.mods.size()) + " plugin(s) in " +
                  std::to_string(inventory.playset.mods.size()) + " enabled mod(s) at " + fmt_ms(elapsed_ms()));
     }
-    for (const PlannedPlugin& s : plan.skipped) log_warning(s.id + ": skipped — " + s.reason);
+    for (const PlannedPlugin& s : plan.skipped) log_warning(s.id + ": skipped — " + s.reason.english());
     for (const PlannedPlugin& p : plan.load) {
         if (!p.hold) continue;  // ADR 0016 A4: the player overruled a hold in the Manager
         log_warning(p.id + ": loaded although the Anvil team's list marks it as harmful (overruled by the player on " +

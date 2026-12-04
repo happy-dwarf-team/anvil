@@ -162,15 +162,16 @@ void plugin_set_tests() {
         CHECK(start.loaded("base") && set.count(Outcome::Kind::loaded) == 1 && set.count(Outcome::Kind::failed) == 7);
         const auto reason = [&](const char* id) {
             const Outcome* o = start.plugin(id).outcome();
-            CHECK(o != nullptr && o->kind == Outcome::Kind::failed && !o->why.empty() && o->reason == i18n::english(o->why));
-            return o != nullptr ? o->reason : std::string();
+            CHECK(o != nullptr && o->kind == Outcome::Kind::failed && !o->reason.empty() &&
+                  o->reason.english() == i18n::english(o->reason.why()) && o->reason.message() == i18n::serialize(o->reason.why()));
+            return o != nullptr ? o->reason.english() : std::string();
         };
         CHECK(reason("missing").starts_with("cannot load missing.dll (error "));
-        CHECK(reason("needs") == "requires plugin 'missing', which failed to load" && start.plugin("needs").outcome()->why.code == "dependency_failed");
+        CHECK(reason("needs") == "requires plugin 'missing', which failed to load" && start.plugin("needs").outcome()->reason.why().code == "dependency_failed");
         CHECK(reason("copy").starts_with("its approved copy changed (hash "));
         CHECK(reason("no-export") == "the entry DLL does not export anvil_plugin_load" && start.plugin("no-export").dll() == nullptr);
         CHECK(reason("refuses") == "anvil_plugin_load returned over the limit");
-        CHECK(reason("uncopied") == "cannot make its approved copy: disk full" && start.plugin("uncopied").outcome()->why.code == "copy_failed");
+        CHECK(reason("uncopied") == "cannot make its approved copy: disk full" && start.plugin("uncopied").outcome()->reason.why().code == "copy_failed");
         CHECK(start.plugin("uncopied").dll() == nullptr);
         CHECK(reason("needs-copy") == "requires plugin 'uncopied', which failed to load");
         // Its log line, one per plugin.
@@ -261,7 +262,7 @@ void plugin_set_tests() {
         with_entry(start.add(plugin_toml("first")), mod_probe_dir() / "mod-probe.dll");
         start.skip(skipped_for("by-player", i18n::Message("disabled", {}), "p", SkipKind::other, true));
         Skipped by_arm = skipped_for("by-arm", i18n::Message("disabled", {}), "a", SkipKind::other, true);
-        by_arm.benchmark_arm = true;
+        by_arm.reason.benchmark_arm = true;
         start.skip(by_arm);
         start.skip(skipped_for("broken", i18n::Message("safe_mode", {}), "b", SkipKind::safe_mode));
         PluginSet& set = start.make();
