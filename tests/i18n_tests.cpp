@@ -6,7 +6,14 @@
 // language's font in src/i18n/fonts, read with ImGui's own stb_truetype. A
 // text the overlay and the Manager mark (tr, trf, trn, N_) that a language
 // lacks, and an entry no source uses, are listed, not failed: the player sees
-// English until the translation follows.
+// English until the translation follows. The texts of Anvil's own plugins
+// (their translations/ and the panels' tables of words) are drawn with the same
+// fonts and checked against them too.
+#include "anvil-inspector/src/texts.hpp"
+#include "anvil-log-throttle/src/texts.hpp"
+#include "anvil-model-reload/src/texts.hpp"
+#include "anvil-script-profiler/src/texts.hpp"
+#include "core/plugin_translation.hpp"
 #include "core/settings.hpp"
 #include "i18n/catalog_file.hpp"
 #include "i18n/cjk_font.hpp"
@@ -484,6 +491,77 @@ int main(int argc, char** argv) {
         }
     });
 
+    // The overlay and the Manager draw Anvil's own plugins in the player's
+    // language with the same fonts: their descriptions and settings
+    // (plugins/<id>/translations/<code>.toml) and the words of their panels
+    // (plugins/<id>/src/texts.cpp). tools/i18n/cjk-fonts.py takes their
+    // characters too, so none of them is drawn as a missing glyph.
+    run("fonts: the texts of Anvil's own plugins, translations/ and the panels' words", [&] {
+        // The panels' tables, by plugin folder; a column per language but English.
+        std::map<std::string, std::vector<std::vector<const char*>>> tables;
+        const auto add = [&](const char* plugin, const auto* entries, size_t count) {
+            auto& rows = tables[plugin];
+            for (size_t i = 0; i < count; ++i) {
+                rows.emplace_back(std::begin(entries[i].translated), std::end(entries[i].translated));
+            }
+        };
+        size_t count = 0;
+        const auto* inspector_words = anvil_inspector::text_entries(count);
+        add("anvil-inspector", inspector_words, count);
+        const auto* throttle_words = script_errors::text_entries(count);
+        add("anvil-log-throttle", throttle_words, count);
+        const auto* reload_words = model_reload::text_entries(count);
+        add("anvil-model-reload", reload_words, count);
+        const auto* profiler_words = script_profiler::text_entries(count);
+        add("anvil-script-profiler", profiler_words, count);
+        // A plugin with a table of its own is checked here too.
+        for (const auto& folder : fs::directory_iterator(root / "plugins")) {
+            const std::string id = folder.path().filename().string();
+            if (fs::exists(folder.path() / "src" / "texts.cpp") && !tables.contains(id)) {
+                std::printf("  %s/src/texts.cpp: link it into anvil_i18n_tests and add its table here\n", id.c_str());
+                CHECK(false);
+            }
+        }
+        // The column order of every table (TextEntry::translated).
+        const std::vector<std::string_view> columns = {"fr", "de", "es", "zh-Hans", "zh-Hant", "ja", "ko", "pl"};
+        size_t checked = 0;
+        for (const Language l : kLanguages) {
+            if (l == Language::English) continue;
+            const TrueType font(cjk_font(l));
+            const auto check_text = [&](const std::string& where, std::string_view text) {
+                ++checked;
+                for (const uint32_t cp : code_points(text)) {
+                    if (cp >= 0x20 && !in_fonts(cp) && !font.has(cp)) {
+                        std::printf("  %s: U+%04X of %s is not in the fonts: %.*s\n", name_of(l), cp, where.c_str(),
+                                    static_cast<int>(text.size()), text.data());
+                        CHECK(false);
+                        break;
+                    }
+                }
+            };
+            const std::string_view code = language_code(l);
+            const size_t column = static_cast<size_t>(std::find(columns.begin(), columns.end(), code) - columns.begin());
+            CHECK(column < columns.size());
+            for (const auto& [plugin, rows] : tables) {
+                for (const auto& row : rows) {
+                    if (column < row.size() && row[column] != nullptr) check_text(plugin + "/src/texts.cpp", row[column]);
+                }
+            }
+            for (const auto& folder : fs::directory_iterator(root / "plugins")) {
+                const anvil::PluginTranslationResult loaded = anvil::load_plugin_translation(folder.path(), code);
+                if (!loaded.error.empty()) {
+                    std::printf("  %s: %s\n", folder.path().filename().string().c_str(), loaded.error.c_str());
+                    CHECK(false);
+                }
+                if (!loaded.translation) continue;
+                const std::string where =
+                    folder.path().filename().string() + "/translations/" + std::string(code) + ".toml";
+                for (const auto& [english, words] : loaded.translation->text) check_text(where, words);
+            }
+        }
+        CHECK(checked > 1000);
+    });
+
     // The Manager's About quotes the overlay's setting and its options in the
     // overlay's own words (plugins/anvil-overlay/translations), which differ from
     // the catalogs' "On" and "Off" in some languages.
@@ -538,7 +616,8 @@ int main(int argc, char** argv) {
 
     // A language's missing and stale texts are listed, never failures: a
     // feature pull request changes the English only, the player sees English
-    // until the translation follows (CONTRIBUTING.md, "Translations").
+    // until the translation follows (CONTRIBUTING.md, "Translations"). One
+    // exception, below: a CJK catalog behind the Latin-script ones.
     for (const Language l : kLanguages) {
         if (l == Language::English) continue;
         run((std::string("catalog ") + name_of(l) + ": the build's table is the data file, missing and stale listed").c_str(), [&] {
@@ -609,6 +688,35 @@ int main(int argc, char** argv) {
             }
         });
     }
+
+    // A missing text is not a failure, but a Chinese, Japanese or Korean catalog
+    // may not leave out a text that French, German, Spanish and Polish all
+    // translate: that is how a translation dodges the check above when its font
+    // lacks a character (anvil#757 left out two in ja and zh-Hant). Write the
+    // fonts again instead (src/i18n/fonts/README.md).
+    run("catalogs: Chinese, Japanese and Korean translate every text the Latin-script languages do", [&] {
+        const auto missing_in = [&](Language l) {
+            const CatalogFileResult parsed = load_catalog_file(translations_file(root, l));
+            const std::vector<std::string> missing = parsed.file ? check_catalog(*parsed.file, keys).missing
+                                                                 : std::vector<std::string>{};
+            return std::set<std::string>(missing.begin(), missing.end());
+        };
+        std::set<std::string> latin_missing;
+        for (const Language l : {Language::French, Language::German, Language::Spanish, Language::Polish}) {
+            const std::set<std::string> m = missing_in(l);
+            latin_missing.insert(m.begin(), m.end());
+        }
+        for (const Language l : {Language::SimplifiedChinese, Language::TraditionalChinese, Language::Japanese,
+                                 Language::Korean}) {
+            for (const std::string& key : missing_in(l)) {
+                if (latin_missing.count(key) != 0) continue;
+                std::printf("  %s: missing while French, German, Spanish and Polish translate it (a character its font "
+                            "lacks? write the fonts again): %s\n",
+                            name_of(l), key.c_str());
+                CHECK(false);
+            }
+        }
+    });
 
     run("check_catalog: missing and stale texts, sorted", [] {
         CatalogFile file;

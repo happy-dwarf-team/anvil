@@ -563,7 +563,9 @@ binaries carry their translations and read no file. A file that does not parse
 stops the build at its line. `anvil_i18n_tests` (in `ctest`) lists per
 language the texts that are missing and the entries no source uses any more
 (stale), without failing; it fails on a translation whose placeholders or
-plural forms differ and on a character the fonts do not have.
+plural forms differ, on a character the fonts do not have, and on a Chinese,
+Japanese or Korean catalog that leaves out a text French, German, Spanish and
+Polish all translate (so a translation is not left out to dodge the fonts).
 `build/Release/anvil_i18n_tests.exe --report` prints the same per language as
 Markdown (CI puts it in the job summary), and `--keys` prints every text a
 catalog needs.
@@ -588,7 +590,10 @@ commit: `anvil check plugins/<id> --complete-translations` (in `ctest`) and
 `python catalog/update.py --check` name what is missing or no longer matches.
 The agent drafts them; the pull request lists the new Polish texts for the
 maintainer's review, and a file of another language that was `checked` goes
-back to `status = "draft"` when its entries change.
+back to `status = "draft"` when its entries change. These texts, and the words
+of the panels (`plugins/<id>/src/texts.cpp`), are drawn with the same fonts:
+`anvil_i18n_tests` fails on a character of theirs that the fonts do not have,
+and on a plugin with a `src/texts.cpp` that the test does not link.
 
 ## Benchmark receiver
 

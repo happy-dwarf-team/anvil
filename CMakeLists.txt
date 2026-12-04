@@ -613,13 +613,16 @@ if(ANVIL_BUILD_TESTS)
 
     # The player's language (issue #158): messages by code, the language from
     # EU4's settings, and catalogs that translate every marked text of the
-    # overlay's and the Manager's sources (tests/i18n_tests.cpp).
-    add_executable(anvil_i18n_tests tests/i18n_tests.cpp ${ANVIL_CJK_FONTS_RC})
+    # overlay's and the Manager's sources (tests/i18n_tests.cpp). The panels'
+    # tables of words come along, so the fonts are checked against them too.
+    add_executable(anvil_i18n_tests tests/i18n_tests.cpp ${ANVIL_CJK_FONTS_RC}
+        plugins/anvil-inspector/src/texts.cpp plugins/anvil-log-throttle/src/texts.cpp
+        plugins/anvil-model-reload/src/texts.cpp plugins/anvil-script-profiler/src/texts.cpp)
     target_link_libraries(anvil_i18n_tests PRIVATE anvil_core anvil_i18n anvil_i18n_files)
     target_compile_definitions(anvil_i18n_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     # ImGui's stb_truetype reads the CJK fonts as the atlas does.
     FetchContent_GetProperties(imgui)
-    target_include_directories(anvil_i18n_tests PRIVATE ${imgui_SOURCE_DIR})
+    target_include_directories(anvil_i18n_tests PRIVATE ${imgui_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/plugins)
     add_test(NAME anvil_i18n_tests COMMAND anvil_i18n_tests ${CMAKE_CURRENT_SOURCE_DIR})
     # The same on a real Direct3D 9 device with this test as the game image;
     # skipped (exit 77) where no device can be created.

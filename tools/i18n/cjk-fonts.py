@@ -1,15 +1,17 @@
 """Writes the overlay's and the Manager's CJK fonts (src/i18n/fonts/README.md).
 
 Each font is the subset of one Source Han Sans Regular face that holds the
-characters its catalog uses (src/i18n/translations/<code>.toml) and those of the
-language's texts in the plugin catalog (catalog/plugins.json, which the
-Manager's Catalog page shows) beyond the Latin font: Simplified Chinese from the SC face, Traditional Chinese from TC,
+characters beyond the Latin font of the language's texts: its catalog
+(src/i18n/translations/<code>.toml), the plugin catalog (catalog/plugins.json,
+which the Manager's Catalog page shows) and Anvil's own plugins (their
+translations/<code>.toml and their panels' tables in src/texts.cpp).
+Simplified Chinese comes from the SC face, Traditional Chinese from TC,
 Japanese from the default (J) face and Korean from K. The subsets are
 Modified Versions under the SIL Open Font License, so they do not carry the
 Reserved Font Name "Source": their family is "Anvil CJK <region>".
 
-Run it after a CJK catalog or catalog/plugins.json changes; anvil_i18n_tests
-fails while either uses a character its font lacks.
+Run it after any of those texts changes in a CJK language; anvil_i18n_tests
+fails while one uses a character its font lacks.
 
     python -I tools/i18n/cjk-fonts.py <SourceHanSans.ttc>
 
@@ -21,6 +23,7 @@ Needs fontTools (pip install fonttools==4.55.3).
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import tomllib
 
@@ -66,6 +69,55 @@ def plugin_catalog_characters(language: str) -> set[int]:
     return chars
 
 
+# The languages of a panel's table after its English (TextEntry::translated in plugins/<id>/src/texts.hpp).
+COLUMNS = ["fr", "de", "es", "zh-Hans", "zh-Hant", "ja", "ko", "pl"]
+
+
+def table_rows(source: str) -> list[list[str]]:
+    """The rows of a panel's table of words (kEntries in plugins/<id>/src/texts.cpp): English, then a text
+    per language in COLUMNS. Adjacent string literals are joined, as the compiler joins them."""
+    body = source[source.index("kEntries[] = {") + len("kEntries[] = {"):]
+    rows, row, depth, joined = [], [], 0, False
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|([{},;])', body):
+        literal, punct = m.group(1), m.group(2)
+        if literal is not None:
+            if joined:
+                row[-1] += literal
+            else:
+                row.append(literal)
+            joined = True
+            continue
+        joined = False
+        if punct == "{":
+            depth += 1
+            if depth == 1:
+                row = []
+        elif punct == "}":
+            depth -= 1
+            if depth == 0:
+                rows.append(row)
+            elif depth < 0:
+                break
+        elif punct == ";" and depth == 0:
+            break
+    return rows
+
+
+def plugin_characters(code: str) -> set[int]:
+    """The characters of Anvil's own plugins in the language: their translations/<code>.toml (descriptions and
+    settings) and their panels' tables (src/texts.cpp)."""
+    texts = []
+    for file in sorted((ROOT / "plugins").glob(f"*/translations/{code}.toml")):
+        texts += tomllib.loads(file.read_text(encoding="utf-8")).get("text", {}).values()
+    column = 1 + COLUMNS.index(code)
+    for file in sorted((ROOT / "plugins").glob("*/src/texts.cpp")):
+        for row in table_rows(file.read_text(encoding="utf-8")):
+            if len(row) != 1 + len(COLUMNS):
+                raise SystemExit(f"{file}: a row of {len(row)} texts, not {1 + len(COLUMNS)}: {row[:1]}")
+            texts.append(row[column])
+    return {ord(c) for text in texts for c in text if not latin(ord(c)) and ord(c) >= 0x20}
+
+
 def rename(font, region: str) -> None:
     family = f"Anvil CJK {region}"
     postscript = f"AnvilCJK{region}-Regular"
@@ -105,7 +157,7 @@ def main() -> int:
         return 1
     collection = TTCollection(str(ttc), lazy=False)
     for code, index, region, file in FONTS:
-        chars = catalog_characters(code) | plugin_catalog_characters(code)
+        chars = catalog_characters(code) | plugin_catalog_characters(code) | plugin_characters(code)
         font = collection.fonts[index]
         options = subset.Options()
         options.layout_features = []
