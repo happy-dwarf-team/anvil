@@ -1497,9 +1497,11 @@ typedef struct AnvilGamePrimitivesService {
      * a Day end) it is the day the update works on. `hours` gets the game's
      * own number, hours since 1 January of year -5000 in 365-day years, which
      * grows by 24 a day; `out` the same date as AnvilGameDate, with the
-     * session date() reports. Either may be NULL. ANVIL_ERROR_WRONG_PHASE when
-     * no game is loaded, also while a save is read into the root. Callable
-     * from any thread; another thread may see the day before. */
+     * session date() reports. Either may be NULL. At the main menu the root
+     * holds the game's start, 11 November 1444, with session 0.
+     * ANVIL_ERROR_WRONG_PHASE before the game has made its root and while a
+     * save is read into it. Callable from any thread; another thread may see
+     * the day before. */
     AnvilResult (*date_now)(AnvilGameDate *out, int32_t *hours);
     /* Runs one console command, as the player's console runs a line: the
      * command's name and its arguments as `count` tokens (1 to

@@ -150,7 +150,9 @@ impl Primitives {
     /// The date in the root now, and the game's own number for it (hours
     /// since 1 January of year -5000 in 365-day years): inside the game's
     /// update the day it works on, where [`Game::date`] keeps the last
-    /// frame's. `WrongPhase` when no game is loaded. Callable from any thread.
+    /// frame's. At the main menu the root holds the game's start, 11 November
+    /// 1444, with session 0. `WrongPhase` before the game has made its root
+    /// and while a save is read into it. Callable from any thread.
     ///
     /// [`Game::date`]: crate::game::Game::date
     pub fn date_now(&self) -> Result<(Date, i32)> {
