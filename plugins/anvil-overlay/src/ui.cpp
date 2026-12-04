@@ -1075,7 +1075,10 @@ size_t draw_columns(const std::vector<AnvilPanel::Row>& rows, size_t from) {
     if (ImGui::BeginTable("columns", static_cast<int>(columns), ImGuiTableFlags_SizingFixedFit)) {
         for (size_t i = from; i < end; ++i) {
             const AnvilPanel::Row& row = rows[i];
-            ImGui::TableNextRow(row.state ? ImGuiTableRowFlags_Headers : ImGuiTableRowFlags_None);
+            // A plain row with the header's background: ImGui fits a column to
+            // a Headers row's text only when it comes from TableHeader(), so
+            // with that flag a header wider than its column's values was cut.
+            ImGui::TableNextRow();
             if (row.state) {
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
                 ImGui::PushStyleColor(ImGuiCol_Text, anvil::ui::kTextWeak);
