@@ -15,7 +15,7 @@ endif()
 include(FetchContent)
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG c1aaac65e896a45f81f47a4d68f9959e0f86c859) # v1.93.0
+    GIT_TAG 1ddd7ee13d12cf2663ca175141e38398fab39711) # v1.93.1
 FetchContent_MakeAvailable(imgui)
 add_library(anvil_overlay_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
