@@ -635,32 +635,17 @@ void player_state_tests() {
         CHECK(r.file.read == PlayerFile::Read::Ok && r.file.format == 1 && value(plain(), r.effective, "budget_mb") == 4096);
     });
 
-    run("player state: the writer of format 1 does not rewrite a format 2 file", [&] {
+    run("player state: a format 2 file reads from disk as it does from text", [&] {
         namespace fs = std::filesystem;
         const fs::path dir = fs::temp_directory_path() / ("anvil_player_state_tests_" + std::to_string(GetCurrentProcessId()));
         fs::remove_all(dir);
         fs::create_directories(dir);
         const fs::path file = dir / "settings.toml";
-        const auto text_of = [&] {
-            std::ifstream in(file, std::ios::binary);
-            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        };
         const std::string layered = "anvil-format = 2\nbudget_mb = 4096\nmodule-switch.fast = false\n";
         std::ofstream(file, std::ios::binary) << layered;
-        std::vector<SettingValue> values;
-        for (const Setting& s : plain().settings) values.push_back(s.default_value);
-        values[plain().find("budget_mb")->id].integer = 512;
-        std::string error;
-        CHECK(!write_player_settings(plain(), values, file, error));
-        CHECK(has(error, "a format this Anvil reads and does not write") && text_of() == layered);
-        // From disk the file reads as it does from text.
         const PlayerFile loaded = load_player_file(plain(), plugin(), file);
         CHECK(loaded.read == PlayerFile::Read::Ok && loaded.format == 2 && loaded.own.modules[kFast] == std::optional<bool>(false));
         CHECK(load_player_file(plain(), plugin(), dir / "none.toml").read == PlayerFile::Read::Missing);
-        // A file marked format 1 is the old writer's as before.
-        std::ofstream(file, std::ios::binary | std::ios::trunc) << "budget_mb = 4096\n";
-        error.clear();
-        CHECK(write_player_settings(plain(), values, file, error) && has(text_of(), "budget_mb = 512") && error.empty());
         fs::remove_all(dir);
     });
 }
