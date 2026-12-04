@@ -109,17 +109,6 @@ struct LinkHost final : anvil::ui::PluginsHost {
     void open_link(const std::string& url) override { opened.push_back(url); }
 };
 
-// A host that overrules holds, as the Manager does (ADR 0016 A4): its hold action is one button.
-struct HoldHost final : anvil::ui::PluginsHost {
-    bool read_only() const override { return false; }
-    void apply(const std::vector<anvil::ui::Edit>&, anvil::ui::OnRefusal) override {}
-    bool known(std::size_t) const override { return true; }
-    void draw_setting_control(std::size_t, std::size_t, bool) override {}
-    std::string shown_value(std::size_t, std::size_t, const std::string& value) const override { return value; }
-    bool overrules_holds() const override { return true; }
-    void draw_hold_action(std::size_t) override { ImGui::Button("hold action"); }
-};
-
 // A click: the mouse moves there, goes down and up, then leaves.
 void click(ImVec2 at, const std::function<void()>& body, ImVec2 size = ImVec2(400, 200)) {
     frame(at, body, size);
@@ -636,39 +625,6 @@ int main() {
         if (repo.size() != 1) return;
         click(repo[0].GetCenter(), body, ImVec2(780, 500));
         CHECK(host.opened.size() == 1 && host.opened[0] == kRepository);
-    });
-
-    run("detail: a hold is told without a mark in the copy of the team's list read now", [] {
-        // A hold stays until the list clears its mark (ADR 0016 A5), so the copy read now
-        // may not mark the version at all: a local plugin with no warning of the list.
-        anvil::ui::Snapshot snapshot = header_snapshot();
-        anvil::ui::PluginSnap& p = snapshot.plugins[0];
-        p.saved.on = true;
-        p.next = {};
-        p.next.why = anvil::ui::LoadState::Why::Held;
-        p.hold = anvil::ui::HoldSnap{"ab12", "blocked", "2026-12-07T18:05:11Z", ""};
-        CHECK(anvil::ui::warned_origin(p) == nullptr);
-        HoldHost host;
-        anvil::ui::PluginsTab tab;
-        tab.selected = anvil::ui::entry_key(snapshot, 0);
-        const auto body = [&] { tab.draw_panes(snapshot, host); };
-        const auto actions = [&] {
-            frame(ImVec2(-100, -100), body, ImVec2(780, 500));
-            frame(ImVec2(-100, -100), body, ImVec2(780, 500));
-            return items("hold action").size();
-        };
-        CHECK(actions() == 1);  // Load it anyway...
-        // Loaded anyway: Stop loading it.
-        p.next = {};
-        p.next.loads = true;
-        p.hold->overruled = "2026-12-08T09:00:00Z";
-        CHECK(actions() == 1);
-        // Off: the hold keeps nothing out, and nothing is offered.
-        p.hold->overruled.clear();
-        p.saved.on = false;
-        p.next = {};
-        p.next.why = anvil::ui::LoadState::Why::Off;
-        CHECK(actions() == 0);
     });
 
     run("end_failed_frame: a frame an exception left half drawn pops what it pushed and reports no user error", [] {

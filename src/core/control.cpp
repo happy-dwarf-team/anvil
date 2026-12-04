@@ -1580,6 +1580,9 @@ void Control::fill_next(const PlannedPlugin& p, AnvilControlNextStart& out) cons
     std::string through;
     for (const std::string& id : p.through) through += (through.empty() ? "" : ", ") + id;
     out.through = intern(std::move(through));
+    out.hold_why = intern(p.hold ? p.hold->why : std::string());
+    out.hold_since = intern(p.hold ? p.hold->since : std::string());
+    out.hold_overruled = intern(p.hold ? p.hold->overruled : std::string());
 }
 
 bool Control::next_start(std::string_view plugin_id, AnvilControlNextStart& out) const {

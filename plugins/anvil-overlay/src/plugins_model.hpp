@@ -58,6 +58,7 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
 
 // The plugins the team's list warns about (anvil::ui::warned_origin), kept ones
 // included, harmful first, then withdrawn for a security problem, then the rest.
+// A plugin a hold keeps out is not among them: it has a notice of its own.
 std::vector<ListWarning> list_warnings(const OverlayPlugins& plugins);
 
 // The ids of the plugins that come with Anvil (the build's plugins/ folders).

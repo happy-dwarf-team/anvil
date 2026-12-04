@@ -173,6 +173,14 @@ mui::LoadState next_state(const NextStartRow& n) {
                            n.why_message.empty() ? anvil::i18n::Message(n.reason) : n.why_message);
 }
 
+// The hold on the copy the next start loads from (ADR 0016 A2, A4). A copy of the
+// list in hand that does not mark it leaves the card to the hold's own facts
+// (plugin_snap). The overlay never overrules, so it needs no hash.
+std::optional<mui::HoldSnap> hold_of(const NextStartRow& n) {
+    if (n.hold_why.empty()) return std::nullopt;
+    return mui::HoldSnap{std::string(), n.hold_why, n.hold_since, n.hold_overruled};
+}
+
 // Without a plan of the next start (Anvil is off now, or a core before 1.24),
 // this start's outcome stands in for it.
 mui::LoadState next_state_of_row(const PluginRow& row, bool known) {
@@ -252,6 +260,7 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         fill_profile(control, p, source);
         const auto next = control.next_start(row.id);
         p.next = next ? next_state(*next) : next_state_of_row(row, source.known);
+        if (next) p.hold = hold_of(*next);
         fill_outcome(p, row);
         out.model.plugins.push_back(mui::plugin_snap(std::move(p)));
         out.sources.push_back(std::move(source));
@@ -304,6 +313,7 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         // approvals made in this game decide.
         if (const auto next = control.mod_plugin_next_start(m.index)) {
             p.next = next_state(*next);
+            p.hold = hold_of(*next);
         } else if (mod.state == mui::ModState::Pending && m.approved_next) {
             p.next.loads = true;  // approved in this game: it loads from the next start
         } else if (mod.state == mui::ModState::Pending) {
@@ -325,6 +335,9 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
 std::vector<ListWarning> list_warnings(const OverlayPlugins& plugins) {
     std::vector<ListWarning> out;
     for (const mui::PluginSnap& p : plugins.model.plugins) {
+        // A held plugin has its own notice (ADR 0016 A3) and the loader's "skipped" line in
+        // anvil.log, and this line's "nothing is revoked or disabled" would not be true of it.
+        if (p.next.why == mui::LoadState::Why::Held) continue;
         const mui::OriginFacts* o = mui::warned_origin(p);
         if (o == nullptr) continue;
         ListWarning w;

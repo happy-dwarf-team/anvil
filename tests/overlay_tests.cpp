@@ -3,6 +3,9 @@
 // and its client of anvil.control against the core's service on fake plugins.
 #include "core/control.hpp"
 #include "core/mod_plugins.hpp"
+#include "core/plugin_hash.hpp"
+#include "core/plugin_inventory.hpp"
+#include "core/resolver.hpp"
 #include "core/settings.hpp"
 #include "plugin_set_fixture.hpp"
 
@@ -18,6 +21,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -829,7 +833,11 @@ int main() {
         anvil::ui::PluginSnap fine = crash;
         fine.id = "fine";
         fine.source.withdrawn.reset();
-        plugins.model.plugins = {crash, harmful, off, fine};
+        // A hold keeps it out: its own notice (ADR 0016 A3) and the loader's line say so.
+        anvil::ui::PluginSnap held = harmful;
+        held.id = "held";
+        held.next.why = anvil::ui::LoadState::Why::Held;
+        plugins.model.plugins = {crash, harmful, off, fine, held};
         const std::vector<ListWarning> w = list_warnings(plugins);
         CHECK(w.size() == 2);
         if (w.size() != 2) return;
@@ -1263,6 +1271,50 @@ int main() {
         changed.hash = std::string(64, '0');
         CHECK(client.approve_mod_plugin(changed) == "the plugin's hash is not the one shown");
         CHECK(!client.revoke_mod_plugin(rows[0]).empty());
+        fs::remove_all(dir, ignored);
+    });
+
+    run("plugins model: a held plugin the copy of the list in hand does not mark keeps its hold's facts (ADR 0016 A2)", [] {
+        const fs::path dir = fs::temp_directory_path() / ("anvil-overlay-model-held-" + std::to_string(GetCurrentProcessId()));
+        std::error_code ignored;
+        fs::remove_all(dir, ignored);
+        const fs::path anvil = dir / "eu4" / "anvil";
+        const fs::path user = dir / "user";
+        const auto write = [](const fs::path& file, const std::string& text) {
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << text;
+        };
+        write(anvil / "plugins" / "probe" / "plugin.toml", plugin_toml("probe"));
+        write(anvil / "plugins" / "probe" / "probe.dll", "MZ");
+        // A hold a copy of the list wrote earlier; the overlay has no copy of the list here.
+        const std::string hash = anvil::hash_plugin_folder(anvil / "plugins" / "probe").sha256;
+        write(anvil / "trust.toml",
+              "[[held]]\nid = \"probe\"\nhash = \"" + hash + "\"\nsince = 2026-12-04T06:00:00Z\nwhy = \"blocked\"\n");
+        const anvil::PluginInventory inventory = anvil::take_inventory(anvil, user, anvil::GameImage{});
+        const anvil::ModDiscovery mods = anvil::discover_mod_plugins(anvil, user, inventory.local_ids());
+        TestStart start;
+        start.skip(anvil::skipped_for("probe", anvil::i18n::Message("held", {"2026-12-04"}), anvil / "plugins" / "probe"));
+        anvil::ControlSources sources;
+        sources.anvil_dir = anvil;
+        sources.plugins = &start.make();
+        sources.mods = &mods;
+        sources.inventory = &inventory;
+        sources.overlay = test_overlay();
+        anvil::Control control(sources);
+        control.loading_done();
+        ControlClient client(control.service(), test_overlay());
+        const std::optional<NextStartRow> next = client.next_start("probe");
+        CHECK(next && next->why == "held" && next->hold_why == "blocked" && next->hold_since.rfind("2026-12-04", 0) == 0 &&
+              next->hold_overruled.empty());
+        const AnvilControlStatus status{};
+        const OverlayPlugins m = build_overlay_plugins(client, status, client.plugins(), client.mod_plugins(), {});
+        CHECK(m.model.plugins.size() == 1);
+        if (m.model.plugins.size() != 1) return;
+        const anvil::ui::PluginSnap& p = m.model.plugins[0];
+        CHECK(p.next.why == anvil::ui::LoadState::Why::Held && p.hold && p.hold->why == "blocked" && p.hold->holds());
+        // The entry's card says what the hold says: known to be harmful, since the hold's date.
+        const anvil::ui::OriginFacts* warned = anvil::ui::warned_origin(p);
+        CHECK(warned != nullptr && warned->blocked && warned->blocked->date == "2026-12-04");
         fs::remove_all(dir, ignored);
     });
 

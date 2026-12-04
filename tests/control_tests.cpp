@@ -1918,8 +1918,12 @@ restart = false
         AnvilControlNextStart n{};
         n.size = sizeof(n);
         CHECK(svc.mod_plugin_next_start(0, &n) == 1 && n.loads == 0 && std::string(n.why) == "held");
+        CHECK(std::string(n.hold_why) == "blocked" && std::string(n.hold_since) == trust.hold(probe)->since &&
+              std::string(n.hold_overruled).empty());
         CHECK(svc.next_start("a", &n) == 1 && n.loads == 0 && std::string(n.why) == "held");
-        CHECK(svc.next_start("b", &n) == 1 && n.loads == 1);
+        // The hold's own facts, for an overlay whose copy of the list in hand no longer marks it.
+        CHECK(std::string(n.hold_why) == "withdrawn" && std::string(n.hold_since) == trust.hold(a)->since);
+        CHECK(svc.next_start("b", &n) == 1 && n.loads == 1 && std::string(n.hold_why).empty());
         // The same copy again: nothing to write.
         CHECK(writes_of(svc).update_holds(test_overlay(), marks, 2, &result) == ANVIL_OK && result.saved == 0);
         // The team takes back its mark on probe (A5): its hold goes and it loads again; a's stays.

@@ -110,6 +110,9 @@ struct NextStartRow {
     anvil::i18n::Message why_message;  // `reason` by code
     std::string needs;    // "needs", "not-installed": the plugin id
     std::vector<std::string> through;
+    // The hold in trust.toml on the copy it loads from (ADR 0016 A2, A4): "blocked" or
+    // "withdrawn", UTC since and overruled; hold_why "" without one (or from a core before 1.29).
+    std::string hold_why, hold_since, hold_overruled;
 
     std::string reason_text() const { return why_message.empty() ? reason : anvil::i18n::text(why_message); }
 };

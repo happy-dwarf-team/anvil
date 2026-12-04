@@ -386,6 +386,9 @@ NextStartRow next_start_row(const AnvilControlNextStart& n) {
     row.why_message = anvil::i18n::parse(text_or_empty(n.reason_message));
     row.needs = text_or_empty(n.needs);
     row.through = split_list(text_or_empty(n.through));
+    row.hold_why = text_or_empty(n.hold_why);
+    row.hold_since = text_or_empty(n.hold_since);
+    row.hold_overruled = text_or_empty(n.hold_overruled);
     return row;
 }
 }  // namespace

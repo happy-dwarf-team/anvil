@@ -307,6 +307,14 @@ typedef struct AnvilControlNextStart {
     const char *reason_message; /* `reason` as a message, as AnvilControlPlugin's */
     const char *needs;          /* "needs", "not-installed": the plugin id; "" otherwise */
     const char *through;        /* the plugin ids between this one and `needs`, ", " between them */
+    /* Appended in 1.29: the hold in trust.toml on the copy the next start
+     * loads from (ADR 0016 A2, A4), whether or not a copy of the team's list
+     * in hand still marks it; "" each without one. hold_why: "blocked" or
+     * "withdrawn"; hold_since and hold_overruled: UTC, hold_overruled "" while
+     * it holds (it does not load, why "held"). */
+    const char *hold_why;
+    const char *hold_since;
+    const char *hold_overruled;
 } AnvilControlNextStart;
 
 /* Which value setting_value gives. */
