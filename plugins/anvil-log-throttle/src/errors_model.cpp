@@ -254,21 +254,32 @@ std::vector<Message*> Model::item(std::uint64_t key) {
 }
 
 bool Model::apply_click(View& view, std::uint64_t id) {
+    if (action_of(id) != Action::mark) return false;
+    mark_seen();
+    view.note = "mark";
+    return true;
+}
+
+bool Model::apply_change(View& view, std::uint64_t id, bool on) {
     switch (action_of(id)) {
-    case Action::new_only:
-        view.new_only = !view.new_only;
-        return true;
-    case Action::mark:
-        mark_seen();
-        view.note = "mark";
-        return true;
+    case Action::new_only: {
+        const bool changed = view.new_only != on;
+        view.new_only = on;
+        return changed;
+    }
     case Action::toggle: {
         const int kind = static_cast<int>(arg_of(id));
-        if (!view.open.erase(kind)) view.open.insert(kind);
-        return true;
+        return on ? view.open.insert(kind).second : view.open.erase(kind) != 0;
     }
     case Action::select:
-        view.selected = view.selected == arg_of(id) ? 0 : arg_of(id);
+        // One item open at a time: opening another closes the one before.
+        if (on) {
+            const bool changed = view.selected != arg_of(id);
+            view.selected = arg_of(id);
+            return changed;
+        }
+        if (view.selected != arg_of(id)) return false;
+        view.selected = 0;
         return true;
     default:
         return false;
@@ -295,14 +306,18 @@ std::vector<Model::Item> Model::items_of(Kind kind, bool new_only) const {
 
 std::vector<Row> Model::rows(const View& view, const Totals& totals, const Texts& t) const {
     std::vector<Row> out;
-    const auto text = [&out](std::string label, std::string value = {}) {
+    const auto text = [&out](std::string label, std::string value = {}, std::uint32_t indent = 0) {
         if (out.size() >= kMaxRows) return;
         const bool has = !value.empty();
-        out.push_back({kText, std::move(label), std::move(value), has, 0});
+        out.push_back({kText, std::move(label), std::move(value), has, 0, indent});
     };
     const auto button = [&out](std::string label, std::uint64_t id) {
         if (out.size() >= kMaxRows) return;
         out.push_back({kButton, std::move(label), {}, false, id});
+    };
+    const auto heading = [&out](std::string label, std::uint64_t id, std::uint32_t indent, bool open) {
+        if (out.size() >= kMaxRows) return;
+        out.push_back({kHeading, std::move(label), {}, false, id, indent, open});
     };
     std::uint64_t total = 0;
     std::size_t fresh = 0;
@@ -315,8 +330,8 @@ std::vector<Row> Model::rows(const View& view, const Totals& totals, const Texts
     if (totals.untracked != 0) {
         text(t.f("{0} lines of further messages are not counted: the table is full.", {grouped(totals.untracked)}));
     }
-    button(view.new_only ? std::string(t("Show every message")) : t.f("Show only new ({0})", {grouped(fresh)}),
-           make_id(Action::new_only, 0));
+    out.push_back({kCheckbox, t.f("Show only new ({0})", {grouped(fresh)}), {}, false, make_id(Action::new_only, 0), 0,
+                   view.new_only});
     button(t("Mark all seen"), make_id(Action::mark, 0));
     if (view.note == "mark") {
         text(t("Everything so far is marked seen."));
@@ -348,7 +363,7 @@ std::vector<Row> Model::rows(const View& view, const Totals& totals, const Texts
             news != 0 ? t.f("{0}: {1} messages, {2} times, {3} new",
                             {t(kLabels[k]), grouped(messages), grouped(count), grouped(news)})
                       : t.f("{0}: {1} messages, {2} times", {t(kLabels[k]), grouped(messages), grouped(count)});
-        button(std::string(open ? "v " : "> ") + head, make_id(Action::toggle, static_cast<std::uint64_t>(k)));
+        heading(head, make_id(Action::toggle, static_cast<std::uint64_t>(k)), 0, open);
         if (!open) continue;
         const std::size_t shown = std::min(items.size(), kItemsShown);
         for (std::size_t n = 0; n < shown; ++n) {
@@ -366,26 +381,25 @@ std::vector<Row> Model::rows(const View& view, const Totals& totals, const Texts
             default: label = first.text; break;
             }
             const bool selected = view.selected == item.key;
-            button("    " + std::string(selected ? "v " : "> ") + (item.fresh ? "* " : "") + grouped(item.count) + "  " +
-                       cut(label, 90),
-                   make_id(Action::select, item.key));
+            heading((item.fresh ? "* " : "") + grouped(item.count) + "  " + cut(label, 90),
+                    make_id(Action::select, item.key), 1, selected);
             if (selected) details(out, item, t);
         }
-        if (items.size() > shown) text("    " + t.f("{0} more", {grouped(items.size() - shown)}));
+        if (items.size() > shown) text(t.f("{0} more", {grouped(items.size() - shown)}), {}, 1);
     }
     return out;
 }
 
 void Model::details(std::vector<Row>& out, const Item& item, const Texts& t) const {
-    const std::string in = "        ";
+    // Under the item's heading; a search's hits one step further.
     const auto text = [&out](std::string label, std::string value = {}) {
         if (out.size() >= kMaxRows) return;
         const bool has = !value.empty();
-        out.push_back({kText, std::move(label), std::move(value), has, 0});
+        out.push_back({kText, std::move(label), std::move(value), has, 0, 2});
     };
-    const auto button = [&out](std::string label, std::uint64_t id) {
+    const auto button = [&out](std::string label, std::uint64_t id, std::uint32_t indent = 2) {
         if (out.size() >= kMaxRows) return;
-        out.push_back({kButton, std::move(label), {}, false, id});
+        out.push_back({kButton, std::move(label), {}, false, id, indent});
     };
     const Message& m = messages_[item.messages.front()];
     if (m.kind == Kind::files) {
@@ -393,47 +407,47 @@ void Model::details(std::vector<Row>& out, const Item& item, const Texts& t) con
         for (const std::uint32_t i : item.messages) files.push_back(&messages_[i]);
         std::sort(files.begin(), files.end(), [](const Message* a, const Message* b) { return a->file < b->file; });
         const std::size_t shown = std::min(files.size(), kFilesShown);
-        for (std::size_t i = 0; i < shown; ++i) text(in + cut(files[i]->file, 120));
-        if (files.size() > shown) text(in + t.f("{0} more files", {grouped(files.size() - shown)}));
+        for (std::size_t i = 0; i < shown; ++i) text(cut(files[i]->file, 120));
+        if (files.size() > shown) text(t.f("{0} more files", {grouped(files.size() - shown)}));
         return;
     }
     if (m.kind == Kind::target) {
         std::uint64_t script = 0, tooltip = 0;
         for (const std::uint32_t i : item.messages) (messages_[i].tooltip ? tooltip : script) += messages_[i].count();
-        text(in + t("Event target"), cut(m.token, 300));
-        text(in + t("Count"), t.f("{0} in script, {1} in tooltips", {grouped(script), grouped(tooltip)}));
+        text(t("Event target"), cut(m.token, 300));
+        text(t("Count"), t.f("{0} in script, {1} in tooltips", {grouped(script), grouped(tooltip)}));
     } else {
-        text(in + t("Message"), cut(m.text, kMaxText));
-        if (!m.context.empty()) text(in + t("Context"), cut(m.context, 300));
-        text(in + t("Count"), m.counted != 0 ? t.f("{0}: {1} written, {2} counted by the throttle",
+        text(t("Message"), cut(m.text, kMaxText));
+        if (!m.context.empty()) text(t("Context"), cut(m.context, 300));
+        text(t("Count"), m.counted != 0 ? t.f("{0}: {1} written, {2} counted by the throttle",
                                                     {grouped(m.count()), grouped(m.written), grouped(m.counted)})
                                               : grouped(m.count()));
     }
-    text(in + t("Game code"),
+    text(t("Game code"),
          t.f("[{0}:{1}], the game's C++ code, not a mod's file", {cut(m.source, 200), std::to_string(m.source_line)}));
     if (m.kind != Kind::target) {
         if (m.file.empty()) {
-            text(in + t("File"), t("The game names no file or line."));
+            text(t("File"), t("The game names no file or line."));
         } else if (!m.resolved.empty()) {
-            text(in + t("File"), t.f("{0} in {1}", {file_line(m), cut(m.layer, 200)}));
-            button(in + t("Open in VS Code"), make_id(Action::open, 0));
-            button(in + t("Copy the path and line"), make_id(Action::copy, 0));
+            text(t("File"), t.f("{0} in {1}", {file_line(m), cut(m.layer, 200)}));
+            button(t("Open in VS Code"), make_id(Action::open, 0));
+            button(t("Copy the path and line"), make_id(Action::copy, 0));
         } else {
-            text(in + t("File"), t.f("{0}: no layer of the playset has it", {file_line(m)}));
+            text(t("File"), t.f("{0}: no layer of the playset has it", {file_line(m)}));
         }
     }
     if (m.find.empty()) return;
     const bool script = m.find_in == FindIn::script;
     const std::string folder(find_folder(m.find_in));
     if (m.search == 0) {
-        button(in + (script ? t.f("Find '{0}' in the playset's script", {cut(m.find, 48)})
+        button((script ? t.f("Find '{0}' in the playset's script", {cut(m.find, 48)})
                             : t.f("Find '{0}' in {1}", {cut(m.find, 48), folder})),
                make_id(Action::find, 0));
     } else if (m.search == 1) {
-        text(in + (script ? std::string(t("Searching events, common, decisions, missions and history/countries..."))
+        text((script ? std::string(t("Searching events, common, decisions, missions and history/countries..."))
                           : t.f("Searching {0}...", {folder})));
     } else {
-        text(in + t("Found"), t.f("{0} uses in {1} files ({2} ms)",
+        text(t("Found"), t.f("{0} uses in {1} files ({2} ms)",
                                   {grouped(m.hit_total), grouped(m.hit_files), std::to_string(m.search_ms)}));
         for (std::size_t h = 0; h < m.hits.size(); ++h) {
             const Hit& hit = m.hits[h];
@@ -441,7 +455,7 @@ void Model::details(std::vector<Row>& out, const Item& item, const Texts& t) con
             const std::string label = !hit.defines ? t.f("used at {0}", {where})
                                       : script     ? t.f("saved at {0}", {where})
                                                    : t.f("defined at {0}", {where});
-            button(in + "  " + label, make_id(Action::open_hit, h));
+            button(label, make_id(Action::open_hit, h), 3);
         }
     }
 }

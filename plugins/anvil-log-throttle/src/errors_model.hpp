@@ -90,7 +90,9 @@ inline std::uint64_t make_id(Action a, std::uint64_t arg) { return (std::uint64_
 inline Action action_of(std::uint64_t id) { return static_cast<Action>(id >> 56); }
 inline std::uint64_t arg_of(std::uint64_t id) { return id & 0x00FFFFFFFFFFFFFFull; }
 
-enum RowKind : std::uint32_t { kText = 1, kButton = 2, kSeparator = 3 };
+// The panel's row kinds; a heading and a checkbox since anvil-overlay 1.29
+// (ADR 0019).
+enum RowKind : std::uint32_t { kText = 1, kButton = 2, kSeparator = 3, kHeading = 5, kCheckbox = 6 };
 
 struct Row {
     std::uint32_t kind = kText;
@@ -98,6 +100,8 @@ struct Row {
     std::string value;
     bool has_value = false;
     std::uint64_t id = 0;
+    std::uint32_t indent = 0;  // steps, at most 3 here
+    bool state = false;        // a heading open, a checkbox ticked
 };
 
 // What the player chose in the panel.
@@ -125,9 +129,13 @@ public:
     // The messages behind the item a key names (a button's argument).
     std::vector<Message*> item(std::uint64_t key);
 
-    // Applies a click that only changes the view; false for the actions with
-    // an effect outside it (open, copy, find, open_hit), which the caller does.
+    // Applies a click that only changes the view (Mark all seen); false for
+    // the actions with an effect outside it (open, copy, find, open_hit),
+    // which the caller does.
     bool apply_click(View& view, std::uint64_t id);
+    // The panel folded or opened a heading, or ticked the checkbox (its
+    // CHANGED event): true when the view changed.
+    static bool apply_change(View& view, std::uint64_t id, bool on);
 
     std::vector<Row> rows(const View& view, const Totals& totals, const Texts& t) const;
 

@@ -13,6 +13,7 @@
 #include "../plugins/anvil-log-throttle/src/texts.hpp"
 #include "../plugins/anvil-log-throttle/src/throttle.hpp"
 
+#include <anvil/anvil_game.h>
 #include <anvil/anvil_log_throttle.h>
 #include <anvil/anvil_panel.h>
 #include <anvil/anvil_plugin.h>
@@ -414,7 +415,8 @@ void panel_tests(const fs::path& source_dir) {
         // The item's row in the list is the same as without a context: its token, then the game's text.
         bool listed = false;
         for (const se::Row& r : rows) {
-            if (r.label.starts_with("    v * 10  culture_group: Script error!")) listed = true;
+            if (r.kind == se::kHeading && r.indent == 1 && r.state && r.label.starts_with("* 10  culture_group: Script error!"))
+                listed = true;
         }
         CHECK(listed);
         // Without a context: no Context line and no Find.
@@ -441,7 +443,7 @@ void panel_tests(const fs::path& source_dir) {
         rows = details(se::item_key(m));
         bool defined = false, used = false;
         for (const se::Row& r : rows) {
-            if (r.label.ends_with("defined at events/Flavour.txt:40") && se::action_of(r.id) == se::Action::open_hit) defined = true;
+            if (r.indent == 3 && r.label == "defined at events/Flavour.txt:40" && se::action_of(r.id) == se::Action::open_hit) defined = true;
             if (r.label.ends_with("used at events/Flavour.txt:90")) used = true;
         }
         CHECK(defined && used);
@@ -481,46 +483,58 @@ void panel_tests(const fs::path& source_dir) {
         se::View view;
         const se::Texts en;
         std::vector<se::Row> rows = model.rows(view, {}, en);
-        std::vector<std::string> buttons;
-        for (const se::Row& r : rows) {
-            if (r.kind == se::kButton) buttons.push_back(r.label);
-        }
+        // Each control as "<kind>:<indent>:<state> <label>".
+        const auto controls = [](const std::vector<se::Row>& from) {
+            std::vector<std::string> out;
+            for (const se::Row& r : from) {
+                if (r.kind == se::kText || r.kind == se::kSeparator) continue;
+                out.push_back(std::to_string(r.kind) + ":" + std::to_string(r.indent) + ":" + (r.state ? "1 " : "0 ") + r.label);
+            }
+            return out;
+        };
         CHECK(rows[0].label == "Messages" && rows[0].value == "6, 2 469 008 times");
-        CHECK(buttons.size() == 7);
-        if (buttons.size() != 7) for (const std::string& b : buttons) std::printf("    button: %s\n", b.c_str());
-        CHECK(buttons.size() == 7 && buttons[0] == "Show only new (6)" && buttons[1] == "Mark all seen" &&
-              buttons[2] == "v With a file and line: 1 messages, 1 times, 1 new" &&
-              buttons[3].starts_with("    > * 1  interface/x.gui:12: ") &&
-              buttons[4] == "> Script: triggers and effects: 1 messages, 2 times, 1 new" &&
-              buttons[5] == "> Undefined event targets: 2 messages, 2 469 003 times, 1 new" &&
-              buttons[6] == "> Files the game could not open or check: 2 messages, 2 times, 1 new");
-        // Open the event targets: one item for both messages of the target.
-        CHECK(model.apply_click(view, se::make_id(se::Action::toggle, static_cast<int>(se::Kind::target))));
+        const std::vector<std::string> c = controls(rows);
+        if (c.size() != 7) for (const std::string& b : c) std::printf("    control: %s\n", b.c_str());
+        CHECK(c.size() == 7 && c[0] == "6:0:0 Show only new (6)" && c[1] == "2:0:0 Mark all seen" &&
+              c[2] == "5:0:1 With a file and line: 1 messages, 1 times, 1 new" &&
+              c[3].starts_with("5:1:0 * 1  interface/x.gui:12: ") &&
+              c[4] == "5:0:0 Script: triggers and effects: 1 messages, 2 times, 1 new" &&
+              c[5] == "5:0:0 Undefined event targets: 2 messages, 2 469 003 times, 1 new" &&
+              c[6] == "5:0:0 Files the game could not open or check: 2 messages, 2 times, 1 new");
+        // The panel opens the event targets (CHANGED, state 1): one item for both messages of the target.
+        const std::uint64_t targets = se::make_id(se::Action::toggle, static_cast<int>(se::Kind::target));
+        CHECK(se::Model::apply_change(view, targets, true) && !se::Model::apply_change(view, targets, true));
+        CHECK(!model.apply_click(view, targets));  // a heading is no button
         rows = model.rows(view, {}, en);
         std::uint64_t target = 0;
         for (const se::Row& r : rows) {
-            if (r.label == "    > * 2 469 003  event_target:dest") target = se::arg_of(r.id);
+            if (r.kind == se::kHeading && r.indent == 1 && r.label == "* 2 469 003  event_target:dest") target = se::arg_of(r.id);
         }
         CHECK(target != 0 && model.item(target).size() == 2);
-        CHECK(model.apply_click(view, se::make_id(se::Action::select, target)));
+        CHECK(se::Model::apply_change(view, se::make_id(se::Action::select, target), true) && view.selected == target);
         rows = model.rows(view, {}, en);
         bool count = false, find = false;
         for (const se::Row& r : rows) {
-            if (r.label.ends_with("Count") && r.value == "2 469 000 in script, 3 in tooltips") count = true;
-            if (r.label.ends_with("Find 'dest' in the playset's script") && se::action_of(r.id) == se::Action::find) find = true;
+            if (r.indent == 2 && r.label == "Count" && r.value == "2 469 000 in script, 3 in tooltips") count = true;
+            if (r.indent == 2 && r.label == "Find 'dest' in the playset's script" && se::action_of(r.id) == se::Action::find)
+                find = true;
         }
         CHECK(count && find);
+        // Closing another item changes nothing; closing this one closes it.
+        CHECK(!se::Model::apply_change(view, se::make_id(se::Action::select, target + 1), false) && view.selected == target);
+        CHECK(se::Model::apply_change(view, se::make_id(se::Action::select, target), false) && view.selected == 0);
         // The missing files: one row per kind of line.
-        CHECK(model.apply_click(view, se::make_id(se::Action::toggle, static_cast<int>(se::Kind::files))));
+        CHECK(se::Model::apply_change(view, se::make_id(se::Action::toggle, static_cast<int>(se::Kind::files)), true));
         rows = model.rows(view, {}, en);
         bool folded = false;
         for (const se::Row& r : rows) {
-            if (r.label == "    > * 2  Could not open file: 2 files") folded = true;
+            if (r.kind == se::kHeading && r.indent == 1 && !r.state && r.label == "* 2  Could not open file: 2 files") folded = true;
         }
         CHECK(folded);
-        // Mark all seen, then only new: nothing; a new line of one message brings it back.
+        // Mark all seen, then only new (the checkbox ticked): nothing; a new line of one message brings it back.
         CHECK(model.apply_click(view, se::make_id(se::Action::mark, 0)));
-        CHECK(model.apply_click(view, se::make_id(se::Action::new_only, 0)));
+        CHECK(se::Model::apply_change(view, se::make_id(se::Action::new_only, 0), true) && view.new_only);
+        CHECK(controls(model.rows(view, {}, en))[0] == "6:0:1 Show only new (0)");
         rows = model.rows(view, {}, en);
         int headings = 0;
         for (const se::Row& r : rows) {
@@ -534,6 +548,7 @@ void panel_tests(const fs::path& source_dir) {
             if (se::action_of(r.id) == se::Action::toggle) ++headings;
         }
         CHECK(headings == 1 && !model.apply_click(view, se::make_id(se::Action::open, 0)));
+        for (const se::Row& r : rows) CHECK(r.indent <= 3);
         // Not from the start, and a full table: said in the header.
         rows = model.rows(view, {7, false}, en);
         CHECK(rows[1].label == "Counted since the panel was turned on: earlier lines are not in it." &&
@@ -842,7 +857,7 @@ std::vector<std::string> texts() {
 }
 
 // A stand-in of anvil-overlay.panel that only counts the panels asked for: it
-// has no room, so the plugin's thread asks once and turns the panel off.
+// has no room, so the plugin's main-thread work asks once and logs it.
 std::atomic<int> g_panels_asked{0};
 AnvilResult fake_panel_create(const char*, AnvilPanel** out) {
     *out = nullptr;
@@ -854,16 +869,26 @@ AnvilResult fake_panel_click(AnvilPanel*, AnvilPanelClick, void*) { return ANVIL
 AnvilResult fake_panel_show(AnvilPanel*, int) { return ANVIL_OK; }
 int fake_panel_shown(const AnvilPanel*) { return 0; }
 const char* fake_panel_language() { return "en"; }
+AnvilResult fake_panel_on_event(AnvilPanel*, AnvilPanelEventHandler, void*) { return ANVIL_OK; }
+AnvilResult fake_panel_set_refresh(AnvilPanel*, uint32_t) { return ANVIL_OK; }
 const AnvilPanelService kFakePanels = {sizeof(AnvilPanelService), &fake_panel_create, &fake_panel_rows, &fake_panel_click,
-                                       &fake_panel_show, &fake_panel_shown, &fake_panel_language};
+                                       &fake_panel_show, &fake_panel_shown, &fake_panel_language,
+                                       &fake_panel_on_event, &fake_panel_set_refresh};
 
-bool panels_asked_within(int ms) {
-    for (int waited = 0; waited < ms; waited += 50) {
-        if (g_panels_asked.load() != 0) return true;
-        Sleep(50);
-    }
-    return g_panels_asked.load() != 0;
+// A stand-in of anvil-game whose run_on_main_thread runs the work at once and
+// counts it.
+std::atomic<int> g_work{0};
+AnvilResult fake_run_on_main_thread(AnvilGameWork work, void* context) {
+    g_work.fetch_add(1);
+    work(context);
+    return ANVIL_OK;
 }
+const AnvilGameService kFakeGame = [] {
+    AnvilGameService g{};
+    g.size = sizeof(AnvilGameService);
+    g.run_on_main_thread = &fake_run_on_main_thread;
+    return g;
+}();
 
 }  // namespace
 
@@ -899,6 +924,7 @@ int main(int argc, char** argv) {
         if (resolved == nullptr) return;
         resolved->data_dir = data;
         CHECK(bus.register_service("anvil-overlay", ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION, &kFakePanels) == ANVIL_OK);
+        CHECK(bus.register_service("anvil-game", ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION, &kFakeGame) == ANVIL_OK);
         // Three lines per message, as an environment override.
         start.environment = [](const std::string& name) -> std::optional<std::string> {
             if (name == "ANVIL_ANVIL_LOG_THROTTLE_REPEATS") return "3";
@@ -1053,10 +1079,11 @@ int main(int argc, char** argv) {
     // Last: it turns the panel on, which keeps the table from then on.
     run("log throttle plugin: the panel waits until Anvil has loaded every plugin", [&] {
         CHECK(plugin->record->settings().set_text(4, "true").applied);
-        // Before anvil.plugins_loaded the plugin's changes may still be rolled back: no panel.
-        CHECK(!panels_asked_within(1500));
+        // Before anvil.plugins_loaded the plugin's changes may still be rolled back: no panel, no work.
+        CHECK(g_panels_asked.load() == 0 && g_work.load() == 0);
         CHECK(bus.publish(ANVIL_EVENT_PLUGINS_LOADED, nullptr) >= 1);
-        CHECK(panels_asked_within(3000) && g_panels_asked.load() == 1);
+        // Then one piece of main-thread work creates it, and no thread of the plugin waits for it.
+        CHECK(g_work.load() == 1 && g_panels_asked.load() == 1);
         CHECK(contains(log, "anvil-log-throttle: the script errors panel: the overlay has no room for another panel"));
     });
 
