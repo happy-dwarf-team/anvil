@@ -1931,8 +1931,8 @@ restart = false
         // Refused, and nothing written: a short hash, a `why` that is not a hold's, a mark that
         // neither holds nor clears, an entry size that is not the core's.
         AnvilControlHoldMark bad = marks[1];
-        const std::string short_hash = "00";
-        bad.hash = short_hash.c_str();
+        const std::string two_digits = "00";
+        bad.hash = two_digits.c_str();
         CHECK(writes_of(svc).update_holds(test_overlay(), &bad, 1, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
         bad = marks[1];
         bad.why = "crash";

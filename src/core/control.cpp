@@ -1015,7 +1015,7 @@ AnvilResult Control::update_holds(std::vector<trusted::HashMark> marks, std::str
         if (m.harmful) named.insert(m.harmful->id);
     }
     std::lock_guard lock(mutex_);
-    const fs::path file = sources_.anvil_dir / "trust.toml";
+    const std::filesystem::path file = sources_.anvil_dir / "trust.toml";
     const TrustFile trust = read_trust(file);
     std::vector<HoldablePlugin> holding;
     std::set<std::string> enabled_mods;
