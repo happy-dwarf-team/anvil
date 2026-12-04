@@ -148,12 +148,15 @@ Every address is a declared symbol; every offset is a value taken from verified 
 | `effect_ctor` | `0x5DE770` | `0x5DE240` | the effect constructor: its first 20 bytes | |
 | `effect_vtable_site` | `0x5DE797` | `0x5DE267` | in it, 10 bytes that load the effect's vtable and store it in the object; a digest per build, since the vtable's address differs | `vtable` (rip-relative: Steam `0x1C9E548`, GOG `0x1C872C8`) |
 | `effect_dtor` | `0x5DE8D0` | `0x5DE3A0` | the effect destructor: its first 24 bytes | |
+| `effect_deleting_dtor` | `0x5DE890` | `0x5DE360` | the effect's deleting destructor, slot 0 (1.29): its first 25 bytes; only compared with the slot | |
+| `effect_describe_base` | `0x43EAF0` | `0x43E9C0` | the effect base's description, slot 13 (1.29), which the service calls: its first 26 bytes | |
+| `effect_execute` | `0x5ED800` | `0x5ED2D0` | the execution of an effect block, slot 15 (1.29): its first 21 bytes; only compared with the slot | |
 | `array_append` | `0xC9F10` | `0xC9F40` | the game's append to an array of pointers, a `std::vector<void*>` push: the whole fast path, 25 bytes | |
 | `scope_province_site` | `0x62367F` | `0x62314F` | `+0x1F` in the province culture effect's execution, 10 bytes that test the scope's province | `province` (0x28) |
 | `scope_country_site` | `0x5EFC55` | `0x5EF725` | `+0x25` in the treasury effect's execution, 25 bytes that read the override's flag and pick one of the two tags | `override_valid` (0x4B), `override` (0x44), `tag` (0x2C) |
 | `cstring_from_text` | `0x1703550` | `0x16ED320` | the `CString` constructor from a `const char*`: its first 24 bytes | |
 
-The vtable's slot count (19) and the slots replaced (0, 9, 13, 15) come from the PDB and are the same in both builds' vtables [pdb]; the implementation checks at load that slot 4 of the copied vtable is `effect_read_member` and slot 15 lies inside `eu4.exe`, and registers no service when either fails. The GOG build 1.37.5.0 comes as any third build does (design §5.2).
+The vtable's slot count (19) and the slots replaced (0, 9, 13, 15) come from the PDB and are the same in both builds' vtables [pdb]; the implementation checks at load that every slot it copies lies inside `eu4.exe`, slot 4 is `effect_read_member` and, since 1.29, slots 0, 13 and 15 are the functions `effect_deleting_dtor`, `effect_describe_base` and `effect_execute` name, and registers no service when one fails, with `the effect vtable is not the one this plugin knows: no anvil-script.effects` in `anvil.log`. The slot count itself is not in the game's data: the game has no RTTI and the next vtable follows the last slot, so the slots it replaces or calls stand for the class. The GOG build 1.37.5.0 comes as any third build does (design §5.2).
 
 An absent symbol (§5.2) on a future build: without any of these the service is not registered and `get_service` gives NULL, so a consumer that requires it is skipped with the reason.
 

@@ -98,6 +98,38 @@ build."eu4-1.37.5-steam-win64" = { rva = 0x5DE8D0 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0x5DE3A0 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0x5DE3A0 }
 
+# The slots of the effect vtable this plugin replaces or calls, compared with
+# the game's vtable at start (1.29): a vtable whose slots are other functions
+# is not the effect base this plugin copies 19 slots of, and the plugin leaves
+# effects to the game. The vtable's length itself is not in the game's data.
+
+[symbol.effect_deleting_dtor]
+sha256 = "A820DE98469F0C261CEBFA349FAE4DB6C6B87059FEA80253A1C66C35C3B76C7B"
+size = 25
+memory = "code"
+note = "the effect's deleting destructor, slot 0 of the effect vtable: the destructor (effect_dtor), then the game's free when bit 0 of the flags is set; never called, only compared with the slot this plugin replaces"
+build."eu4-1.37.5-steam-win64" = { rva = 0x5DE890 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x5DE360 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x5DE360 }
+
+[symbol.effect_describe_base]
+sha256 = "BD0F7940D830834E0BC1150A67EFDF33A36C704FE7036C13F11D00B881233D23"
+size = 26
+memory = "code"
+note = "the effect base's description, slot 13 of the effect vtable: an empty string; this plugin's effects call it through the slot it read, so it is compared with the slot at start"
+build."eu4-1.37.5-steam-win64" = { rva = 0x43EAF0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x43E9C0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x43E9C0 }
+
+[symbol.effect_execute]
+sha256 = "A92CB76700BB8900A3DF5793DB25C6BB91A2DC0B0258088DCB5094011B4DCC01"
+size = 21
+memory = "code"
+note = "the execute of an effect block, slot 15 of the effect vtable: runs the block's children (an array of effect pointers at +0x10) through their own execute slot; never called, only compared with the slot this plugin replaces"
+build."eu4-1.37.5-steam-win64" = { rva = 0x5ED800 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x5ED2D0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x5ED2D0 }
+
 [symbol.array_append]
 sha256 = "6B5A6C9BFD3042C974C88270F10CEE40BE4D8D8626078AF77C40CF65DEE92FA2"
 size = 25
@@ -181,6 +213,16 @@ note = "the has_dlc trigger's assign (trigger, token): the DLC's name (token tex
 build."eu4-1.37.5-steam-win64" = { rva = 0xCC5BA0 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0xCC4350 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0xCC4350 }
+
+[symbol.has_dlc_evaluate]
+sha256 = "2BB3B9D2CD9AA38649861E56FDF354B536E2BD97A62CAD75143AA92645248318"
+size = 22
+any = [15, 16, 17, 18]
+memory = "code"
+note = "the has_dlc trigger's evaluate, slot 6 of its vtable: tests the DLC bits at +0x68; never called, only compared with the slot this plugin replaces (1.29), so a vtable whose slots are other functions leaves has_dlc to the game"
+build."eu4-1.37.5-steam-win64" = { rva = 0xCC6140 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xCC48F0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xCC48F0 }
 
 [symbol.set_session]
 # The same function anvil-game hooks: has_dlc closes there until the session

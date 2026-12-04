@@ -1270,11 +1270,13 @@ struct AnvilScript : anvil::Plugin {
                          host.present(sym::effect_ctor), host.present(sym::effect_vtable_site),
                          host.present(sym::effect_dtor), host.present(sym::array_append),
                          host.present(sym::scope_province_site), host.present(sym::scope_country_site),
-                         host.present(sym::cstring_from_text)});
+                         host.present(sym::cstring_from_text), host.present(sym::effect_deleting_dtor),
+                         host.present(sym::effect_describe_base), host.present(sym::effect_execute)});
         g_image_base = host.game().image_base;
         g_image_end = g_image_base + host.game().image_size;
         g_day_end_hooked = host.present(sym::daily_tick) && host.present(sym::daily_tick_date_site);
-        g_gate = host.present(sym::has_dlc_assign) && host.present(sym::has_dlc_make);
+        g_gate = host.present(sym::has_dlc_assign) && host.present(sym::has_dlc_make) &&
+                 host.present(sym::has_dlc_evaluate);
         if (!g_effects && !g_day_end_hooked && !g_gate) {
             throw anvil::Error(ANVIL_ERROR_NOT_DECLARED,
                                "neither the effects', the day end's nor has_dlc's symbols are on this build");
@@ -1337,7 +1339,11 @@ struct AnvilScript : anvil::Plugin {
             const auto slot = reinterpret_cast<std::uintptr_t>(game[i]);
             inside = slot >= base && slot < end;
         }
-        if (!inside || game[kSlotAssign] != host.address(sym::has_dlc_assign) || bits + 8 > size) {
+        // The slot replaced and the one hooked must be the functions this
+        // plugin knows: the vtable's 16 slots are copied as they are, and its
+        // length is not in the game's data (no RTTI), so the slots stand for it.
+        if (!inside || game[kSlotAssign] != host.address(sym::has_dlc_assign) ||
+            game[kSlotEvaluate] != host.address(sym::has_dlc_evaluate) || bits + 8 > size) {
             host.warn("the has_dlc trigger's vtable is not the one this plugin knows: no plugin names in has_dlc");
             return false;
         }
@@ -1412,7 +1418,10 @@ struct AnvilScript : anvil::Plugin {
         g_layout.scope_override_valid = host.value(sym::scope_country_site, "override_valid");
 
         // The game's vtable: its member reader slot must be the hooked function,
-        // and the slots we keep must be code of eu4.exe.
+        // the slots we replace or call the functions this plugin knows, and the
+        // slots we keep code of eu4.exe. The 19 slots are copied as they are;
+        // the vtable's length is not in the game's data (no RTTI), so the known
+        // slots stand for the class.
         void* const* game = host.data(sym::vtable);
         const std::uintptr_t base = host.game().image_base;
         const std::uintptr_t end = base + host.game().image_size;
@@ -1422,6 +1431,9 @@ struct AnvilScript : anvil::Plugin {
             inside = inside && slot >= base && slot < end;
         }
         if (!inside || game[kSlotReadMember] != host.address(sym::effect_read_member) ||
+            game[kSlotDeletingDtor] != host.address(sym::effect_deleting_dtor) ||
+            game[kSlotGetDesc] != host.address(sym::effect_describe_base) ||
+            game[kSlotExecute] != host.address(sym::effect_execute) ||
             g_layout.assign_slot >= kSlots || g_layout.token + sizeof(int) > kEffectSize) {
             host.warn("the effect vtable is not the one this plugin knows: no anvil-script.effects");
             return false;
