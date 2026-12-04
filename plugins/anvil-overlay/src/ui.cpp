@@ -15,6 +15,7 @@
 #include "ui/imgui_colors.hpp"
 #include "ui/log_view.hpp"
 #include "ui/plugin_widgets.hpp"
+#include "ui/plugins_host.hpp"
 #include "ui/plugins_view.hpp"
 #include "ui/setting_field.hpp"
 
@@ -1607,18 +1608,30 @@ void revoke(const ModRow& m, const std::string& entry, const std::string& name, 
     u.model_stale = true;
 }
 
-std::string state_text(const ModRow& m) {
-    if (m.approved_next) return tr("approved for the next start");
-    if (m.revoked_next) return tr("revoked from the next start");
-    if (m.state == "approved") return m.loaded ? tr("approved, loaded") : tr("approved");
-    if (m.state == "update-pending") {
-        return m.loaded ? trf("An update to {0} waits for your approval; the approved {1} loads.", {m.version, m.approved_version})
-                        : std::string(tr("update waits"));
-    }
-    if (m.state == "pending") return tr("waits for approval");
-    if (m.state == "conflict") return tr("conflict");
-    if (m.state == "shadowed") return tr("a local plugin wins");
-    return tr("cannot be approved");
+// The row of anvil.control as the shared host logic reads it (src/ui/plugins_host.hpp).
+anvil::ui::ModEntry mod_entry_of(const ModRow& m) {
+    anvil::ui::ModEntry e;
+    e.id = m.id;
+    e.mod = m.mod;
+    e.workshop_id = m.workshop_id;
+    e.authors = m.authors;
+    e.version = m.version;
+    e.approved_version = m.approved_version;
+    e.hash = m.hash;
+    e.state = anvil::ui::mod_state_named(m.state);
+    e.loads = m.loaded;
+    e.approved_next = m.approved_next;
+    e.revoked_next = m.revoked_next;
+    e.approval = !m.approved_hash.empty();
+    e.approved_date = m.approved_date;
+    e.reason = m.reason_text();
+    e.others = m.others;
+    e.can_approve = m.can_approve;
+    e.can_revoke = m.can_revoke;
+    e.changes_game = m.gameplay;
+    e.modules = m.modules.size();
+    e.hooks = m.symbols;
+    return e;
 }
 
 // ---- the Plugins tab (ADR 0013, ui-guidelines §5) ------------------------------------
@@ -1777,7 +1790,7 @@ void setting_control(size_t i, size_t s) {
     }
 }
 
-struct OverlayHost final : anvil::ui::PluginsHost {
+struct OverlayHost final : anvil::ui::ModsHost {
     const OverlaySource& source(size_t i) const { return ui().model->sources[i]; }
     const anvil::ui::PluginSnap& plugin(size_t i) const { return ui().model->model.plugins[i]; }
 
@@ -1799,93 +1812,37 @@ struct OverlayHost final : anvil::ui::PluginsHost {
     }
     bool in_game() const override { return true; }
 
-    void draw_facts(size_t i) override {
-        Ui& u = ui();
+    // The shared host logic's facts and actions (src/ui/plugins_host.hpp).
+    const anvil::ui::Snapshot& model() const override { return ui().model->model; }
+    anvil::ui::PluginsTab& tab() override { return ui().plugins_tab; }
+    const ModRow* row(size_t i) const {
         const OverlaySource& src = source(i);
-        if (!src.mod || *src.mod >= u.mods.size()) {
-            weak_wrapped(trf("id {0}", {plugin(i).id}));
-            return;
-        }
-        const ModRow& m = u.mods[*src.mod];
-        // "by {authors} · from the mod {mod}", then the approval line, as the Manager draws them.
-        weak_wrapped(anvil::ui::prompt_byline(m.authors, m.mod));
-        const anvil::ui::PluginSnap& p = plugin(i);
-        if (m.approved_next) {
-            anvil::ui::approval_line(std::string(), true, p.approved_by_list);
-        } else if (!m.approved_hash.empty() && m.state != "pending") {
-            anvil::ui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect, p.approved_by_list);
-        }
+        return src.mod && *src.mod < ui().mods.size() ? &ui().mods[*src.mod] : nullptr;
     }
-
-    void draw_approval(size_t i) override {
-        Ui& u = ui();
-        const OverlaySource& src = source(i);
-        if (!src.mod || *src.mod >= u.mods.size()) return;
-        const ModRow& m = u.mods[*src.mod];
-        const anvil::ui::PluginSnap& p = plugin(i);
-        const bool update = m.state == "update-pending";
-        const bool waits = (m.state == "pending" || update) && !m.approved_next;
-        anvil::ui::ModApproval a;
-        a.shown = !((m.state == "approved" && m.loaded) || m.approved_next);
-        a.tone = waits || m.state == "conflict" ? Tone::Warn : Tone::Bad;
-        a.state = waits ? anvil::ui::waits_text(update ? m.version : std::string(), m.approved_version) : state_text(m);
-        // Waiting: the state says what the reason would (the version that waits, the one that loads).
-        if (a.shown && !waits && !m.reason_text().empty()) a.details.push_back(m.reason_text());
-        a.can_approve = m.can_approve && !m.approved_next;
-        // A warned plugin's Revoke... is the danger button under its origin card.
-        a.can_revoke = m.can_revoke && anvil::ui::warned_origin(p) == nullptr;
-        a.disabled = read_only();
-        const anvil::ui::ModAction action = anvil::ui::draw_mod_approval(a);
-        if (action == anvil::ui::ModAction::Revoke) ask_revoke(i);
-        if (action == anvil::ui::ModAction::Approve) {
-            // The approval prompt (design §15): the Manager's, in the overlay's confirmation.
-            anvil::ui::PluginPrompt prompt;
-            prompt.place = anvil::ui::OriginPlace::Prompt;
-            prompt.name = p.name;
-            prompt.version = m.version;
-            if (update) prompt.old_version = m.approved_version;
-            prompt.byline = anvil::ui::prompt_byline(m.authors, m.mod);
-            prompt.origin = p.source;
-            prompt.changes_game = m.gameplay;
-            prompt.modules = m.modules.size();
-            prompt.hooks = m.symbols;
-            prompt.details = {{tr("ID"), m.id}, {tr("Mod"), anvil::ui::mod_detail(m.mod, m.workshop_id)}, {tr("Files hash"), m.hash}};
-            anvil::ui::Confirm c;
-            c.title = update ? tr("Plugin update from a mod") : tr("New plugin from a mod");
-            c.button = tr("Approve");
-            c.prompt = std::move(prompt);
-            const ControlClient& control = shared().control;
-            const bool offer = control.has_opt_in_calls() && !control.trusted_list() && anvil::ui::list_would_approve(p.source);
-            c.action = [m, offer] { approve(m, offer); };
-            u.plugins_tab.ask(std::move(c));
-        }
+    std::optional<anvil::ui::ModEntry> mod_entry(size_t i) const override {
+        const ModRow* m = row(i);
+        return m != nullptr ? std::optional(mod_entry_of(*m)) : std::nullopt;
     }
+    bool list_on() const override { return shared().control.trusted_list(); }
+    bool has_list_switch() const override { return shared().control.has_opt_in_calls(); }
+    // The approval prompt (design §15) in the overlay's confirmation.
+    void ask_approve(size_t i, const anvil::ui::ModEntry&, anvil::ui::Confirm question, bool offer) override {
+        const ModRow* m = row(i);
+        if (m == nullptr) return;
+        question.action = [m = *m, offer] { approve(m, offer); };
+        ui().plugins_tab.ask(std::move(question));
+    }
+    std::function<void()> revoke_action(size_t i, bool declined) override {
+        const ModRow* m = row(i);
+        if (m == nullptr) return [] {};
+        return [m = *m, entry = anvil::ui::entry_key(model(), i), name = plugin(i).name, declined] { revoke(m, entry, name, declined); };
+    }
+    std::string& offer_id() override { return ui().offer_id; }
+    const std::string& offer_version() const override { return ui().offer_version; }
 
     void open_link(const std::string& url) override { open_repository(url); }
 
     // The team's warnings (design §15, "The detail").
-    bool can_revoke(size_t i) const override {
-        const OverlaySource& src = source(i);
-        return src.mod && *src.mod < ui().mods.size() && ui().mods[*src.mod].can_revoke;
-    }
-    void ask_revoke(size_t i) override {
-        Ui& u = ui();
-        const OverlaySource& src = source(i);
-        if (!src.mod || *src.mod >= u.mods.size()) return;
-        const ModRow& m = u.mods[*src.mod];
-        const anvil::ui::PluginSnap& p = plugin(i);
-        anvil::ui::Confirm c;
-        c.title = trf("Revoke {0}?", {p.name});
-        c.button = tr("Revoke");
-        c.style = anvil::ui::ActStyle::Danger;
-        c.lines = {anvil::ui::revoke_question(u.model->model, anvil::ui::view(u.model->model, p).needed_by)};
-        // A revocation of a version the team does not warn about is the player's refusal:
-        // the list does not approve the plugin from this mod again. One from a warning records nothing.
-        const bool declined = anvil::ui::warned_origin(p) == nullptr;
-        if (declined && shared().control.trusted_list()) c.notes = {tr("The team's list won't approve it again until you do.")};
-        c.action = [m, entry = anvil::ui::entry_key(u.model->model, i), name = p.name, declined] { revoke(m, entry, name, declined); };
-        u.plugins_tab.ask(std::move(c));
-    }
     void keep_withdrawn(size_t, const std::string& hash) override {
         // The game is the file's one writer while it runs (design §15): through anvil.control.
         const std::string error = shared().control.keep_withdrawn(hash);
@@ -1902,20 +1859,8 @@ struct OverlayHost final : anvil::ui::PluginsHost {
         ImGui::AlignTextToFramePadding();
         weak(trf("{0} is on the team's list. Update it in Anvil Manager.", {newer}));
     }
-    void draw_revoked(size_t i) override {
+    void draw_revoked_result(size_t i) override {
         Ui& u = ui();
-        const anvil::ui::PluginSnap& p = plugin(i);
-        // The offer after the player approved a listed version with the opt-in off (design §14).
-        if (!u.offer_id.empty() && u.offer_id == p.id && p.origin == anvil::ui::Origin::FromMod) {
-            switch (anvil::ui::draw_approved_offer(p.name, u.offer_version, p.name, true)) {
-            case anvil::ui::OfferAnswer::TurnOn:
-                u.offer_id.clear();
-                u.plugins_tab.ask(anvil::ui::list_on_confirm());
-                break;
-            case anvil::ui::OfferAnswer::NotNow: u.offer_id.clear(); break;
-            case anvil::ui::OfferAnswer::None: break;
-            }
-        }
         if (u.revoked_entry.empty() || u.revoked_entry != anvil::ui::entry_key(u.model->model, i)) return;
         anvil::ui::begin_banner("revoked", Tone::Good);
         line(trf("{0} revoked. It stays on until you restart.", {u.revoked_name}));

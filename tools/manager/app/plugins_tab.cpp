@@ -17,6 +17,7 @@
 #include "ui.hpp"
 #include "ui/list_origin.hpp"
 #include "ui/plugin_widgets.hpp"
+#include "ui/plugins_host.hpp"
 #include "ui/plugins_view.hpp"
 #include "ui/setting_field.hpp"
 
@@ -39,21 +40,6 @@ using i18n::trf;
 
 std::string mod_source(const cli::GameModPlugin& p) {
     return trf("mod '{0}' ({1})", {p.mod, p.workshop_id.empty() ? std::string(tr("local mod")) : trf("Workshop {0}", {p.workshop_id})});
-}
-
-// What a plugin from a mod waits for, or does, in the player's words.
-std::string mod_state_text(const cli::GameReport& report, const cli::GameModPlugin& p) {
-    if (p.state == ModPluginState::Approved) {
-        const PlannedPlugin* planned = cli::planned(report, p);
-        if (planned == nullptr || planned->loads()) return tr("approved: loads");
-        const i18n::Message& why = planned->why;
-        return trf("approved, but {0}", {i18n::text(why.code == "from_mod" && why.args.size() == 3 ? why.args[2] : why)});
-    }
-    if (p.state == ModPluginState::UpdatePending) return trf("An update to {0} waits for your approval; the approved {1} loads.", {p.version, p.approved_version});
-    if (p.state == ModPluginState::Pending) return tr("waits for approval: does not load");
-    if (p.state == ModPluginState::Conflict) return tr("conflict: does not load");
-    if (p.state == ModPluginState::Shadowed) return tr("a plugin in anvil/plugins has this id and loads instead");
-    return tr("cannot be approved: does not load");
 }
 
 namespace {
@@ -80,8 +66,43 @@ std::string shown_value(const Setting& setting, const SettingValue& value,
 
 }  // namespace
 
+// A plugin from a mod of the folder's report as the shared host logic reads it (src/ui/plugins_host.hpp).
+mui::ModEntry mod_entry_of(const cli::GameReport& report, const cli::GameModPlugin& m) {
+    mui::ModEntry e;
+    e.id = m.id;
+    e.mod = m.mod;
+    e.workshop_id = m.workshop_id;
+    e.version = m.version;
+    e.approved_version = m.approved_version;
+    e.hash = m.hash;
+    e.state = mui::mod_state_named(state_name(m.state));
+    // The next start's plan says whether the approved copy loads (ADR 0014).
+    if (const PlannedPlugin* planned = cli::planned(report, m)) {
+        e.loads = planned->loads();
+        if (!e.loads) e.not_loading = mui::reason_text(planned->why);
+    }
+    e.approval = !m.approved_hash.empty();
+    e.approved_date = m.approved_date;
+    e.copy_missing = m.copy_missing;
+    e.reason = m.why.empty() ? m.reason : i18n::text(m.why);
+    e.others = join(m.others);
+    const cli::CheckReport& offered = m.offered();  // of an update, the new files and not the copy that loads
+    for (const cli::Problem& problem : problems_shown(offered)) e.problems.push_back(problem.message);
+    e.can_approve = can_approve_shown(m);
+    e.can_revoke = e.approval;
+    if (offered.manifest) {
+        const Manifest& manifest = *offered.manifest;
+        e.authors = join(manifest.authors);
+        e.changes_game = manifest.affects_gameplay ||
+                         std::any_of(manifest.modules.begin(), manifest.modules.end(), [](const Module& mod) { return mod.affects_gameplay; });
+        e.modules = manifest.modules.size();
+    }
+    e.hooks = offered.has_symbols ? static_cast<size_t>(offered.symbols) : 0;
+    return e;
+}
+
 // The Manager as the host of the shared Plugins tab.
-struct ManagerApp::PluginsHost final : mui::PluginsHost {
+struct ManagerApp::PluginsHost final : mui::ModsHost {
     ManagerApp& app;
     explicit PluginsHost(ManagerApp& a) : app(a) {}
 
@@ -123,33 +144,69 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
         if (ImGui::Button(tr("Remove..."))) app.ask_remove(source(i).folder);
     }
 
-    void draw_facts(size_t i) override {
+    // The shared host logic's facts and actions (src/ui/plugins_host.hpp).
+    const mui::Snapshot& model() const override { return app.plugins_->model; }
+    mui::PluginsTab& tab() override { return app.plugins_tab_; }
+    std::optional<mui::ModEntry> mod_entry(size_t i) const override {
         const PluginSource& src = source(i);
-        const std::string authors = src.manifest ? join(src.manifest->authors) : std::string();
-        if (src.mod == nullptr) {
-            // Who made it; the id for authors and bug reports.
-            if (src.manifest) weak_wrapped(authors.empty() ? trf("id {0}", {src.manifest->id}) : trf("id {0}, by {1}", {src.manifest->id, authors}));
-            return;
-        }
-        // "by {authors} · from the mod {mod}", then the approval line (design §15, "The detail").
-        const cli::GameModPlugin& m = *src.mod;
-        weak_wrapped(mui::prompt_byline(authors, m.mod));
-        if (!m.approved_hash.empty() && m.state != ModPluginState::Pending) {
-            const mui::PluginSnap& p = app.plugins_->model.plugins[i];
-            mui::approval_line(m.approved_date.substr(0, 10), p.approved != p.approved_in_effect || m.copy_missing,
-                               m.approved_by == "list");
-        }
+        if (src.mod == nullptr) return std::nullopt;
+        mui::ModEntry e = mod_entry_of(*app.snapshot_->report, *src.mod);
+        // The byline names the authors of the entry's plugin.toml (of an update, the copy that loads).
+        e.authors = src.manifest ? join(src.manifest->authors) : std::string();
+        return e;
     }
-
-    void draw_approval(size_t i) override {
-        if (source(i).mod != nullptr) app.draw_mod_approval(i);
+    LocalFacts local_facts(size_t i) const override {
+        const PluginSource& src = source(i);
+        return {src.manifest.has_value(), src.manifest ? join(src.manifest->authors) : std::string()};
     }
+    bool list_on() const override { return app.snapshot_->report->choices.anvil_toml.trusted_list; }
+    // The approval prompt is the Manager's own dialog (draw_approve_modal), which asks the same question.
+    void ask_approve(size_t i, const mui::ModEntry&, mui::Confirm, bool) override {
+        app.approve_ = *source(i).mod;
+        app.approve_ack_ = false;
+        app.open_approve_ = true;
+    }
+    std::function<void()> revoke_action(size_t i, bool declined) override {
+        return [&app = app, m = *source(i).mod, declined, key = mui::entry_key(model(), i), name = model().plugins[i].name] {
+            // The game may have started since the page was drawn: it has this copy loaded.
+            if (game_running(app.game_)) {
+                app.running_ = true;
+                app.show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
+                return;
+            }
+            std::string error;
+            bool denied = false;
+            if (!revoke_shown_plugin(app.game_, m, error, declined, &denied)) {
+                std::optional<Elevation> retry;
+                if (denied) {
+                    Elevation e;
+                    e.step.kind = ElevatedStep::Kind::Revoke;
+                    e.step.game = app.game_;
+                    e.step.plugin_id = m.id;
+                    e.step.mod = m.descriptor;
+                    e.step.mod_name = m.mod;
+                    e.step.declined = declined;
+                    e.what = tr("The approval was not revoked");
+                    e.done = [&app, key, name](const ElevatedResult&) {
+                        app.revoked_entry_ = key;
+                        app.revoked_name_ = name;
+                    };
+                    retry = std::move(e);
+                }
+                app.failed(tr("The approval was not revoked"), error, std::move(retry));
+            } else {
+                app.revoked_entry_ = key;
+                app.revoked_name_ = name;
+            }
+            app.refresh();
+        };
+    }
+    std::string& offer_id() override { return app.offer_id_; }
+    const std::string& offer_version() const override { return app.offer_version_; }
 
     void open_link(const std::string& url) override { open_url(url); }
 
     // The team's warnings (design §15, "The detail").
-    bool can_revoke(size_t i) const override { return source(i).mod != nullptr && !source(i).mod->approved_hash.empty(); }
-    void ask_revoke(size_t i) override { app.ask_revoke(i); }
     void keep_withdrawn(size_t, const std::string& hash) override { app.keep_withdrawn(hash); }
     void draw_local_actions(size_t i) override {
         const mui::PluginSnap& p = app.plugins_->model.plugins[i];
@@ -160,19 +217,7 @@ struct ManagerApp::PluginsHost final : mui::PluginsHost {
         }
         if (!source(i).folder.empty() && ImGui::Button(tr("Remove..."))) app.ask_remove(source(i).folder);
     }
-    void draw_revoked(size_t i) override {
-        const mui::PluginSnap& p = app.plugins_->model.plugins[i];
-        // The offer after the player approved a listed version with the opt-in off (design §14).
-        if (!app.offer_id_.empty() && app.offer_id_ == p.id && p.origin == mui::Origin::FromMod) {
-            switch (mui::draw_approved_offer(p.name, app.offer_version_, p.name, false)) {
-            case mui::OfferAnswer::TurnOn:
-                app.offer_id_.clear();
-                app.plugins_tab_.ask(mui::list_on_confirm());
-                break;
-            case mui::OfferAnswer::NotNow: app.offer_id_.clear(); break;
-            case mui::OfferAnswer::None: break;
-            }
-        }
+    void draw_revoked_result(size_t i) override {
         if (app.revoked_entry_.empty() || app.revoked_entry_ != mui::entry_key(app.plugins_->model, i)) return;
         mui::banner("revoked", Tone::Good, trf("{0} revoked. It won't load from the next start.", {app.revoked_name_}));
     }
@@ -488,88 +533,6 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
     }
 }
 
-void ManagerApp::draw_mod_approval(size_t i) {
-    const PluginSource& src = plugins_->sources[i];
-    const cli::GameModPlugin& m = *src.mod;
-    mui::ModApproval a;
-    const cli::GameReport& report = *snapshot_->report;
-    const PlannedPlugin* planned = cli::planned(report, m);
-    const bool waits = m.state == ModPluginState::Pending || m.state == ModPluginState::UpdatePending;
-    a.shown = !(m.state == ModPluginState::Approved && planned != nullptr && planned->loads());
-    a.tone = waits || m.state == ModPluginState::Conflict ? Tone::Warn : Tone::Bad;
-    a.state = waits ? mui::waits_text(m.state == ModPluginState::UpdatePending ? m.version : std::string(), m.approved_version)
-                    : mod_state_text(report, m);
-    // Waiting: the state says what the reason would (the version that waits, the one that loads).
-    if (a.shown && !waits) a.details.push_back(m.why.empty() ? m.reason : i18n::text(m.why));
-    if (!m.others.empty()) a.details.push_back(trf("Other mods with this id: {0}", {join(m.others)}));
-    for (const cli::Problem& problem : problems_shown(m.offered())) a.details.push_back(problem.message);
-    a.can_approve = can_approve_shown(m);
-    // A warned plugin's Revoke... is the danger button under its origin card (draw_warning).
-    a.can_revoke = !m.approved_hash.empty() && mui::warned_origin(plugins_->model.plugins[i]) == nullptr;
-    a.disabled = read_only();
-    switch (mui::draw_mod_approval(a)) {
-    case mui::ModAction::Approve:
-        approve_ = m;
-        approve_ack_ = false;
-        open_approve_ = true;
-        break;
-    case mui::ModAction::Revoke: ask_revoke(i); break;
-    case mui::ModAction::None: break;
-    }
-}
-
-void ManagerApp::ask_revoke(size_t i) {
-    const cli::GameModPlugin& m = *plugins_->sources[i].mod;
-    const mui::PluginSnap& p = plugins_->model.plugins[i];
-    const std::vector<std::string> needed_by = mui::view(plugins_->model, p).needed_by;
-    // A revocation of a version the team does not warn about is the player's refusal: the list
-    // does not approve the plugin from this mod again (ADR 0016 point 19). One from a warning
-    // records nothing.
-    const bool declined = mui::warned_origin(p) == nullptr;
-    mui::Confirm c;
-    c.title = trf("Revoke {0}?", {p.name});
-    c.button = tr("Revoke");
-    c.style = ActStyle::Danger;
-    c.lines = {mui::revoke_question(plugins_->model, needed_by)};
-    if (declined && snapshot_->report->choices.anvil_toml.trusted_list) {
-        c.notes = {tr("The team's list won't approve it again until you do.")};
-    }
-    c.action = [this, m, declined, key = mui::entry_key(plugins_->model, i), name = p.name] {
-        // The game may have started since the page was drawn: it has this copy loaded.
-        if (game_running(game_)) {
-            running_ = true;
-            show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-            return;
-        }
-        std::string error;
-        bool denied = false;
-        if (!revoke_shown_plugin(game_, m, error, declined, &denied)) {
-            std::optional<Elevation> retry;
-            if (denied) {
-                Elevation e;
-                e.step.kind = ElevatedStep::Kind::Revoke;
-                e.step.game = game_;
-                e.step.plugin_id = m.id;
-                e.step.mod = m.descriptor;
-                e.step.mod_name = m.mod;
-                e.step.declined = declined;
-                e.what = tr("The approval was not revoked");
-                e.done = [this, key, name](const ElevatedResult&) {
-                    revoked_entry_ = key;
-                    revoked_name_ = name;
-                };
-                retry = std::move(e);
-            }
-            failed(tr("The approval was not revoked"), error, std::move(retry));
-        } else {
-            revoked_entry_ = key;
-            revoked_name_ = name;
-        }
-        refresh();
-    };
-    plugins_tab_.ask(std::move(c));
-}
-
 void ManagerApp::keep_withdrawn(const std::string& hash) {
     // The game writes the file while it runs (one writer, design §15): the overlay offers it there.
     if (game_running(game_)) {
@@ -649,13 +612,15 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
     const fs::path toml = game_ / "anvil" / "anvil.toml";
     bool switches = false;
     bool refused = false;
+    bool halted = false;  // a retired move failed: nothing after it is written
     std::vector<size_t> settings;
-    std::string error;
     std::set<std::string> moved;
-    for (const mui::Edit& e : edits) {
+    // The first refusal is reported; a chain stops there, a reset or an Undo goes on (apply_in_order).
+    mui::apply_in_order(edits, on_refusal, [&](const mui::Edit& e) -> std::string {
         const size_t i = plugin_index(e.plugin);
-        if (i == SIZE_MAX) continue;
+        if (i == SIZE_MAX || halted) return {};
         bool ok = true;
+        std::string error;
         // The next start would first move this plugin's retired settings into
         // anvil.toml (ADR 0013, point 4) and undo a switch saved before it:
         // the move is made now, as that start would make it (ADR 0014),
@@ -679,7 +644,8 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
         }
         if (move_failed != nullptr) {
             failed(move_failed, error);
-            break;
+            halted = true;
+            return {};
         }
         if (e.kind == mui::Edit::Kind::Setting || e.kind == mui::Edit::Kind::ToCustom) {
             ok = apply_setting_edit(plugins_->sources[i], e, error);
@@ -694,7 +660,6 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
             ok = apply_toml_edit(toml, e, i, error);
         }
         if (!ok) {
-            // The first refusal is reported; a chain stops there, a reset or an Undo goes on.
             if (!refused) {
                 const bool setting = e.kind == mui::Edit::Kind::Setting;
                 std::optional<Elevation> retry;
@@ -716,9 +681,10 @@ void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal
                 failed(setting ? tr("The settings were not saved") : tr("anvil.toml was not changed"), error, std::move(retry));
             }
             refused = true;
-            if (on_refusal == mui::OnRefusal::Stop) break;
+            return error.empty() ? std::string("refused") : error;
         }
-    }
+        return {};
+    });
     for (const size_t i : settings) save_plugin_settings(i);
     if (switches) refresh();
 }

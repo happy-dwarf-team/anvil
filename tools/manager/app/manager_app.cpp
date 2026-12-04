@@ -1261,9 +1261,15 @@ void ManagerApp::draw_catalog_tab() {
 
 void ManagerApp::draw_approve_modal() {
     next_modal(40);
-    const bool update = approve_ && approve_->state == ModPluginState::UpdatePending;
-    if (!begin_dialog_captioned("###approve", update ? tr("Plugin update from a mod") : tr("New plugin from a mod"))) return;
-    if (!approve_ || !snapshot_ || !snapshot_->report || !approve_->offered().manifest) {
+    // The question both apps ask (src/ui/plugins_host.hpp): the title, the card, the chips and Details (design §14).
+    std::optional<mui::Confirm> question;
+    if (approve_ && snapshot_ && snapshot_->report && approve_->offered().manifest) {
+        const Manifest& offered = *approve_->offered().manifest;
+        question = mui::approve_confirm(mod_entry_of(*snapshot_->report, *approve_), offered.name.empty() ? offered.id : offered.name,
+                                        shown_origin(approve_->list, approve_->hash));
+    }
+    if (!begin_dialog_captioned("###approve", question ? question->title : std::string())) return;
+    if (!question) {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
@@ -1271,18 +1277,7 @@ void ManagerApp::draw_approve_modal() {
     const cli::GameModPlugin& p = *approve_;
     const cli::CheckReport& offered = p.offered();  // of an update, the new files and not the copy that loads
     const Manifest& m = *offered.manifest;
-    // The prompt decides on a few facts (design §14): the card, the chips, the footer and Details.
-    mui::PluginPrompt prompt;
-    prompt.place = mui::OriginPlace::Prompt;
-    prompt.name = m.name.empty() ? m.id : plugin_text(m.folder, m.name);
-    prompt.version = p.version;
-    if (update) prompt.old_version = p.approved_version;
-    prompt.byline = mui::prompt_byline(join(m.authors), p.mod);
-    prompt.origin = shown_origin(p.list, p.hash);
-    prompt.changes_game = changes_game(m);
-    prompt.modules = m.modules.size();
-    prompt.hooks = offered.has_symbols ? static_cast<size_t>(offered.symbols) : 0;
-    prompt.details = {{tr("ID"), m.id}, {tr("Mod"), mui::mod_detail(p.mod, p.workshop_id)}, {tr("Files hash"), p.hash}};
+    const mui::PluginPrompt& prompt = *question->prompt;
     if (const std::string link = mui::draw_prompt_top(prompt, &approve_ack_); !link.empty()) open_url(link);
     // What stays under the card: a mod that presents itself as another, a conflict, a skip.
     if (catalog_) {
@@ -1311,7 +1306,7 @@ void ManagerApp::draw_approve_modal() {
     }
     if (answer == DialogAnswer::Act) {
         // A listed version approved by hand with the opt-in off: the result offers it (design §14).
-        const bool offer = !snapshot_->report->choices.anvil_toml.trusted_list && mui::list_would_approve(prompt.origin);
+        const bool offer = mui::offers_list(snapshot_->report->choices.anvil_toml.trusted_list, prompt.origin);
         const auto approved = [this, offer, id = p.id, version = p.version] {
             offer_id_ = offer ? id : std::string();
             if (offer) offer_version_ = version;
