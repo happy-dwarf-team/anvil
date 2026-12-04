@@ -590,6 +590,7 @@ struct ChildResult {
     bool pending_left = false;
     std::string journal;  // the start journal once the child (and its helper process) ended
     bool helper = false;  // the child had a helper process
+    ULONGLONG ms = 0;     // from the child's start to its end
 };
 
 ChildResult run_child(const char* mode, const fs::path& dir) {
@@ -622,11 +623,13 @@ ChildResult run_child(const char* mode, const fs::path& dir) {
     }
     PROCESS_INFORMATION pi{};
     r.mode = mode;
+    const ULONGLONG start = GetTickCount64();
     const BOOL started =
         CreateProcessW(nullptr, command.data(), nullptr, nullptr, out != INVALID_HANDLE_VALUE, 0, nullptr, nullptr, &si, &pi);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (!started) return r;
     if (WaitForSingleObject(pi.hProcess, 90000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 99);
+    r.ms = GetTickCount64() - start;
     GetExitCodeProcess(pi.hProcess, &r.exit);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -669,8 +672,14 @@ ChildResult run_child(const char* mode, const fs::path& dir) {
 // failure explains itself (#98).
 void explain(const ChildResult& r) {
     if (g_failures == r.failures_before) return;
-    std::printf("  child %s: exit 0x%08lX, next filter %s, crash folder:%s\n", r.mode.c_str(), r.exit,
+    std::printf("  child %s: exit 0x%08lX after %llu ms, next filter %s, crash folder:%s\n", r.mode.c_str(), r.exit, r.ms,
                 r.next_filter ? "called" : "not called", r.listing.empty() ? " (nothing new)" : r.listing.c_str());
+    // The report's own word on its minidump: where it went, or why there is none.
+    if (const size_t at = r.text.find("Minidump:"); at != std::string::npos) {
+        std::printf("  report: %s\n", r.text.substr(at, r.text.find_first_of("\r\n", at) - at).c_str());
+    } else if (!r.text.empty()) {
+        std::printf("  report: no Minidump line\n");
+    }
     if (!r.output.empty()) std::printf("  child output:\n%s\n", r.output.c_str());
 }
 
