@@ -946,11 +946,7 @@ PlayerSettings parse_player_settings(const SettingsFile& schema, std::string_vie
 PlayerSettings load_player_settings(const SettingsFile& schema, const std::filesystem::path& file) {
     std::string text;
     const PlayerRead read = read_player_text(file, text);
-    if (read == PlayerRead::ok) {
-        PlayerSettings out = parse_player_settings(schema, text);
-        out.file_text = std::move(text);
-        return out;
-    }
+    if (read == PlayerRead::ok) return parse_player_settings(schema, text);
     PlayerSettings out;
     out.values.resize(schema.settings.size());
     if (read == PlayerRead::unreadable) out.warnings.push_back(kUnreadablePlayerFile);
@@ -964,100 +960,6 @@ PlayerFileText read_player_file_text(const std::filesystem::path& file) {
     if (read == PlayerRead::ok) out.text = std::move(text);
     out.unreadable = read == PlayerRead::unreadable;
     return out;
-}
-
-std::string player_settings_text(const SettingsFile& schema, const std::vector<SettingValue>& values) {
-    std::string body;
-    for (const auto& s : schema.settings) {
-        if (s.id >= values.size() || values[s.id] == s.default_value) continue;
-        body += s.name + " = " + setting_toml(s, values[s.id]) + "\n";
-    }
-    if (body.empty()) return {};
-    return "# The player's values of this plugin's settings that differ from the defaults (settings.toml in\n"
-           "# the plugin folder). Anvil rewrites this file when a value changes; edit it while the game is closed.\n" +
-           body;
-}
-
-bool write_player_settings(const SettingsFile& schema, const std::vector<SettingValue>& values,
-                           const std::filesystem::path& file, std::string& error,
-                           const std::optional<std::string>* read_as) {
-    std::string text = player_settings_text(schema, values);
-    std::string old;
-    const PlayerRead read = read_player_text(file, old);
-    // A file that exists but cannot be read (locked, no access, too large)
-    // still holds the player's values: neither replaced nor removed.
-    if (read == PlayerRead::unreadable) {
-        error = shown(file.filename()) + " cannot be read; not rewritten, so the values in it are kept";
-        return false;
-    }
-    const bool had = read == PlayerRead::ok;
-    // Saved by someone else since it was read: writing the values read then
-    // would undo that save without anyone seeing it.
-    if (read_as != nullptr && (had ? !*read_as || **read_as != old : read_as->has_value())) {
-        error = std::string(kPlayerFileChanged) +
-                " (the game or another program saved it); not written, so its values are kept";
-        return false;
-    }
-    toml::table old_table;
-    // A file that does not parse was ignored at the start (every setting has its
-    // default): the player's other values are still in it, which a rewrite from
-    // the values in effect would lose. It stays as it is until the player fixes it.
-    if (had) {
-        try {
-            old_table = toml::parse(old);
-        } catch (const toml::parse_error& e) {
-            error = shown(file.filename()) + " line " + std::to_string(e.source().begin.line) + ": " +
-                    std::string(e.description()) +
-                    "; not rewritten, so the values in it are kept (fix or delete it while the game is closed)";
-            return false;
-        }
-    }
-    // A file of format 2 (ADR 0023) holds the player's own entries over a
-    // profile. This writer saves whole sets by the rules before it and would
-    // keep the marker over them, so the file stays as it is.
-    if (const toml::node* format = old_table.get(kPlayerFormatKey)) {
-        const auto* number = format->as_integer();
-        if (number == nullptr || number->get() != 1) {
-            error = shown(file.filename()) + " has " + std::string(kPlayerFormatKey) +
-                    ", a format this Anvil reads and does not write; not rewritten, so the choices in it are kept";
-            return false;
-        }
-    }
-    // A retired setting's value that did not move at the start (anvil.toml could not be
-    // written) waits in this file for the next start: a rewrite from the schema alone
-    // would drop it, and with it the player's choice of the module's switch.
-    if (!schema.retired.empty() && had) {
-        std::string ignored;
-        if (const std::optional<RetiredMove> move = plan_retired_move(schema, old, ignored)) {
-            std::string kept;
-            for (const RetiredMove::Item& item : move->items) {
-                if (item.turns_off || item.turns_on || item.allows_ironman || item.allows_multiplayer) {
-                    kept += item.name + " = " + item.value + "\n";
-                }
-            }
-            if (!kept.empty()) {
-                text += (text.empty() ? std::string() : std::string("\n")) +
-                        "# Retired settings: the next start moves them into anvil.toml.\n" + kept;
-            }
-        }
-    }
-    // Names this schema does not know are kept as they are: a newer copy of
-    // the plugin may have saved them, and an older copy must not erase them.
-    // Last, since a table among them would take the lines after it.
-    toml::table unknown = old_table;
-    std::vector<std::string> known;
-    for (const auto& [key, node] : unknown) {
-        const std::string name(key.str());
-        if (schema.find(name) != nullptr || schema.find_retired(name) != nullptr) known.push_back(name);
-    }
-    for (const std::string& name : known) unknown.erase(name);
-    if (!unknown.empty()) {
-        std::ostringstream kept;
-        kept << toml::toml_formatter{unknown};
-        text += (text.empty() ? std::string() : std::string("\n")) +
-                "# Not settings of this copy of the plugin; kept for the copy that wrote them.\n" + kept.str() + "\n";
-    }
-    return replace_text_file(file, text, error);
 }
 
 namespace {
