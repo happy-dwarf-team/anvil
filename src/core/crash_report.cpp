@@ -186,9 +186,13 @@ namespace {
 
 // The bytes before `v` end in a call instruction: E8 rel32, FF /2 in its
 // common forms (register, [reg], [reg+disp8], [rip/reg+disp32], with REX).
-bool after_call(uintptr_t v) {
+// The bytes are the game's as it shipped them: after a hooked site whose last
+// stolen instruction is a call, the call stub returns to the end of the
+// stolen bytes, which are the hook's jump now.
+bool after_call(uintptr_t v, const CrashSources& s) {
     uint8_t b[8] = {};
     if (v < 8 || !read_memory(v - 8, b, sizeof(b))) return false;
+    if (s.changes != nullptr) s.changes->shipped_bytes(v - 8, b, sizeof(b));
     const auto call_modrm = [](uint8_t modrm) { return (modrm & 0x38) == 0x10; };
     if (b[3] == 0xE8) return true;                                                          // call rel32
     if (b[2] == 0xFF && call_modrm(b[3]) && ((b[3] >> 6) == 2 || (b[3] & 0xC7) == 0x05)) return true;  // disp32
@@ -204,11 +208,11 @@ bool after_call(uintptr_t v) {
 // A value on the stack that may be a return address.
 bool return_candidate(uintptr_t v, const CrashSources& s) {
     if (v < 0x10000 || (v >> 47) != 0) return false;
-    if (in_image(s, v)) return after_call(v);
+    if (in_image(s, v)) return after_call(v, s);
     void* base = nullptr;
-    if (RtlPcToFileHeader(reinterpret_cast<void*>(v), &base) != nullptr && base != nullptr) return after_call(v);
+    if (RtlPcToFileHeader(reinterpret_cast<void*>(v), &base) != nullptr && base != nullptr) return after_call(v, s);
     AddressAttribution a;
-    return s.changes != nullptr && s.changes->attribute(v, a) && a.role != AddressRole::None && after_call(v);
+    return s.changes != nullptr && s.changes->attribute(v, a) && a.role != AddressRole::None && after_call(v, s);
 }
 
 void load_context(CONTEXT& ctx, const AnvilCpuContext& cpu) {
@@ -288,6 +292,19 @@ size_t walk_stack(const CONTEXT& start, uintptr_t stack_low, uintptr_t stack_hig
         }
         uintptr_t pc = ctx.Rip;
         source = FrameSource::Unwind;
+        if (at.change.role == AddressRole::Stub && at.change.call_return != 0) {
+            // A call stub, which makes a hooked site's call: the game's frame
+            // is under what the stub pushed, and goes on where the callee
+            // returns. From the stub's jump on, that return address is on top
+            // of the stack, as a leaf function's.
+            ctx.Rip = at.change.call_return;
+            ctx.Rsp = rsp + at.change.call_pushed;
+            if (!on_stack(ctx.Rsp)) {
+                scan_from = rsp;
+                break;
+            }
+            continue;
+        }
         if (at.change.role == AddressRole::Trampoline && at.change.original != 0) {
             pc = at.change.original;
             source = FrameSource::Trampoline;
