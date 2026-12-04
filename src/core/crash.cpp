@@ -87,6 +87,7 @@ NtCreateFileFn g_nt_create = nullptr;
 // before the steps that allocate (the minidump, prune, the log line).
 HANDLE g_probe_go = nullptr;  // auto-reset
 HANDLE g_probe_ok = nullptr;  // manual reset
+std::atomic<bool> g_probe_woke{false};  // the probe thread ran since it was asked, before HeapLock
 DWORD g_main_thread = 0;
 const StageText kLoaderStage{"loader", "the loader starting"};
 std::atomic<const StageText*> g_stage{&kLoaderStage};  // set_stage
@@ -193,18 +194,24 @@ HANDLE open_folder(const wchar_t* path) {
 }
 
 // Whether the process heap's lock can be taken now: the probe thread takes
-// and gives it back within `ms`. False when the crashed thread (or anyone)
-// holds it, as at a crash inside HeapAlloc on a corrupted heap.
-bool heap_available(DWORD ms) {
-    if (g_probe_go == nullptr || g_probe_ok == nullptr) return true;  // no probe: as before
+// and gives it back within `ms`. Locked when the crashed thread (or anyone)
+// holds it, as at a crash inside HeapAlloc on a corrupted heap; no answer
+// when the probe thread did not even run in that time.
+enum class HeapCheck { free, locked, no_answer };
+
+HeapCheck check_heap(DWORD ms) {
+    if (g_probe_go == nullptr || g_probe_ok == nullptr) return HeapCheck::free;  // no probe: as before
+    g_probe_woke.store(false);
     ResetEvent(g_probe_ok);
     SetEvent(g_probe_go);
-    return WaitForSingleObject(g_probe_ok, ms) == WAIT_OBJECT_0;
+    if (WaitForSingleObject(g_probe_ok, ms) == WAIT_OBJECT_0) return HeapCheck::free;
+    return g_probe_woke.load() ? HeapCheck::locked : HeapCheck::no_answer;
 }
 
 DWORD WINAPI probe_main(void*) {
     for (;;) {
         WaitForSingleObject(g_probe_go, INFINITE);
+        g_probe_woke.store(true);
         const HANDLE heap = GetProcessHeap();
         if (HeapLock(heap)) HeapUnlock(heap);
         SetEvent(g_probe_ok);
@@ -323,15 +330,20 @@ bool keep_dump(const wchar_t* stem, wchar_t (&name)[80]) {
 // pending-<pid>.dmp, open for the next minidump and deleted when it is closed
 // unless a dump keeps it. Opened with NtCreateFile relative to the crash
 // folder, so the helper can open the next one after a crash without the heap.
-HANDLE open_pending() {
+// `error` gets the NTSTATUS or Windows error of a failure.
+HANDLE open_pending(unsigned long* error = nullptr) {
     wchar_t name[40];
     std::swprintf(name, std::size(name), L"pending-%lu.dmp", GetCurrentProcessId());
     NTSTATUS status = 0;
     const HANDLE file = open_in(g_dir_handle, g_dir, name, GENERIC_READ | GENERIC_WRITE | DELETE,
                                 FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_OVERWRITE_IF, status);
-    if (file == INVALID_HANDLE_VALUE) return file;
+    if (file == INVALID_HANDLE_VALUE) {
+        if (error != nullptr) *error = static_cast<unsigned long>(status);
+        return file;
+    }
     FILE_DISPOSITION_INFO remove{TRUE};  // gone when the process ends, unless a dump is kept
     if (!SetFileInformationByHandle(file, FileDispositionInfo, &remove, sizeof(remove))) {
+        if (error != nullptr) *error = GetLastError();
         CloseHandle(file);
         wchar_t path[MAX_PATH * 2 + 80];
         std::swprintf(path, std::size(path), L"%ls%ls", g_dir, name);
@@ -381,29 +393,43 @@ void rewrite(HANDLE file, std::string_view text) {
 
 // A small minidump of the whole process into the pending file, written from
 // this thread (the crashed one may have no stack left), then kept as
-// <stem>.dmp. `name` gets its name, or stays empty. Guarded on its own: a
-// fault in the dump writer costs only the dump, not the report.
+// <stem>.dmp. `name` gets its name, or stays empty and `why` says why for the
+// report. Guarded on its own: a fault in the dump writer costs only the dump,
+// not the report.
 struct Dump {
     const Request* request;
     char name[80];
+    char why[96];
 };
+
+void dump_failed(Dump& dump, const char* step, unsigned long error) {
+    std::snprintf(dump.why, sizeof(dump.why), "%s (error 0x%08lX)", step, error);
+}
 
 void write_dump(void* argument) {
     auto& dump = *static_cast<Dump*>(argument);
     // With the helper process this thread opened no file of its own at its
     // start: NtCreateFile relative to the crash folder needs no heap.
-    if (g_dump == INVALID_HANDLE_VALUE) g_dump = open_pending();
-    if (g_write_dump == nullptr || g_dump == INVALID_HANDLE_VALUE) return;
+    unsigned long error = 0;
+    if (g_dump == INVALID_HANDLE_VALUE) g_dump = open_pending(&error);
+    if (g_write_dump == nullptr) {
+        std::snprintf(dump.why, sizeof(dump.why), "dbghelp.dll's MiniDumpWriteDump was not found");
+        return;
+    }
+    if (g_dump == INVALID_HANDLE_VALUE) return dump_failed(dump, "its file could not be opened", error);
     // From the start: an earlier report's dump may have failed half-way.
     LARGE_INTEGER start{};
-    if (!SetFilePointerEx(g_dump, start, nullptr, FILE_BEGIN) || !SetEndOfFile(g_dump)) return;
+    if (!SetFilePointerEx(g_dump, start, nullptr, FILE_BEGIN) || !SetEndOfFile(g_dump)) {
+        return dump_failed(dump, "its file could not be emptied", GetLastError());
+    }
     MINIDUMP_EXCEPTION_INFORMATION exception{dump.request->thread, dump.request->pointers, FALSE};
     const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
     wchar_t name[80] = {};
-    if (!g_write_dump(GetCurrentProcess(), GetCurrentProcessId(), g_dump, type, &exception, nullptr, nullptr) ||
-        !keep_dump(g_stem, name)) {
-        return;
+    // MiniDumpWriteDump's last error is an HRESULT.
+    if (!g_write_dump(GetCurrentProcess(), GetCurrentProcessId(), g_dump, type, &exception, nullptr, nullptr)) {
+        return dump_failed(dump, "the minidump writer failed", GetLastError());
     }
+    if (!keep_dump(g_stem, name)) return dump_failed(dump, "its file could not be kept", GetLastError());
     for (size_t i = 0; i + 1 < std::size(dump.name) && name[i] != L'\0'; ++i) dump.name[i] = static_cast<char>(name[i]);
     // The kept dump is closed; a later report gets a pending file of its own.
     CloseHandle(g_dump);
@@ -687,25 +713,34 @@ void write_report(void*) {
     // prune and the log allocate on the process heap. If its lock is held,
     // they would wait for good, and the crashed thread with them for kWaitMs:
     // the report says so and ends here.
-    Dump dump{&request, {}};
+    Dump dump{&request, {}, {}};
     if (dump_by_helper(request, dump)) {
         in.minidump = dump.name;
         in.minidump_by = kByHelperProcess;
         write_again();
     }
-    if (!heap_available(250)) {
+    if (const HeapCheck heap = check_heap(250); heap != HeapCheck::free) {
         if (in.minidump == nullptr) {
-            in.no_minidump = "the process heap was locked at the crash";
+            in.no_minidump = heap == HeapCheck::locked ? "the process heap was locked at the crash"
+                                                       : "the heap check's thread did not run within 250 ms";
             write_again();
         }
         close_reports();
         return;
     }
     unsigned long dump_fault = 0;
-    if (in.minidump == nullptr && call_guarded(&write_dump, &dump, &dump_fault) && dump.name[0] != '\0') {
-        in.minidump = dump.name;
-        in.minidump_by = kByGameProcess;
-        write_again();
+    if (in.minidump == nullptr) {
+        if (!call_guarded(&write_dump, &dump, &dump_fault)) {
+            std::snprintf(dump.why, sizeof(dump.why), "the minidump writer failed with exception 0x%08lX", dump_fault);
+        }
+        if (dump.name[0] != '\0') {
+            in.minidump = dump.name;
+            in.minidump_by = kByGameProcess;
+            write_again();
+        } else if (dump.why[0] != '\0') {
+            in.no_minidump = dump.why;
+            write_again();
+        }
     }
     close_reports();
     prune(kKeep);
