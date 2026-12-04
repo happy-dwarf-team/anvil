@@ -375,11 +375,10 @@ AnvilResult read_province(const WorldLayout& l, std::int32_t id, AnvilGameProvin
         out.values |= bit;
         return read(p + offset, field);
     };
-    if (!value(l.local_autonomy, ANVIL_GAME_PROVINCE_VALUE_LOCAL_AUTONOMY, out.local_autonomy) ||
-        !value(l.devastation, ANVIL_GAME_PROVINCE_VALUE_DEVASTATION, out.devastation) ||
-        !value(l.trade_power, ANVIL_GAME_PROVINCE_VALUE_TRADE_POWER, out.trade_power)) {
-        return ANVIL_ERROR_INTERNAL;
-    }
+#define ANVIL_GAME_PROVINCE_VALUE(field, bit, symbol, offset) \
+    if (!value(l.field, bit, out.field)) return ANVIL_ERROR_INTERNAL;
+#include "values.inc"
+#undef ANVIL_GAME_PROVINCE_VALUE
     if (l.local_autonomy != 0) {
         // As the province's local autonomy getter (province_local_autonomy) gives it: the stored value kept within
         // the minimum and the maximum, the maximum winning.
@@ -450,13 +449,10 @@ AnvilResult read_country(const WorldLayout& l, std::string_view tag, AnvilGameCo
         out.values |= bit;
         return read(country + offset, field);
     };
-    if (!value(l.treasury, ANVIL_GAME_VALUE_TREASURY, out.treasury) ||
-        !value(l.stability, ANVIL_GAME_VALUE_STABILITY, out.stability) ||
-        !value(l.prestige, ANVIL_GAME_VALUE_PRESTIGE, out.prestige) ||
-        !value(l.manpower, ANVIL_GAME_VALUE_MANPOWER, out.manpower) ||
-        !value(l.monthly_income, ANVIL_GAME_VALUE_MONTHLY_INCOME, out.monthly_income)) {
-        return ANVIL_ERROR_INTERNAL;
-    }
+#define ANVIL_GAME_COUNTRY_VALUE(field, bit, symbol, offset) \
+    if (!value(l.field, bit, out.field)) return ANVIL_ERROR_INTERNAL;
+#include "values.inc"
+#undef ANVIL_GAME_COUNTRY_VALUE
     return ANVIL_OK;
 }
 

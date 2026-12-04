@@ -51,12 +51,13 @@ struct WorldLayout {
     std::uint32_t coastal_flags = 0;   // map part: byte
     std::uint32_t coastal_mask = 0;
     std::uint32_t country_state = 0;   // province: pointer to its owner's state; null in a territory
-    // Province values: 0 when absent on this build.
-    std::uint32_t local_autonomy = 0;  // province: fixed point, x 1000, as stored
+    // Province values (values.toml): the offset of each, 0 when absent on this build. Local autonomy is
+    // stored as is and kept within the two bounds below as its getter keeps it.
+#define ANVIL_GAME_PROVINCE_VALUE(field, bit, symbol, offset) std::uint32_t field = 0;
+#include "values.inc"
+#undef ANVIL_GAME_PROVINCE_VALUE
     std::uint32_t autonomy_minimum = 0;  // province: fixed point, what it is kept at or above
     std::uint32_t autonomy_maximum = 0;  // province: fixed point, what it is kept at or below
-    std::uint32_t devastation = 0;     // province: fixed point
-    std::uint32_t trade_power = 0;     // province: fixed point
 
     // Tags: three characters, the country index (int16) above the shift, the
     // kind byte and the valid byte.
@@ -80,11 +81,10 @@ struct WorldLayout {
     std::uint32_t player = 0;    // root: tag
     std::uint32_t observed = 0;  // root: tag
 
-    std::uint32_t treasury = 0;  // country: fixed point, x 1000
-    std::uint32_t stability = 0;
-    std::uint32_t prestige = 0;
-    std::uint32_t manpower = 0;
-    std::uint32_t monthly_income = 0;
+    // Country values (values.toml): the offset of each, a fixed point x 1000; 0 when absent on this build.
+#define ANVIL_GAME_COUNTRY_VALUE(field, bit, symbol, offset) std::uint32_t field = 0;
+#include "values.inc"
+#undef ANVIL_GAME_COUNTRY_VALUE
 
     // Wars: `wars` 0 when absent on this build.
     std::uint32_t wars = 0;           // root: CWar*[]

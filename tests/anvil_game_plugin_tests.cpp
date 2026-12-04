@@ -3664,6 +3664,28 @@ int main(int argc, char** argv) {
             CHECK(moskva.values == (ANVIL_GAME_PROVINCE_VALUE_LOCAL_AUTONOMY | ANVIL_GAME_PROVINCE_VALUE_DEVASTATION |
                                     ANVIL_GAME_PROVINCE_VALUE_TRADE_POWER));
             CHECK(moskva.local_autonomy == 25000 && moskva.devastation == 12500 && moskva.trade_power == 34567);
+            // Every province row of values.toml (values.inc): its symbol mapped and its offset read, with its
+            // bit, which follows the row's place. Each gets a value of its own (within Moskva's autonomy
+            // bounds), then the old one back.
+            {
+                std::uint32_t all = 0, n = 0;
+#define ANVIL_GAME_PROVINCE_VALUE(field, bit, symbol, offset)                                         \
+    {                                                                                                 \
+        const std::int32_t mine = 40000 + 1000 * static_cast<std::int32_t>(n);                        \
+        std::int32_t was = 0;                                                                         \
+        std::memcpy(&was, fake.province(1) + (offset), sizeof was);                                   \
+        FakeWorld::set(fake.province(1), (offset), mine);                                             \
+        AnvilGameProvince row{};                                                                      \
+        row.size = sizeof(row);                                                                       \
+        CHECK(world->province(1, &row) == ANVIL_OK && (row.values & (bit)) != 0 && row.field == mine); \
+        FakeWorld::set(fake.province(1), (offset), was);                                              \
+        CHECK((bit) == (1u << n) && (all & (bit)) == 0);                                              \
+        all |= (bit), ++n;                                                                            \
+    }
+#include "../plugins/anvil-game/src/values.inc"
+#undef ANVIL_GAME_PROVINCE_VALUE
+                CHECK(moskva.values == all);
+            }
             AnvilGameProvince waste{};
             waste.size = sizeof(waste);
             CHECK(world->province(2, &waste) == ANVIL_OK && waste.owner.text[0] == 0 &&
@@ -3723,6 +3745,26 @@ int main(int argc, char** argv) {
                                  ANVIL_GAME_VALUE_MANPOWER | ANVIL_GAME_VALUE_MONTHLY_INCOME));
             CHECK(rus.treasury == 123456 && rus.stability == 2000 && rus.prestige == -5500 && rus.manpower == 25000 &&
                   rus.monthly_income == 9750);
+            // Every country row of values.toml, as the provinces' above.
+            {
+                std::uint32_t all = 0, n = 0;
+#define ANVIL_GAME_COUNTRY_VALUE(field, bit, symbol, offset)                                       \
+    {                                                                                              \
+        const std::int32_t mine = -1000 - 1000 * static_cast<std::int32_t>(n);                     \
+        std::int32_t was = 0;                                                                      \
+        std::memcpy(&was, fake.rus + (offset), sizeof was);                                        \
+        FakeWorld::set(fake.rus, (offset), mine);                                                  \
+        AnvilGameCountry row{};                                                                    \
+        row.size = sizeof(row);                                                                    \
+        CHECK(world->country("RUS", &row) == ANVIL_OK && (row.values & (bit)) != 0 && row.field == mine); \
+        FakeWorld::set(fake.rus, (offset), was);                                                   \
+        CHECK((bit) == (1u << n) && (all & (bit)) == 0);                                           \
+        all |= (bit), ++n;                                                                         \
+    }
+#include "../plugins/anvil-game/src/values.inc"
+#undef ANVIL_GAME_COUNTRY_VALUE
+                CHECK(rus.values == all);
+            }
             AnvilGameCountry other{};
             other.size = sizeof(other);
             CHECK(world->country("TUR", &other) == ANVIL_OK && other.capital == 0 && other.province_count == 0);

@@ -1,0 +1,72 @@
+# anvil-game's value reads: the numbers it takes from a country or a province with one 4-byte read of a
+# fixed point (x 1000) at an offset a getter's bytes give. One row per value, in the order of its bit; rows
+# are only appended, as the structs they fill are (API 2).
+#
+# tools/game-values.py writes from this table the bits and fields of include/anvil/anvil_game.h, the fields of
+# the Rust SDK's Country and Province (sdk/rust/anvil-sdk/src/world.rs) and plugins/anvil-game/src/values.inc,
+# the list the plugin's layout, symbol mapping and reader expand when they are built. The CTest
+# anvil_game_values fails when any of them differs from the table. CONTRIBUTING.md, "Adding a value read",
+# says what else a new row takes.
+#
+# Each row:
+#   name     the field, in AnvilGameCountry or AnvilGameProvince and in the Rust struct;
+#   bit      its bit: ANVIL_GAME_VALUE_<bit> for a country, ANVIL_GAME_PROVINCE_VALUE_<bit> for a province;
+#   symbol   its getter in symbols.toml, whose value `name` (with `is`, the same in every build) is the offset;
+#   c_doc    the header's comment after the field, one string per line;
+#   rust_doc the Rust field's doc comment, one string per line.
+
+[[country]]
+name = "treasury"
+bit = "TREASURY"
+symbol = "country_treasury"
+c_doc = ["x 1000, ducats"]
+rust_doc = ["Ducats."]
+
+[[country]]
+name = "stability"
+bit = "STABILITY"
+symbol = "country_stability"
+c_doc = ["x 1000"]
+rust_doc = ["Stability."]
+
+[[country]]
+name = "prestige"
+bit = "PRESTIGE"
+symbol = "country_prestige"
+c_doc = ["x 1000"]
+rust_doc = ["Prestige."]
+
+[[country]]
+name = "manpower"
+bit = "MANPOWER"
+symbol = "country_manpower"
+c_doc = ["x 1000 of the game's thousands: 25000 is 25 000 men"]
+rust_doc = ["Manpower in the game's thousands: `Milli(25000)` is 25 000 men."]
+
+[[country]]
+name = "monthly_income"
+bit = "MONTHLY_INCOME"
+symbol = "country_monthly_income"
+c_doc = ["x 1000: the income total of the economy view, before expenses, as of the last", "monthly update"]
+rust_doc = ["The income total of the economy view, before expenses, as of the last", "monthly update."]
+
+[[province]]
+name = "local_autonomy"
+bit = "LOCAL_AUTONOMY"
+symbol = "province_local_autonomy"
+c_doc = ["x 1000: as the game shows it, within the province's minimum and maximum"]
+rust_doc = ["Local autonomy as the game shows it (anvil-game 1.27.0; `None` before or on a build without it)."]
+
+[[province]]
+name = "devastation"
+bit = "DEVASTATION"
+symbol = "province_devastation"
+c_doc = ["x 1000, 0 to 100000"]
+rust_doc = ["Devastation (anvil-game 1.27.0)."]
+
+[[province]]
+name = "trade_power"
+bit = "TRADE_POWER"
+symbol = "province_trade_power"
+c_doc = ["x 1000: its trade power in its trade node, as of the game's last update"]
+rust_doc = ["Its trade power in its trade node, as of the game's last update (anvil-game 1.27.0)."]
