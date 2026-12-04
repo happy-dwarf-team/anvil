@@ -283,7 +283,9 @@ involved, so an older Anvil still loads the plugin (anvil#135).
 ## 6. The start record
 
 - The core writes one record per benchmark start and the Manager reads it
-  after the process exits. Each write is atomic. Its location and encoding are
+  while the game runs (to see ready and the end) and after the process exits.
+  Each write is atomic; a replace that a read holds back (the Manager's, a
+  virus scanner's) is tried again for up to 250 ms. Its location and encoding are
   implementation details; the per-plugin files, `anvil.status` and the log are
   not used (the log rotates and contains paths). In Anvil 1.4 it is
   `anvil/data/anvil/benchmark-start.json`, one JSON object with `"format": 1`,
