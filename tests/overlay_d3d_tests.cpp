@@ -167,27 +167,23 @@ size_t frame(IDirect3DDevice9* device, RECT area) {
     return drawn;
 }
 
-// The overlay reads modifiers with GetKeyState, the key state of this thread,
-// while the test sends its keys with SendMessage, which does not change it. A
-// Shift, Ctrl or Alt that the machine's real keyboard (or another program's
-// SendInput) holds can show up there, and a key without modifiers then does
-// not match. Before a test sends keys, its thread's modifiers are set up.
-bool release_modifiers() {
-    BYTE state[256]{};
-    if (!GetKeyboardState(state)) return false;
-    for (const int vk : {VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU,
-                         VK_LWIN, VK_RWIN}) {
-        state[vk] = 0;
-    }
-    return SetKeyboardState(state) != 0;
-}
+// The keyboard the overlay reads. The overlay, and ImGui's Win32 backend built
+// into it, read Shift, Ctrl and Alt with GetKeyState, while the test sends its
+// keys with SendMessage, which leaves that state alone. The test's window is
+// never shown, so its thread never has the keyboard focus, and GetKeyState
+// there followed the machine's own keyboard: a Shift held on it (by a person,
+// or another program's SendInput) read as held right after SetKeyboardState
+// had cleared it, F11 did not match the panel key, and the clicks meant for the
+// panel reached the game. The overlay's import of GetKeyState answers from the
+// test's keyboard instead, where no key is held: a modifier of a case comes as
+// its WM_KEYDOWN, which the overlay tracks itself.
+SHORT WINAPI test_key_state(int) { return 0; }
+void* g_machine_key_state = nullptr;  // the replaced import; the registry writes it while the change lives
 
-// For a failed check: what the overlay would have read.
+// For a failed check: the machine's modifiers, which the overlay no longer reads.
 void print_modifiers() {
-    std::printf("    modifiers: shift %d ctrl %d alt %d (async %d %d %d)\n", GetKeyState(VK_SHIFT) & 0x8000 ? 1 : 0,
-                GetKeyState(VK_CONTROL) & 0x8000 ? 1 : 0, GetKeyState(VK_MENU) & 0x8000 ? 1 : 0,
-                GetAsyncKeyState(VK_SHIFT) & 0x8000 ? 1 : 0, GetAsyncKeyState(VK_CONTROL) & 0x8000 ? 1 : 0,
-                GetAsyncKeyState(VK_MENU) & 0x8000 ? 1 : 0);
+    std::printf("    the machine's modifiers: shift %d ctrl %d alt %d\n", GetAsyncKeyState(VK_SHIFT) & 0x8000 ? 1 : 0,
+                GetAsyncKeyState(VK_CONTROL) & 0x8000 ? 1 : 0, GetAsyncKeyState(VK_MENU) & 0x8000 ? 1 : 0);
 }
 
 D3DPRESENT_PARAMETERS parameters(HWND window) {
@@ -261,6 +257,12 @@ int main(int argc, char** argv) {
         std::printf("%d checks, %d failed\n", g_checks, g_failures);
         return 1;
     }
+    run("overlay: reads the test's keyboard, not the machine's", [&] {
+        const HMODULE plugin = overlay.record != nullptr ? overlay.record->dll() : nullptr;
+        CHECK(plugin != nullptr &&
+              changes.replace_import(changes.add_owner("test keyboard"), plugin, "USER32.dll", "GetKeyState",
+                                     reinterpret_cast<void*>(&test_key_state), &g_machine_key_state) == ChangeStatus::Ok);
+    });
 
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = game_window_proc;
@@ -302,7 +304,6 @@ int main(int argc, char** argv) {
         // F11 alone, so the test needs no modifier keys held.
         AnvilControlResult result{};
         CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
-        CHECK(release_modifiers());
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, middle);
@@ -357,7 +358,6 @@ int main(int argc, char** argv) {
     run("overlay: a press on the panel released after the panel closed gives the mouse capture back", [&] {
         AnvilControlResult result{};
         CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
-        CHECK(release_modifiers());
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         for (int i = 0; i < 3; ++i) frame(device, middle);
         RECT client{};
@@ -535,7 +535,6 @@ int main(int argc, char** argv) {
         const auto* input = static_cast<const AnvilInputService*>(bus.get_service(ANVIL_INPUT_SERVICE, ANVIL_INPUT_SERVICE_VERSION));
         CHECK(input != nullptr && input->size == sizeof(AnvilInputService) && ANVIL_INPUT_HAS(input, held));
         if (input == nullptr) return;
-        CHECK(release_modifiers());
         static std::vector<AnvilInputEvent> got;
         const AnvilInputHandler handler = [](void*, const AnvilInputEvent* e) { got.push_back(*e); };
         const int64_t ctrl_k = 'K' | ANVIL_INPUT_CTRL;
@@ -624,7 +623,6 @@ int main(int argc, char** argv) {
         // The panel is open: ImGui's DX9 backend is on `device` and holds a reference to it.
         AnvilControlResult result{};
         CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
-        CHECK(release_modifiers());
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, middle);
