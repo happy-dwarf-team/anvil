@@ -5589,9 +5589,10 @@ int main(int argc, char** argv) {
         fake_wars = 0;
         game.set_date(date + kDay);
         frame(game.app, 1);
-        const bool white = campaign.size() == 3 && campaign[0].rfind("day 1 ", 0) == 0 &&
+        // The fake list empties, so its other war ends that day too, after the peace.
+        const bool white = campaign.size() == 4 && campaign[0].rfind("day 1 ", 0) == 0 &&
                            campaign[1] == "peace TUR RUS flags=2 terms=0 war=" + std::to_string(great) &&
-                           campaign[2] == "war ended Great War RUS TUR";
+                           campaign[2] == "war ended Great War RUS TUR" && campaign[3] == "war ended Small TUR RUS";
         CHECK(white);
         if (!white) {
             for (const std::string& e : campaign) std::printf("    heard: %s\n", e.c_str());
