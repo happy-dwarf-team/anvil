@@ -1994,6 +1994,27 @@ build."eu4-1.37.5-steam-win64" = { rva = 0xD678A0 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0xD66050 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0xD66050 }
 
+# STOP: the explore command's validity check refuses mission 0, and the game
+# ends a unit's mission with its stop-mission command (0x70 bytes, as the
+# explore command), which the siege panel's Cancel and the AI's sea
+# exploration build in place: the unit, its id, the reason (Cancel: 0x36, the
+# land button's), and post. Found in GOG 1.37.5.2, matched by bytes on Steam
+# 1.37.5 and GOG 1.37.5.0 (anvil#787).
+[symbol.stop_mission_command]
+sha256 = "D011A92DF4C4A471DD91623C1FB271AAEC6DA46E11AAE557F731795354EFA45F"
+size = 95
+any = [17, 18, 19, 20, 75, 76, 77, 78]
+memory = "code"
+signature = "void* (void* command)"
+values.unit = { at = 38, size = 1, is = 0x50 }
+values.unit_id = { at = 82, size = 1, is = 0x58 }
+values.reason = { at = 88, size = 1, is = 0x60 }
+values.agent = { at = 93, size = 1, is = 0x64 }
+note = "the stop-mission command's default constructor: no unit, reason 1; the caller then sets the unit (a pointer), its id (8 bytes) and the reason (1 byte); `agent` (8 bytes) is the last field"
+build."eu4-1.37.5-steam-win64" = { rva = 0xD6CD30 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xD6B4E0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xD6B4E0 }
+
 [symbol.explore_land_reason]
 sha256 = "977C67C5B3A28B1F86369A100F3367BD08DCD824A816D64DCFC8117EB4794B77"
 size = 29
@@ -2008,7 +2029,7 @@ build."eu4-1.37.5.0-gog-win64" = { rva = 0x147F768 }
 [symbol.explore_button]
 memory = "code"
 values.game = { at = 57, size = 4 }
-values.size = { at = 73, size = 4, is = 0x70B9 }
+values.size = { at = 74, size = 4, is = 0x70 }
 note = "the land-explore button's action: the session's game and its session, as the drill button, then operator new(0x70)"
 
 [symbol.explore_button.build."eu4-1.37.5-steam-win64"]

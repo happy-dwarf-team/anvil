@@ -77,6 +77,11 @@ public:
     // The game's explore command (explore_command) for the unit: `mission` the game's EXPLORATION_MISSIONS,
     // `target` the land-explore button's (the unit's province) or 0.
     virtual void* make_explore(const CommandUnit& unit, std::int32_t mission, std::int32_t target) = 0;
+    // EXPLORE STOP: the game's stop-mission command for the unit, as the panels' Cancel
+    // builds it (the explore command's own check refuses mission 0, anvil#787), and
+    // whether this build has it.
+    virtual void* make_stop(const CommandUnit& unit) = 0;
+    virtual bool stop_declared() = 0;
     // The game's move command of the unit to `province`, as a right-click builds it.
     virtual void* make_move(const CommandUnit& unit, std::int32_t province, bool clear_previous) = 0;
     // The command's own IsValid, which the right-click asks before posting.

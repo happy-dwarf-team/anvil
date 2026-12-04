@@ -1412,10 +1412,14 @@ struct FakeCommands final : anvil_game::CommandBackend {
     void* make_explore(const anvil_game::CommandUnit& u, int32_t mission, int32_t target) override {
         return make("explore " + hex(u.object) + " " + std::to_string(mission) + " " + std::to_string(target));
     }
+    bool stop_present = true;  // false: the build lacks the stop-mission command
+    void* make_stop(const anvil_game::CommandUnit& u) override { return make("stop " + hex(u.object)); }
+    bool stop_declared() override { return stop_present; }
     void* make_move(const anvil_game::CommandUnit& u, int32_t province, bool clear_previous) override {
         return make("move " + hex(u.object) + " " + std::to_string(province) + (clear_previous ? "" : " queue"));
     }
     std::vector<int32_t> illegal;  // provinces the fake's IsValid refuses
+    std::vector<std::string> invalid;  // commands it refuses, by their text
     int32_t province_limit = 4942;  // as vanilla's map: ids 1 .. 4941
     bool province_exists(int32_t province) override { return province > 0 && province < province_limit; }
     // Map areas by province (0: none), and the areas the game says no to.
@@ -1438,6 +1442,7 @@ struct FakeCommands final : anvil_game::CommandBackend {
     }
     bool valid(void* command) override {
         const std::string& what = made[reinterpret_cast<uintptr_t>(command) - 1];
+        if (std::find(invalid.begin(), invalid.end(), what) != invalid.end()) return false;
         for (const int32_t p : illegal) {
             if (what.find(" " + std::to_string(p)) != std::string::npos) return false;
         }
@@ -1478,7 +1483,14 @@ void* fake_command_free(void* command, unsigned flags) {
     std::free(command);
     return command;
 }
-uintptr_t g_command_vtable[1] = {reinterpret_cast<uintptr_t>(&fake_command_free)};
+// Slot 8 (+0x40): the command's IsValid, as a move or a stop is asked before it is posted.
+bool g_command_valid = true;
+bool fake_command_is_valid(void*) {
+    g_game_commands.calls.push_back("valid");
+    return g_command_valid;
+}
+uintptr_t g_command_vtable[9] = {reinterpret_cast<uintptr_t>(&fake_command_free), 0, 0, 0, 0, 0, 0, 0,
+                                 reinterpret_cast<uintptr_t>(&fake_command_is_valid)};
 void* fake_command_new(size_t size) {
     char text[16];
     std::snprintf(text, sizeof text, "new %zx", size);
@@ -1600,6 +1612,14 @@ void* fake_merge_command(void* command, const void* list) {
         std::memcpy(&node, reinterpret_cast<const void*>(node + 0x10), sizeof node);
     }
     g_game_commands.calls.push_back(text + " (" + std::to_string(count) + ")");
+    return command;
+}
+// stop_mission_command (0xD6CD30), the default constructor: no unit, reason 1.
+void* fake_stop_command(void* command) {
+    g_game_commands.calls.push_back("stop");
+    auto* bytes = static_cast<uint8_t*>(command);
+    std::memset(bytes + 0x50, 0, 0x20);
+    bytes[0x60] = 1;
     return command;
 }
 bool fake_command_post(void* session, void* command) {
@@ -2378,17 +2398,32 @@ int main(int argc, char** argv) {
         c.explore = ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE;
         CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1);
         CHECK(game.made.back() == "explore 1003 4 0");
-        // Stop: only the units that explore.
+        // Stop: only the units that explore, each with the game's stop-mission command (the
+        // explore command's own check refuses mission 0, anvil#787), asked first as a move is.
         std::vector<AnvilGameUnitRef> all = {armies[0], armies[1], navies[0], navies[1]};
         c = command(ANVIL_GAME_COMMAND_EXPLORE, all);
         c.explore = ANVIL_GAME_EXPLORE_STOP;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 2);
-        CHECK(game.made.size() == 4 && game.made[2] == "explore 1002 0 0" && game.made[3] == "explore 1004 0 0");
+        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 2 && out.refused == 0);
+        CHECK(game.made.size() == 4 && game.made[2] == "stop 1002" && game.made[3] == "stop 1004");
+        CHECK(game.submitted.size() == 4 && game.submitted[3] == 3);
+        // One the game's check refuses (a fleet whose exploration cannot be cancelled): freed, not posted.
+        game.invalid = {"stop 1004"};
+        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.refused == 1 && out.skipped == 2);
+        CHECK(game.made.size() == 6 && game.destroyed == std::vector<int>{5} && game.submitted.back() == 4);
+        game.invalid.clear();
         // Wrong kinds and values: nothing made.
         const auto refused = [&](AnvilGameCommand bad, AnvilResult expected) {
             const size_t before = game.made.size();
             return poster.post(game, self, &bad, &out) == expected && game.made.size() == before;
         };
+        // A build without the stop-mission command: STOP is not declared, the rest still goes.
+        game.stop_present = false;
+        CHECK(refused(c, ANVIL_ERROR_NOT_DECLARED));
+        game.stop_present = true;
+        // Running out of memory while building one: nothing more is built.
+        game.memory = 0;
+        CHECK(poster.post(game, self, &c, &out) == ANVIL_ERROR_OUT_OF_MEMORY && out.posted == 0);
+        game.memory = -1;
         c = command(ANVIL_GAME_COMMAND_EXPLORE, navies);
         c.explore = ANVIL_GAME_EXPLORE_LAND;
         CHECK(refused(c, ANVIL_ERROR_INVALID_ARGUMENT));
@@ -2421,8 +2456,9 @@ int main(int argc, char** argv) {
         game.illegal = {52};
         c.province = 52;
         const size_t submitted = game.submitted.size();
+        const size_t destroyed = game.destroyed.size();
         CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 2);
-        CHECK(game.submitted.size() == submitted && game.destroyed.size() == 2);
+        CHECK(game.submitted.size() == submitted && game.destroyed.size() == destroyed + 2);
         c.province = 0;
         CHECK(refused(c, ANVIL_ERROR_INVALID_ARGUMENT));
         // A province the map does not have (a mod's 5075 on a 4942-province map): the game
@@ -2785,7 +2821,7 @@ int main(int argc, char** argv) {
         start.add(gp_toml);
         start.add(plugin_toml("other"));
         start.make();
-        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 226);
+        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 227);
         AnvilPlugin* p = start.load(ANVIL_GAME_ID);
         CHECK(p != nullptr);
         if (p == nullptr) return;
@@ -5641,7 +5677,7 @@ int main(int argc, char** argv) {
             bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION));
         CHECK(commands != nullptr && ANVIL_GAME_COMMANDS_HAS(commands, post));
         CHECK(contains(log, "anvil-game: service anvil-game.commands v1 to v3: drill yes, merge yes, split yes, "
-                            "event option yes, speed yes, explore yes (sea and coast yes), move yes, areas yes"));
+                            "event option yes, speed yes, explore yes (sea and coast yes, stop yes), move yes, areas yes"));
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, 1) == commands);
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, 2) == commands);
         if (commands == nullptr) return;
@@ -5664,6 +5700,7 @@ int main(int argc, char** argv) {
         jump(0xD671A0, reinterpret_cast<const void*>(&fake_drill_command));
         jump(0xD63680, reinterpret_cast<const void*>(&fake_split_command));
         jump(0xD5FF20, reinterpret_cast<const void*>(&fake_merge_command));
+        jump(0xD6CD30, reinterpret_cast<const void*>(&fake_stop_command));
         jump(0x10BC2D0, reinterpret_cast<const void*>(&fake_option_selected));
         // The idler's game (+0x330 on Steam) and its session (+0x370), with the hot-join flag at +0x7D7.
         alignas(8) static uint8_t application[0x400] = {};
@@ -5747,6 +5784,42 @@ int main(int argc, char** argv) {
             CHECK(g_game_commands.calls.size() == 4 && g_game_commands.calls[3] == "free 1");
             g_game_commands.allowed = true;
             g_game_commands.calls.clear();
+
+            // Stop the navy's sea exploration: the stop-mission command with the navy, its id and the
+            // land button's reason 0x36, as the siege panel's Cancel builds it; asked, then posted.
+            alignas(8) static uint8_t exploring[0x10] = {};
+            static uintptr_t exploring_vtable[11] = {};
+            image.put(0x1761F78, {0xB8, 0x05, 0x00, 0x00, 0x00, 0xC3});  // mov eax,5 (EXPLORE); ret
+            exploring_vtable[10] = image.address(0x1761F78);
+            FakeWorld::set(exploring, 0, reinterpret_cast<uintptr_t>(exploring_vtable));
+            FakeWorld::set(fake.navy, 0x1F8, reinterpret_cast<uintptr_t>(exploring));
+            AnvilGameUnitRef fleet[1] = {navy};
+            AnvilGameCommand stop{};
+            stop.size = sizeof(stop);
+            stop.type = ANVIL_GAME_COMMAND_EXPLORE;
+            stop.explore = ANVIL_GAME_EXPLORE_STOP;
+            stop.count = 1;
+            stop.units = fleet;
+            CHECK(commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 0 &&
+                  out.refused == 0);
+            CHECK((g_game_commands.calls == std::vector<std::string>{"new 70", "stop", "valid", "post " + session_text}));
+            if (!g_game_commands.posted.empty()) {
+                const void* made = g_game_commands.posted.back();
+                CHECK(at_offset<uintptr_t>(made, 0x50) == reinterpret_cast<uintptr_t>(fake.navy));
+                CHECK(at_offset<uint64_t>(made, 0x58) == FakeWorld::kNavyId);
+                CHECK(at_offset<uint8_t>(made, 0x60) == 0x36);
+            }
+            g_game_commands.calls.clear();
+            // Its IsValid says no: freed through slot 0, not posted.
+            g_command_valid = false;
+            CHECK(commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1);
+            CHECK((g_game_commands.calls == std::vector<std::string>{"new 70", "stop", "valid", "free 1"}));
+            g_command_valid = true;
+            g_game_commands.calls.clear();
+            // An idle navy is skipped, nothing built.
+            FakeWorld::set(fake.navy, 0x1F8, reinterpret_cast<uintptr_t>(fake.idle));
+            CHECK(commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 0 && out.skipped == 1);
+            CHECK(g_game_commands.calls.empty());
 
             // Nothing reaches the game: a navy with an army, a foreign or gone unit, a hot-join, a suspended caller.
             refs[1] = navy;
