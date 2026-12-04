@@ -388,7 +388,8 @@ status = "checked"
 "Runs in normal games and multiplayer." = { text = "Działa w zwykłych grach i w grze wieloosobowej.", status = "draft" }
 "Runs in normal games, ironman and multiplayer." = { text = "Działa w zwykłych grach, w trybie ironman i w grze wieloosobowej.", status = "draft" }
 "Runs in normal games." = { text = "Działa w zwykłych grach.", status = "draft" }
-"Safe mode: the last {0} starts ended before the game was ready." = "Tryb awaryjny: ostatnie uruchomienia ({0}) skończyły się, zanim gra była gotowa."
+"Safe mode: the last {0} starts failed." = { text = "Tryb awaryjny: ostatnie uruchomienia ({0}) się nie powiodły.", status = "draft" }
+"The last {0} starts failed: this start leaves out only {1}." = { text = "Ostatnie uruchomienia ({0}) się nie powiodły: to uruchomienie pomija tylko {1}.", status = "draft" }
 "Saves made with Mei may show garbled text in {0}." = "Zapisy zrobione z Mei mogą pokazywać w {0} nieczytelny tekst."
 "Send ({0})" = "Wyślij ({0})"
 "Send uploads this report to bench.happydwarf.dev, run on Cloudflare. Cloudflare sees your IP address for rate limiting; it is not stored. The server adds only the day it received the report, and keeps reports for 24 months. To have this report deleted, send its series id {0} to {1}." = "Wyślij przesyła ten raport do bench.happydwarf.dev, działającego na Cloudflare. Cloudflare widzi twój adres IP na potrzeby ograniczania liczby zapytań; nie jest on zapisywany. Serwer dodaje tylko dzień otrzymania raportu i przechowuje raporty przez 24 miesiące. Żeby usunąć ten raport, wyślij identyfikator jego serii {0} na adres {1}."
@@ -458,7 +459,9 @@ status = "checked"
 "The game ran, but Anvil did not load." = "Gra działała, ale Anvil się nie załadował."
 "The game restarts." = { text = "Gra uruchamia się ponownie.", status = "draft" }
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "Zainstalowany Anvil jest nowszy: instalacja tego cofnęłaby go do {0}. Użyj zamiast tego Managera z nowszego wydania."
-"The last {0} starts ended before the game was ready, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "Ostatnie uruchomienia ({0}) skończyły się, zanim gra była gotowa, więc to uruchomienie ładuje tylko standardowe wtyczki Anvila. Następne znowu załaduje wszystkie wtyczki."
+"The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "Ostatnie uruchomienia ({0}) się nie powiodły, więc to uruchomienie ładuje tylko standardowe wtyczki Anvila. Następne znowu załaduje wszystkie wtyczki.", status = "draft" }
+"{0} plugin left out after failed starts|{0} plugins left out after failed starts" = { text = "{0} wtyczka pominięta po nieudanych uruchomieniach|{0} wtyczki pominięte po nieudanych uruchomieniach|{0} wtyczek pominiętych po nieudanych uruchomieniach", status = "draft" }
+"The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "Ostatnie uruchomienia ({0}) się nie powiodły, a awaria nastąpiła w tych wtyczkach, więc to uruchomienie pomija tylko je. Pozostałe wtyczki się ładują, a następne uruchomienie znowu załaduje wszystkie.", status = "draft" }
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = { text = "Lista z GitHuba nie przeszła sprawdzenia podpisu przez Anvila, więc nie została użyta.", status = "draft" }
 "The list from GitHub, read with the release check." = "Lista z GitHuba, wczytana razem ze sprawdzeniem wydań."
 "The list from GitHub." = "Lista z GitHuba."
@@ -826,7 +829,7 @@ status = "checked"
 "{0} differs" = "{0} się różni"
 "{0} does not belong to Anvil" = "{0} nie należy do Anvila"
 "{0} does not load" = "{0} się nie ładuje"
-"{0} earlier start ended before the game was ready.|{0} earlier starts ended before the game was ready." = { text = "{0} wcześniejsze uruchomienie skończyło się, zanim gra była gotowa.|{0} wcześniejsze uruchomienia skończyły się, zanim gra była gotowa.|{0} wcześniejszych uruchomień skończyło się, zanim gra była gotowa.", status = "draft" }
+"{0} earlier start failed.|{0} earlier starts failed." = { text = "{0} wcześniejsze uruchomienie się nie powiodło.|{0} wcześniejsze uruchomienia się nie powiodły.|{0} wcześniejszych uruchomień się nie powiodło.", status = "draft" }
 "{0} enabled ({1} local, counted only), about {2} files and {3} MB" = "włączone: {0} (lokalne: {1}, tylko liczone), około {2} plików i {3} MB"
 "{0} enabled mods have a plugin '{1}' ({2}) and none is approved for it, so none loads; approve the one to use" = "Włączone mody mające wtyczkę „{1}” ({2}): {0}, i żaden nie jest dla niej zatwierdzony, więc żadna się nie ładuje; zatwierdź tę, której chcesz używać"
 "{0} found" = { text = "znaleziono: {0}", status = "draft" }

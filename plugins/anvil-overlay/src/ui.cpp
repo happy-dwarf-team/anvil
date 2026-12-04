@@ -1163,7 +1163,8 @@ void run_action(const Notice& notice, const NoticeAction& action) {
     }
     s.panel_open.store(true);
     Ui& u = ui();
-    u.requested_tab = notice.id == "crash" || (notice.id == "safe-mode" && u.crash) ? Tab::Crash : Tab::Plugins;
+    const bool safe_start = notice.id == "safe-mode" || notice.id == "safe-start";
+    u.requested_tab = notice.id == "crash" || (safe_start && u.crash) ? Tab::Crash : Tab::Plugins;
     refresh(true);
     // Review opens the first plugin of its row.
     if (!action.plugin.empty()) u.plugins_tab.selected = action.plugin;
@@ -1460,13 +1461,17 @@ void draw_status_lines() {
     if (any_panel) draw_panel_switches();
     draw_restart_button();
     draw_restart();
+    const std::vector<std::string> left_out = s.safe_mode ? std::vector<std::string>{} : left_out_after_crash(u.plugins);
     if (s.safe_mode) {
-        anvil::ui::banner("safe-mode", Tone::Bad,
-                          trf("Safe mode: the last {0} starts ended before the game was ready.", {std::to_string(s.unfinished_starts)}));
+        anvil::ui::banner("safe-mode", Tone::Bad, trf("Safe mode: the last {0} starts failed.", {std::to_string(s.unfinished_starts)}));
+    } else if (!left_out.empty()) {
+        std::string ids;
+        for (const std::string& id : left_out) ids += (ids.empty() ? "" : ", ") + id;
+        anvil::ui::banner("safe-start", Tone::Warn,
+                          trf("The last {0} starts failed: this start leaves out only {1}.", {std::to_string(s.unfinished_starts), ids}));
     } else if (s.unfinished_starts > 0) {
         anvil::ui::banner("unfinished", Tone::Warn,
-                          trn("{0} earlier start ended before the game was ready.|{0} earlier starts ended before the game was ready.",
-                              static_cast<long long>(s.unfinished_starts)));
+                          trn("{0} earlier start failed.|{0} earlier starts failed.", static_cast<long long>(s.unfinished_starts)));
     }
     if (u.latest && s.anvil_version != nullptr && anvil::net::newer_release(u.latest->tag, s.anvil_version)) {
         anvil::ui::begin_banner("release", Tone::Info);

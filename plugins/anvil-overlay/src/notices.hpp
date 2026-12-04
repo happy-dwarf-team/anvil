@@ -38,7 +38,7 @@ struct NoticeRow {
 };
 
 struct Notice {
-    // Stable: "safe-mode", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
+    // Stable: "safe-mode", "safe-start", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
     // "plugins-look-quiet", "release-question", "release" (release.hpp), "ironman", "multiplayer".
     std::string id;
     NoticeKind kind = NoticeKind::Info;
@@ -89,8 +89,12 @@ struct StartFacts {
     bool list_failed = false;
     bool can_restart = false;  // anvil-game has restart(): [Restart game...]
 };
+// The plugins this start left out because a crash of the failed starts before
+// it was in them (a safe start with plugins off, design §10), in list order.
+std::vector<std::string> left_out_after_crash(const std::vector<PluginRow>& plugins);
+
 // The notices the start knows at once, shown when the game is ready: safe
-// mode, a new crash, an unknown game build, the plugins that wait for this
+// mode or a safe start with plugins off, a new crash, an unknown game build, the plugins that wait for this
 // build and those that were not loaded. They need only `safe_mode`,
 // `unfinished_starts`, `plugins` and `crash`.
 std::vector<Notice> known_notices(const StartFacts& facts);
