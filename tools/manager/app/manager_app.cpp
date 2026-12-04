@@ -133,19 +133,6 @@ bool is_standard(const Package& package, const std::string& id) {
     return std::find(package.standard_plugins.begin(), package.standard_plugins.end(), id) != package.standard_plugins.end();
 }
 
-// What a module (ADR 0011) does to the game and which opt-ins it offers; the
-// the overlay says the same.
-std::string module_summary(const Manifest& plugin, const Module& m, const std::string& name) {
-    const std::string label = name.empty() ? module_key(plugin, m) : name + " (" + module_key(plugin, m) + ")";
-    if (!m.affects_gameplay) return trf("{0}: does not change the game.", {label});
-    const bool ironman = m.allow_ironman == Allow::OptIn, multiplayer = m.allow_multiplayer == Allow::OptIn;
-    if (ironman && multiplayer) return trf("{0}: changes the game; you can allow it in ironman and multiplayer.", {label});
-    if (ironman) return trf("{0}: changes the game; you can allow it in ironman, not in multiplayer.", {label});
-    if (multiplayer) return trf("{0}: changes the game; you can allow it in multiplayer, not in ironman.", {label});
-    return trf("{0}: changes the game; suspended in ironman and multiplayer.", {label});
-}
-
-// A plugin changes the game when it says so or when any of its modules does.
 // The screenshot mode's stand-in for the team's list (--origin): each case
 // of the origin card, until the list's reader fills them (ADR 0016).
 std::optional<mui::OriginFacts> sample_origin(std::string_view name) {
@@ -185,6 +172,7 @@ std::optional<mui::OriginFacts> sample_origin(std::string_view name) {
     return o;
 }
 
+// A plugin changes the game when it says so or when any of its modules does.
 bool changes_game(const Manifest& m) {
     return m.affects_gameplay ||
            std::any_of(m.modules.begin(), m.modules.end(), [](const Module& mod) { return mod.affects_gameplay; });

@@ -35,6 +35,7 @@ order: what does this do to my game, is it on now, and when does my change take 
   |---|---|---|
   | on / off | the player's switch for a plugin or a module | enabled, active, checked |
   | changes the game | `affects_gameplay = true` | gameplay plugin (in player text) |
+  | its own claim | what a plugin outside the team's list declares about itself ("Its own claim: doesn't change the game") | unverified, self-declared |
   | kept out of this game | suspended by the ironman or multiplayer rule | disabled, blocked |
   | allowed in ironman / multiplayer | the player's opt-in | whitelisted, permitted |
   | at the next start | takes effect when EU4 starts again | after restart, on reload |
@@ -328,7 +329,12 @@ settled it is variant B5 of `tools/manager/prototype/module-switches.html` on th
   version (an update as "2.3.0 → 2.4.0"), "by {authors} · from the mod {mod}", the origin card
   (§2), fact chips ("Changes the game" or "Doesn't change the game", the number of modules
   and of game hooks) and one quiet footer line with a PC icon, "Plugins run inside the game
-  with full access to your PC.", which replaces the native-code banner. The ID, the mod with
+  with full access to your PC.", which replaces the native-code banner. Whether it changes
+  the game is a fact only where the team stands behind it, a version on the team's list or a
+  plugin that comes with Anvil; for any other plugin, a withdrawn or known-harmful version
+  included, the chip says whose statement it is: "Its own claim: changes the game" or "Its
+  own claim: doesn't change the game", whose tooltip says that nobody checked it and that
+  Anvil doesn't keep such a plugin out of ironman and multiplayer. The ID, the mod with
   its Workshop item and the full folder hash fold into "Details". The plugin's description
   and its modules are in the Plugins detail, not in the prompt. The buttons follow §4.
 - An update waiting for approval shows the same above the plugin's normal controls, with

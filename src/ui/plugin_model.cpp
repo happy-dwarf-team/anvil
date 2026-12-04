@@ -231,6 +231,11 @@ OriginCase origin_case(const OriginFacts& o) {
 
 bool advises_against(const OriginFacts& o) { return o.blocked.has_value() || o.withdrawn.has_value(); }
 
+bool team_backs_claims(const OriginFacts& o) {
+    const OriginCase which = origin_case(o);
+    return which == OriginCase::Listed || which == OriginCase::Standard;
+}
+
 std::string repository_name(std::string_view repository) {
     for (const std::string_view host : {"https://github.com/", "https://www.github.com/"}) {
         if (!repository.starts_with(host)) continue;

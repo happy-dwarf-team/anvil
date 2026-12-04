@@ -214,6 +214,8 @@ status = "checked"
 "It's not a safety guarantee: plugins run with full access to your PC." = { text = "To nie gwarancja bezpieczeństwa: wtyczki działają z pełnym dostępem do twojego PC.", status = "draft" }
 "Its author keeps it out of ironman." = { text = "Autor nie dopuszcza tego do trybu ironman.", status = "draft" }
 "Its author keeps it out of multiplayer." = { text = "Autor nie dopuszcza tego do gry wieloosobowej.", status = "draft" }
+"Its own claim: changes the game" = { text = "Według samej wtyczki: zmienia grę", status = "draft" }
+"Its own claim: doesn't change the game" = { text = "Według samej wtyczki: nie zmienia gry", status = "draft" }
 "Its settings and data stay." = { text = "Jej ustawienia i dane zostają.", status = "draft" }
 "Its settings are changed in the first entry of {0}, under \"{1}\"." = { text = "Jej ustawienia zmienia się w pierwszym wpisie {0}, w sekcji „{1}”.", status = "draft" }
 "Keep it" = { text = "Zachowaj", status = "draft" }
@@ -279,6 +281,7 @@ status = "checked"
 "Nobody can check what this plugin does." = { text = "Nikt nie może sprawdzić, co robi ta wtyczka.", status = "draft" }
 "Nobody can check what this plugin does. Only approve it if you trust where you got it." = { text = "Nikt nie może sprawdzić, co robi ta wtyczka. Zatwierdź ją tylko, jeśli ufasz jej źródłu.", status = "draft" }
 "Nobody can check what this plugin does. Only install it if you trust where you got it." = { text = "Nikt nie może sprawdzić, co robi ta wtyczka. Zainstaluj ją tylko, jeśli ufasz jej źródłu.", status = "draft" }
+"Nobody has checked this. Anvil doesn't keep it out of ironman and multiplayer." = { text = "Nikt tego nie sprawdził. Anvil nie wyklucza jej z ironmana ani z gry wieloosobowej.", status = "draft" }
 "None." = "Brak."
 "Normal games" = { text = "Zwykłe gry", status = "draft" }
 "Not a plugin zip" = "To nie jest zip wtyczki"
@@ -880,12 +883,7 @@ status = "checked"
 "{0}, needed by {1}" = { text = "{0}, potrzebna dla {1}", status = "draft" }
 "{0}, {1} logical cores, {2} GB of memory" = "{0}, rdzenie logiczne: {1}, pamięć: {2} GB"
 "{0}, {1} of {2} extra starts used, target {3} valid warm starts without and with the plugin each." = { text = "{0}, wykorzystane dodatkowe uruchomienia: {1} z {2}, cel: {3} poprawnych ciepłych startów osobno bez wtyczki i z nią.", status = "draft" }
-"{0}: changes the game; suspended in ironman and multiplayer." = { text = "{0}: zmienia grę; w trybie ironman i grach wieloosobowych jest wstrzymany.", status = "draft" }
-"{0}: changes the game; you can allow it in ironman and multiplayer." = { text = "{0}: zmienia grę; możesz go dopuścić do trybu ironman i gier wieloosobowych.", status = "draft" }
-"{0}: changes the game; you can allow it in ironman, not in multiplayer." = { text = "{0}: zmienia grę; możesz go dopuścić do trybu ironman, ale nie do gier wieloosobowych.", status = "draft" }
-"{0}: changes the game; you can allow it in multiplayer, not in ironman." = { text = "{0}: zmienia grę; możesz go dopuścić do gier wieloosobowych, ale nie do trybu ironman.", status = "draft" }
 "{0}: disabled from the next start" = "{0}: wyłączona od następnego uruchomienia"
-"{0}: does not change the game." = { text = "{0}: nie zmienia gry.", status = "draft" }
 "{0}: failed: {1}" = "{0}: błąd: {1}"
 "{0}: {2} (now {1})" = { text = "{0}: {2} (teraz {1})", status = "draft" }
 "{0}; the approved {1} is gone (no approved copy)" = "{0}; zatwierdzonej wersji {1} już nie ma (brak zatwierdzonej kopii)"

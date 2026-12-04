@@ -262,10 +262,17 @@ std::string mod_detail(const std::string& mod, const std::string& workshop_id) {
 
 std::vector<FactChip> prompt_chips(const PluginPrompt& p) {
     std::vector<FactChip> chips;
+    // Whose statement it is: the team's for a listed version or a plugin of
+    // Anvil's, else the plugin's own claim, which nobody checked.
+    const bool backed = team_backs_claims(p.origin);
     if (p.changes_game) {
-        chips.push_back(FactChip{tr("Changes the game"), true, tr("Kept out of ironman and multiplayer unless you allow it there.")});
-    } else {
+        chips.push_back(FactChip{backed ? tr("Changes the game") : tr("Its own claim: changes the game"), true,
+                                 tr("Kept out of ironman and multiplayer unless you allow it there.")});
+    } else if (backed) {
         chips.push_back(FactChip{tr("Doesn't change the game"), false, {}});
+    } else {
+        chips.push_back(FactChip{tr("Its own claim: doesn't change the game"), false,
+                                 tr("Nobody has checked this. Anvil doesn't keep it out of ironman and multiplayer.")});
     }
     if (p.modules > 0) chips.push_back(FactChip{trn("{0} module|{0} modules", static_cast<long long>(p.modules)), false, {}});
     if (p.hooks > 0) {
