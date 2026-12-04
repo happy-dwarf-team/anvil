@@ -341,6 +341,81 @@ void plugin_inventory_tests() {
         fs::remove_all(dir);
     });
 
+    run("plugin inventory: a selector the plugin did not have at the last start leaves the player's choices in effect (#773)", [] {
+        const fs::path dir = fresh("anvil-inventory-new-selector");
+        const fs::path anvil = dir / "anvil";
+        const fs::path user = dir / "user";
+        const fs::path folder = anvil / "plugins" / "bellows";
+        // The version of the plugin that adds a settings profile, over the player's files of the version before:
+        // one value, and the module 'fast' switched off.
+        write(folder / "plugin.toml", plugin_toml("bellows", "settings = \"settings.toml\"\n"
+                                                             "\n[[modules]]\nid = \"fast\"\nname = \"Fast\"\naffects_gameplay = false\n"));
+        write(folder / "bellows.dll", "MZ");
+        write(folder / "settings.toml",
+              "[setting.profile]\ntype = \"profile\"\nlabel = \"Settings profile\"\n\n[profile.default]\nlabel = \"Default\"\n\n"
+              "[setting.budget_mb]\ntype = \"int\"\ndefault = 1024\nmin = 64\nmax = 8192\nlabel = \"Budget\"\n");
+        const fs::path player = anvil / "data" / "bellows" / "settings.toml";
+        const fs::path record = anvil / "data" / "anvil" / "last-start.toml";
+        const std::string toml_before = "enabled = true\ndisabled_modules = [\"bellows.fast\"]\n";
+        write(player, "budget_mb = 4096\n");
+        write(anvil / "anvil.toml", toml_before);
+        fs::create_directories(user / "mod");
+        enable_mods(user, {});
+        const auto text_of = [](const fs::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        const auto last_start = [](const std::string& anvil_version, const std::string& id, const std::string& more) {
+            return "format = 1\nanvil = \"" + anvil_version + "\"\n[profiles]\n\"" + id + "\" = { selected = \"auto\", resolved = \"default\"" +
+                   more + " }\n";
+        };
+        // What the next start gives: 'fast' on or off, the budget, and whether the player's values wait for Custom.
+        const auto start_gives = [&](bool fast_on, int64_t budget, bool waits) {
+            const PluginInventory inventory = take_inventory(anvil, user, GameImage{});
+            const PlayerChoices choices = read_player_choices(inventory);
+            const StartPlan plan = plan_start(inventory, choices, {});
+            const PlannedPlugin* p = plan.find("bellows");
+            if (p == nullptr || !p->effective || !p->profile) return false;
+            return p->modules_on == std::vector<bool>{fast_on} && p->effective->values.back().integer == budget &&
+                   p->effective->has_set_aside == waits && p->profile->custom() == !waits &&
+                   choices.earlier_selectors.contains("bellows") == waits;
+        };
+        // No record of a last start: as far as Anvil knows the plugin had no selector.
+        CHECK(start_gives(false, 4096, false));
+        // 1.28's record without the plugin in [profiles]: it had no selector at that start.
+        write(record, last_start("1.28.0", "other", ""));
+        CHECK(start_gives(false, 4096, false));
+        // With the plugin there, 1.28 held the value and the entry for Custom (ADR 0023, point 12).
+        write(record, last_start("1.28.0", "bellows", ""));
+        CHECK(start_gives(true, 1024, true));
+        // A record of 1.29 comes from a start that read the file as it is (a benchmark start writes no file,
+        // a write can fail): the next start does not take the values away.
+        write(record, last_start("1.29.0", "bellows", ", base = \"auto\""));
+        CHECK(start_gives(false, 4096, false));
+
+        // The first start writes the file in format 2 and leaves the entry of anvil.toml, a pin, where it is.
+        write(record, last_start("1.28.0", "other", ""));
+        const PluginInventory inventory = take_inventory(anvil, user, GameImage{});
+        const PlayerChoices choices = read_player_choices(inventory);
+        const StartPlan plan = plan_start(inventory, choices, {});
+        const PlayerFilesOutcome done = carry_out_player_files(plan, choices, anvil);
+        CHECK(text_of(player) == "# bellows: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n"
+                                 "budget_mb = 4096\n");
+        CHECK(text_of(anvil / "anvil.toml") == toml_before);
+        CHECK(done.notes.size() == 1 && done.notes[0].plugin == "bellows" &&
+              done.notes[0].message.find("settings.toml is now format 2: 2 own choices on Automatic 'default', in effect as before "
+                                         "(the plugin had no settings profile at the last start); backup in data/anvil/backup/20") !=
+                  std::string::npos);
+        // From then on the file says it, whatever the record has.
+        write(record, last_start("1.28.0", "bellows", ""));
+        const PluginInventory again = take_inventory(anvil, user, GameImage{});
+        const StartPlan second = plan_start(again, read_player_choices(again), {});
+        const PlannedPlugin* bellows = second.find("bellows");
+        CHECK(second.writes.empty() && bellows != nullptr && bellows->effective && bellows->effective->own == 2 &&
+              bellows->modules_on == std::vector<bool>{false} && bellows->effective->values.back().integer == 4096);
+        fs::remove_all(dir);
+    });
+
     run("plugin inventory: entry, symbols and settings names outside the ANSI code page are read as UTF-8", [] {
         // Japanese names fit no Western or Central European code page: read through it,
         // the entry was not found and generic_string() threw out of the whole start-up.

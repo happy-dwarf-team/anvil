@@ -374,10 +374,15 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
     }
 
     // Format 1, or no file. Without a selector the file's values are the
-    // player's own and the lists are pins. So they are for a plugin with a
-    // selector and no file, unless 1.28 could have left the entries.
-    const bool as_1_28_kept_it = selector != nullptr && (file.read == PlayerFile::Read::Ok || inputs.earlier_start);
+    // player's own and the lists are pins. With one, 1.28 kept them as a
+    // custom set where the file names a profile, or where the plugin had its
+    // selector at the last start of an Anvil before 1.29. A plugin whose
+    // selector is new since then is read as one without: until now its values
+    // and list entries were in effect (#773).
+    const bool names_profile = file.read == PlayerFile::Read::Ok && !file.selector.empty();
+    const bool as_1_28_kept_it = selector != nullptr && (names_profile || inputs.earlier_selector);
     if (!as_1_28_kept_it) {
+        s.selector_is_new = selector != nullptr && file.read == PlayerFile::Read::Ok;
         s.own.values = file.own.values;
         s.own.kept_values = file.own.kept_values;
         for (size_t i = 0; i < modules; ++i) {

@@ -40,6 +40,11 @@ std::string profile_words(const PlayerState& state) {
 std::string read_as_words(const PlayerState& state) {
     const size_t own = state.own_count();
     if (!state.has_selector) return plural(own, "own choice", "own choices");
+    // A plugin whose selector is new had no Custom: its values and switches were simply in effect.
+    if (own != 0 && state.selector_is_new) {
+        return plural(own, "own choice", "own choices") + " on " + profile_words(state) +
+               ", in effect as before (the plugin had no settings profile at the last start)";
+    }
     if (own != 0) return "Custom was " + plural(own, "own choice", "own choices") + " on " + profile_words(state);
     if (state.set_aside && !state.set_aside->empty()) {
         return profile_words(state) + ", with " + plural(state.set_aside->count(), "choice", "choices") + " set aside for Custom";

@@ -20,6 +20,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace anvil;
@@ -175,14 +176,15 @@ struct Read {
     EffectiveChoices effective;
 };
 
-Read read(const Case& c, const std::vector<PlaysetMod>& mods, bool earlier_start = true,
+// `earlier_selector`: the last start was an Anvil before 1.29 and the plugin had its selector at it.
+Read read(const Case& c, const std::vector<PlaysetMod>& mods, bool earlier_selector = true,
           const std::optional<std::string>& environment = std::nullopt) {
     Read r;
     r.file = parse_player_file(*c.schema, plugin(), c.text);
     PlayerInputs inputs;
     inputs.lists = &c.anvil_toml;
     inputs.recorded = &c.recorded;
-    inputs.earlier_start = earlier_start;
+    inputs.earlier_selector = earlier_selector;
     inputs.mods = &mods;
     r.state = read_player_state(*c.schema, plugin(), r.file, inputs);
     r.effective = effective_choices(*c.schema, plugin(), r.state, environment);
@@ -296,6 +298,63 @@ std::vector<Case> released_shapes() {
     add("chooser: a profile the plugin no longer declares", chooser(), "profile = \"gone\"\nbudget_mb = 4096\n");
     add("chooser: the selector is not a string", chooser(), "profile = 3\n");
     return cases;
+}
+
+// The files of a plugin without a selector, read by the version of it that has
+// one: the selector is new since the last start (the amendment of ADR 0023).
+std::vector<Case> selector_is_new_shapes() {
+    std::vector<Case> cases;
+    for (const Case& c : released_shapes()) {
+        if (c.schema == &plain()) cases.push_back({c.name, &chooser(), c.text, c.anvil_toml, c.recorded});
+    }
+    return cases;
+}
+
+// The second case of the rule the migration is held to: what the player's file
+// and the lists said stays in effect, and where they were silent the profile
+// underneath decides.
+bool said_stays(const Case& c, const std::vector<PlaysetMod>& mods) {
+    const Case without{c.name, &plain(), c.text, c.anvil_toml, c.recorded};
+    const Earlier before = earlier(without, mods);
+    const PlayerSettings said = parse_player_settings(plain(), c.text.value_or(""));
+    const Read now = read(c, mods, false);
+    const std::string underneath = now.effective.underneath;
+    const std::vector<SettingValue> under = profile_values(chooser(), underneath, underneath);
+    const std::vector<bool> under_modules = profile_modules_on(chooser(), plugin(), underneath);
+    const auto in = [](const std::vector<std::string>& list, const std::string& key) {
+        return std::find(list.begin(), list.end(), key) != list.end();
+    };
+    bool ok = !now.state.set_aside && now.state.base == "auto";
+    if (!ok) std::printf("  %s: read as a custom set 1.28 kept\n", c.name);
+    for (const Setting& s : plain().settings) {
+        const Setting& with = *chooser().find(s.name);
+        const SettingValue& expected = said.values[s.id] ? before.values[s.id] : under[with.id];
+        if (!same_value(s, now.effective.values[with.id], expected)) {
+            std::printf("  %s: %s is neither what the file said nor the profile's\n", c.name, s.name.c_str());
+            ok = false;
+        }
+    }
+    for (size_t i = 0; i < plugin().modules.size(); ++i) {
+        const std::string key = module_key(plugin(), plugin().modules[i]);
+        // The lists said it, or a retired value of the file did: one in an `on` list leaves no entry behind
+        // for a module that is on by default, and is still the player's word against a profile that has it off.
+        bool was_said = in(before.anvil_toml.enabled_modules, key) || in(before.anvil_toml.disabled_modules, key);
+        for (const RetiredMove::Item& item : now.file.retired) {
+            const bool moved_before = std::find(c.recorded.begin(), c.recorded.end(), MovedRetired{item.name, item.value}) != c.recorded.end();
+            was_said = was_said || (item.module == plugin().modules[i].id && (item.turns_on || item.turns_off) && !moved_before);
+        }
+        if (now.effective.modules_on[i] != (was_said ? before.modules[i] : under_modules[i])) {
+            std::printf("  %s: module %s is neither what the lists said nor the profile's\n", c.name, plugin().modules[i].id.c_str());
+            ok = false;
+        }
+    }
+    bool grants = in(c.anvil_toml.allow_ironman, "bellows.calls");
+    for (const RetiredGrant& g : now.state.grants) grants = grants || (g.module == "calls" && g.ironman);
+    if (grants != in(before.anvil_toml.allow_ironman, "bellows.calls")) {
+        std::printf("  %s: the ironman opt-in of calls differs from 1.28\n", c.name);
+        ok = false;
+    }
+    return ok;
 }
 
 }  // namespace
@@ -443,6 +502,37 @@ void player_state_tests() {
         CHECK(r.effective.modules_on[kBig] && !r.effective.modules_on[kCalls]);
         CHECK(r.effective.profile->selected == "custom" && r.effective.profile->resolved == "custom" && r.effective.own == 2 &&
               r.effective.underneath == "default");
+    });
+
+    run("player state: a selector the plugin did not have at the last start leaves the player's choices in effect (#773)", [&] {
+        // The file and the list entries of a plugin without a selector, read by the version that has one.
+        const Case c{"", &chooser(), "budget_mb = 4096\n", lists({"big"}, {"fast"}), {}};
+        Read r = read(c, no_mods, false);
+        CHECK(r.state.selector_is_new && r.state.migrates && r.state.base == "auto" && !r.state.set_aside && r.state.dropped_pins.empty());
+        CHECK(own_value(chooser(), r.state.own, "budget_mb") == 4096 && r.state.own.count() == 1);
+        CHECK(r.state.pins[kBig] == std::optional<bool>(true) && r.state.pins[kFast] == std::optional<bool>(false) && !r.state.pins[kCalls]);
+        CHECK(value(chooser(), r.effective, "budget_mb") == 4096 && r.effective.modules_on[kBig] && !r.effective.modules_on[kFast]);
+        CHECK(r.effective.profile->selected == "custom" && r.effective.underneath == "default" && r.effective.own == 3 &&
+              r.effective.differs == 3);
+        // Had the plugin its selector at the last start of 1.28, the same file waited for Custom (point 12).
+        r = read(c, no_mods, true);
+        CHECK(!r.state.selector_is_new && r.state.set_aside && r.state.set_aside->count() == 3 && r.effective.own == 0);
+        CHECK(value(chooser(), r.effective, "budget_mb") == 1024 && !r.effective.modules_on[kBig] && r.effective.modules_on[kFast]);
+        // A file that names a profile was written under a selector, whatever the record of the last start has.
+        r = read({"", &chooser(), "profile = \"mt3\"\nbudget_mb = 512\n", lists({}, {"calls"}), {}}, no_mods, false);
+        CHECK(!r.state.selector_is_new && r.state.base == "mt3" && r.state.set_aside && r.effective.own == 0 &&
+              r.state.dropped_pins == std::vector<std::string>{"calls"});
+        r = read({"", &chooser(), "profile = \"custom\"\ninterval_ms = 5\n", {}, {}}, no_mods, false);
+        CHECK(!r.state.selector_is_new && r.state.own.count() == 1 && r.effective.profile->selected == "custom");
+        // A retired value is the switch it was, over the entry anvil.toml has for the module.
+        r = read({"", &chooser(), "fast_mode = \"off\"\ncalls_ironman = true\n", lists({"fast"}, {}), {}}, no_mods, false);
+        CHECK(r.state.own.modules[kFast] == std::optional<bool>(false) && !r.effective.modules_on[kFast] &&
+              r.state.dropped_pins == std::vector<std::string>{"fast"} && r.state.grants.size() == 1 && !r.state.set_aside);
+        // Every file of a plugin without a selector: what it said stays, and the profile decides the rest.
+        for (const Case& shape : selector_is_new_shapes()) {
+            CHECK(said_stays(shape, no_mods));
+            CHECK(said_stays(shape, with_mt3));
+        }
     });
 
     run("player state: format 2 holds the player's own entries over the profile (points 1, 3 and 6)", [&] {
@@ -598,11 +688,11 @@ struct Folder {
     fs::path toml() const { return anvil / "anvil.toml"; }
     PlayerSaveTarget target() const { return {player(), toml(), nullptr, nullptr, {}}; }
     // The state as a start reads it from the files.
-    PlayerState state(const SettingsFile& schema, const std::vector<PlaysetMod>& mods, bool earlier_start = false) const {
+    PlayerState state(const SettingsFile& schema, const std::vector<PlaysetMod>& mods, bool earlier_selector = false) const {
         const AnvilSettings lists = read_anvil_settings(toml());
         PlayerInputs inputs;
         inputs.lists = &lists;
-        inputs.earlier_start = earlier_start;
+        inputs.earlier_selector = earlier_selector;
         inputs.mods = &mods;
         return read_player_state(schema, plugin(), load_player_file(schema, plugin(), player()), inputs);
     }
@@ -657,9 +747,13 @@ void player_save_tests() {
     const std::vector<PlaysetMod> with_mt3 = {mt3_mod()};
 
     run("player save: every released shape is in effect as before once it is written as format 2 (point 12)", [&] {
-        for (const Case& c : released_shapes()) {
+        // Each shape as 1.28 left it, then the files of a plugin whose selector is new (the amendment).
+        std::vector<std::pair<Case, bool>> shapes;
+        for (const Case& c : released_shapes()) shapes.push_back({c, true});
+        for (const Case& c : selector_is_new_shapes()) shapes.push_back({c, false});
+        for (const auto& [c, earlier_selector] : shapes) {
             for (const std::vector<PlaysetMod>* mods : {&no_mods, &with_mt3}) {
-                const Read before = read(c, *mods);
+                const Read before = read(c, *mods, earlier_selector);
                 // The first write names what leaves anvil.toml; until that write of anvil.toml the entries do not count.
                 const std::string committed = player_file_text(*c.schema, plugin(), before.state);
                 const Case half{c.name, c.schema, committed.empty() ? std::optional<std::string>() : committed, c.anvil_toml, {}};
@@ -920,6 +1014,29 @@ void player_save_tests() {
         // Without the mod the same file is the same two choices over the other profile.
         const EffectiveChoices other = effective_choices(chooser(), plugin(), f.state(chooser(), no_mods, false));
         CHECK(other.underneath == "default" && other.own == 2 && value(chooser(), other, "budget_mb") == 1024 && !other.modules_on[kCalls]);
+    });
+
+    run("player save: the file of a plugin whose selector is new is written as the player's own (#773)", [&] {
+        const Folder f("new-selector");
+        const std::string toml_before = "enabled = true\ndisabled_modules = [\"bellows.fast\"]\n";
+        write_text(f.player(), "budget_mb = 4096\n");
+        write_text(f.toml(), toml_before);
+        PlayerState s = f.state(chooser(), no_mods, false);
+        const EffectiveChoices before = effective_choices(chooser(), plugin(), s);
+        CHECK(s.selector_is_new && s.migrates && s.own_count() == 2 && !before.modules_on[kFast] &&
+              value(chooser(), before, "budget_mb") == 4096);
+        const PlayerSave saved = save_player_state(chooser(), plugin(), s, f.target());
+        CHECK(saved.saved && saved.error.empty() && !s.needs_write());
+        CHECK(file_text(f.player()) == "# bellows: your own choices. Anvil Manager and the overlay write this file.\n"
+                                       "anvil-format = 2\nbudget_mb = 4096\n");
+        // The entry of anvil.toml is a pin and stays where it is.
+        CHECK(file_text(f.toml()) == toml_before);
+        CHECK(saved.notes.size() == 1 &&
+              has(saved.notes[0].message, "settings.toml is now format 2: 2 own choices on Automatic 'default', in effect as before "
+                                          "(the plugin had no settings profile at the last start); backup in data/anvil/backup/20"));
+        const PlayerState again = f.state(chooser(), no_mods, false);
+        CHECK(same_effect(chooser(), before, effective_choices(chooser(), plugin(), again)) && !again.needs_write() &&
+              !again.selector_is_new);
     });
 
     run("player save: a retired value's opt-in reaches anvil.toml before the file loses the value (point 11)", [&] {

@@ -114,10 +114,13 @@ struct PlayerInputs {
     // The plugin's entries of retired-moved.toml (releases before ADR 0023):
     // such a value is in anvil.toml already and is not applied again.
     const std::vector<MovedRetired>* recorded = nullptr;
-    // last-start.toml says the last start was an Anvil before 1.29. It
-    // matters for one case: a plugin with a selector, no file and list
-    // entries, which 1.28 held as a custom set that was not in use.
-    bool earlier_start = false;
+    // last-start.toml says the last start was an Anvil before 1.29 and the
+    // plugin had its selector at it (an entry in [profiles]). Then 1.28 held
+    // the values of a file without a selector line, and the list entries, as
+    // a custom set that was not in use (point 12). Without it they were in
+    // effect, as for a plugin without a selector, and stay so (the amendment
+    // of ADR 0023: a selector the plugin did not have at the last start).
+    bool earlier_selector = false;
     // The enabled mods, for what Automatic gives.
     const std::vector<PlaysetMod>* mods = nullptr;
 };
@@ -134,6 +137,10 @@ struct PlayerState {
     // The file on disk is not format 2, or holds something the next write
     // rewrites (a retired switch): saving this state migrates it.
     bool migrates = false;
+    // A format 1 file without a selector line, of a plugin that has a
+    // selector now, was read as for a plugin without one (see
+    // PlayerInputs::earlier_selector). For the log.
+    bool selector_is_new = false;
     // The profile under the player's layer as saved: "auto" or a profile's
     // id; "" without a selector.
     std::string base;
