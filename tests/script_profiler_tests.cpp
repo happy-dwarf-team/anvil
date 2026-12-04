@@ -267,6 +267,8 @@ struct PanelRowCopy {
     uint32_t kind;
     std::string label, value;
     uint64_t id;
+    uint32_t state;
+    std::vector<std::string> cells;
 };
 std::vector<PanelRowCopy> g_rows;
 int g_set_rows_calls = 0;  // every set_rows, to tell a panel never republished from one with other rows
@@ -283,7 +285,10 @@ AnvilResult fake_set_rows(AnvilPanel*, const AnvilPanelRow* rows, uint32_t count
     ++g_set_rows_calls;
     g_rows.clear();
     for (uint32_t i = 0; i < count; ++i) {
-        g_rows.push_back({rows[i].kind, rows[i].label ? rows[i].label : "", rows[i].value ? rows[i].value : "", rows[i].id});
+        PanelRowCopy copy{rows[i].kind, rows[i].label ? rows[i].label : "", rows[i].value ? rows[i].value : "", rows[i].id,
+                          rows[i].state, {}};
+        for (uint32_t c = 0; c < rows[i].cell_count; ++c) copy.cells.push_back(rows[i].cells[c]);
+        g_rows.push_back(std::move(copy));
     }
     return ANVIL_OK;
 }
@@ -298,6 +303,27 @@ AnvilResult fake_show(AnvilPanel*, int shown) {
 }
 int fake_shown(const AnvilPanel*) { return g_shown; }
 const char* fake_language() { return "en"; }
+AnvilPanelEventHandler g_event = nullptr;
+void* g_event_context = nullptr;
+uint32_t g_refresh_ms = 0;
+AnvilResult fake_on_event(AnvilPanel*, AnvilPanelEventHandler handler, void* context) {
+    g_event = handler;
+    g_event_context = context;
+    return ANVIL_OK;
+}
+AnvilResult fake_set_refresh(AnvilPanel*, uint32_t interval_ms) {
+    g_refresh_ms = interval_ms;
+    return ANVIL_OK;
+}
+// What the overlay delivers on the main thread: the panel shown or hidden, a refresh.
+void panel_event(uint32_t kind) {
+    if (g_event == nullptr) return;
+    AnvilPanelEvent e{};
+    e.size = sizeof(e);
+    e.kind = kind;
+    e.panel = reinterpret_cast<AnvilPanel*>(0x1234);
+    g_event(g_event_context, &e);
+}
 
 const PanelRowCopy* row_labelled(const std::string& prefix) {
     for (const PanelRowCopy& r : g_rows) {
@@ -572,7 +598,14 @@ void owner_tests() {
         CHECK(has("Start") && has("Measure 30 days") && !has("Stop"));
         CHECK(has("Last measurement", "30 days (1719.3.18 to 1719.4.16), 0.0 s") && has("Saved to logs\\x.csv"));
         CHECK(has("Triggers", "11 \xC2\xB5s in 21 calls") && has("Effects", "3.00 ms in 1 calls"));
-        CHECK(has("No owner found \xC2\xB7 trigger", "6.10 \xC2\xB5s, 3 calls, mean 2.03 \xC2\xB5s, max 5.00 \xC2\xB5s"));
+        // Each list's rows are a table: a header, then owner, time, calls, mean and max.
+        const auto columns = [&](const std::string& label, const std::vector<std::string>& cells, std::uint32_t state) {
+            return std::any_of(rows.begin(), rows.end(), [&](const sp::PanelRow& p) {
+                return p.kind == 7 && p.label == label && p.cells == cells && p.state == state;
+            });
+        };
+        CHECK(columns("Owner", {"Time", "Calls", "Mean", "Max"}, 1));
+        CHECK(columns("No owner found \xC2\xB7 trigger", {"6.10 \xC2\xB5s", "3", "2.03 \xC2\xB5s", "5.00 \xC2\xB5s"}, 0));
         CHECK(has("Event test_events.1 \xC2\xB7 trigger") && !has("Event test_events.1 \xC2\xB7 mean_time_to_happen"));
         CHECK(has("Event test_events.1 \xC2\xB7 immediate") && has("Scripted triggers", "1.00 \xC2\xB5s in 3 calls") &&
               has("Scripted trigger my_scripted"));
@@ -672,6 +705,8 @@ int main(int argc, char** argv) {
     panels.show = fake_show;
     panels.shown = fake_shown;
     panels.language = fake_language;
+    panels.on_event = fake_on_event;
+    panels.set_refresh = fake_set_refresh;
     CHECK(bus.register_service("anvil-overlay", ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION, &panels) == ANVIL_OK);
     const fs::path data = fs::temp_directory_path() / ("anvil-script-profiler-tests-" + std::to_string(GetCurrentProcessId()));
     AnvilPlugin* plugin = nullptr;
@@ -698,7 +733,10 @@ int main(int argc, char** argv) {
         AnvilPlugin* p = start.load("anvil-script-profiler");
         CHECK(p != nullptr && changes.count(p->owner) == 0);
         if (p == nullptr) return;
-        CHECK(g_title == "Script profiler" && g_shown == 0 && g_click != nullptr);
+        CHECK(g_title == "Script profiler" && g_shown == 0 && g_click != nullptr && g_event != nullptr);
+        // Hidden: no rows and no refresh until the modder shows the window.
+        CHECK(g_set_rows_calls == 0 && g_refresh_ms == 0);
+        panel_event(ANVIL_PANEL_EVENT_SHOWN);
         CHECK_PANEL(row_labelled("Load a game to measure.") != nullptr && button("Start") == 0);
         CHECK(contains(log, "anvil-script-profiler: idle: no hooks until a profiling span starts in the panel (9 owner "
                             "classes known)"));
@@ -770,6 +808,7 @@ int main(int argc, char** argv) {
         CHECK(changes.count(plugin->owner) == 0);
         click("Start");
         CHECK_PANEL(changes.count(plugin->owner) == 3 && button("Stop") != 0);
+        CHECK(g_refresh_ms == 1000);  // a REFRESH each second during the span
         CHECK(contains(log, "anvil-script-profiler: profiling span started: hooks on and_trigger_evaluate, "
                             "effect_execute and scripted_trigger_evaluate"));
         g_evaluated = g_executed = 0;
@@ -777,8 +816,13 @@ int main(int argc, char** argv) {
         CHECK(g_evaluated == 15 && g_executed == 1);  // 5 x (trigger + nested), 2 potentials, the limit, the scripted, the aspect
         day();
         day();
+        // The days reach the panel at its REFRESH, not at each day.
+        CHECK_PANEL(row_labelled("State")->value.rfind("Measuring: 0 days", 0) == 0);
+        panel_event(ANVIL_PANEL_EVENT_REFRESH);
+        CHECK_PANEL(row_labelled("State")->value.rfind("Measuring: 2 days", 0) == 0);
         click("Stop");
         CHECK_PANEL(changes.count(plugin->owner) == 0 && button("Start") != 0);
+        CHECK(g_refresh_ms == 0);
         CHECK(any_starts(log, "anvil-script-profiler: profiling span ended (complete): 2 days"));
         const auto files = csv_files();
         CHECK(files.size() == 1);
@@ -851,6 +895,25 @@ int main(int argc, char** argv) {
         CHECK(!files.empty() && read_text(files.back()).find(" status=interrupted_session ") != std::string::npos);
         session(ANVIL_GAME_SESSION_STARTED, 1);
         CHECK_PANEL(row_labelled("In multiplayer the measurement slows your game down") != nullptr && button("Start") != 0);
+    });
+
+    run("profiler plugin: a hidden window gets no rows; showing it fills them", [&] {
+        panel_event(ANVIL_PANEL_EVENT_HIDDEN);
+        const int calls = g_set_rows_calls;
+        const auto before = csv_files();
+        click("Start");  // the lab's control file can start a span while the window is hidden
+        play();
+        day();
+        panel_event(ANVIL_PANEL_EVENT_REFRESH);
+        CHECK(changes.count(plugin->owner) == 3 && g_set_rows_calls == calls);
+        panel_event(ANVIL_PANEL_EVENT_SHOWN);
+        CHECK_PANEL(g_set_rows_calls == calls + 1 && button("Stop") != 0 &&
+                    row_labelled("State")->value.rfind("Measuring: 1 days", 0) == 0);
+        click("Stop");
+        CHECK_PANEL(changes.count(plugin->owner) == 0 && button("Start") != 0 && g_refresh_ms == 0);
+        for (const auto& f : csv_files()) {
+            if (std::find(before.begin(), before.end(), f) == before.end()) fs::remove(f, ignored);
+        }
     });
 
     if (g_failures) {

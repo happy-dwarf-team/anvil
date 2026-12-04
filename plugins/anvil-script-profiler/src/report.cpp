@@ -188,6 +188,14 @@ std::vector<PanelRow> panel_rows(const PanelState& st, const Report* last, const
         r.kind = 3;
         rows.push_back(std::move(r));
     };
+    const auto columns = [&](std::string label, std::vector<std::string> cells, bool header = false) {
+        PanelRow r;
+        r.kind = 7;
+        r.label = std::move(label);
+        r.cells = std::move(cells);
+        r.state = header ? 1 : 0;
+        rows.push_back(std::move(r));
+    };
     const std::string seconds = fmt("%.1f", st.seconds_so_far);
     if (st.measuring) {
         text(t("State"), st.days_to_measure > 0
@@ -242,6 +250,7 @@ std::vector<PanelRow> panel_rows(const PanelState& st, const Report* last, const
         text(effects ? t("Effects") : scripted ? t("Scripted triggers") : t("Triggers"),
              t.f("{0} in {1} calls", {format_ms(ms_of(ticks, f)), format_count(calls)}));
         const std::size_t n = std::min(list->size(), st.top);
+        if (n > 0) columns(t("Owner"), {t("Time"), t("Calls"), t("Mean"), t("Max")}, true);
         for (std::size_t i = 0; i < n; ++i) {
             const Row& r = (*list)[i];
             std::string label = t(kind_text(r.kind));
@@ -251,10 +260,9 @@ std::vector<PanelRow> panel_rows(const PanelState& st, const Report* last, const
             }
             if (!r.role.empty()) label += " \xC2\xB7 " + r.role;
             const double ms = ms_of(r.ticks, f);
-            text(std::move(label),
-                 t.f("{0}, {1} calls, mean {2}, max {3}",
-                     {format_ms(ms), format_count(r.calls),
-                      format_ms(r.calls ? ms / static_cast<double>(r.calls) : 0.0), format_ms(ms_of(r.max, f))}));
+            columns(std::move(label), {format_ms(ms), format_count(r.calls),
+                                       format_ms(r.calls ? ms / static_cast<double>(r.calls) : 0.0),
+                                       format_ms(ms_of(r.max, f))});
         }
     }
     return rows;

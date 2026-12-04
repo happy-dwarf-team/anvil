@@ -12,6 +12,10 @@
 // menu or a normal exit ends the span: the hooks go, the tables are summed,
 // merged by owner and role (owners.hpp, report.hpp), shown in the panel and
 // written to logs/script_profile_<date>.csv in the user folder.
+//
+// The panel gets rows only while it is shown: at SHOWN, at a change (a click,
+// a span's start or end, a session), and during a span at each REFRESH, once a
+// second. A hidden panel costs no work.
 #include <anvil/anvil.hpp>
 #include <anvil/anvil_game.h>
 #include <anvil/anvil_panel.h>
@@ -139,6 +143,7 @@ bool on_scripted(void* trigger, void* scope) noexcept {
 const AnvilGameService* g_game = nullptr;
 const AnvilPanelService* g_panels = nullptr;
 AnvilPanel* g_panel = nullptr;
+bool g_visible = false;  // between SHOWN and HIDDEN; under g_mutex
 std::unique_ptr<sp::Resolver> g_resolver;
 std::string g_anvil_version;
 std::string g_build;
@@ -162,7 +167,6 @@ struct State {
     std::unique_ptr<sp::Report> last;
     std::string csv_path;
     bool csv_failed = false;
-    std::uint64_t published_ms = 0;
 };
 std::mutex g_mutex;  // the main thread, the lab's control thread and the exit
 State g_state;
@@ -215,9 +219,9 @@ sp::Texts texts() {
 
 double seconds_since(std::uint64_t qpc0) { return static_cast<double>(qpc() - qpc0) / qpf(); }
 
-// Under g_mutex.
+// Under g_mutex. Nothing while the panel is hidden: SHOWN fills it.
 void publish_locked() {
-    if (g_panels == nullptr || g_panel == nullptr) return;
+    if (g_panels == nullptr || g_panel == nullptr || !g_visible) return;
     sp::PanelState ps;
     ps.measuring = g_state.measuring;
     ps.days_so_far = g_state.days;
@@ -231,14 +235,24 @@ void publish_locked() {
     ps.top = static_cast<std::size_t>(g_top.load());
     const std::vector<sp::PanelRow> rows = sp::panel_rows(ps, g_state.last.get(), texts());
     std::vector<AnvilPanelRow> out(rows.size());
+    std::vector<std::vector<const char*>> cells(rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i) {
         out[i].kind = rows[i].kind;
         out[i].label = rows[i].kind == ANVIL_PANEL_SEPARATOR ? nullptr : rows[i].label.c_str();
         out[i].value = rows[i].has_value ? rows[i].value.c_str() : nullptr;
         out[i].id = rows[i].id;
+        out[i].state = rows[i].state;
+        for (const std::string& c : rows[i].cells) cells[i].push_back(c.c_str());
+        out[i].cells = cells[i].empty() ? nullptr : cells[i].data();
+        out[i].cell_count = static_cast<std::uint32_t>(cells[i].size());
     }
     g_panels->set_rows(g_panel, out.data(), static_cast<std::uint32_t>(out.size()), sizeof(AnvilPanelRow));
-    g_state.published_ms = GetTickCount64();
+}
+
+// A REFRESH each second while a span runs, for its days and seconds; none
+// while idle, when nothing in the rows changes by itself.
+void refresh_during_span(bool measuring) {
+    if (g_panels != nullptr && g_panel != nullptr) g_panels->set_refresh(g_panel, measuring ? 1000 : 0);
 }
 
 std::uintptr_t* g_aspect_db = nullptr;  // where the game keeps its database of church aspects
@@ -293,6 +307,7 @@ void stop_locked(sp::Ending ending, bool exiting) {
         g_and.remove();
         g_effect.remove();
         g_scripted.remove();
+        refresh_during_span(false);
     }
     const std::uint64_t tsc1 = __rdtsc();
     const double seconds = seconds_since(g_state.qpc0);
@@ -369,6 +384,7 @@ void start_locked(std::uint32_t days) {
     g_state.tsc0 = __rdtsc();
     g_state.qpc0 = qpc();
     g_state.measuring = true;
+    refresh_during_span(true);
     if (days > 0) {
         host.info("profiling span started for {} days: hooks on and_trigger_evaluate, effect_execute and "
                   "scripted_trigger_evaluate",
@@ -410,11 +426,8 @@ void on_day(const void* payload) {
     g_state.last_date = date_text(d->date);
     g_state.days += d->days;
     name_new_blocks_locked();
-    if (g_state.target_days > 0 && g_state.days >= g_state.target_days) {
-        stop_locked(sp::Ending::complete, false);
-    } else if (GetTickCount64() - g_state.published_ms >= 1000) {
-        publish_locked();
-    }
+    // The days so far reach the panel at its next REFRESH.
+    if (g_state.target_days > 0 && g_state.days >= g_state.target_days) stop_locked(sp::Ending::complete, false);
 }
 
 void on_session(const void* payload) {
@@ -430,6 +443,23 @@ void on_session(const void* payload) {
         g_state.ironman = s->ironman != 0;
     }
     publish_locked();
+}
+
+// The panel's events, on the main thread like clicks: no exception may leave.
+void on_panel_event(void*, const AnvilPanelEvent* e) {
+    try {
+        std::lock_guard lock(g_mutex);
+        switch (e->kind) {
+        case ANVIL_PANEL_EVENT_SHOWN:
+            g_visible = true;
+            publish_locked();
+            break;
+        case ANVIL_PANEL_EVENT_HIDDEN: g_visible = false; break;
+        case ANVIL_PANEL_EVENT_REFRESH: publish_locked(); break;
+        default: break;
+        }
+    } catch (...) {
+    }
 }
 
 // ---- the lab's control file (ANVIL_SCRIPT_PROFILER_CONTROL) ------------------
@@ -569,14 +599,15 @@ struct ScriptProfiler : anvil::Plugin {
         host.subscribe(ANVIL_GAME_EVENT_DAY, &on_day);
         host.subscribe(ANVIL_GAME_EVENT_SESSION, &on_session);
         g_panels = host.service<AnvilPanelService>(ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION);
-        if (g_panels != nullptr && g_panels->size >= sizeof(AnvilPanelService) &&
-            g_panels->create(texts()("Script profiler"), &g_panel) == ANVIL_OK) {
+        // The panel's events (anvil-overlay 1.29) tell when it is looked at.
+        if (g_panels != nullptr && ANVIL_PANEL_HAS(g_panels, set_refresh) &&
+            g_panels->create(texts()("Script profiler"), &g_panel) == ANVIL_OK &&
+            g_panels->on_event(g_panel, &on_panel_event, nullptr) == ANVIL_OK) {
             g_panels->on_click(g_panel, &on_click, nullptr);
-            std::lock_guard lock(g_mutex);
-            publish_locked();
         } else {
             g_panels = nullptr;
-            host.info("no anvil-overlay.panel: the profiler has no panel");
+            g_panel = nullptr;
+            host.info("no anvil-overlay.panel with events: the profiler has no panel");
         }
         wchar_t control[MAX_PATH] = {};
         if (GetEnvironmentVariableW(L"ANVIL_SCRIPT_PROFILER_CONTROL", control, MAX_PATH) > 0 && g_game != nullptr) {

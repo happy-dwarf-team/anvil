@@ -18,7 +18,8 @@ glossary: script block, root block, owner, profiling span.
   - **Start** starts a profiling span, **Stop** ends it;
   - **Measure N days** starts a span that ends by itself after N game days (the setting **Days to
     measure**, `days`, 30 by default).
-- During the span the window shows the days and seconds so far. The game runs slower: see "Cost".
+- During the span the window shows the days and seconds so far, once a second while it is shown. The game runs
+  slower: see "Cost".
 - A load, leaving to the menu or quitting the game ends the span. What was measured until then is
   kept and written, marked interrupted (the window says so). On a quit the file is written only when
   the game exits normally (the menu's Exit); a crash writes nothing.
@@ -29,8 +30,9 @@ glossary: script block, root block, owner, profiling span.
 ## What it shows
 
 After a span the window shows how long it was (days, dates, seconds), where the CSV was saved, and two
-lists, **Triggers** and **Effects**, each with its total time and calls and then its longest rows
-(the setting **Rows per list**, `rows`, 20 by default). A row is an owner with a role:
+lists, **Triggers** and **Effects**, each with its total time and calls and then a table of its longest rows
+(the setting **Rows per list**, `rows`, 20 by default) in the columns **Owner**, **Time**, **Calls**, **Mean** and
+**Max**. A row is an owner with a role:
 
 | Owner | Roles |
 | --- | --- |
@@ -110,6 +112,8 @@ with an anvil-game before 1.24.0, the `-userdir=` folder, else Documents), one p
 ## Cost
 
 - Without a span: no hook, no thread, no work in a frame or a day; the panel is a switch above the Plugins tab's list.
+- The window gets its rows only while it is shown (the panel's events, anvil-overlay 1.29): when it is shown, after
+  a change, and during a span once a second. A hidden window costs no work, also during a span.
 - During a span (eu4-engine-lab#164, lab series on Steam 1.37.5, process on CPU 1–7, 6 workers in each pool,
   ABBA rounds of 180 days at speed 5): vanilla, the 1719 Russia save reloaded before each segment, 9.80 days
   per second measuring against 9.98 idle, **−1.7%** (rounds −4.5% to +1.3%); Anbennar 1445–1450 in one game,
