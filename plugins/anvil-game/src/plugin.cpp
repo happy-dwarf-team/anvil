@@ -126,11 +126,16 @@ anvil::HookOf<sym::frame> g_frame;
 anvil::HookOf<sym::set_session> g_set_session;
 anvil::HookOf<sym::save_game> g_save_game;
 anvil::HookOf<sym::load_game> g_load_game;
+anvil::HookOf<sym::peace_execute> g_peace_execute;
 // Set in load(), before any plugin can ask: the hooks of anvil-game.save and .load.
 bool g_saves_hooked = false;
 bool g_loads_hooked = false;
+bool g_peace_hooked = false;  // anvil-game.peace, only with the world
 // What the save and load hooks saw, from any thread, until the next outer frame.
 anvil_game::SaveLoadQueue g_save_load;
+// The peace treaties the hook saw, from any thread, until the next outer frame.
+std::mutex g_peace_mutex;
+std::vector<anvil_game::PeaceSeen> g_peace_seen;
 // Sessions the game has put into the root so far, from any thread (the first
 // load at start-up runs on another one).
 std::atomic<std::uint64_t> g_installs{0};
@@ -323,6 +328,22 @@ void publish_wars(std::uint64_t session) {
     for (const WarSeen& w : changes.started) tell(w, ANVIL_GAME_WAR_STARTED);
 }
 
+// The treaties the hook saw since the last outer frame, before the frame's
+// wars and owners, which tell what the terms changed.
+void publish_peace(const std::vector<anvil_game::PeaceSeen>& seen, std::uint64_t session) {
+    for (const anvil_game::PeaceSeen& p : seen) {
+        AnvilGamePeace event{};
+        event.size = sizeof(event);
+        event.flags = (p.demand ? ANVIL_GAME_PEACE_DEMAND : 0u) | (p.terms == 0 ? ANVIL_GAME_PEACE_WHITE : 0u);
+        event.war = p.war;
+        event.giver = anvil_game::owner_text(g_world, p.giver);
+        event.taker = anvil_game::owner_text(g_world, p.taker);
+        event.terms = p.terms;
+        event.session = session;
+        publish(ANVIL_GAME_EVENT_PEACE, &event);
+    }
+}
+
 // The provinces' owners of this day against the last day's. A read that fails
 // skips the day, so nothing looks changed.
 void publish_owners(std::uint64_t session) {
@@ -477,11 +498,20 @@ void after_frame_body(std::uint8_t* app, std::uint64_t number) {
     g_frame_number.store(number, std::memory_order_release);
     const bool running = view.running && g_tracker.active();
     const DateEvents dates = g_dates.update(running, g_tracker.current().number, view.date);
+    // The treaties of this frame: told in a running session, dropped otherwise
+    // and in a frame whose session changed (they were signed in the one that ended).
+    std::vector<anvil_game::PeaceSeen> peace;
+    if (g_peace_hooked) {
+        std::lock_guard lock(g_peace_mutex);
+        peace.swap(g_peace_seen);
+    }
+    if (changes.count != 0) peace.clear();
     publish_date(dates);
     // Work queued with run_on_main_thread may have loaded a save: the world is
     // then another session's, which the next frame reports.
     if (running && g_world_available && !session_replaced_in_frame()) {
         publish_player(g_tracker.current().number);
+        publish_peace(peace, g_tracker.current().number);
         // The first frame of a session has no day yet: that is the wars' baseline.
         if (dates.day || !g_wars.known(g_tracker.current().number)) publish_wars(g_tracker.current().number);
         if (dates.day || !g_owners.known(g_tracker.current().number)) publish_owners(g_tracker.current().number);
@@ -563,6 +593,26 @@ bool on_load_game(void* game_state, void* loader) noexcept {
         }
     }
     return loaded;
+}
+
+// The game's peace treaty, run when a peace is signed: the offer is read
+// before it runs (guarded reads; it changes the world), then the game runs it
+// the same way whatever the reads found.
+void on_peace_execute(void* offer) noexcept {
+    anvil_game::PeaceSeen seen;
+    bool read = false;
+    try {
+        read = anvil_game::read_peace_offer(g_world, reinterpret_cast<std::uintptr_t>(offer), seen);
+    } catch (...) {
+    }
+    g_peace_execute.next(offer);
+    if (read) {
+        try {
+            std::lock_guard lock(g_peace_mutex);
+            if (g_peace_seen.size() < 256) g_peace_seen.push_back(seen);
+        } catch (...) {
+        }
+    }
 }
 
 std::uintptr_t on_frame(void* app, std::uint8_t outer) noexcept {
@@ -963,6 +1013,7 @@ int service_supports(std::uint32_t capability) {
     symbols.pending = g_world_available && g_world.pending_list != 0;
     symbols.saves = g_saves_hooked;
     symbols.loads = g_loads_hooked;
+    symbols.peace = g_peace_hooked;
     return anvil_game::event_supported(symbols, capability) ? 1 : 0;
 }
 
@@ -3125,6 +3176,16 @@ struct AnvilGame : anvil::Plugin {
         } catch (const anvil::Error& e) {
             host.warn("the save and load hooks: {}; {} and {} are not published", e.what(), ANVIL_GAME_EVENT_SAVE,
                       ANVIL_GAME_EVENT_LOAD);
+        }
+        // anvil-game.peace needs the world's tags and wars.
+        try {
+            if (g_world_available && host.present(sym::peace_execute)) {
+                host.hook(g_peace_execute, sym::peace_execute, on_peace_execute);
+                g_peace_hooked = true;
+                host.info("peace hook staged; event {}", ANVIL_GAME_EVENT_PEACE);
+            }
+        } catch (const anvil::Error& e) {
+            host.warn("the peace hook: {}; {} is not published", e.what(), ANVIL_GAME_EVENT_PEACE);
         }
         if (g_saves_hooked || g_loads_hooked) {
             host.info("save and load hooks staged; events {}{}{}", g_saves_hooked ? ANVIL_GAME_EVENT_SAVE : "",

@@ -381,6 +381,24 @@ AnvilResult read_province_owners(const WorldLayout& l, std::vector<std::uint64_t
 // The text of an owner tag as read_province_owners gives it ("" when none).
 AnvilGameTag owner_text(const WorldLayout& l, std::uint64_t owner);
 
+// What the hook on the game's peace sees for anvil-game.peace (1.29.0): the
+// offer's two negotiators (the game's 8-byte tags), whether the side that takes
+// demanded it, how many terms were chosen, and the running war in which the two
+// are on opposite sides (0 when none or when it cannot be read).
+struct PeaceSeen {
+    std::uint64_t giver = 0;
+    std::uint64_t taker = 0;
+    bool demand = false;
+    std::uint32_t terms = 0;
+    std::uint64_t war = 0;
+};
+
+// The game's peace offer, `offer`: the negotiators at +0x10 (gives) and +0x18
+// (takes), the demand flag at +0x20 and the valid terms at +0x88 (a vector of
+// pointers; a chosen term has its byte at +0x20 set). Guarded reads only, any
+// thread. False when a read of the offer faults; a war that cannot be read is 0.
+bool read_peace_offer(const WorldLayout& l, std::uintptr_t offer, PeaceSeen& out);
+
 // Compares the provinces' owners day by day. The first list of a session is the
 // baseline; so is a list of another length, which a session never has. Pure:
 // it holds no game memory.

@@ -533,6 +533,70 @@ AnvilResult read_province_owners(const WorldLayout& l, std::vector<std::uint64_t
 
 AnvilGameTag owner_text(const WorldLayout& l, std::uint64_t owner) { return tag_text(owner, l); }
 
+namespace {
+
+constexpr std::uintptr_t kOfferGiver = 0x10;
+constexpr std::uintptr_t kOfferTaker = 0x18;
+constexpr std::uintptr_t kOfferDemand = 0x20;
+constexpr std::uintptr_t kOfferTerms = 0x88;  // begin, end
+constexpr std::uintptr_t kTermSelected = 0x20;
+constexpr std::size_t kMaxTerms = 100000;  // more is taken as garbage
+
+// The tag's characters: two copies of one country's tag hold the same.
+bool same_country(std::uint64_t a, std::uint64_t b) { return a != 0 && (a & 0xFFFFFFFFu) == (b & 0xFFFFFFFFu); }
+
+// Whether `tag` is in the war's side whose vector starts at `begin_at` (its end 8 bytes on).
+bool on_side(std::uint64_t war, std::uint32_t begin_at, std::uint32_t end_at, std::uint64_t tag, bool& found) {
+    std::uintptr_t begin = 0, end = 0;
+    if (!read(war + begin_at, begin) || !read(war + end_at, end)) return false;
+    if (end < begin || (end - begin) % 8 != 0 || (end - begin) / 8 > kMaxWarSide) return false;
+    found = false;
+    for (std::uintptr_t at = begin; at < end && !found; at += 8) {
+        std::uint64_t each = 0;
+        if (!read(at, each)) return false;
+        found = same_country(each, tag);
+    }
+    return true;
+}
+
+}  // namespace
+
+bool read_peace_offer(const WorldLayout& l, std::uintptr_t offer, PeaceSeen& out) {
+    std::uint8_t demand = 0;
+    std::uintptr_t begin = 0, end = 0;
+    if (offer == 0 || !read(offer + kOfferGiver, out.giver) || !read(offer + kOfferTaker, out.taker) ||
+        !read(offer + kOfferDemand, demand) || !read(offer + kOfferTerms, begin) ||
+        !read(offer + kOfferTerms + 8, end) || end < begin || (end - begin) % 8 != 0 ||
+        (end - begin) / 8 > kMaxTerms) {
+        return false;
+    }
+    out.demand = demand != 0;
+    out.terms = 0;
+    for (std::uintptr_t at = begin; at < end; at += 8) {
+        std::uintptr_t term = 0;
+        std::uint8_t selected = 0;
+        if (!read(at, term) || term == 0 || !read(term + kTermSelected, selected)) return false;
+        if (selected != 0) ++out.terms;
+    }
+    out.war = 0;
+    std::vector<std::uint64_t> ids;
+    if (l.war_attackers == 0 || read_war_ids(l, ids) != ANVIL_OK) return true;
+    for (const std::uint64_t war : ids) {
+        bool giver_attacks = false, giver_defends = false, taker_attacks = false, taker_defends = false;
+        if (!on_side(war, l.war_attackers, l.war_attackers_end, out.giver, giver_attacks) ||
+            !on_side(war, l.war_defenders, l.war_defenders_end, out.giver, giver_defends) ||
+            !on_side(war, l.war_attackers, l.war_attackers_end, out.taker, taker_attacks) ||
+            !on_side(war, l.war_defenders, l.war_defenders_end, out.taker, taker_defends)) {
+            continue;
+        }
+        if ((giver_attacks && taker_defends) || (giver_defends && taker_attacks)) {
+            out.war = war;
+            break;
+        }
+    }
+    return true;
+}
+
 std::vector<OwnerTracker::Change> OwnerTracker::update(std::uint64_t session, std::vector<std::uint64_t> owners) {
     std::vector<Change> changes;
     if (known(session) && owners.size() == owners_.size()) {
