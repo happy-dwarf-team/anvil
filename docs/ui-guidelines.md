@@ -375,7 +375,10 @@ settled it is variant B5 of `tools/manager/prototype/module-switches.html` on th
   what waits for the next start. A line at the top names the kind of game and the
   multiplayer code of what changes the game and acts; outside a game (the menu, the
   multiplayer lobby) it shows the code a multiplayer game started now would have, so
-  players compare it before they start.
+  players compare it before they start. Where the code is shown to be compared (the
+  multiplayer notice), it says what it covers (Anvil's version, and the files and settings
+  of what changes the game and acts) and what it cannot prove (a plugin that says it
+  doesn't change the game is not in it, and a plugin can do more than it says), design §13.
 - **Settings that count for the game are locked in a multiplayer game**, from its start to
   its end, disabled with "locked in a multiplayer game". In the lobby they can still change.
 - The overlay's approval confirmation has the same content as the Manager's prompt (card,

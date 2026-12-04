@@ -827,9 +827,14 @@ int main() {
         notices = session_notices(facts);
         CHECK(notices.size() == 1 && notices[0].id == "multiplayer" && notices[0].lasting);
         CHECK(notices[0].closable);  // it covers the top right corner for the whole session
-        CHECK(notices[0].lines[0].find("ABCD-EF01-2345-6789 (1 active)") != std::string::npos);
+        CHECK(notices[0].lines.size() == 2 &&
+              notices[0].lines[0] == "Multiplayer code: ABCD-EF01-2345-6789. Every player should see the same.");
+        // What the code covers and what it cannot prove (design §13).
+        CHECK(notices[0].lines[1].starts_with("It covers Anvil's version and the files and settings") &&
+              notices[0].lines[1].find("can do more than it says") != std::string::npos);
         facts.gameplay_active = 0;
-        CHECK(session_notices(facts)[0].lines[0].find("No plugin") == 0);
+        CHECK(session_notices(facts)[0].lines.size() == 1 &&
+              session_notices(facts)[0].lines[0] == "No plugin that says it changes the game acts in this game.");
         facts.session = false;
         CHECK(session_notices(facts).empty());
     });

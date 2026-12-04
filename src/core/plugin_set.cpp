@@ -306,6 +306,19 @@ void PluginSet::load(const PluginRecord& record) {
                                                                           : i18n::Message(now.error),
                                                         short_hash(plugin.approved_hash())}));
         }
+        plugin.loaded_hash_ = plugin.approved_hash();
+    } else if (affects_gameplay_anywhere(manifest)) {
+        // A local plugin that changes the game: the multiplayer code covers the
+        // bytes that load (design §13), so they are hashed here and stay open
+        // until the DLL is mapped, as an approved copy's are. Other local
+        // plugins are not hashed: nothing of a start waits for them.
+        const FolderHash now = hash_plugin_folder(plugin.plugin_dir(), &locks);
+        if (now.error.empty()) {
+            plugin.loaded_hash_ = now.sha256;
+        } else {
+            log(ANVIL_LOG_WARNING, "anvil", label + ": cannot hash its folder for the multiplayer code (" + now.error +
+                                                "); the code shows '?' for it");
+        }
     }
     const HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     locks.release();

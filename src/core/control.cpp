@@ -776,14 +776,18 @@ void Control::status(AnvilControlStatus& out) const {
         }
     }
     out.gameplay_active = static_cast<uint32_t>(active.size());
-    const std::string hash = plugin_set_hash(std::move(active));
+    const char* version = sources_.anvil_version != nullptr ? sources_.anvil_version : "";
+    const std::string hash = multiplayer_code(version, std::move(active));
     std::snprintf(out.gameplay_hash, sizeof(out.gameplay_hash), "%s", hash.c_str());
-    const std::string next = plugin_set_hash(std::move(multiplayer));
+    const std::string next = multiplayer_code(version, std::move(multiplayer));
     std::snprintf(out.next_game_hash, sizeof(out.next_game_hash), "%s", next.c_str());
 }
 
 std::string Control::hash_line(const PluginRecord& p, const std::string& key, const Module* module) const {
-    std::string line = key + " " + p.manifest().version.to_string();
+    // The bytes that loaded (design §13): two builds with the same id and
+    // version differ here. '?' when the folder could not be hashed.
+    std::string line = key + " " + p.manifest().version.to_string() + " " +
+                       (p.loaded_hash().empty() ? std::string("?") : p.loaded_hash());
     const PluginSettings& values = p.settings();
     std::vector<std::string> counted;
     for (const Setting& s : values.schema().settings) {
@@ -1592,6 +1596,13 @@ std::string plugin_set_hash(std::vector<std::string> ids_and_versions) {
     const std::string sha = sha256_bytes(text.data(), text.size());
     if (sha.size() < 16) return {};
     return sha.substr(0, 4) + "-" + sha.substr(4, 4) + "-" + sha.substr(8, 4) + "-" + sha.substr(12, 4);
+}
+
+std::string multiplayer_code(std::string_view anvil_version, std::vector<std::string> lines) {
+    if (lines.empty()) return {};
+    // "anvil" is reserved as a plugin id (design §14.1), so no plugin's line is this one.
+    lines.push_back("anvil " + std::string(anvil_version));
+    return plugin_set_hash(std::move(lines));
 }
 
 }  // namespace anvil
