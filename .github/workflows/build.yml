@@ -236,7 +236,7 @@ jobs:
         run: |
           Get-Content (Join-Path $env:RUNNER_TEMP msvc.env) |
             ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure -V
 
       # What each language lacks or keeps stale (CONTRIBUTING.md, "Texts for
       # players and translations"): a list for translators, never a failure.
