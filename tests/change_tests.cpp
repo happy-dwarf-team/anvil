@@ -320,11 +320,12 @@ void change_tests() {
         CHECK(reg.hook_function(a, in_image(s.at(0x40), kAddOne), reinterpret_cast<void*>(&detour_a), slot(g_next_a),
                                 &ha) == ChangeStatus::Ok);
         // The page is read-only code again, as the game's is. Anvil sets no
-        // trap on it (design §8.4); where SafetyHook's handler runs for another
-        // reason, a write there must fault, not spin in that handler.
+        // trap on it, so SafetyHook's exception handler is never installed
+        // (design §8.4): a write there must fault, not be continued forever
+        // as that handler did for every access violation on a trapped page.
         DWORD old = 0;
         CHECK(VirtualProtect(s.base, 0x1000, PAGE_EXECUTE_READ, &old) != 0);
-        CHECK(write_fault_outcome(s.base + 0x800) == "faulted");  // on the trapped page
+        CHECK(write_fault_outcome(s.base + 0x800) == "faulted");  // on the hooked page
         CHECK(write_fault_outcome(s.base + 0x41) == "faulted");   // in the hook's own bytes
         CHECK(VirtualProtect(s.base, 0x1000, PAGE_EXECUTE_READWRITE, &old) != 0);
         const auto f = reinterpret_cast<Fn>(s.base + 0x40);
@@ -1117,9 +1118,8 @@ void change_tests() {
         // As above for code: a read-only view, so enabling the change fails
         // after Anvil wrote the new link's next into the cell. The cell is the
         // next of a reused hook object, which a thread inside the removed
-        // change's detour still reads (anvil#534). A call redirect, as its
-        // write is Anvil's own: SafetyHook's write of a function hook into such
-        // a page spins in its trap handler (C5, anvil#545).
+        // change's detour still reads (anvil#534). A call redirect stands for
+        // every code site: Anvil writes them all itself (design §8.4).
         HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 0x1000, nullptr);
         CHECK(section != nullptr);
         auto* const writer = static_cast<uint8_t*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0x1000));
