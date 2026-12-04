@@ -181,7 +181,10 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
     const bool new_crash = facts.crash && facts.crash->is_new;
 
     // A safe start (design §10): safe mode, or, when a crash of the failed
-    // starts was in plugins, only those plugins left out.
+    // starts was in plugins, only those plugins left out. The crash in one
+    // sentence only when one of those starts wrote it: starts ended before the
+    // menu write no report, and an older one is not why this start is safe.
+    const bool crash_before = facts.crash && facts.crash->of_failed_starts;
     const std::vector<std::string> left_out = facts.safe_mode ? std::vector<std::string>{} : left_out_after_crash(facts.plugins);
     if (facts.safe_mode) {
         Notice n;
@@ -191,7 +194,7 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
         n.lines.push_back(trf("The last {0} starts failed, so this start loads only Anvil's standard plugins. "
                               "The next start loads every plugin again.",
                               {std::to_string(facts.unfinished_starts)}));
-        if (facts.crash) n.lines.push_back(crash_sentence(*facts.crash));
+        if (crash_before) n.lines.push_back(crash_sentence(*facts.crash));
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Open the panel")});
         notices.push_back(std::move(n));
     } else if (!left_out.empty()) {
@@ -206,7 +209,7 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
         std::string ids;
         for (const std::string& id : left_out) ids += (ids.empty() ? "" : ", ") + id;
         n.lines.push_back(ids);
-        if (facts.crash) n.lines.push_back(crash_sentence(*facts.crash));
+        if (crash_before) n.lines.push_back(crash_sentence(*facts.crash));
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Open the panel")});
         notices.push_back(std::move(n));
     }

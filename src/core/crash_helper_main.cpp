@@ -6,10 +6,11 @@
 //    (the crashed process's heap and loader lock play no part), keeps it as
 //    <stem>.dmp in the crash folder and answers;
 //  - for the game to end: when Anvil did not write the start's end in the
-//    start journal, it writes it: `crash` after a crash report, a recent
-//    fatal-looking exception or an exception code as the exit code; `clean`
-//    when Anvil's own exit began; else `outside` (killed, or ended without
-//    its exit). Then it exits.
+//    start journal, it writes it: `crash` after a crash report or a recent
+//    fatal-looking exception; `clean` when Anvil's own exit began;
+//    `session_end` when Windows was ending the session; `crash` for an
+//    exception code as the exit code; else `outside` (killed, or ended
+//    without its exit). Then it exits.
 // It opens no window, reads nothing but the game's memory and its own
 // arguments, and writes only in the crash folder and the start journal.
 #include "core/crash_channel.hpp"
@@ -42,6 +43,8 @@ struct Arguments {
     std::wstring anvil;
     std::string start;
     bool no_answer = false;  // tests only (ANVIL_CRASH_TEST_NO_ANSWER=1): never answer a dump request
+    // Tests only (ANVIL_CRASH_TEST_SESSION_ENDING=1): as if Windows were ending the session.
+    bool session_ending = false;
 };
 
 HANDLE handle_value(const wchar_t* text) {
@@ -74,6 +77,7 @@ std::optional<Arguments> parse(int argc, wchar_t** argv) {
     }
     wchar_t test[4] = {};
     a.no_answer = GetEnvironmentVariableW(L"ANVIL_CRASH_TEST_NO_ANSWER", test, 4) == 1 && test[0] == L'1';
+    a.session_ending = GetEnvironmentVariableW(L"ANVIL_CRASH_TEST_SESSION_ENDING", test, 4) == 1 && test[0] == L'1';
     return a;
 }
 
@@ -178,14 +182,18 @@ DWORD write_dump(const Arguments& a, const Channel& channel, MiniDumpWriteDumpFn
     return 0;
 }
 
-// How the game ended, when Anvil did not write it.
-StartEnd ending(const Channel& channel, DWORD exit_code) {
+// How the game ended, when Anvil did not write it. `session_ending`: Windows
+// was ending the session (shut down, restart, sign out) when it ended.
+StartEnd ending(const Channel& channel, DWORD exit_code, bool session_ending) {
     const LONG64 last = InterlockedCompareExchange64(const_cast<volatile LONG64*>(&channel.last_fatal), 0, 0);
     const bool recent = last != 0 && GetTickCount64() - static_cast<ULONGLONG>(last) < 30000;
+    if (channel.reports > 0 || recent) return StartEnd::crash;
+    // Ended with the session: whatever code Windows gave the process, it is
+    // not one of a crash.
+    if (session_ending) return channel.exiting != 0 ? StartEnd::clean : StartEnd::session_end;
     // An exception's code as the exit code: Windows ended the process for an
     // unhandled exception, or a fail-fast.
-    const bool exception_exit = (exit_code & 0xF0000000u) == 0xC0000000u;
-    if (channel.reports > 0 || recent || exception_exit) return StartEnd::crash;
+    if ((exit_code & 0xF0000000u) == 0xC0000000u) return StartEnd::crash;
     return channel.exiting != 0 ? StartEnd::clean : StartEnd::outside;
 }
 
@@ -193,6 +201,11 @@ StartEnd ending(const Channel& channel, DWORD exit_code) {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    // When Windows ends the session it ends its processes from the highest
+    // shutdown level down. The game keeps the default, 0x280; at 0x100, the
+    // last level of applications, this process is ended after it, so it can
+    // still see that the session ended the game (ADR 0022, A2).
+    SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY);
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv == nullptr) return 2;
@@ -228,7 +241,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (WaitForSingleObject(a.game, 0) == WAIT_OBJECT_0 && channel->journal_ended == 0) {
         DWORD code = 0;
         GetExitCodeProcess(a.game, &code);
-        record_end(a.anvil, a.start, ending(*channel, code));
+        record_end(a.anvil, a.start, ending(*channel, code, a.session_ending || GetSystemMetrics(SM_SHUTTINGDOWN) != 0));
     }
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);  // deleted unless kept
     return 0;

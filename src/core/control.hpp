@@ -56,6 +56,8 @@ struct ControlSources {
     // The newest crash report written before this start ("": none). Read at
     // start-up, before this process could write one.
     std::string previous_crash;
+    // It was written by one of the failed starts this start counted.
+    bool previous_crash_of_failed_starts = false;
     // The plugins in the playset's mods as the start decided them (design
     // §14); may be null. Does not change after start-up.
     const ModDiscovery* mods = nullptr;

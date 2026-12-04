@@ -568,9 +568,18 @@ int main() {
         crash.level = "in_plugin_code";
         crash.summary = "in plugin tongs's code";
         crash.plugins = {"tongs"};
+        crash.of_failed_starts = true;
         facts.crash = crash;
         notices = start_notices(facts);
         CHECK(find(notices, "safe-mode")->lines.size() == 2 && find(notices, "crash") != nullptr);
+        CHECK(find(notices, "safe-mode")->lines[1] == "The crash was in plugin tongs's code.");
+        // The failed starts wrote no report (ended before the menu): an older
+        // one is not named as the crash before this start.
+        facts.crash->of_failed_starts = false;
+        facts.crash->is_new = false;
+        notices = start_notices(facts);
+        CHECK(find(notices, "safe-mode")->lines.size() == 1 && find(notices, "crash") == nullptr);
+        facts.crash = crash;
         // A standard plugin left out for the crash still shows as not loaded.
         facts.plugins.push_back(row("anvil-x", "skipped", "safe mode; the crash before it was in plugin anvil-x's code"));
         CHECK(find(start_notices(facts), "not-loaded") != nullptr);
@@ -604,12 +613,14 @@ int main() {
         CHECK(not_loaded != nullptr && not_loaded->lines.size() == 1 && not_loaded->lines[0].starts_with("other: "));
         facts.plugins = {row("anvil-game", "loaded"), tongs};
         CHECK(find(start_notices(facts), "safe-start")->title == "1 plugin left out after failed starts");
-        // The crash of the previous start is said in it too.
+        // The crash of the previous start is said in it too, when one of the failed starts wrote it.
         CrashInfo crash;
         crash.level = "in_plugin_code";
         crash.summary = "in plugin tongs's code";
         crash.plugins = {"tongs"};
         facts.crash = crash;
+        CHECK(find(start_notices(facts), "safe-start")->lines.size() == 2);
+        facts.crash->of_failed_starts = true;
         CHECK(find(start_notices(facts), "safe-start")->lines.back() == "The crash was in plugin tongs's code.");
         // In German, from the catalog.
         anvil::i18n::set_language(anvil::i18n::Language::German);

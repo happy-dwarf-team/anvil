@@ -160,6 +160,8 @@ std::optional<CrashInfo> ControlClient::previous_crash() const {
     if (c.path != nullptr) info.path = c.path;
     info.before_game_ready = c.before_game_ready != 0;
     info.is_new = c.is_new != 0;
+    info.of_failed_starts = c.size >= offsetof(AnvilControlCrash, of_failed_starts) + sizeof(c.of_failed_starts) &&
+                            c.of_failed_starts != 0;
     return info;
 }
 

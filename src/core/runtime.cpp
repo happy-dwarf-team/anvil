@@ -524,7 +524,8 @@ JournalStart begin_journal() {
     const StartRecord& record = start.record;
     const std::string failed_starts = "the last " + std::to_string(record.unfinished) +
                                       " starts failed (a crash before a game was running, or an end before the "
-                                      "main menu that nothing saw)";
+                                      "main menu that was not the game's own: killed, hung, or a crash no report "
+                                      "caught)";
     if (record.safe_mode) {
         log_warning("safe mode: " + failed_starts + "; only Anvil's standard plugins load on this start, the next one "
                     "loads every plugin again (reports: anvil/crashes; data/anvil/start-journal.txt)");
@@ -833,7 +834,14 @@ void register_core_services(const ControlStart& start) {
     sources.last_start = g_runtime->last_start;
     sources.safe_mode = start.record->safe_mode;
     sources.unfinished_starts = start.record->unfinished;
-    if (!start.crash_names->empty()) sources.previous_crash = start.crash_names->front();
+    if (!start.crash_names->empty()) {
+        sources.previous_crash = start.crash_names->front();
+        // Whether a failed start this start counted wrote it: after starts
+        // ended before the menu without a report, the newest is older.
+        for (const CrashSummary& crash : start.record->crashes) {
+            if (crash.name == sources.previous_crash) sources.previous_crash_of_failed_starts = true;
+        }
+    }
     sources.mods = &g_runtime->mods;
     sources.language = start.language;
     // The plugins' own texts in that language (design §5.4). A file that

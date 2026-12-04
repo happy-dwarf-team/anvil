@@ -715,6 +715,7 @@ void control_tests() {
 
         // No crash before this start.
         AnvilControlCrash crash{};
+        crash.size = sizeof(crash);
         CHECK(svc.previous_crash(&crash) == 0);
 
         // Disable at the next start.
@@ -797,6 +798,7 @@ void control_tests() {
                     if (svc.setting_value("anvil-overlay", 1, ANVIL_CONTROL_VALUE_CURRENT, Text::sink, &text) != 1) ++bad;
                     if (svc.log_tail(1, Text::sink, &text) != 1) ++bad;
                     AnvilControlCrash crash{};
+                    crash.size = sizeof(crash);
                     if (svc.previous_crash(&crash) != 0) ++bad;
                     ++calls;
                 }
@@ -2124,6 +2126,7 @@ restart = false
             sources.overlay = test_overlay();
             Control control(sources);
             AnvilControlCrash crash{};
+            crash.size = sizeof(crash);
             CHECK(control.service()->previous_crash(&crash) == 1);
             CHECK(crash.is_new == 1 && std::string(crash.name) == "2026-10-20_18-05-11");
             CHECK(std::string(crash.level) == "in_plugin_change" && std::string(crash.plugins) == "tongs, bellows");
@@ -2131,20 +2134,41 @@ restart = false
             CHECK(std::string(crash.issues) == "https://example.org/t" &&
                   std::string(crash.report) == "Anvil crash report\r\n");
             CHECK(fs::path(crash.path) == anvil / "crashes" / "2026-10-20_18-05-11.txt");
+            CHECK(crash.size == sizeof(crash) && crash.of_failed_starts == 0);  // no start counted it
             AnvilControlCrash again{};
+            again.size = sizeof(again);
             CHECK(control.service()->previous_crash(&again) == 1 && again.is_new == 1);  // the same in this process
             CHECK(read_file(anvil / "data" / "anvil" / "crash-shown.txt") == "2026-10-20_18-05-11\n");
         }
         {
             Control next_start(sources);
             AnvilControlCrash crash{};
+            crash.size = sizeof(crash);
             CHECK(next_start.service()->previous_crash(&crash) == 1 && crash.is_new == 0);
+        }
+        {
+            // A failed start this start counted wrote it; a caller built
+            // before of_failed_starts gets nothing past its own struct.
+            sources.previous_crash_of_failed_starts = true;
+            Control control(sources);
+            AnvilControlCrash crash{};
+            crash.size = sizeof(crash);
+            CHECK(control.service()->previous_crash(&crash) == 1 && crash.of_failed_starts == 1);
+            AnvilControlCrash older{};
+            older.size = static_cast<uint32_t>(offsetof(AnvilControlCrash, of_failed_starts));
+            older.of_failed_starts = 7;
+            CHECK(control.service()->previous_crash(&older) == 1 && older.size == offsetof(AnvilControlCrash, of_failed_starts));
+            CHECK(std::string(older.name) == "2026-10-20_18-05-11" && older.of_failed_starts == 7);
+            AnvilControlCrash none{};
+            CHECK(control.service()->previous_crash(&none) == 0 && none.name == nullptr);  // size 0: nothing
+            sources.previous_crash_of_failed_starts = false;
         }
         {
             sources.previous_crash = "missing";
             sources.overlay = test_overlay();
             Control control(sources);
             AnvilControlCrash crash{};
+            crash.size = sizeof(crash);
             CHECK(control.service()->previous_crash(&crash) == 0);
         }
         // Without a Control (the table outlives it) every call reports nothing.
@@ -2159,6 +2183,7 @@ restart = false
         svc->status(&status);
         AnvilControlPlugin p{};
         AnvilControlCrash crash{};
+        crash.size = sizeof(crash);
         CHECK(status.size == sizeof(status) && status.plugins == 0 && svc->plugin(0, &p) == 0);
         CHECK(svc->previous_crash(&crash) == 0 && svc->setting_count("x") == 0);
         fs::remove_all(dir);
