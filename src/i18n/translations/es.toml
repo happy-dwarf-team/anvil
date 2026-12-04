@@ -755,6 +755,7 @@ status = "draft"
 "suspended in this game" = "suspendido en esta partida"
 "symbols.toml is for build {0}, the game is {1}" = "symbols.toml es para la versión {0}, el juego es {1}"
 "symbols.toml is for builds {0}, the game is {1}" = "symbols.toml es para las versiones {0}, el juego es {1}"
+"the Anvil team's list marks this version as harmful (held since {0})" = { text = "la lista del equipo de Anvil marca esta versión como dañina (retenida desde el {0})", status = "draft" }
 "the archive has more than {0} entries" = "el archivo tiene más de {0} entradas"
 "the archive unpacks to more than {0} MB" = "el archivo descomprimido ocupa más de {0} MB"
 "the compared plugin's files changed" = "los archivos del plugin comparado cambiaron"

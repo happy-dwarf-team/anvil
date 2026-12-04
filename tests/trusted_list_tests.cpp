@@ -451,6 +451,75 @@ int main() {
         fs::remove_all(dir);
     });
 
+    run("trust.toml: [[held]] is read, written back, and kept by write_trust (ADR 0016 A2)", [] {
+        const std::string hash(64, 'a');
+        const std::string other(64, 'b');
+        const std::string entry = "[[plugin]]\nid = \"p\"\nversion = \"1.0.0\"\nmod = \"mod/p.mod\"\nmod_name = \"P\"\n"
+                                  "workshop_id = \"\"\nhash = \"" + hash + "\"\napproved = 2026-12-02T10:00:00Z\n";
+        const std::string held = "[[held]]\nid = \"free-ducats\"\nhash = \"" + other +
+                                 "\"\nsince = 2026-12-07T18:05:11Z\nwhy = \"blocked\"\n";
+        TrustFile file = parse_trust_text(entry + "\n" + held);
+        CHECK(file.error.empty() && file.entries.size() == 1 && file.holds.size() == 1);
+        const Hold* h = file.hold(other);
+        CHECK(h != nullptr && h->id == "free-ducats" && h->since == "2026-12-07T18:05:11Z" && h->why == "blocked");
+        CHECK(h != nullptr && h->holds() && h->overruled.empty() && h->line == 10);
+        CHECK(file.hold(hash) == nullptr && file.hold("") == nullptr && file.holds_id("free-ducats") && !file.holds_id("p"));
+        file = parse_trust_text(held + "overruled = 2026-12-08T09:12:40Z\n");
+        CHECK(file.error.empty() && file.holds.size() == 1 && file.holds[0].overruled == "2026-12-08T09:12:40Z" &&
+              !file.holds[0].holds());
+
+        // Written after the approvals, by id and hash; `overruled` only when set; no holds, no [[held]].
+        const std::string text = trust_text(parse_trust_text(entry).entries,
+                                            {file.holds[0], Hold{"a-first", hash, "2026-12-09T00:00:00Z", "withdrawn", ""}});
+        const TrustFile back = parse_trust_text(text);
+        CHECK(back.error.empty() && back.entries.size() == 1 && back.holds.size() == 2);
+        CHECK(back.holds.size() == 2 && back.holds[0].id == "a-first" && back.holds[0].why == "withdrawn" &&
+              back.holds[0].overruled.empty() && back.holds[1].overruled == "2026-12-08T09:12:40Z");
+        CHECK(text.find("[[plugin]]") < text.find("[[held]]") && text.find("\noverruled = 2026-12-08T09:12:40Z\n") != std::string::npos);
+        CHECK(trust_text(parse_trust_text(entry).entries).find("held") == std::string::npos);
+
+        // The schema; a file that does not parse approves nothing and holds nothing.
+        const auto changed = [&](const std::string& from, const std::string& to) {
+            std::string t = entry + "\n" + held;
+            t.replace(t.find(from), from.size(), to);
+            return parse_trust_text(t);
+        };
+        const std::vector<std::pair<TrustFile, std::string>> cases = {
+            {changed("why = \"blocked\"", "why = \"crash\""), "why must be \"blocked\" or \"withdrawn\""},
+            {changed("since = 2026-12-07T18:05:11Z", "since = 2026-12-07T18:05:11"), "since must be in UTC (ending in Z)"},
+            {changed("since = 2026-12-07T18:05:11Z", "since = \"2026-12-07\""), "since must be a date-time"},
+            {changed("since = 2026-12-07T18:05:11Z\n", ""), "missing key 'since'"},
+            {changed("why = \"blocked\"", "why = \"blocked\"\nby = \"list\""), "unknown key 'by'"},
+            {changed(other, "B" + other.substr(1)), "held hash of 'free-ducats' is not 64 lower-case hex digits"},
+            {changed("id = \"free-ducats\"", "id = \"Free Ducats\""), "held id 'Free Ducats' is not a plugin id"},
+            {changed("why = \"blocked\"", "why = \"blocked\"\noverruled = \"yes\""), "overruled must be a date-time"},
+            {parse_trust_text(entry + "\n" + held + "\n" + held), "the hash of 'free-ducats' is held twice"},
+            {parse_trust_text("held = 1\n"), "held must be an array of [[held]] tables"},
+        };
+        for (const auto& [parsed, message] : cases) {
+            CHECK(parsed.error == message && parsed.entries.empty() && parsed.holds.empty());
+            if (parsed.error != message) std::printf("  got: %s\n", parsed.error.c_str());
+        }
+
+        // write_trust keeps the holds, write_holds keeps the approvals; neither writes over a file that does not parse.
+        const fs::path dir = fs::temp_directory_path() / ("anvil_trust_held_" + std::to_string(GetCurrentProcessId()));
+        fs::create_directories(dir);
+        const fs::path f = dir / "trust.toml";
+        std::string error;
+        CHECK(write_holds(f, parse_trust_text(held).holds, error));
+        CHECK(write_trust(f, parse_trust_text(entry).entries, error));
+        TrustFile both = read_trust(f);
+        CHECK(both.error.empty() && both.entries.size() == 1 && both.holds.size() == 1 && both.holds[0].id == "free-ducats");
+        CHECK(write_holds(f, {}, error));
+        both = read_trust(f);
+        CHECK(both.error.empty() && both.entries.size() == 1 && both.holds.empty());
+        CHECK(!write_holds(f, {Hold{"x", hash, "2026-12-07", "blocked", ""}}, error) &&
+              error == "the hold of 'x' has a date that is not a UTC date-time");
+        std::ofstream(f, std::ios::binary | std::ios::trunc) << "broken = [";
+        CHECK(!write_holds(f, parse_trust_text(held).holds, error) && error.find("fix or remove it first") != std::string::npos);
+        fs::remove_all(dir);
+    });
+
     run("anvil.toml: trusted_list, off unless true", [] {
         const fs::path dir = fs::temp_directory_path() / ("anvil_trusted_list_tests_" + std::to_string(GetCurrentProcessId()));
         const fs::path file = dir / "anvil.toml";

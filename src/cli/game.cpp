@@ -324,7 +324,9 @@ GameReport check_game(const GameOptions& options) {
             problems = true;
         }
     }
-    for (const PlannedPlugin* s : listed_skipped(report)) problems = problems || !s->disabled;
+    for (const PlannedPlugin* s : listed_skipped(report)) {
+        problems = problems || (!s->disabled && !held_by_list(report, *s));
+    }
     if (report.exit_code != kExitCannotCheck) report.exit_code = problems ? kExitProblems : kExitOk;
     return report;
 }
@@ -367,6 +369,13 @@ std::vector<const PlannedPlugin*> listed_skipped(const GameReport& report) {
     return out;
 }
 
+bool held_by_list(const GameReport& report, const PlannedPlugin& skipped) {
+    if (skipped.not_loading == NotLoading::Held) return true;
+    const PlannedPlugin* missing =
+        skipped.not_loading == NotLoading::NeedsPlugin ? report.plan.find(skipped.missing) : nullptr;
+    return missing != nullptr && missing->not_loading == NotLoading::Held;
+}
+
 namespace {
 
 // The report of a planned plugin, local or from a mod.
@@ -399,10 +408,11 @@ size_t counted_problems(const GameReport& report) {
         if (plugin.state == ModPluginState::Invalid) ++count;
         else if (mod_problems_count(report, plugin)) count += plugin.report.problems.size();
     }
-    // A plugin that fails its own checks is already counted by them.
+    // A plugin that fails its own checks is already counted by them, and a
+    // hold is no problem (as for the exit code).
     for (const PlannedPlugin* s : listed_skipped(report)) {
         const CheckReport* checks = report_of(report, *s);
-        if (!s->disabled && (checks == nullptr || checks->problems.empty())) ++count;
+        if (!s->disabled && !held_by_list(report, *s) && (checks == nullptr || checks->problems.empty())) ++count;
     }
     return count;
 }
@@ -412,6 +422,14 @@ std::string mod_label(const GameModPlugin& p) {
 }
 
 const char* phase_name(const PlannedPlugin& p) { return p.manifest && p.manifest->phase == Phase::Early ? "early" : "main"; }
+
+// ADR 0016 A2: `, "held": {...}` when a hold names the plugin's hash; "" for none.
+std::string held_member(const PlannedPlugin& p) {
+    if (!p.hold) return {};
+    std::string out = ", \"held\": {\"why\": " + json_string(p.hold->why) + ", \"since\": " + json_string(p.hold->since);
+    if (!p.hold->overruled.empty()) out += ", \"overruled\": " + json_string(p.hold->overruled);
+    return out + "}";
+}
 
 // The folder's name of a local plugin; "" for one from a mod.
 std::string folder_of(const GameReport& report, const PlannedPlugin& p) {
@@ -612,7 +630,7 @@ std::string game_json(const GameReport& report) {
         out += std::string(i == 0 ? "\n" : ",\n") + "    {\"id\": " + json_string(p.id) + ", \"version\": " +
                json_string(p.manifest->version.to_string()) + ", \"phase\": " + json_string(phase_name(p)) +
                ", \"folder\": " + json_string(folder_of(report, p)) +
-               (p.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(p.mod_name)) + "}";
+               (p.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(p.mod_name)) + held_member(p) + "}";
     }
     out += report.plan.load.empty() ? "],\n" : "\n  ],\n";
 
@@ -623,7 +641,7 @@ std::string game_json(const GameReport& report) {
         out += std::string(i == 0 ? "\n" : ",\n") + "    {\"id\": " + json_string(s.id) + ", \"folder\": " +
                json_string(folder_of(report, s)) + ", \"reason\": " + json_string(s.reason) +
                ", \"disabled\": " + (s.disabled ? "true" : "false") +
-               (s.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(s.mod_name)) + "}";
+               (s.mod_name.empty() ? std::string() : ", \"mod\": " + json_string(s.mod_name)) + held_member(s) + "}";
     }
     out += skipped.empty() ? "],\n" : "\n  ],\n";
 

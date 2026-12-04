@@ -681,6 +681,43 @@ int main(int argc, char** argv) {
         CHECK(contains(format_game_report(r, Format::Json), "\"safe\": \"all_off\", \"crashed_in\": [\"anvil-overlay\", \"x-crashy\"], "));
     });
 
+    run("a hold in trust.toml: anvil check --game skips the plugin with held, or loads it overruled (ADR 0016 A2)", [&] {
+        Game game;
+        game.plugin("l-held");
+        game.plugin("l-overruled");
+        game.plugin("l-free");
+        game.plugin("l-needs", requires_plugin("l-held"));
+        const fs::path m_held = game.mod_plugin("Mod A", "m-held");
+        CHECK(game.approve("m-held", "Mod A"));
+        const fs::path local = game.dir / "anvil" / "plugins";
+        const auto hash_of = [](const fs::path& folder) { return hash_plugin_folder(folder).sha256; };
+        std::string error;
+        CHECK(write_holds(game.dir / "anvil" / "trust.toml",
+                          {Hold{"l-held", hash_of(local / "l-held"), "2026-12-07T18:05:11Z", "blocked", ""},
+                           Hold{"l-overruled", hash_of(local / "l-overruled"), "2026-12-07T18:05:11Z", "withdrawn",
+                                "2026-12-08T09:12:40Z"},
+                           Hold{"m-held", hash_of(m_held), "2026-12-07T18:05:11Z", "blocked", ""}},
+                          error));
+        // No hold names l-free: the check hashes only l-held and l-overruled. Neither the hold nor the plugin
+        // that needs the held one fails the check (ADR 0016 A3).
+        const GameReport r = game.check();
+        CHECK(loaded(r) == "l-free,l-overruled" && r.exit_code == kExitOk);
+        CHECK(skipped_for(r, "l-needs", "requires plugin 'l-held'"));
+        CHECK(r.choices.held_local_hashes.size() == 2 && r.choices.trust.holds.size() == 3);
+        CHECK(skipped_for(r, "l-held", "the Anvil team's list marks this version as harmful (held since 2026-12-07)"));
+        CHECK(skipped_for(r, "m-held", "from mod 'Mod A' (local mod): the Anvil team's list marks this version as harmful"));
+        const std::string json = format_game_report(r, Format::Json);
+        CHECK(contains(json, "\"id\": \"l-held\", \"folder\": ") &&
+              contains(json, "\"disabled\": false, \"held\": {\"why\": \"blocked\", \"since\": \"2026-12-07T18:05:11Z\"}}"));
+        CHECK(contains(json, "\"mod\": \"Mod A\", \"held\": {\"why\": \"blocked\", \"since\": \"2026-12-07T18:05:11Z\"}}"));
+        CHECK(contains(json, "\"held\": {\"why\": \"withdrawn\", \"since\": \"2026-12-07T18:05:11Z\", \"overruled\": "
+                             "\"2026-12-08T09:12:40Z\"}}"));
+        const std::string text = format_game_report(r, Format::Text);
+        CHECK(contains(text, "the Anvil team's list marks this version as harmful (held since 2026-12-07)"));
+        // The summary counts as the exit code does: the holds and l-needs are no problem.
+        CHECK(!contains(text, "problem(s)"));
+    });
+
     run("the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)", [&] {
         Game game;
         game.plugin("anvil-game", "repository = \"https://github.com/happy-dwarf-team/anvil\"\n");

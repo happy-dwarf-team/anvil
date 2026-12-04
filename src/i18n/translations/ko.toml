@@ -755,6 +755,7 @@ status = "draft"
 "suspended in this game" = "이 게임에서 일시 중지됨"
 "symbols.toml is for build {0}, the game is {1}" = "symbols.toml은 빌드 {0}용이지만 게임은 {1}입니다"
 "symbols.toml is for builds {0}, the game is {1}" = "symbols.toml은 빌드 {0}용이지만 게임은 {1}입니다"
+"the Anvil team's list marks this version as harmful (held since {0})" = { text = "Anvil 팀의 목록이 이 버전을 유해한 것으로 표시합니다({0}부터 보류됨)", status = "draft" }
 "the archive has more than {0} entries" = "압축 파일의 항목이 {0}개를 넘습니다"
 "the archive unpacks to more than {0} MB" = "압축 파일을 풀면 {0} MB를 넘습니다"
 "the compared plugin's files changed" = "비교하는 플러그인의 파일이 바뀌었습니다"

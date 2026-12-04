@@ -35,6 +35,9 @@ struct PlayerChoices {
     // anvil/data/anvil/retired-moved.toml: retired values anvil.toml has
     // already, still in a player's file that could not be written.
     MovedRetiredRecord moved_retired;
+    // ADR 0016 A2: the folder hash of each local plugin whose id a hold in
+    // trust.toml names, by folder; a start without holds hashes nothing.
+    std::map<std::filesystem::path, std::string> held_local_hashes;
 };
 
 // Reads the player's choices for the plugins of `inventory`. The loader,
@@ -73,9 +76,10 @@ enum class NotLoading {
     NotInstalled,      // `missing` is required and not here at all
     WaitsForApproval,  // from a mod, not approved
     CannotLoad,        // anything else; `why` says what
+    Held,              // a hold in trust.toml names its folder hash (ADR 0016 A2); `hold` is it
 };
 
-// "off", "needs", "not-installed", "approval", "cannot-load"; "" for None.
+// "off", "needs", "not-installed", "approval", "cannot-load", "held"; "" for None.
 const char* not_loading_name(NotLoading why);
 
 // One plugin of a start plan.
@@ -110,6 +114,9 @@ struct PlannedPlugin {
     bool awaiting_approval = false;  // a mod's plugin that waits for the player's approval
     std::string missing;               // NeedsPlugin, NotInstalled: a plugin id
     std::vector<std::string> through;  // plugin ids from this one to `missing`, both excluded
+    // The hold that names the hash it loads from (ADR 0016 A2): it does not
+    // load (Held), or it loads because the player overruled the hold (A4).
+    std::optional<Hold> hold;
 
     bool loads() const { return not_loading == NotLoading::None; }
 };

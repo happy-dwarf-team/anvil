@@ -753,6 +753,7 @@ status = "draft"
 "suspended in this game" = "このゲームでは一時停止"
 "symbols.toml is for build {0}, the game is {1}" = "symbols.toml はビルド {0} 用ですが、ゲームは {1} です"
 "symbols.toml is for builds {0}, the game is {1}" = "symbols.toml はビルド {0} 用ですが、ゲームは {1} です"
+"the Anvil team's list marks this version as harmful (held since {0})" = { text = "Anvil チームのリストはこのバージョンを有害としています（{0} から保留中）", status = "draft" }
 "the archive has more than {0} entries" = "アーカイブのエントリが {0} 個を超えています"
 "the archive unpacks to more than {0} MB" = "アーカイブを展開すると {0} MB を超えます"
 "the compared plugin's files changed" = "比較するプラグインのファイルが変わりました"

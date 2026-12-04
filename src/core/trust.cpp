@@ -19,6 +19,7 @@ namespace anvil {
 namespace {
 
 const std::set<std::string, std::less<>> kKeys = {"id", "version", "mod", "mod_name", "workshop_id", "hash", "approved", "by"};
+const std::set<std::string, std::less<>> kHeldKeys = {"id", "hash", "since", "why", "overruled"};
 
 struct Fail {
     std::string message;
@@ -46,6 +47,83 @@ std::string date_text(const toml::date_time& dt) {
     return text;
 }
 
+// An offset date-time in UTC, as `since` and `overruled` hold it.
+std::string utc_of(const toml::table& t, const char* key, uint32_t line) {
+    const toml::node* node = t.get(key);
+    if (node == nullptr) throw Fail{std::string("missing key '") + key + "'", line};
+    const auto dt = node->value<toml::date_time>();
+    if (!dt) throw Fail{std::string(key) + " must be a date-time", line_of(node->source())};
+    if (!dt->offset || dt->offset->minutes != 0) {
+        throw Fail{std::string(key) + " must be in UTC (ending in Z)", line_of(node->source())};
+    }
+    return date_text(*dt);
+}
+
+bool is_utc(const std::string& text) { return text.size() == 20 && text[10] == 'T' && text.back() == 'Z'; }
+
+// [[held]] tables (ADR 0016 A2).
+std::vector<Hold> read_holds(const toml::node& node) {
+    const toml::array* list = node.as_array();
+    if (list == nullptr || !list->is_array_of_tables()) {
+        throw Fail{"held must be an array of [[held]] tables", line_of(node.source())};
+    }
+    std::vector<Hold> holds;
+    std::set<std::string> seen;
+    for (const toml::node& item : *list) {
+        const toml::table& t = *item.as_table();
+        const uint32_t line = line_of(t.source());
+        for (const auto& [key, value] : t) {
+            if (!kHeldKeys.contains(key.str())) {
+                throw Fail{"unknown key '" + std::string(key.str()) + "'", line_of(value.source())};
+            }
+        }
+        Hold h;
+        h.line = line;
+        h.id = text_of(t, "id", line);
+        if (!is_valid_plugin_id(h.id)) throw Fail{"held id '" + h.id + "' is not a plugin id", line};
+        h.hash = text_of(t, "hash", line);
+        if (!is_hash(h.hash)) throw Fail{"held hash of '" + h.id + "' is not 64 lower-case hex digits", line};
+        if (!seen.insert(h.hash).second) throw Fail{"the hash of '" + h.id + "' is held twice", line};
+        h.since = utc_of(t, "since", line);
+        h.why = text_of(t, "why", line);
+        if (h.why != "blocked" && h.why != "withdrawn") throw Fail{"why must be \"blocked\" or \"withdrawn\"", line};
+        if (t.get("overruled") != nullptr) h.overruled = utc_of(t, "overruled", line);
+        holds.push_back(std::move(h));
+    }
+    return holds;
+}
+
+bool refuse_unparsed(const std::filesystem::path& file, const TrustFile& current, std::string& error) {
+    if (current.error.empty()) return false;
+    error = narrow(file.wstring()) + " does not parse (" + current.error +
+            (current.line ? ", line " + std::to_string(current.line) : std::string()) + "); fix or remove it first";
+    return true;
+}
+
+bool write_whole(const std::filesystem::path& file, const std::vector<TrustEntry>& entries, const std::vector<Hold>& holds,
+                 std::string& error) {
+    for (const TrustEntry& e : entries) {
+        if (!is_utc(e.approved)) {
+            error = "approved of '" + e.id + "' is not a UTC date-time";
+            return false;
+        }
+    }
+    for (const Hold& h : holds) {
+        if (!is_utc(h.since) || !(h.overruled.empty() || is_utc(h.overruled))) {
+            error = "the hold of '" + h.id + "' has a date that is not a UTC date-time";
+            return false;
+        }
+    }
+    const std::string text = trust_text(entries, holds);
+    // What is written must read back as the same entries and holds.
+    const TrustFile back = parse_trust_text(text);
+    if (!back.error.empty() || back.entries.size() != entries.size() || back.holds.size() != holds.size()) {
+        error = "the new trust.toml would not read back (" + back.error + ")";
+        return false;
+    }
+    return write_file_atomic(file, text, error);
+}
+
 }  // namespace
 
 const TrustEntry* TrustFile::find(std::string_view id) const {
@@ -53,6 +131,18 @@ const TrustEntry* TrustFile::find(std::string_view id) const {
         if (e.id == id) return &e;
     }
     return nullptr;
+}
+
+const Hold* TrustFile::hold(std::string_view hash) const {
+    if (hash.empty()) return nullptr;
+    for (const Hold& h : holds) {
+        if (h.hash == hash) return &h;
+    }
+    return nullptr;
+}
+
+bool TrustFile::holds_id(std::string_view id) const {
+    return std::any_of(holds.begin(), holds.end(), [&](const Hold& h) { return h.id == id; });
 }
 
 TrustFile parse_trust_text(std::string_view text) {
@@ -79,7 +169,7 @@ TrustFile parse_trust_text(std::string_view text) {
             }
         }
         for (const auto& [key, node] : table) {
-            if (key.str() != "plugin" && key.str() != "format") {
+            if (key.str() != "plugin" && key.str() != "held" && key.str() != "format") {
                 throw Fail{"unknown key '" + std::string(key.str()) + "'", line_of(node.source())};
             }
         }
@@ -128,8 +218,10 @@ TrustFile parse_trust_text(std::string_view text) {
                 file.entries.push_back(std::move(e));
             }
         }
+        if (const toml::node* node = table.get("held")) file.holds = read_holds(*node);
     } catch (const Fail& f) {
         file.entries.clear();
+        file.holds.clear();
         file.error = f.message;
         file.line = f.line;
     }
@@ -153,8 +245,10 @@ TrustFile read_trust(const std::filesystem::path& file) {
     return parse_trust_text(text);
 }
 
-std::string trust_text(std::vector<TrustEntry> entries) {
+std::string trust_text(std::vector<TrustEntry> entries, std::vector<Hold> holds) {
     std::sort(entries.begin(), entries.end(), [](const TrustEntry& a, const TrustEntry& b) { return a.id < b.id; });
+    std::sort(holds.begin(), holds.end(),
+              [](const Hold& a, const Hold& b) { return a.id != b.id ? a.id < b.id : a.hash < b.hash; });
     std::string out =
         "# Plugins from mods that the player approved, or the team's list (by = \"list\";\n"
         "# design §14). Anvil writes this file when a plugin is approved or revoked in\n"
@@ -172,31 +266,31 @@ std::string trust_text(std::vector<TrustEntry> entries) {
         out += "approved = " + (e.approved.empty() ? toml_string("") : e.approved) + "\n";
         if (!e.by.empty()) out += "by = " + toml_string(e.by) + "\n";
     }
+    if (!holds.empty()) {
+        out += "\n# [[held]]: a plugin version the team's list marks as harmful (ADR 0016 A2).\n"
+               "# It does not load unless the player chose Load it anyway in AnvilManager.exe (overruled).\n";
+    }
+    for (const Hold& h : holds) {
+        out += "\n[[held]]\n";
+        out += "id = " + toml_string(h.id) + "\n";
+        out += "hash = " + toml_string(h.hash) + "\n";
+        out += "since = " + h.since + "\n";
+        out += "why = " + toml_string(h.why) + "\n";
+        if (!h.overruled.empty()) out += "overruled = " + h.overruled + "\n";
+    }
     return out;
 }
 
 bool write_trust(const std::filesystem::path& file, const std::vector<TrustEntry>& entries, std::string& error) {
     const TrustFile current = read_trust(file);
-    if (!current.error.empty()) {
-        error = narrow(file.wstring()) + " does not parse (" + current.error +
-                (current.line ? ", line " + std::to_string(current.line) : std::string()) +
-                "); fix or remove it first";
-        return false;
-    }
-    for (const TrustEntry& e : entries) {
-        if (e.approved.size() != 20 || e.approved[10] != 'T' || e.approved.back() != 'Z') {
-            error = "approved of '" + e.id + "' is not a UTC date-time";
-            return false;
-        }
-    }
-    const std::string text = trust_text(entries);
-    // What is written must read back as the same entries.
-    const TrustFile back = parse_trust_text(text);
-    if (!back.error.empty() || back.entries.size() != entries.size()) {
-        error = "the new trust.toml would not read back (" + back.error + ")";
-        return false;
-    }
-    return write_file_atomic(file, text, error);
+    if (refuse_unparsed(file, current, error)) return false;
+    return write_whole(file, entries, current.holds, error);
+}
+
+bool write_holds(const std::filesystem::path& file, const std::vector<Hold>& holds, std::string& error) {
+    const TrustFile current = read_trust(file);
+    if (refuse_unparsed(file, current, error)) return false;
+    return write_whole(file, current.entries, holds, error);
 }
 
 std::string utc_now() {

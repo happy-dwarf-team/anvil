@@ -140,6 +140,10 @@ _Avoid_: unwithdrawn, unblocked, reinstated version
 What Anvil shows a player who runs, has installed or would approve a withdrawn version or a blocked hash; it offers to revoke or disable and never acts by itself.
 _Avoid_: remote revocation, kill switch
 
+**Hold**:
+A `[[held]]` table in a game folder's `trust.toml` that names a folder hash the team's list marks harmful (ADR 0016 A2): the loader does not load that hash until the player overrules the hold in the Manager. The list marks; a game folder holds.
+_Avoid_: block (the list's mark), revocation, quarantine
+
 **List approval**:
 An approval that the trusted list made for the player, who opted in; it counts as the player's in every other respect.
 _Avoid_: auto-approval, trusted approval, verified approval

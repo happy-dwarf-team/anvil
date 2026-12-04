@@ -674,6 +674,11 @@ void startup_impl(const std::filesystem::path& game_dir) {
                  std::to_string(inventory.playset.mods.size()) + " enabled mod(s) at " + fmt_ms(elapsed_ms()));
     }
     for (const PlannedPlugin& s : plan.skipped) log_warning(s.id + ": skipped — " + s.reason);
+    for (const PlannedPlugin& p : plan.load) {
+        if (!p.hold) continue;  // ADR 0016 A4: the player overruled a hold in the Manager
+        log_warning(p.id + ": loaded although the Anvil team's list marks it as harmful (overruled by the player on " +
+                    p.hold->overruled.substr(0, 10) + ")");
+    }
     // The settings profiles (ADR 0015) of the plugins that load.
     for (const PlannedPlugin& p : plan.load) {
         if (!p.profile) continue;
