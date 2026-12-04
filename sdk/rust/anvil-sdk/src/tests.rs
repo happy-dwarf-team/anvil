@@ -1044,7 +1044,7 @@ unsafe extern "C" fn game_user_dir() -> *const u16 {
 
 // A build without the out-of-sync symbols.
 unsafe extern "C" fn game_supports(capability: u32) -> core::ffi::c_int {
-    core::ffi::c_int::from((1..=12).contains(&capability) && capability != ANVIL_GAME_CAN_EVENT_OOS)
+    core::ffi::c_int::from((1..=14).contains(&capability) && capability != ANVIL_GAME_CAN_EVENT_OOS)
 }
 
 static FAKE_GAME: Shared<AnvilGameService> = Shared({
@@ -2727,6 +2727,48 @@ fn world_reads_pending_events_and_statistics() {
             session: 3,
         }
     );
+
+    let name = c"autosave";
+    let mut save: crate::sys::AnvilGameSave = unsafe { std::mem::zeroed() };
+    save.size = std::mem::size_of::<crate::sys::AnvilGameSave>() as u32;
+    save.status = 2;
+    save.flags = game::SAVE_AUTOSAVE | game::SAVE_COMPRESSED;
+    save.name = name.as_ptr();
+    save.date.size = std::mem::size_of::<crate::sys::AnvilGameDate>() as u32;
+    save.date.year = 1720;
+    save.date.month = 1;
+    save.date.day = 1;
+    save.date.session = 3;
+    let read = unsafe { game::Save::read(ptr::from_ref(&save).cast()) }.unwrap();
+    assert!(!read.written() && (read.flags & game::SAVE_AUTOSAVE) != 0);
+    assert_eq!(
+        (
+            read.status,
+            read.name.as_str(),
+            read.date.map(|d| d.to_string())
+        ),
+        (2, "autosave", Some("1720.1.1".to_owned()))
+    );
+    // Outside a session the date is all 0.
+    save.date = unsafe { std::mem::zeroed() };
+    save.status = 0;
+    let read = unsafe { game::Save::read(ptr::from_ref(&save).cast()) }.unwrap();
+    assert!(read.written() && read.date.is_none());
+
+    let file = c"save games/mp_Russia1719_03_17.eu4";
+    let load = crate::sys::AnvilGameLoad {
+        size: std::mem::size_of::<crate::sys::AnvilGameLoad>() as u32,
+        loaded: 1,
+        name: file.as_ptr(),
+    };
+    let read = unsafe { game::Load::read(ptr::from_ref(&load).cast()) }.unwrap();
+    assert_eq!(
+        read,
+        game::Load {
+            loaded: true,
+            name: "save games/mp_Russia1719_03_17.eu4".to_owned(),
+        }
+    );
 }
 
 #[test]
@@ -3025,6 +3067,8 @@ fn event_and_service_names_are_the_headers() {
             game::PROVINCE_OWNER.name(),
             crate::sys::ANVIL_GAME_EVENT_PROVINCE_OWNER,
         ),
+        (game::SAVE.name(), crate::sys::ANVIL_GAME_EVENT_SAVE),
+        (game::LOAD.name(), crate::sys::ANVIL_GAME_EVENT_LOAD),
         (crate::benchmark::QUIT.name(), ANVIL_BENCHMARK_EVENT_QUIT),
         (map::SHOWN.name(), ANVIL_MAP_EVENT_SHOWN),
         (map::HIDDEN.name(), ANVIL_MAP_EVENT_HIDDEN),
@@ -3792,7 +3836,8 @@ fn supports_asks_the_provider_and_answers_for_an_older_one() {
     assert!(g.c_api().has_supports());
     assert!(g.supports(game::CAN_EVENT_READY) && g.supports(game::CAN_EVENT_PENDING));
     assert!(g.supports(game::CAN_EVENT_PROVINCE_OWNER));
-    assert!(!g.supports(game::CAN_EVENT_OOS) && !g.supports(0) && !g.supports(13));
+    assert!(g.supports(game::CAN_EVENT_SAVE) && g.supports(game::CAN_EVENT_LOAD));
+    assert!(!g.supports(game::CAN_EVENT_OOS) && !g.supports(0) && !g.supports(15));
     let w = world::World::get(&host).unwrap();
     assert!(w.supports(world::CAN_PROVINCE_HRE) && w.supports(world::CAN_PROVINCE_STATE));
     assert!(!w.supports(5) && w.c_api().supports(world::CAN_PROVINCE_CITY));
@@ -3819,7 +3864,8 @@ fn supports_asks_the_provider_and_answers_for_an_older_one() {
         assert!(g.supports(e), "event {e}");
     }
     // An anvil-game before 1.29.0 never publishes PROVINCE_OWNER.
-    assert!(!g.supports(game::CAN_EVENT_PROVINCE_OWNER) && !g.supports(13));
+    assert!(!g.supports(game::CAN_EVENT_PROVINCE_OWNER) && !g.supports(game::CAN_EVENT_SAVE));
+    assert!(!g.supports(game::CAN_EVENT_LOAD));
     let w = world::World::get(&host).unwrap();
     assert!(w.supports(world::CAN_PROVINCE_HRE) && w.supports(world::CAN_PROVINCE_COASTAL));
     assert!(!w.supports(world::CAN_PROVINCE_STATE));

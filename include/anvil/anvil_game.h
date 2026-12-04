@@ -242,7 +242,8 @@ typedef struct AnvilGameService {
  *
  * The events of anvil-game.game. PLAYER, WAR, PENDING and PROVINCE_OWNER come
  * only where anvil-game.world is, WAR and PENDING only where a port declared
- * their symbols, and OOS only where it declared the out-of-sync symbols. */
+ * their symbols, OOS only where it declared the out-of-sync symbols, and SAVE
+ * and LOAD only where it declared the game's save and load functions. */
 #define ANVIL_GAME_CAN_EVENT_READY 1u
 #define ANVIL_GAME_CAN_EVENT_FRAME 2u
 #define ANVIL_GAME_CAN_EVENT_SESSION 3u
@@ -255,6 +256,8 @@ typedef struct AnvilGameService {
 #define ANVIL_GAME_CAN_EVENT_WAR 10u
 #define ANVIL_GAME_CAN_EVENT_PENDING 11u
 #define ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER 12u /* since anvil-game 1.29.0 */
+#define ANVIL_GAME_CAN_EVENT_SAVE 13u           /* since anvil-game 1.29.0 */
+#define ANVIL_GAME_CAN_EVENT_LOAD 14u           /* since anvil-game 1.29.0 */
 
 /* Nonzero when `service` has `supports` and it answers yes for `capability`.
  * An anvil-game without `supports` (1.28.0 and older) is older than the rule.
@@ -385,6 +388,47 @@ typedef struct AnvilGameProvinceOwnerChange {
     AnvilGameTag previous; /* the owner the day before; "" when none (a new colony) */
     uint64_t session;      /* AnvilGameSession.number */
 } AnvilGameProvinceOwnerChange;
+
+/* Since anvil-game 1.29.0 (ANVIL_GAME_CAN_EVENT_SAVE): the game saved, or
+ * tried to. Every save of the player goes through the one game function this
+ * event watches: the save window's, the autosave's, an ironman or a cloud
+ * save; the saves the game writes through its own command (the console's save,
+ * a multiplayer hot-join) and an out-of-sync dump do not. Published after the outer frame in
+ * which that function returned, one event per save, before that frame's
+ * anvil-game.session. Payload const AnvilGameSave*, valid for the handler. */
+#define ANVIL_GAME_EVENT_SAVE "anvil-game.save"
+
+/* AnvilGameSave.flags, as the game asked for the save. */
+#define ANVIL_GAME_SAVE_IRONMAN 0x1u
+#define ANVIL_GAME_SAVE_CLOUD 0x2u
+#define ANVIL_GAME_SAVE_AUTOSAVE 0x4u
+#define ANVIL_GAME_SAVE_COMPRESSED 0x8u
+#define ANVIL_GAME_SAVE_BINARY 0x10u
+
+typedef struct AnvilGameSave {
+    uint32_t size;      /* sizeof(AnvilGameSave) as known by anvil-game */
+    uint32_t status;    /* 0: written; else the game's reason: 1 an invalid file, 2 no space on
+                         * the drive, 3 no space in the buffer, 4 no cloud connection, 5 other */
+    uint32_t flags;     /* ANVIL_GAME_SAVE_* */
+    uint32_t reserved;
+    const char *name;   /* UTF-8, the name the game saved under, as it was given */
+    AnvilGameDate date; /* the session's date after that frame; size 0 outside a session */
+} AnvilGameSave;
+
+/* Since anvil-game 1.29.0 (ANVIL_GAME_CAN_EVENT_LOAD): the game loaded a save,
+ * or tried to, from the main menu, the load window, a multiplayer join or a
+ * plugin's work. Published after the outer frame in which the game's load
+ * function returned (for a load in work queued with run_on_main_thread, after
+ * the next one), before the anvil-game.session events of that frame: the
+ * session a load begins comes after it. Payload const AnvilGameLoad*, valid
+ * for the handler. */
+#define ANVIL_GAME_EVENT_LOAD "anvil-game.load"
+
+typedef struct AnvilGameLoad {
+    uint32_t size;     /* sizeof(AnvilGameLoad) as known by anvil-game */
+    uint32_t loaded;   /* nonzero: the game loaded it; 0: the game's load failed */
+    const char *name;  /* UTF-8, the file as the game opened it */
+} AnvilGameLoad;
 
 /* AnvilGameProvince.flags. Ask anvil-game.world whether it has the later ones
  * (ANVIL_GAME_WORLD_CAN_PROVINCE_*): an older anvil-game leaves them 0. */
