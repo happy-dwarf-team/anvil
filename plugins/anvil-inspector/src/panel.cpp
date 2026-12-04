@@ -1,25 +1,21 @@
-// The window's thread and its reads.
+// The window and its reads.
 //
-// One thread of the plugin, started when the setting is first on, creates and
-// shows the panel (a setting's callback runs inside the overlay's own drawing,
-// where it must not call the overlay back). While the window is shown it wakes
-// once a second and queues one piece of main-thread work (anvil-game's
-// run_on_main_thread), the only place anvil-game.world may be read. That work
-// asks for the date, the session, the province view and the player, a few
-// calls, and reads everything again only when one of them changed, the window
-// was opened, or the player clicked Refresh. The thread then hands the overlay
-// the rows. A hidden window costs a wake-up a second; with the setting off
-// there is no thread and nothing runs on the main thread or in any frame.
+// Everything here runs on the game's main thread, the only place
+// anvil-game.world may be read: the panel's events and clicks (ADR 0019) and
+// the work a setting change queues (anvil-game's run_on_main_thread; a
+// setting's callback runs inside the overlay's own drawing, where it must not
+// call the overlay back). While the window is shown the overlay sends a REFRESH
+// once a second; the plugin then asks for the date, the session, the province
+// view and the player, a few calls, and reads everything again only when one
+// of them changed, the window was opened (SHOWN), or the player clicked
+// Refresh. A hidden window gets no events: the plugin has no thread, and
+// nothing of it runs on the main thread or in any frame.
 #include "panel.hpp"
 
 #include <anvil/anvil_game.h>
 #include <anvil/anvil_panel.h>
 
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 #include "rows.hpp"
@@ -30,152 +26,103 @@ namespace anvil_inspector::panel {
 
 namespace {
 
+constexpr std::uint32_t kRefreshMs = 1000;
+
 const AnvilPanelService* g_panels = nullptr;
 const AnvilGameService* g_game = nullptr;
 const AnvilGameWorldService* g_world = nullptr;  // NULL on a build without it
-AnvilPanel* g_panel = nullptr;                   // the thread's
 
 std::atomic<bool> g_on{false};
-std::atomic<bool> g_show{false};     // show it at the next wake-up
-std::atomic<bool> g_started{false};
-std::atomic<bool> g_pending{false};  // main-thread work is queued
-std::atomic<bool> g_force{true};     // the next work reads everything
+std::atomic<bool> g_queued{false};  // apply() is queued
 
-std::mutex g_wake_mutex;
-std::condition_variable g_wake_cv;
-bool g_wake = false;
-
-// The last read and the view, for the thread, the work and the clicks.
-std::mutex g_mutex;
+// The main thread's.
+AnvilPanel* g_panel = nullptr;
 Snapshot g_snapshot;
 Key g_key;
 bool g_read = false;
 View g_view;
-bool g_dirty = false;
 
 Texts texts() { return Texts{lang_of(g_panels->language != nullptr ? g_panels->language() : "en")}; }
 
-void wake() {
-    {
-        std::lock_guard lock(g_wake_mutex);
-        g_wake = true;
-    }
-    g_wake_cv.notify_one();
-}
-
-// On the main thread, after an outer frame.
-void read_work(void*) {
-    try {
-        g_pending.store(false, std::memory_order_release);
-        const Key key = key_of(*g_game, g_world);
-        const bool force = g_force.exchange(false);
-        {
-            std::lock_guard lock(g_mutex);
-            if (!force && g_read && key == g_key) return;
-        }
-        Snapshot snapshot = read_snapshot(*g_game, g_world);
-        {
-            std::lock_guard lock(g_mutex);
-            g_snapshot = std::move(snapshot);
-            g_key = key;
-            g_read = true;
-            g_dirty = true;
-        }
-        wake();
-    } catch (...) {
-        // A failed allocation: the next wake-up tries again.
-        g_force.store(true);
-    }
-}
-
 void publish() {
-    const Texts t = texts();
-    std::vector<Row> rows_now;
-    {
-        std::lock_guard lock(g_mutex);
-        if (!g_dirty) return;
-        g_dirty = false;
-        rows_now = rows(g_snapshot, g_view, t);
-    }
+    const std::vector<Row> rows_now = rows(g_snapshot, g_view, texts());
     std::vector<AnvilPanelRow> out(rows_now.size());
     for (std::size_t i = 0; i < rows_now.size(); ++i) {
         out[i].kind = rows_now[i].kind;
         out[i].label = rows_now[i].kind == kSeparator ? nullptr : rows_now[i].label.c_str();
         out[i].value = rows_now[i].has_value ? rows_now[i].value.c_str() : nullptr;
         out[i].id = rows_now[i].id;
+        out[i].indent = rows_now[i].indent;
+        out[i].state = rows_now[i].open ? 1u : 0u;
     }
     const AnvilResult r =
         g_panels->set_rows(g_panel, out.data(), static_cast<std::uint32_t>(out.size()), sizeof(AnvilPanelRow));
     if (r != ANVIL_OK) anvil::Host{}.warn("the inspector: set_rows failed ({}) for {} rows", static_cast<int>(r), out.size());
 }
 
-// On the main thread: a fold only changes the view, Refresh asks for a read.
-void click(std::uint64_t id);
+// Reads the game again when the key changed, or always with `force`.
+void read(bool force) {
+    const Key key = key_of(*g_game, g_world);
+    if (!force && g_read && key == g_key) return;
+    g_snapshot = read_snapshot(*g_game, g_world);
+    g_key = key;
+    g_read = true;
+    publish();
+}
 
-// The overlay calls this through a C pointer on the main thread, after a
-// frame: no exception may leave it (the click is then lost, not the game).
+// The overlay calls these through C pointers on the main thread, after a
+// frame: no exception may leave them (a failed allocation loses that event or
+// click, not the game; the next REFRESH reads again).
+void on_event(void*, const AnvilPanelEvent* e) {
+    try {
+        switch (e->kind) {
+        case ANVIL_PANEL_EVENT_SHOWN: read(true); break;  // opened, also from the Status tab
+        case ANVIL_PANEL_EVENT_REFRESH: read(false); break;
+        case ANVIL_PANEL_EVENT_CHANGED:
+            if (apply_change(g_view, e->id, e->state != 0)) publish();
+            break;
+        default: break;  // HIDDEN: nothing runs until it shows again
+        }
+    } catch (...) {
+        g_read = false;
+    }
+}
+
 void on_click(void*, std::uint64_t id) {
     try {
-        click(id);
+        if (action_of(id) == Action::refresh) read(true);
     } catch (...) {
+        g_read = false;
     }
 }
 
-void click(std::uint64_t id) {
-    if (action_of(id) == Action::refresh) {
-        g_force.store(true);
-    } else {
-        std::lock_guard lock(g_mutex);
-        if (apply_click(g_view, id)) g_dirty = true;
+// Work on the main thread: the window follows the setting.
+void apply(void*) {
+    g_queued.store(false, std::memory_order_release);
+    if (!g_on.load(std::memory_order_acquire)) {
+        if (g_panel != nullptr && g_panels->shown(g_panel)) g_panels->show(g_panel, 0);
+        return;
     }
-    wake();
-}
-
-void run() {
-    bool was_shown = false;
-    for (;;) {
-        {
-            std::unique_lock lock(g_wake_mutex);
-            g_wake_cv.wait_for(lock, std::chrono::seconds(1), [] { return g_wake; });
-            g_wake = false;
+    if (g_panel == nullptr) {
+        if (g_panels->create(texts()("Inspector"), &g_panel) != ANVIL_OK) {
+            anvil::Host{}.warn("the inspector: the overlay has no room for another panel");
+            g_panel = nullptr;
+            return;
         }
-        try {
-            if (!g_on.load(std::memory_order_acquire)) {
-                if (g_panel != nullptr && g_panels->shown(g_panel)) g_panels->show(g_panel, 0);
-                was_shown = false;
-                continue;
-            }
-            if (g_panel == nullptr) {
-                if (g_panels->create(texts()("Inspector"), &g_panel) != ANVIL_OK) {
-                    anvil::Host{}.warn("the inspector: the overlay has no room for another panel");
-                    g_on.store(false);
-                    continue;
-                }
-                g_panels->on_click(g_panel, &on_click, nullptr);
-            }
-            if (g_show.exchange(false)) g_panels->show(g_panel, 1);
-            const bool shown = g_panels->shown(g_panel) != 0;
-            if (shown && !was_shown) g_force.store(true);  // opened, also from the Status tab
-            was_shown = shown;
-            if (!shown) continue;
-            if (!g_pending.exchange(true) && g_game->run_on_main_thread(&read_work, nullptr) != ANVIL_OK) {
-                g_pending.store(false);
-            }
-            publish();
-        } catch (...) {
-            // A failed allocation: the next wake-up tries again.
+        g_panels->on_click(g_panel, &on_click, nullptr);
+        g_panels->set_refresh(g_panel, kRefreshMs);
+        if (g_panels->on_event(g_panel, &on_event, nullptr) != ANVIL_OK) {
+            anvil::Host{}.warn("the inspector: the overlay sends it no events");
         }
     }
+    g_panels->show(g_panel, 1);
 }
 
-void start_thread() {
-    if (g_started.exchange(true)) return;
-    // Called from a setting's callback too: an exception must not leave it.
-    try {
-        std::thread(run).detach();
-    } catch (const std::exception&) {
-        g_started.store(false);  // the next switch on tries again
-        anvil::Host{}.warn("the inspector: cannot start its thread");
+void queue_apply() {
+    if (g_queued.exchange(true)) return;
+    if (g_game->run_on_main_thread(&apply, nullptr) != ANVIL_OK) {
+        g_queued.store(false);
+        anvil::Host{}.warn("the inspector: cannot queue work on the main thread");
     }
 }
 
@@ -185,28 +132,23 @@ void load(const anvil::Host& host, bool on) {
     g_panels = host.service<AnvilPanelService>(ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION);
     g_game = host.service<AnvilGameService>(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION);
     g_world = host.service<AnvilGameWorldService>(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION);
-    if (g_panels == nullptr || g_panels->size < sizeof(AnvilPanelService) || g_game == nullptr ||
+    if (g_panels == nullptr || !ANVIL_PANEL_HAS(g_panels, set_refresh) || g_game == nullptr ||
         !ANVIL_GAME_HAS(g_game, date)) {
         g_panels = nullptr;
-        host.info("no anvil-overlay.panel or no anvil-game with dates: the inspector is not available");
+        host.info("no anvil-overlay.panel with events or no anvil-game with dates: the inspector is not available");
         return;
     }
     if (g_world == nullptr) host.info("no anvil-game.world on this build: the inspector shows only the date");
     if (!on) return;
     g_on.store(true);
-    g_show.store(true);
-    start_thread();
+    queue_apply();
     host.info("the inspector is on");
 }
 
 void set_on(bool on) {
     if (g_panels == nullptr) return;
     g_on.store(on, std::memory_order_release);
-    if (on) {
-        g_show.store(true);
-        start_thread();
-    }
-    wake();
+    queue_apply();
 }
 
 }  // namespace anvil_inspector::panel

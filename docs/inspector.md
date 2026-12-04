@@ -17,9 +17,10 @@ errors panel of `anvil-log-throttle` ([script-errors-panel.md](script-errors-pan
   overlay's Plugins tab or the Manager's.
 - On: the window opens, at every start too. Once closed, its switch is above the list of the **Plugins**
   tab of the Anvil panel, like every plugin's window.
-- Off: the window hides. With the setting off from the start the plugin starts no thread, queues no work
-  and subscribes to no event: it costs nothing in a frame or a game day.
-- It needs `anvil-game` and `anvil-overlay` (required dependencies). On OpenGL nothing is drawn. With an
+- Off: the window hides. With the setting off from the start the plugin queues no work and subscribes to
+  no event: it costs nothing in a frame or a game day. It has no thread of its own.
+- It needs `anvil-game` and `anvil-overlay` 1.29 or newer, whose panels send events (required
+  dependencies, [ADR 0019](adr/0019-panel-events-and-rows.md)). On OpenGL nothing is drawn. With an
   `anvil-game` older than 1.21 it shows the player's country without the timed modifiers, and says that
   the province view needs a newer `anvil-game`.
 
@@ -49,23 +50,23 @@ Each of them is a heading that folds, with these lists, each a heading of its ow
 - For a country, **Ruler, heir and consort**: name and dynasty with the skills (adm/dip/mil), **none**
   when the country has no such person, and the person's flags below.
 
-A list shows at most 60 items and then **N more**. Everything starts open; a click on a heading folds it
-until the game closes. Keys, flag names and variable names are the game's, as the scripts write them.
+A list shows at most 60 items and then **N more**, indented under its heading. Everything starts open; a
+click on a heading folds it until the game closes (the panel's heading rows, ADR 0019). Keys, flag names and variable names are the game's, as the scripts write them.
 A list that this game build cannot read says so instead of its items.
 
 ## When it reads
 
-The game's world may be read only on its main thread, after a frame, so the window's thread queues one
-piece of main-thread work (`run_on_main_thread`) a second while the window is shown. That work asks
-for the session, the date, the province view and the player (a few calls), and reads everything only
-when one of them changed, when the window was opened, or after **Refresh**. So the window follows a new
+The game's world may be read only on its main thread, after a frame. The panel's events run there
+(ADR 0019): the window is read when it is shown (SHOWN), and the overlay sends a REFRESH once a second
+while it is shown and drawn. A REFRESH asks for the session, the date, the province view and the player
+(a few calls), and reads everything only when one of them changed; **Refresh** reads everything. So the window follows a new
 date at most once a second, another province's view, a formed nation, observe mode and a loaded save
 (a new session is read from scratch). A change that comes without one of those, such as the console's
 `set_country_flag` while the game is paused, shows after **Refresh**.
 
 A full read of three objects takes a few hundred calls of the service, a fraction of a millisecond on the
 main thread; nothing is kept between reads but the copied text, so a save load leaves no stale pointer.
-A hidden window costs a wake-up of the plugin's thread a second and nothing on the main thread.
+A hidden window gets no events, so nothing of the plugin runs while it is hidden.
 
 ## What `anvil-game.world` gained for it (1.21.0)
 
@@ -94,7 +95,8 @@ saved scopes and a write of any kind. They wait until modders ask (eu4-engine-la
 
 - `anvil_inspector_tests`: the read through a stand-in of `anvil-game.world` (the three objects, the
   owner who is the player, no view, no session, an `anvil-game` 1.20 table and a NULL world), what a
-  read is due on, the rows (folding, values, dates, the panel's limits, long lists) and that every text
+  read is due on, the rows (headings and their state, indents, folding, values, dates, the panel's
+  limits, long lists) and that every text
   has every language with the same placeholders.
 - `anvil_game_plugin_tests`: the new calls of `anvil-game.world` on a fake world laid out as Steam 1.37.5
   (two timed modifiers of a country, one of a province, dates and flags, keys cut at a whole key, a broken
