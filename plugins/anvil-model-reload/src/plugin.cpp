@@ -68,6 +68,10 @@ std::atomic<bool> g_look_asked{false};
 // The worker: at most one thread at a time, started for work and gone after it.
 std::atomic<bool> g_working{false};
 std::atomic<bool> g_again{false};
+// Set by main-thread work after the game's first outer frame. A look reads the
+// game's file system (its write folder), which does not exist while the
+// plugins load: until then a request only waits in g_again.
+std::atomic<bool> g_ready{false};
 
 // The state the worker, the main thread and the clicks share.
 std::mutex g_mutex;
@@ -396,10 +400,11 @@ void worker() {
     }
 }
 
-// Asks the worker for a round, starting it when none runs. Any thread.
+// Asks the worker for a round, starting it when none runs and the game is
+// ready. Any thread.
 void wake() {
     g_again.store(true);
-    if (g_working.exchange(true)) return;
+    if (!g_ready.load() || g_working.exchange(true)) return;
     try {
         std::thread(worker).detach();
     } catch (const std::exception&) {
@@ -453,6 +458,13 @@ void apply_window(void*) {
     }
 }
 
+// On the main thread after the game's first outer frame: the requests made
+// while the plugins loaded (the first look, the control file) run now.
+void on_ready(void*) {
+    g_ready.store(true);
+    if (g_again.load()) wake();
+}
+
 void queue_apply_window() {
     if (g_panels != nullptr && g_game->run_on_main_thread(&apply_window, nullptr) != ANVIL_OK) {
         anvil::Host{}.warn("cannot queue the window's main-thread work");
@@ -497,6 +509,10 @@ struct ModelReload : anvil::Plugin {
             return;
         }
         host.subscribe(ANVIL_GAME_EVENT_SESSION, &on_session);
+        if (g_game->run_on_main_thread(&on_ready, nullptr) != ANVIL_OK) {
+            host.warn("cannot queue its main-thread work: model reload is not available");
+            return;
+        }
         try {
             const auto addr = [&](const auto& s) { return reinterpret_cast<std::uintptr_t>(host.address(s)); };
             g_addresses.graphics = reinterpret_cast<std::uintptr_t>(host.data(sym::graphics));
