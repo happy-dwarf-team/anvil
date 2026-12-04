@@ -178,17 +178,18 @@ std::string quoted(const fs::path& path) { return "\"" + path.string() + "\""; }
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: anvil_cli_tests <anvil.exe>\n");
-        return 2;
+        co_return 2;
     }
     const std::string anvil = fs::path(argv[1]).make_preferred().string();
     // The built plugin folders (<build>/plugin), when CMake passes them.
     const fs::path plugins = argc > 2 ? fs::path(argv[2]) : fs::path();
     const Fixture fx;
 
-    run("symbols.toml errors carry their line", [] {
+    co_yield "symbols.toml errors carry their line";
+    anvil_test::guarded([] {
         auto line_of = [](const std::string& text) { return parse_symbols_text(text).line; };
         CHECK(line_of("build = \"b\"\n\n[symbol.a]\nrva = 0x10\nmemroy = \"code\"\n") == 5);
         CHECK(line_of("build = \"b\"\n[symbol.a]\nrva = 0x10\nbytes = \"zz\"\nmemory = \"code\"\n") == 4);
@@ -202,10 +203,11 @@ int main(int argc, char** argv) {
         CHECK(line_of("build = \"b\"\n\nx = [\n") == 3);    // TOML syntax
         CHECK(line_of("build = \"b\"\nextra = 1\n") == 2);
         const auto file = parse_symbols_text(kGoodSymbols);
-        CHECK(file.file && file.file->build_line == 1 && file.file->symbols[0].line == 3 && file.file->symbols[1].line == 10);
+        CHECK((file.file && file.file->build_line == 1 && file.file->symbols[0].line == 3 && file.file->symbols[1].line == 10));
     });
 
-    run("plugin.toml errors carry their line", [] {
+    co_yield "plugin.toml errors carry their line";
+    anvil_test::guarded([] {
         auto line_of = [](const std::string& text) { return parse_manifest_text(text, L"C:\\p").line; };
         CHECK(line_of(plugin_toml("a", "colour = 1\n")) == 8);
         CHECK(line_of(plugin_toml("a", "", "1.0.0", "late")) == 6);
@@ -217,10 +219,11 @@ int main(int argc, char** argv) {
         CHECK(line_of("id = \"a\"\nname = \"a\"\nversion = \"1.0.0\"\napi = 2\n") == 0);  // missing entry
     });
 
-    run("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)", [] {
+    co_yield "gen writes the symbols fingerprint of names, kinds and constants (design §5.2)";
+    anvil_test::guarded([] {
         const auto file = parse_symbols_text(kGoodSymbols);
         const std::string fp = symbols_fingerprint(*file.file);
-        CHECK(fp.starts_with("anvil-symbols-1:7:") && fp.size() == 18 + 64 && fingerprint_count(fp) == 7u);
+        CHECK((fp.starts_with("anvil-symbols-1:7:") && fp.size() == 18 + 64 && fingerprint_count(fp) == 7u));
         const GeneratedHeaders h = generate_headers(*file.file, "symbols.toml", true, true, true);
         CHECK(h.error.empty());
         const std::string define = "#define ANVIL_SYMBOLS_FINGERPRINT \"" + fp + "\"\n";
@@ -262,7 +265,7 @@ int main(int argc, char** argv) {
         // constant, a value's name; and the count.
         const std::string inserted =
             replaced(good, "[symbol.short_site]", "[symbol.extra]\nrva = 0x1050\nbytes = \"90\"\nmemory = \"code\"\n\n[symbol.short_site]");
-        CHECK(fingerprint_of(inserted) != fp && fingerprint_count(fingerprint_of(inserted)) == 8u);
+        CHECK((fingerprint_of(inserted) != fp && fingerprint_count(fingerprint_of(inserted)) == 8u));
         const std::string late = "[symbol.late_loop]\nrva = 0x1070\nbytes = \"48 83 EC 28 90 E2 F0 C3\"\nmemory = \"code\"\n\n";
         const std::string short_site = "[symbol.short_site]\nrva = 0x1060\nbytes = \"E3 10\"\nmemory = \"code\"\n";
         CHECK(fingerprint_of(replaced(good, late + short_site, short_site + "\n" + late)) != fp);
@@ -280,13 +283,14 @@ int main(int argc, char** argv) {
         CHECK(fingerprint_of(with_is) == fp);
         // No symbols at all: the fingerprint of an empty list.
         CHECK(symbols_fingerprint(SymbolFile{}).starts_with("anvil-symbols-1:0:"));
-        CHECK(fingerprint_count("anvil-symbols-2:3:AB") == std::nullopt && fingerprint_count("anvil-symbols-1:x:AB") == std::nullopt);
+        CHECK((fingerprint_count("anvil-symbols-2:3:AB") == std::nullopt && fingerprint_count("anvil-symbols-1:x:AB") == std::nullopt));
         CHECK(contains(fingerprint_mismatch(fingerprint_of(inserted), fp),
                        "its DLL was built from another symbols.toml (the DLL's list: 8 symbol(s), anvil-symbols-1:8:"));
         CHECK(contains(fingerprint_mismatch(fingerprint_of(inserted), fp), "; symbols.toml: 7 symbol(s), anvil-symbols-1:7:"));
     });
 
-    run("gen writes ids, function types, values and typed data", [] {
+    co_yield "gen writes ids, function types, values and typed data";
+    anvil_test::guarded([] {
         const auto file = parse_symbols_text(kGoodSymbols);
         const GeneratedHeaders h = generate_headers(*file.file, "symbols.toml", true, true);
         CHECK(h.error.empty());
@@ -310,7 +314,7 @@ int main(int argc, char** argv) {
         CHECK(contains(h.cpp, "struct root_data : ::anvil::Data<Root> {"));
         CHECK(contains(h.cpp, "inline constexpr Types::root_data root_data{{4}};"));
         const GeneratedHeaders c_only = generate_headers(*file.file, "symbols.toml", true, false);
-        CHECK(!c_only.c.empty() && c_only.cpp.empty());
+        CHECK((!c_only.c.empty() && c_only.cpp.empty()));
 
         // A rip_relative value of an export is resolved at load, not known to gen.
         const auto exported = parse_symbols_text(
@@ -331,12 +335,13 @@ int main(int argc, char** argv) {
             const GeneratedHeaders o = generate_headers(*odd.file, "symbols.toml", true, true);
             CHECK(o.error.empty());
             CHECK(contains(o.cpp, "// see \\.\n"));
-            CHECK(!contains(o.c, "a*/b") && contains(o.c, "export a* /b c"));
+            CHECK((!contains(o.c, "a*/b") && contains(o.c, "export a* /b c")));
             CHECK(contains(o.cpp, "// function, export a*/b c\n"));
         }
     });
 
-    run("gen refuses names the headers cannot hold", [] {
+    co_yield "gen refuses names the headers cannot hold";
+    anvil_test::guarded([] {
         auto error = [](const std::string& text, bool c, bool cpp) {
             const auto file = parse_symbols_text(text);
             if (!file.file) return "parse: " + file.error;
@@ -373,10 +378,11 @@ int main(int argc, char** argv) {
                        "gives SYMVAL_A_B_C, which another value already gives@7"));
     });
 
-    run("gen rust: ids, function types, values and warnings", [] {
+    co_yield "gen rust: ids, function types, values and warnings";
+    anvil_test::guarded([] {
         const auto file = parse_symbols_text(kGoodSymbols);
         const GeneratedHeaders h = generate_headers(*file.file, "symbols.toml", false, false, true);
-        CHECK(h.error.empty() && h.c.empty() && h.cpp.empty() && h.warnings.empty());
+        CHECK((h.error.empty() && h.c.empty() && h.cpp.empty() && h.warnings.empty()));
         CHECK(contains(h.rust, "pub const SPEED_OBJECT: u32 = 0;"));
         CHECK(contains(h.rust, "pub const SHORT_SITE: u32 = 6;"));
         CHECK(contains(h.rust, "/// function, rva 0x1000: returns the */ speed object\n"));
@@ -415,9 +421,9 @@ int main(int argc, char** argv) {
         std::vector<GenWarning> warnings;
         CHECK(fn_of("Root (Root r, void (*cb)(int), int t[4])", &warnings) ==
               pre + "r: *mut c_void, arg1: *mut c_void, arg2: *mut c_void) -> *mut c_void");
-        CHECK(warnings.size() == 4 && warnings[0].line == 2 && contains(warnings[0].message, "symbol f: parameter 1 (Root r)"));
+        CHECK((warnings.size() == 4 && warnings[0].line == 2 && contains(warnings[0].message, "symbol f: parameter 1 (Root r)")));
         CHECK(contains(warnings[0].message, "does not know the type 'Root' passed by value"));
-        CHECK(contains(warnings[1].message, "parameter 2") && contains(warnings[1].message, "does not translate this syntax"));
+        CHECK((contains(warnings[1].message, "parameter 2") && contains(warnings[1].message, "does not translate this syntax")));
         CHECK(contains(warnings[3].message, "symbol f: result (Root)"));
         fn_of("Root* (Root* r)", &warnings);
         CHECK(warnings.empty());
@@ -427,16 +433,17 @@ int main(int argc, char** argv) {
             "build = \"b\"\n[symbol.a_b]\nrva = 0x10\nbytes = \"48\"\nmemory = \"code\"\nvalues.c = { at = 0, size = 1 }\n"
             "[symbol.a]\nrva = 0x20\nbytes = \"48\"\nmemory = \"code\"\nvalues.b_c = { at = 0, size = 1 }\n");
         const GeneratedHeaders c = generate_headers(*clash.file, "symbols.toml", false, false, true);
-        CHECK(contains(c.error, "the Rust name A_B_C is already symbol a_b: value c") && c.line == 7);
-        CHECK(c.rust.empty() && c.warnings.empty());
+        CHECK((contains(c.error, "the Rust name A_B_C is already symbol a_b: value c") && c.line == 7));
+        CHECK((c.rust.empty() && c.warnings.empty()));
     });
 
-    run("gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type", [] {
+    co_yield "gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type";
+    anvil_test::guarded([] {
         const auto file = parse_symbols_text(kGoodSymbols);
         const GeneratedHeaders plain = generate_headers(*file.file, "symbols.toml", false, false, true);
         const GeneratedHeaders h = generate_headers(*file.file, "symbols.toml", false, false, false, true);
-        CHECK(h.error.empty() && h.c.empty() && h.cpp.empty() && h.warnings.empty());
-        CHECK(!contains(plain.rust, "anvil::FnSymbol") && !contains(plain.rust, "pub mod typed"));
+        CHECK((h.error.empty() && h.c.empty() && h.cpp.empty() && h.warnings.empty()));
+        CHECK((!contains(plain.rust, "anvil::FnSymbol") && !contains(plain.rust, "pub mod typed")));
         // Everything of --lang rust, in the same words.
         CHECK(contains(h.rust, "pub const SPEED_OBJECT: u32 = 0;"));
         CHECK(contains(h.rust, "pub type SpeedObjectFn = unsafe extern \"C\" fn(session: *mut c_void) -> *mut c_void;"));
@@ -476,35 +483,37 @@ int main(int argc, char** argv) {
         CHECK(contains(typed_of("void (int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l, int m)"),
                        "F: no anvil::FnSymbol, more parameters than anvil::FnPtr covers (12)"));
         const auto site = parse_symbols_text("build = \"b\"\n[symbol.d]\nrva = 0x10\nbytes = \"48\"\nmemory = \"code\"\n");
-        CHECK(site.file && contains(generate_headers(*site.file, "symbols.toml", false, false, false, true).rust,
-                                    "pub mod typed {\n    /// `super::D` as a [`::anvil::SiteSymbol`].\n"));
+        CHECK((site.file && contains(generate_headers(*site.file, "symbols.toml", false, false, false, true).rust,
+                                    "pub mod typed {\n    /// `super::D` as a [`::anvil::SiteSymbol`].\n")));
         const auto none = parse_symbols_text("build = \"b\"\n");
-        CHECK(none.file && contains(generate_headers(*none.file, "symbols.toml", false, false, false, true).rust,
-                                    "pub mod typed {\n    // symbols.toml declares no symbol.\n}\n"));
+        CHECK((none.file && contains(generate_headers(*none.file, "symbols.toml", false, false, false, true).rust,
+                                    "pub mod typed {\n    // symbols.toml declares no symbol.\n}\n")));
     });
 
-    run("check without symbols, and the files it needs", [&] {
+    co_yield "check without symbols, and the files it needs";
+    anvil_test::guarded([&] {
         const auto report = fx.check(fx.plugin("plain", ""), false);
-        CHECK(report.exit_code == kExitOk && report.problems.empty() && report.plugin == "plain");
+        CHECK((report.exit_code == kExitOk && report.problems.empty() && report.plugin == "plain"));
         CHECK(contains(format_report(report, Format::Text), "plain: no symbols.toml (runs on every game build): OK"));
         CHECK(fx.check(fx.root / "missing", false).exit_code == kExitCannotCheck);
 
         const fs::path bad = fx.plugin("bad", "");
         write(bad / "plugin.toml", plugin_toml("bad", "phase2 = 1\n"));
         const auto bad_report = fx.check(bad, false);
-        CHECK(bad_report.exit_code == kExitProblems && has_problem(bad_report, 8, "unknown key 'phase2'"));
-        CHECK(bad_report.problems.size() == 1 && bad_report.problems[0].file.ends_with("bad/plugin.toml"));
+        CHECK((bad_report.exit_code == kExitProblems && has_problem(bad_report, 8, "unknown key 'phase2'")));
+        CHECK((bad_report.problems.size() == 1 && bad_report.problems[0].file.ends_with("bad/plugin.toml")));
 
         const fs::path no_file = fx.plugin("no-file", "");
         write(no_file / "plugin.toml", plugin_toml("no-file", "symbols = \"symbols.toml\"\n"));
         CHECK(has_problem(fx.check(no_file, false), 8, "symbols file 'symbols.toml' not found"));
 
         const auto broken = fx.check(fx.plugin("broken", symbol("s", "rva = 0x10\nmemory = \"code\"\nbytes = \"4\"\n")), false);
-        CHECK(broken.exit_code == kExitProblems && has_problem(broken, 6, "bytes must be pairs"));
+        CHECK((broken.exit_code == kExitProblems && has_problem(broken, 6, "bytes must be pairs")));
         CHECK(broken.problems[0].file.ends_with("broken/symbols.toml"));
     });
 
-    run("check lists modules and warns about an anvil range older than modules (ADR 0011)", [&] {
+    co_yield "check lists modules and warns about an anvil range older than modules (ADR 0011)";
+    anvil_test::guarded([&] {
         const fs::path dir = fx.plugin("modular", "");
         const std::string modules =
             "\n[[modules]]\nid = \"look\"\nname = \"Look\"\naffects_gameplay = false\n"
@@ -520,7 +529,7 @@ int main(int argc, char** argv) {
             return out;
         };
         const auto ok = fx.check(dir, false);
-        CHECK(ok.exit_code == kExitOk && own(ok).empty());
+        CHECK((ok.exit_code == kExitOk && own(ok).empty()));
         const std::string text = format_report(ok, Format::Text);
         CHECK(contains(text, "module modular.look: Look (does not affect gameplay, on by default)\n"));
         CHECK(contains(text, "module modular.act: Act (affects gameplay, ironman opt-in, off by default)\n"));
@@ -534,8 +543,8 @@ int main(int argc, char** argv) {
         for (const std::string range : {"anvil = \">=1.20.0\"\n", "anvil = \"^1.0\"\n", ""}) {
             write(dir / "plugin.toml", plugin_toml("modular", range + modules));
             const auto old = fx.check(dir, false);
-            CHECK(old.exit_code == kExitOk && own(old).size() == 1);
-            CHECK(!own(old).empty() && contains(own(old)[0].message, "declare anvil = \">=1.22.0\""));
+            CHECK((old.exit_code == kExitOk && own(old).size() == 1));
+            CHECK((!own(old).empty() && contains(own(old)[0].message, "declare anvil = \">=1.22.0\"")));
         }
         write(dir / "plugin.toml", plugin_toml("modular", "anvil = \">=2.0.0\"\n" + modules));
         CHECK(own(fx.check(dir, false)).empty());
@@ -543,7 +552,8 @@ int main(int argc, char** argv) {
         CHECK(fx.check(dir, false).warnings.empty());  // no modules, no warning
     });
 
-    run("check settings.toml: module, retired, the warnings of ADR 0013", [&] {
+    co_yield "check settings.toml: module, retired, the warnings of ADR 0013";
+    anvil_test::guarded([&] {
         const fs::path dir = fx.plugin("lode", "");
         const std::string head =
             "settings = \"settings.toml\"\nanvil = \">=1.23.0\"\n"
@@ -566,14 +576,14 @@ int main(int argc, char** argv) {
         };
         const auto ok = fx.check(dir, false);
         print_problems(ok);
-        CHECK(ok.exit_code == kExitOk && own(ok).empty() && ok.settings == 2);
+        CHECK((ok.exit_code == kExitOk && own(ok).empty() && ok.settings == 2));
 
         // An undeclared module: an error at its line, and the loader's reason.
         write(dir / "settings.toml", "[setting.a]\ntype = \"bool\"\ndefault = true\nlabel = \"A\"\nmodule = \"flow\"\n"
                                      "affects_gameplay = false\n");
         const auto bad = fx.check(dir, false);
-        CHECK(bad.exit_code == kExitProblems &&
-              has_problem(bad, 5, "setting a: module 'flow' is not declared in plugin.toml [[modules]]"));
+        CHECK((bad.exit_code == kExitProblems &&
+              has_problem(bad, 5, "setting a: module 'flow' is not declared in plugin.toml [[modules]]")));
         CHECK(bad.skip_reason == "settings.toml: setting a: module 'flow' is not declared in plugin.toml [[modules]]");
 
         // A setting named as a module, and one without affects_gameplay in a module that offers multiplayer.
@@ -583,8 +593,8 @@ int main(int argc, char** argv) {
         const auto warned = own(fx.check(dir, false));
         CHECK(warned.size() == 2);
         if (warned.size() == 2) {
-            CHECK(warned[0].line == 1 && contains(warned[0].message, "has the name of module flows"));
-            CHECK(warned[1].line == 6 && contains(warned[1].message, "setting cooldown of module flows, which offers multiplayer"));
+            CHECK((warned[0].line == 1 && contains(warned[0].message, "has the name of module flows")));
+            CHECK((warned[1].line == 6 && contains(warned[1].message, "setting cooldown of module flows, which offers multiplayer")));
         }
 
         // Two retired settings of one module, one with an on list: a warning at the later one;
@@ -596,10 +606,10 @@ int main(int argc, char** argv) {
         const auto twice = own(fx.check(dir, false));
         CHECK(twice.size() == 1);
         if (twice.size() == 1) {
-            CHECK(twice[0].line == 5 && twice[0].message ==
+            CHECK((twice[0].line == 5 && twice[0].message ==
                   "retired flows_mode and flows_switch both name module flows and one of them has an on list: when a "
                   "player's values of the two disagree (one in off, the other in on), off wins, whatever their order "
-                  "in the file: check that this is what the old settings meant");
+                  "in the file: check that this is what the old settings meant"));
         }
         write(dir / "settings.toml", "[retired.flows_mode]\nmodule = \"flows\"\noff = [\"off\"]\n\n"
                                      "[retired.flows_old]\nmodule = \"flows\"\noff = [false]\n");
@@ -612,33 +622,35 @@ int main(int argc, char** argv) {
         write(dir / "settings.toml", ok_settings);
         const auto old = own(fx.check(dir, false));
         CHECK(old.size() == 1);
-        CHECK(!old.empty() && contains(old[0].message, "'retired' (ADR 0013) needs Anvil 1.23.0") &&
-              contains(old[0].message, "declare anvil = \">=1.23.0\""));
+        CHECK((!old.empty() && contains(old[0].message, "'retired' (ADR 0013) needs Anvil 1.23.0") &&
+              contains(old[0].message, "declare anvil = \">=1.23.0\"")));
     });
 
-    run("check settings.toml: the schema at its line, and the loader's reason", [&] {
+    co_yield "check settings.toml: the schema at its line, and the loader's reason";
+    anvil_test::guarded([&] {
         const fs::path dir = fx.plugin("with-settings", "");
         write(dir / "plugin.toml", plugin_toml("with-settings", "settings = \"settings.toml\"\n"));
         write(dir / "settings.toml", "[setting.enabled]\ntype = \"bool\"\ndefault = true\nlabel = \"Enabled\"\n");
         const auto ok = fx.check(dir, false);
-        CHECK(ok.exit_code == kExitOk && ok.has_settings && ok.settings == 1 && ok.skip_reason.empty());
+        CHECK((ok.exit_code == kExitOk && ok.has_settings && ok.settings == 1 && ok.skip_reason.empty()));
         CHECK(contains(format_report(ok, Format::Text),
                        "with-settings: no symbols.toml (runs on every game build); 1 setting(s): OK"));
         CHECK(contains(report_json(ok), "\"settings\": 1,"));
         write(dir / "settings.toml", "\xEF\xBB\xBF[setting.enabled]\ntype = \"bool\"\ndefault = 1\nlabel = \"Enabled\"\n");
         const auto bad = fx.check(dir, false);
-        CHECK(bad.exit_code == kExitProblems && has_problem(bad, 3, "setting enabled: default must be true or false"));
-        CHECK(bad.problems.size() == 1 && bad.problems[0].file.ends_with("with-settings/settings.toml"));
+        CHECK((bad.exit_code == kExitProblems && has_problem(bad, 3, "setting enabled: default must be true or false")));
+        CHECK((bad.problems.size() == 1 && bad.problems[0].file.ends_with("with-settings/settings.toml")));
         CHECK(bad.skip_reason == "settings.toml: setting enabled: default must be true or false");
     });
 
     // #80: a name gen refuses passed check, and the build failed later.
-    run("check reports the names gen refuses, at their line", [&] {
+    co_yield "check reports the names gen refuses, at their line";
+    anvil_test::guarded([&] {
         const auto value = fx.check(fx.plugin("value-id", symbol("script", "rva = 0x10\nbytes = \"48 8B 05 00\"\nmemory = \"code\"\n"
                                                                             "values.id = { at = 3, size = 1 }\n")),
                                     false);
-        CHECK(value.exit_code == kExitProblems &&
-              has_problem(value, 3, "symbol script: value id: the name would hide the symbol's 'id' member; rename it"));
+        CHECK((value.exit_code == kExitProblems &&
+              has_problem(value, 3, "symbol script: value id: the name would hide the symbol's 'id' member; rename it")));
         CHECK(value.skip_reason.empty());  // the loader does not care
         const auto keyword = fx.check(fx.plugin("keyword", symbol("delete", "rva = 0x10\nbytes = \"48\"\nmemory = \"code\"\n")), false);
         CHECK(has_problem(keyword, 3, "symbol delete: 'delete' is a C++ keyword; rename it"));
@@ -655,12 +667,13 @@ int main(int argc, char** argv) {
         write(dir / "settings.toml", "[setting.m]\ntype = \"enum\"\nvalues = [{ name = \"a\" }, { name = \"get\" }]\n"
                                      "default = \"a\"\nlabel = \"M\"\n");
         const auto option = fx.check(dir, false);
-        CHECK(option.exit_code == kExitProblems && option.problems.size() == 1 &&
-              has_problem(option, 1, "setting m: option get: the name would hide the setting's 'get' member"));
-        CHECK(option.problems[0].file.ends_with("option-get/settings.toml") && option.skip_reason.empty());
+        CHECK((option.exit_code == kExitProblems && option.problems.size() == 1 &&
+              has_problem(option, 1, "setting m: option get: the name would hide the setting's 'get' member")));
+        CHECK((option.problems[0].file.ends_with("option-get/settings.toml") && option.skip_reason.empty()));
     });
 
-    run("gen writes settings headers and refuses names they cannot hold", [] {
+    co_yield "gen writes settings headers and refuses names they cannot hold";
+    anvil_test::guarded([] {
         auto error = [](const std::string& text, bool c, bool cpp) {
             const auto file = parse_settings_text(text);
             if (!file.file) return "parse: " + file.error;
@@ -690,10 +703,11 @@ int main(int argc, char** argv) {
         CHECK(contains(error("[setting.new]\ntype = \"bool\"\ndefault = true\nlabel = \"X\"\n", true, true),
                        "'new' is a C++ keyword"));
         const auto none = generate_settings_headers(SettingsFile{}, "settings.toml", true, true);
-        CHECK(none.error.empty() && contains(none.c, "declares no settings") && contains(none.cpp, "namespace cfg {"));
+        CHECK((none.error.empty() && contains(none.c, "declares no settings") && contains(none.cpp, "namespace cfg {")));
     });
 
-    run("gen rust: settings ids, enum options and key flags", [] {
+    co_yield "gen rust: settings ids, enum options and key flags";
+    anvil_test::guarded([] {
         const auto file = parse_settings_text(
             "[setting.budget]\ntype = \"int\"\ndefault = 5\nmin = 1\nmax = 9\nlabel = \"Budget\"\n"
             "[setting.mode]\ntype = \"enum\"\nvalues = [{ name = \"fast\", label = \"Fast one\" }, { name = \"slow\" }]\n"
@@ -701,17 +715,17 @@ int main(int argc, char** argv) {
             "[setting.toggle]\ntype = \"key\"\ndefault = \"\"\nlabel = \"Toggle\"\n");
         CHECK(file.file.has_value());
         const GeneratedHeaders h = generate_settings_headers(*file.file, "settings.toml", false, false, true);
-        CHECK(h.error.empty() && h.c.empty() && h.cpp.empty());
+        CHECK((h.error.empty() && h.c.empty() && h.cpp.empty()));
         CHECK(contains(h.rust, "pub const BUDGET: u32 = 0;"));
         CHECK(contains(h.rust, "pub const MODE: u32 = 1;"));
         CHECK(contains(h.rust, "pub const TOGGLE: u32 = 2;"));
         CHECK(contains(h.rust, "/// Fast one\npub const MODE_FAST: i64 = 0;"));
         CHECK(contains(h.rust, "pub const MODE_SLOW: i64 = 1;"));
         CHECK(contains(h.rust, "pub const KEY_CTRL: i64 = 0x200;"));
-        CHECK(!contains(h.rust, "pub mod typed") && !contains(h.rust, "anvil::Setting"));
+        CHECK((!contains(h.rust, "pub mod typed") && !contains(h.rust, "anvil::Setting")));
         // --lang rust-sdk: the same, and cfg::typed with each setting's value type.
         const GeneratedHeaders sdk = generate_settings_headers(*file.file, "settings.toml", false, false, false, true);
-        CHECK(sdk.error.empty() && sdk.c.empty() && sdk.cpp.empty() && contains(sdk.rust, "pub const MODE_SLOW: i64 = 1;"));
+        CHECK((sdk.error.empty() && sdk.c.empty() && sdk.cpp.empty() && contains(sdk.rust, "pub const MODE_SLOW: i64 = 1;")));
         CHECK(contains(sdk.rust, "cfg::typed needs the anvil-sdk crate"));
         CHECK(contains(sdk.rust, "pub mod typed {\n"));
         CHECK(contains(sdk.rust, "    pub const BUDGET: ::anvil::Setting<i64> = ::anvil::Setting::new(super::BUDGET);\n"));
@@ -723,8 +737,8 @@ int main(int argc, char** argv) {
         CHECK(kinds.file.has_value());
         if (kinds.file) {
             const std::string typed = generate_settings_headers(*kinds.file, "settings.toml", false, false, false, true).rust;
-            CHECK(contains(typed, "pub const A: ::anvil::Setting<bool> =") && contains(typed, "pub const F: ::anvil::Setting<f64> =") &&
-                  contains(typed, "pub const S: ::anvil::Setting<String> ="));
+            CHECK((contains(typed, "pub const A: ::anvil::Setting<bool> =") && contains(typed, "pub const F: ::anvil::Setting<f64> =") &&
+                  contains(typed, "pub const S: ::anvil::Setting<String> =")));
         }
         CHECK(!contains(generate_settings_headers(*parse_settings_text("[setting.a]\ntype = \"bool\"\ndefault = true\nlabel = \"A\"\n").file,
                                                   "settings.toml", false, false, true)
@@ -735,28 +749,29 @@ int main(int argc, char** argv) {
             "[setting.m]\ntype = \"enum\"\nvalues = [{ name = \"b\" }, { name = \"c\" }]\ndefault = \"b\"\nlabel = \"M\"\n"
             "[setting.m_b]\ntype = \"bool\"\ndefault = true\nlabel = \"X\"\n");
         const GeneratedHeaders c = generate_settings_headers(*clash.file, "settings.toml", false, false, true);
-        CHECK(contains(c.error, "setting m: option b gives M_B, which setting m_b already gives") && c.line == 1);
+        CHECK((contains(c.error, "setting m: option b gives M_B, which setting m_b already gives") && c.line == 1));
         const auto none = generate_settings_headers(SettingsFile{}, "settings.toml", false, false, true);
-        CHECK(none.error.empty() && contains(none.rust, "declares no settings"));
+        CHECK((none.error.empty() && contains(none.rust, "declares no settings")));
     });
 
-    run("check --exe verifies, writes symbols.lock, and check without it reads the lock", [&] {
+    co_yield "check --exe verifies, writes symbols.lock, and check without it reads the lock";
+    anvil_test::guarded([&] {
         const fs::path dir = fx.plugin("good", kGoodSymbols);
         const auto missing = fx.check(dir, false);
-        CHECK(missing.exit_code == kExitProblems && has_problem(missing, 0, "symbols.lock is missing"));
+        CHECK((missing.exit_code == kExitProblems && has_problem(missing, 0, "symbols.lock is missing")));
 
         const auto first = fx.check(dir, true);
         print_problems(first);
-        CHECK(first.exit_code == kExitOk && first.lock == "written" && first.exe_build == "test-build");
-        CHECK(first.exe_sha256 == fx.exe_sha256 && first.symbols == 7 && first.build == "test-build");
+        CHECK((first.exit_code == kExitOk && first.lock == "written" && first.exe_build == "test-build"));
+        CHECK((first.exe_sha256 == fx.exe_sha256 && first.symbols == 7 && first.build == "test-build"));
         const std::string lock = read(dir / kLockFile);
-        CHECK(contains(lock, "result = \"ok\"") && contains(lock, "build = \"test-build\""));
+        CHECK((contains(lock, "result = \"ok\"") && contains(lock, "build = \"test-build\"")));
         CHECK(contains(lock, "exe_sha256 = \"" + fx.exe_sha256 + "\""));
         CHECK(contains(lock, "tool = \"anvil " ANVIL_VERSION "\""));
         CHECK(fx.check(dir, true).lock == "unchanged");
 
         const auto offline = fx.check(dir, false);
-        CHECK(offline.exit_code == kExitOk && offline.lock == "matches");
+        CHECK((offline.exit_code == kExitOk && offline.lock == "matches"));
 
         // CRLF and a BOM (another checkout of the same file) keep the digest.
         std::string crlf = "\xEF\xBB\xBF";
@@ -766,7 +781,7 @@ int main(int argc, char** argv) {
 
         write(dir / "symbols.toml", std::string(kGoodSymbols) + "# changed\n");
         const auto stale = fx.check(dir, false);
-        CHECK(stale.exit_code == kExitProblems && has_problem(stale, 5, "stale: symbols.toml changed"));
+        CHECK((stale.exit_code == kExitProblems && has_problem(stale, 5, "stale: symbols.toml changed")));
         CHECK(stale.problems[0].file.ends_with("good/symbols.lock"));
 
         write(dir / kLockFile, "format = 1\nresult = \"ok\"\n");
@@ -775,13 +790,14 @@ int main(int argc, char** argv) {
         CHECK(has_problem(fx.check(dir, false), 9, "unknown key 'extra'"));
     });
 
-    run("check --exe reports the build and every failing symbol at its line", [&] {
+    co_yield "check --exe reports the build and every failing symbol at its line";
+    anvil_test::guarded([&] {
         const fs::path other = fx.plugin("other-build", "build = \"other-build\"\n" + std::string(kGoodSymbols).substr(21));
         const auto mismatch = fx.check(other, true);
-        CHECK(mismatch.exit_code == kExitProblems && has_problem(mismatch, 1, "symbols.toml is for other-build, eu4.exe is test-build"));
+        CHECK((mismatch.exit_code == kExitProblems && has_problem(mismatch, 1, "symbols.toml is for other-build, eu4.exe is test-build")));
         CHECK(mismatch.problems.size() == 1);
         // A build the file does not declare is reported and writes no lock (anvil#545, CLI3).
-        CHECK(mismatch.lock.empty() && !fs::exists(other / kLockFile));
+        CHECK((mismatch.lock.empty() && !fs::exists(other / kLockFile)));
         CHECK(has_problem(fx.check(other, false), 0, "symbols.lock is missing"));
 
         const fs::path unknown_exe = fx.root / "game" / "other.exe";
@@ -792,7 +808,7 @@ int main(int argc, char** argv) {
         const fs::path unknown_dir = fx.plugin("unknown", kGoodSymbols);
         const auto unknown = fx.check(unknown_dir, true, unknown_exe);
         CHECK(has_problem(unknown, 1, "is not a game build this Anvil knows"));
-        CHECK(unknown.lock.empty() && !fs::exists(unknown_dir / kLockFile));
+        CHECK((unknown.lock.empty() && !fs::exists(unknown_dir / kLockFile)));
 
         // The lock of a clean check stays when the exe is of another build or one Anvil does not know.
         CHECK(fx.check(unknown_dir, true).lock == "written");
@@ -804,10 +820,10 @@ int main(int argc, char** argv) {
         other_build.exe = unknown_exe;
         other_build.build_of = [](std::string_view) -> const char* { return "other-build"; };
         const auto undeclared = check_plugin(other_build);
-        CHECK(has_problem(undeclared, 1, "symbols.toml is for test-build, other.exe is other-build") && undeclared.lock.empty());
+        CHECK((has_problem(undeclared, 1, "symbols.toml is for test-build, other.exe is other-build") && undeclared.lock.empty()));
         CHECK(read(unknown_dir / kLockFile) == lock);
         const auto offline = fx.check(unknown_dir, false);
-        CHECK(offline.exit_code == kExitOk && offline.lock == "matches");
+        CHECK((offline.exit_code == kExitOk && offline.lock == "matches"));
 
         const auto failing = fx.check(fx.plugin("failing", std::string(kGoodSymbols) +
                                                                 "\n[symbol.wrong]\nrva = 0x1000\nbytes = \"48 8B 81\"\nmemory = \"code\"\n"
@@ -816,16 +832,17 @@ int main(int argc, char** argv) {
         CHECK(failing.problems.size() == 2);
         CHECK(has_problem(failing, 43, "symbol wrong (rva 0x1000): byte +0x2 (rva 0x1002) expected 0x81, found 0x82"));
         CHECK(has_problem(failing, 48, "declared write memory, section .rdata is read"));
-        CHECK(failing.lock == "written" && contains(read(fx.root / "failing" / kLockFile), "result = \"problems\""));
+        CHECK((failing.lock == "written" && contains(read(fx.root / "failing" / kLockFile), "result = \"problems\"")));
         CHECK(has_problem(fx.check(fx.root / "failing", false), 8, "the last anvil check --exe (eu4.exe test-build) found problems"));
 
         CHECK(fx.check(fx.plugin("no-exe", kGoodSymbols), true, fx.root / "nothing.exe").exit_code == kExitCannotCheck);
         write(fx.root / "game" / "text.exe", "MZ not a PE");
         const auto not_pe = fx.check(fx.plugin("not-pe", kGoodSymbols), true, fx.root / "game" / "text.exe");
-        CHECK(not_pe.exit_code == kExitCannotCheck && !fs::exists(fx.root / "not-pe" / kLockFile));
+        CHECK((not_pe.exit_code == kExitCannotCheck && !fs::exists(fx.root / "not-pe" / kLockFile)));
     });
 
-    run("check --exe with several builds keeps one check per build in symbols.lock", [&] {
+    co_yield "check --exe with several builds keeps one check per build in symbols.lock";
+    anvil_test::guarded([&] {
         const fs::path second_exe = fx.root / "game" / "second.exe";
         TestImage image = boundary_image();
         image.put(0x1000, {0x48, 0x8B, 0x82, 0xF8, 0x03, 0x00, 0x00, 0xC3});  // the field 0x20 lower
@@ -854,26 +871,26 @@ int main(int argc, char** argv) {
 
         const auto first = check(dir, fx.exe);
         print_problems(first);
-        CHECK(first.exit_code == kExitOk && first.lock == "written" && first.build == "test-build");
+        CHECK((first.exit_code == kExitOk && first.lock == "written" && first.build == "test-build"));
         CHECK(first.builds == std::vector<std::string>({"test-build", "second-build"}));
         CHECK(contains(format_report(first, Format::Text), "1 symbol(s) for test-build, second-build"));
         CHECK(contains(report_json(first), "\"builds\": [\"test-build\", \"second-build\"]"));
         std::string lock = read(dir / kLockFile);
-        CHECK(contains(lock, "format = 2\n") && contains(lock, "[[check]]\nbuild = \"test-build\"\nexe_sha256 = \"" + first_sha));
+        CHECK((contains(lock, "format = 2\n") && contains(lock, "[[check]]\nbuild = \"test-build\"\nexe_sha256 = \"" + first_sha)));
         CHECK(!contains(lock, "second-build"));
         const auto incomplete = fx.check(dir, false);
-        CHECK(incomplete.exit_code == kExitProblems && has_problem(incomplete, 0, "no check of build second-build"));
+        CHECK((incomplete.exit_code == kExitProblems && has_problem(incomplete, 0, "no check of build second-build")));
 
         const auto second = check(dir, second_exe);
         print_problems(second);
-        CHECK(second.exit_code == kExitOk && second.lock == "written" && second.build == "second-build");
+        CHECK((second.exit_code == kExitOk && second.lock == "written" && second.build == "second-build"));
         lock = read(dir / kLockFile);
-        CHECK(contains(lock, "build = \"test-build\"") && lock.find("test-build\"\nexe") < lock.find("second-build\"\nexe"));
-        CHECK(check(dir, second_exe).lock == "unchanged" && check(dir, fx.exe).lock == "unchanged");
+        CHECK((contains(lock, "build = \"test-build\"") && lock.find("test-build\"\nexe") < lock.find("second-build\"\nexe")));
+        CHECK((check(dir, second_exe).lock == "unchanged" && check(dir, fx.exe).lock == "unchanged"));
         const auto offline = fx.check(dir, false);
-        CHECK(offline.exit_code == kExitOk && offline.lock == "matches");
+        CHECK((offline.exit_code == kExitOk && offline.lock == "matches"));
         const LockResult parsed = parse_lock(lock);
-        CHECK(parsed.lock && parsed.lock->format == 2 && parsed.lock->checks.size() == 2 && parsed.lock->checks[1].ok);
+        CHECK((parsed.lock && parsed.lock->format == 2 && parsed.lock->checks.size() == 2 && parsed.lock->checks[1].ok));
 
         // A build the file does not declare is reported and leaves the lock alone.
         const fs::path unknown_exe = fx.root / "game" / "third.exe";
@@ -881,7 +898,7 @@ int main(int argc, char** argv) {
         const auto unknown_bytes = image.file();
         write(unknown_exe, std::string(unknown_bytes.begin(), unknown_bytes.end()));
         const auto unknown = check(dir, unknown_exe);
-        CHECK(has_problem(unknown, 1, "symbols.toml declares test-build, second-build") && unknown.lock.empty());
+        CHECK((has_problem(unknown, 1, "symbols.toml declares test-build, second-build") && unknown.lock.empty()));
         CHECK(read(dir / kLockFile) == lock);
 
         // A failing symbol is reported at its build's table; a changed file drops the other build's check.
@@ -889,7 +906,7 @@ int main(int argc, char** argv) {
         const auto failing = check(dir, second_exe);
         CHECK(has_problem(failing, 9, "in build second-build: symbol speed_object (rva 0x1000): byte +0x3"));
         lock = read(dir / kLockFile);
-        CHECK(contains(lock, "result = \"problems\"") && !contains(lock, "test-build\"\nexe"));
+        CHECK((contains(lock, "result = \"problems\"") && !contains(lock, "test-build\"\nexe")));
         CHECK(has_problem(fx.check(dir, false), 10, "the last anvil check --exe (eu4.exe second-build) found problems"));
 
         write(dir / kLockFile, "format = 2\ntool = \"t\"\nsymbols_sha256 = \"x\"\n\n[[check]]\nbuild = \"b\"\nexe_sha256 = \"y\"\n"
@@ -899,7 +916,8 @@ int main(int argc, char** argv) {
         CHECK(has_problem(fx.check(dir, false), 1, "format 3 is not supported"));
     });
 
-    run("check --exe: a symbol absent on the exe's build is listed, not verified", [&] {
+    co_yield "check --exe: a symbol absent on the exe's build is listed, not verified";
+    anvil_test::guarded([&] {
         const fs::path second_exe = fx.root / "game" / "second-absent.exe";
         TestImage image = boundary_image();
         image.put(0x10F8, {0xCC});
@@ -923,16 +941,17 @@ int main(int argc, char** argv) {
                                                  "absent = [\"second-build\"]\n");
         const auto second = check(dir, second_exe);
         print_problems(second);
-        CHECK(second.exit_code == kExitOk && second.absent == std::vector<std::string>{"lobby"});
+        CHECK((second.exit_code == kExitOk && second.absent == std::vector<std::string>{"lobby"}));
         CHECK(contains(format_report(second, Format::Text), "checked against second-absent.exe (second-build); absent on second-build: lobby; symbols.lock written"));
         CHECK(contains(report_json(second), "\"absent\": [\"lobby\"]"));
         const auto first = check(dir, fx.exe);
-        CHECK(first.exit_code == kExitProblems && first.absent.empty() &&
-              has_problem(first, 6, "in build test-build: symbol lobby (rva 0x1000): byte +0x0"));
+        CHECK((first.exit_code == kExitProblems && first.absent.empty() &&
+              has_problem(first, 6, "in build test-build: symbol lobby (rva 0x1000): byte +0x0")));
         CHECK(contains(report_json(first), "\"absent\": []"));
     });
 
-    run("check --exe --dump-bytes writes the bytes of each symbol that verified, outside the plugin folder", [&] {
+    co_yield "check --exe --dump-bytes writes the bytes of each symbol that verified, outside the plugin folder";
+    anvil_test::guarded([&] {
         const uint8_t speed[] = {0x48, 0x8B, 0x82, 0x00, 0x04, 0x00, 0x00, 0xC3};  // +3 is `any`, zero in the digest
         const std::string text = "build = \"test-build\"\n"
                                  "[symbol.speed_object]\nrva = 0x1000\nsha256 = \"" + sha256_bytes(speed, sizeof speed) +
@@ -958,7 +977,7 @@ int main(int argc, char** argv) {
         const auto report = dump(file, fx.exe);
         print_problems(report);
         // The failing symbol is reported and left out; the slot has no bytes to write.
-        CHECK(report.exit_code == kExitProblems && report.problems.size() == 1 && report.dumped == 2);
+        CHECK((report.exit_code == kExitProblems && report.problems.size() == 1 && report.dumped == 2));
         const std::string written = read(file);
         CHECK(contains(written, "# The bytes of eu4.exe at the symbols of dump that verified"));
         CHECK(contains(written, "Do not commit it, publish it or ship it with a\n# plugin."));
@@ -966,27 +985,27 @@ int main(int argc, char** argv) {
         CHECK(contains(written, "build = \"test-build\"\n"));
         CHECK(contains(written, "[symbol.speed_object]\nrva = 0x1000\nbytes = \"48 8B 82 ?? 04 00 00 C3\"\nmemory = \"code\"\n"));
         CHECK(contains(written, "[symbol.exported]\n# export Exported_fn\nrva = 0x1040\nbytes = \"53 55 48 83 EC 20\"\nmemory = \"code\"\n"));
-        CHECK(!contains(written, "tick_slot") && !contains(written, "wrong"));
+        CHECK((!contains(written, "tick_slot") && !contains(written, "wrong")));
         CHECK(contains(format_report(report, Format::Text), "; bytes of 2 symbol(s) written to "));
         CHECK(contains(report_json(report), "\"dump_bytes\": {\"file\": "));
         // Pasted back as symbols.toml, the dump verifies on the same build.
         const auto back = fx.check(fx.plugin("dump-back", written), true);
         print_problems(back);
-        CHECK(back.exit_code == kExitOk && back.symbols == 2);
+        CHECK((back.exit_code == kExitOk && back.symbols == 2));
 
         // Never inside the plugin folder, however the path is written.
         std::wstring upper = (dir / "sub" / ".." / "bytes.toml").wstring();
         for (wchar_t& ch : upper) ch = static_cast<wchar_t>(towupper(ch));
         for (const fs::path& inside : {dir / "bytes.toml", fs::path(upper)}) {
             const auto refused = dump(inside, fx.exe);
-            CHECK(refused.exit_code == kExitCannotCheck && contains(refused.cannot_check, "is inside the plugin folder"));
+            CHECK((refused.exit_code == kExitCannotCheck && contains(refused.cannot_check, "is inside the plugin folder")));
             CHECK(!fs::exists(dir / "bytes.toml"));
         }
         // A file in a Git work tree is written with a warning.
         const fs::path repo = fx.root / "repo";
         fs::create_directories(repo / ".git");
         const auto in_git = dump(repo / "notes" / "dump.toml", fx.exe);
-        CHECK(in_git.dumped == 2 && fs::exists(repo / "notes" / "dump.toml"));
+        CHECK((in_git.dumped == 2 && fs::exists(repo / "notes" / "dump.toml")));
         CHECK(std::any_of(in_git.warnings.begin(), in_git.warnings.end(),
                           [](const Problem& w) { return contains(w.message, "lies in the Git work tree"); }));
         // An exe of a build the file does not declare: nothing is written.
@@ -998,29 +1017,29 @@ int main(int argc, char** argv) {
         other_sha = sha256_file(other_exe);
         const fs::path skipped_file = fx.root / "bytes" / "skipped.toml";
         const auto skipped = dump(skipped_file, other_exe);
-        CHECK(!fs::exists(skipped_file) && contains(skipped.dump_skipped, "does not declare the build"));
+        CHECK((!fs::exists(skipped_file) && contains(skipped.dump_skipped, "does not declare the build")));
         CHECK(contains(format_report(skipped, Format::Text), "nothing written to --dump-bytes"));
         // An exe whose build Anvil does not know: that is the reason given.
         other_sha.clear();
         const auto unknown = dump(skipped_file, other_exe);
-        CHECK(!fs::exists(skipped_file) &&
-              contains(unknown.dump_skipped, "Anvil does not know the build of dump-other.exe"));
+        CHECK((!fs::exists(skipped_file) &&
+              contains(unknown.dump_skipped, "Anvil does not know the build of dump-other.exe")));
 
         // An earlier dump is replaced; the exe or any other file is not.
         const auto again = dump(file, fx.exe);
-        CHECK(again.exit_code == kExitProblems && again.dumped == 2);
+        CHECK((again.exit_code == kExitProblems && again.dumped == 2));
         const fs::path notes = fx.root / "bytes" / "notes.toml";
         write(notes, "my notes\n");
         for (const fs::path& kept : {fx.exe, notes}) {
             const auto refused = dump(kept, fx.exe);
-            CHECK(refused.exit_code == kExitCannotCheck &&
-                  contains(refused.cannot_check, "is not a file that check --dump-bytes wrote"));
+            CHECK((refused.exit_code == kExitCannotCheck &&
+                  contains(refused.cannot_check, "is not a file that check --dump-bytes wrote")));
         }
-        CHECK(sha256_file(fx.exe) == fx.exe_sha256 && read(notes) == "my notes\n");
+        CHECK((sha256_file(fx.exe) == fx.exe_sha256 && read(notes) == "my notes\n"));
         // A folder whose name starts with the plugin folder's is outside it.
         const fs::path sibling = fs::path(dir.wstring() + L"2") / "bytes.toml";
         const auto beside = dump(sibling, fx.exe);
-        CHECK(beside.dumped == 2 && fs::exists(sibling));
+        CHECK((beside.dumped == 2 && fs::exists(sibling)));
         // A link in the plugin folder is refused even when it points outside: the write would replace the link.
         const fs::path link = dir / "link.toml";
         std::error_code link_error;
@@ -1029,25 +1048,26 @@ int main(int argc, char** argv) {
             std::printf("  (no symbolic link here: %s; the link case is not run)\n", link_error.message().c_str());
         } else {
             const auto refused = dump(link, fx.exe);
-            CHECK(refused.exit_code == kExitCannotCheck && contains(refused.cannot_check, "is inside the plugin folder"));
-            CHECK(fs::is_symlink(link) && !fs::exists(dir / "link.toml.anvil-new"));
+            CHECK((refused.exit_code == kExitCannotCheck && contains(refused.cannot_check, "is inside the plugin folder")));
+            CHECK((fs::is_symlink(link) && !fs::exists(dir / "link.toml.anvil-new")));
         }
         // A file that cannot be written (its folder is a file): exit 2 and no dump file.
         const auto failed = dump(file / "dump.toml", fx.exe);
-        CHECK(failed.exit_code == kExitCannotCheck && contains(failed.cannot_check, "--dump-bytes: cannot write") &&
-              failed.dump_file.empty());
+        CHECK((failed.exit_code == kExitCannotCheck && contains(failed.cannot_check, "--dump-bytes: cannot write") &&
+              failed.dump_file.empty()));
         // A plugin without symbols.toml: the text report says that nothing was written.
         CheckOptions plain;
         plain.plugin_dir = fx.plugin("dump-plain", "");
         plain.exe = fx.exe;
         plain.dump_bytes = fx.root / "bytes" / "plain.toml";
         const auto no_symbols = check_plugin(plain);
-        CHECK(no_symbols.exit_code == kExitOk && !fs::exists(plain.dump_bytes));
+        CHECK((no_symbols.exit_code == kExitOk && !fs::exists(plain.dump_bytes)));
         CHECK(contains(format_report(no_symbols, Format::Text),
                        "nothing written to --dump-bytes: the plugin has no symbols.toml"));
     });
 
-    run("check --fill writes the digest form from bytes, and from eu4.exe for rva and size", [&] {
+    co_yield "check --fill writes the digest form from bytes, and from eu4.exe for rva and size";
+    anvil_test::guarded([&] {
         std::string error;
         const auto reader = FileImageReader::load(fx.exe, error);
         CHECK(reader.has_value());
@@ -1059,7 +1079,7 @@ int main(int argc, char** argv) {
 
         // Every bytes becomes sha256, size and any; each value gets `is`; the rest stays.
         const FillResult good = fill_symbols(kGoodSymbols, "symbols.toml", &game);
-        CHECK(good.changed && good.problems.empty());
+        CHECK((good.changed && good.problems.empty()));
         CHECK(contains(good.text, "[symbol.speed_object]\nrva = 0x1000\nsha256 = \"" + speed + "\"\nsize = 8\nany = [2]\n"
                                   "memory = \"code\"\n"));
         CHECK(contains(good.text, "rva = 0x1010\nsha256 = \"" + root + "\"\nsize = 13\nmemory = \"code\"\n"
@@ -1068,8 +1088,8 @@ int main(int argc, char** argv) {
         CHECK(contains(good.text, "export = \"Exported_fn\"\nsha256 = \"" + digest({0x53, 0x55, 0x48, 0x83, 0xEC, 0x20}) +
                                   "\"\nsize = 6\nsignature"));
         CHECK(contains(good.text, "values.frame = { at = 5, size = 1, is = 0x20 }"));
-        CHECK(contains(good.text, "note = \"returns the */ speed object\"\n") && !contains(good.text, "bytes"));
-        CHECK(good.notes.size() == 8 && good.notes[0].line == 5 && contains(good.notes[0].message, "symbol speed_object: bytes written as sha256, size and any"));
+        CHECK((contains(good.text, "note = \"returns the */ speed object\"\n") && !contains(good.text, "bytes")));
+        CHECK((good.notes.size() == 8 && good.notes[0].line == 5 && contains(good.notes[0].message, "symbol speed_object: bytes written as sha256, size and any")));
         // Without the game the bytes give the same file.
         CHECK(fill_symbols(kGoodSymbols, "symbols.toml", nullptr).text == good.text);
         // The written file verifies, and a second fill finds nothing to do.
@@ -1082,36 +1102,36 @@ int main(int argc, char** argv) {
         options.build_of = [sha](std::string_view actual) -> const char* { return actual == sha ? "test-build" : nullptr; };
         const CheckReport filled = check_plugin(options);
         print_problems(filled);
-        CHECK(filled.exit_code == kExitOk && filled.lock == "written" && read(dir / "symbols.toml") == good.text);
+        CHECK((filled.exit_code == kExitOk && filled.lock == "written" && read(dir / "symbols.toml") == good.text));
         CHECK(std::any_of(filled.notes.begin(), filled.notes.end(), [](const Problem& n) { return contains(n.message, "bytes written as sha256"); }));
         const CheckReport again = check_plugin(options);
-        CHECK(again.exit_code == kExitOk && read(dir / "symbols.toml") == good.text);
+        CHECK((again.exit_code == kExitOk && read(dir / "symbols.toml") == good.text));
         CHECK(std::any_of(again.notes.begin(), again.notes.end(), [](const Problem& n) { return n.message == "--fill: nothing to fill"; }));
 
         // rva and size only: the sha256 of eu4.exe's bytes, before size; a value's `is` from them too. CRLF stays.
         const std::string sized = "build = \"test-build\"\r\n\r\n[symbol.s]  # site\r\nrva = 0x1010\r\nsize = 13  # mov, mov\r\n"
                                   "memory = \"code\"\r\nvalues.date_offset = { at = 9, size = 4 }\r\n";
         const FillResult from_game = fill_symbols(sized, "symbols.toml", &game);
-        CHECK(from_game.problems.empty() && from_game.text == "build = \"test-build\"\r\n\r\n[symbol.s]  # site\r\nrva = 0x1010\r\n"
+        CHECK((from_game.problems.empty() && from_game.text == "build = \"test-build\"\r\n\r\n[symbol.s]  # site\r\nrva = 0x1010\r\n"
                                                               "sha256 = \"" + root + "\"\r\nsize = 13  # mov, mov\r\nmemory = \"code\"\r\n"
-                                                              "values.date_offset = { at = 9, size = 4, is = 0x1DD0 }\r\n");
-        CHECK(from_game.notes.size() == 2 && from_game.notes[0].line == 5 &&
-              from_game.notes[0].message == "symbol s: sha256 of 13 bytes at rva 0x1010 read from eu4.exe");
+                                                              "values.date_offset = { at = 9, size = 4, is = 0x1DD0 }\r\n"));
+        CHECK((from_game.notes.size() == 2 && from_game.notes[0].line == 5 &&
+              from_game.notes[0].message == "symbol s: sha256 of 13 bytes at rva 0x1010 read from eu4.exe"));
         CHECK(parse_symbols_text(from_game.text).file.has_value());
         // Without the game it stays, with a note.
         const FillResult no_game = fill_symbols(sized, "symbols.toml", nullptr);
-        CHECK(!no_game.changed && no_game.notes.size() == 1 && contains(no_game.notes[0].message, "size without sha256 stays"));
+        CHECK((!no_game.changed && no_game.notes.size() == 1 && contains(no_game.notes[0].message, "size without sha256 stays")));
 
         // Bytes that differ from eu4.exe: nothing is written.
         const std::string wrong = std::string(kGoodSymbols) + "\n[symbol.wrong]\nrva = 0x1060\nbytes = \"E3 11\"\nmemory = \"code\"\n";
         const FillResult refused = fill_symbols(wrong, "symbols.toml", &game);
-        CHECK(!refused.changed && refused.text == wrong && refused.notes.empty() && refused.problems.size() == 1 &&
+        CHECK((!refused.changed && refused.text == wrong && refused.notes.empty() && refused.problems.size() == 1 &&
               refused.problems[0].line == 45 &&
-              refused.problems[0].message == "symbol wrong: bytes differ from eu4.exe at rva 0x1060 +0x1, so they stay as they are; fix the bytes or the rva");
+              refused.problems[0].message == "symbol wrong: bytes differ from eu4.exe at rva 0x1060 +0x1, so they stay as they are; fix the bytes or the rva"));
         const fs::path wrong_dir = fx.plugin("fill-wrong", wrong);
         options.plugin_dir = wrong_dir;
         const CheckReport wrong_report = check_plugin(options);
-        CHECK(wrong_report.exit_code == kExitProblems && read(wrong_dir / "symbols.toml") == wrong);
+        CHECK((wrong_report.exit_code == kExitProblems && read(wrong_dir / "symbols.toml") == wrong));
 
         // Several builds: inline, header and dotted build tables, a multi-line bytes, an `is` only when every build gives it.
         const std::string builds =
@@ -1143,17 +1163,18 @@ int main(int argc, char** argv) {
         // A size for every build cannot take one build's sha256.
         const std::string shared = "builds = [\"test-build\", \"other-build\"]\n[symbol.s]\nrva = 0x1000\nsize = 8\nmemory = \"code\"\n";
         const FillResult no_place = fill_symbols(shared, "symbols.toml", &game);
-        CHECK(!no_place.changed && no_place.problems.size() == 1 && no_place.problems[0].line == 4 &&
-              contains(no_place.problems[0].message, "symbol s (build test-build): size is given for every build"));
+        CHECK((!no_place.changed && no_place.problems.size() == 1 && no_place.problems[0].line == 4 &&
+              contains(no_place.problems[0].message, "symbol s (build test-build): size is given for every build")));
         // An exe of a build the file does not declare is not read.
         const FillGame other{&*reader, "other-build", "eu4.exe"};
         const FillResult undeclared = fill_symbols(sized, "symbols.toml", &other);
-        CHECK(!undeclared.changed && contains(undeclared.notes[0].message, "declares no build other-build"));
+        CHECK((!undeclared.changed && contains(undeclared.notes[0].message, "declares no build other-build")));
         // A file that does not parse is left to the check.
         CHECK(!fill_symbols("build = [", "symbols.toml", &game).changed);
     });
 
-    run("check --exe: a fixed byte of an address the loader relocates is a problem; the dump writes ??", [&] {
+    co_yield "check --exe: a fixed byte of an address the loader relocates is a problem; the dump writes ??";
+    anvil_test::guarded([&] {
         // Two pointers in .rdata that the relocation table names: in memory
         // they hold the load address, which differs from the file at every start.
         TestImage image = boundary_image();
@@ -1178,24 +1199,25 @@ int main(int argc, char** argv) {
         const auto fixed = check(symbol("table", "rva = 0x2000\nbytes = \"?? ?? ?? ?? ?? ?? ?? ?? 40 10 00 40 01 00 00 00 00 00\"\n"
                                                  "memory = \"read\"\n"),
                                  dump);
-        CHECK(fixed.exit_code == kExitProblems && fixed.problems.size() == 1 &&
+        CHECK((fixed.exit_code == kExitProblems && fixed.problems.size() == 1 &&
               has_problem(fixed, 3, "symbol table (rva 0x2000): byte +0x8 is part of an address the game's loader "
                                     "relocates (rva 0x2008") &&
-              has_problem(fixed, 3, "write ?? for those bytes, or list them in any"));
-        CHECK(fixed.dumped == 1 &&
-              contains(read(dump), "[symbol.table]\nrva = 0x2000\nbytes = \"?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 00 00\"\n"));
+              has_problem(fixed, 3, "write ?? for those bytes, or list them in any")));
+        CHECK((fixed.dumped == 1 &&
+              contains(read(dump), "[symbol.table]\nrva = 0x2000\nbytes = \"?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 00 00\"\n")));
         // A digest is of the bytes in the file: the same problem.
         const uint8_t pointer[] = {0x00, 0x10, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00};
         const auto digest = check(symbol("slot", "rva = 0x2000\nsha256 = \"" + sha256_bytes(pointer, sizeof pointer) +
                                                      "\"\nsize = 8\nmemory = \"read\"\n"), {});
-        CHECK(digest.exit_code == kExitProblems && has_problem(digest, 3, "byte +0x0 is part of an address"));
+        CHECK((digest.exit_code == kExitProblems && has_problem(digest, 3, "byte +0x0 is part of an address")));
         // Relocated bytes written as ?? (or in `any`) and fixed bytes beside them are fine.
         const auto masked = check(symbol("table", "rva = 0x2008\nbytes = \"?? ?? ?? ?? ?? ?? ?? ?? 00 00\"\nmemory = \"read\"\n"), {});
         print_problems(masked);
         CHECK(masked.exit_code == kExitOk);
     });
 
-    run("load-test: what it cannot test, plugins that do not load, the formats", [&] {
+    co_yield "load-test: what it cannot test, plugins that do not load, the formats";
+    anvil_test::guarded([&] {
         const auto test = [](const fs::path& dir, const std::string& build = {}) {
             LoadTestOptions options;
             options.plugin_dir = dir;
@@ -1203,14 +1225,14 @@ int main(int argc, char** argv) {
             return load_test(options);
         };
         const LoadTestReport missing = test(fx.root / "no-such-plugin");
-        CHECK(missing.exit_code == kExitCannotCheck && contains(missing.cannot_test, "no plugin.toml in "));
+        CHECK((missing.exit_code == kExitCannotCheck && contains(missing.cannot_test, "no plugin.toml in ")));
         CHECK(contains(format_load_test(missing, Format::Text), "anvil load-test: cannot test: no plugin.toml in "));
         CHECK(contains(format_load_test(missing, Format::Json), "\"result\": \"cannot-test\""));
         // The entry DLL is missing: the start skips the plugin at discovery.
         const fs::path no_dll = fx.plugin("lt-no-dll", "");
         const LoadTestReport skipped = test(no_dll);
-        CHECK(skipped.exit_code == kExitProblems && skipped.plugins.size() == 1 && skipped.plugins[0].outcome == "skipped" &&
-              !skipped.plugins[0].reason.empty() && skipped.image == "a synthetic image for eu4-1.37.5-steam-win64");
+        CHECK((skipped.exit_code == kExitProblems && skipped.plugins.size() == 1 && skipped.plugins[0].outcome == "skipped" &&
+              !skipped.plugins[0].reason.empty() && skipped.image == "a synthetic image for eu4-1.37.5-steam-win64"));
         CHECK(contains(format_load_test(skipped, Format::Text), "lt-no-dll: skipped - "));
         CHECK(contains(format_load_test(skipped, Format::Text), "0 of 1 plugin(s) loaded: problems"));
         CHECK(contains(format_load_test(skipped, Format::Json), "\"outcome\": \"skipped\""));
@@ -1219,7 +1241,7 @@ int main(int argc, char** argv) {
         const fs::path bad = fx.plugin("lt-bad", "");
         write(bad / "lt-bad.dll", "not a DLL");
         const LoadTestReport failed = test(bad);
-        CHECK(failed.exit_code == kExitProblems && failed.plugins.size() == 1 && failed.plugins[0].outcome == "failed");
+        CHECK((failed.exit_code == kExitProblems && failed.plugins.size() == 1 && failed.plugins[0].outcome == "failed"));
         // Starts of one process, also within one tick of the clock: each in a folder of its own.
         const auto folder_of = [](const LoadTestReport& r) {
             for (const std::string& note : r.notes) {
@@ -1227,7 +1249,7 @@ int main(int argc, char** argv) {
             }
             return std::string();
         };
-        CHECK(!folder_of(skipped).empty() && folder_of(skipped) != folder_of(failed));
+        CHECK((!folder_of(skipped).empty() && folder_of(skipped) != folder_of(failed)));
         CHECK(test(no_dll, "eu4-0.0.0-steam-win64").cannot_test == "--build: Anvil does not know the build eu4-0.0.0-steam-win64");
         // The copy's symbols.toml for a synthetic image: every symbol in its
         // place, an export in the export table, an absent symbol still absent,
@@ -1241,8 +1263,8 @@ int main(int argc, char** argv) {
                          "\n[symbol.gone]\nabsent = [\"test-build\"]\nrva = 0x1100\nbytes = \"90 90\"\nmemory = \"code\"\n"
                          "\n[symbol.second]\nrva = 0x1010\nsha256 = \"" + zeros + "\"\nsize = 7\nmemory = \"code\"\n"
                          "values.root = { at = 3, rip_relative = 7 }\n"));
-        CHECK(laid_out.exit_code == kExitProblems && laid_out.image == "a synthetic image for test-build" &&
-              !laid_out.notes.empty() && contains(laid_out.notes.back(), "the start's folder: "));
+        CHECK((laid_out.exit_code == kExitProblems && laid_out.image == "a synthetic image for test-build" &&
+              !laid_out.notes.empty() && contains(laid_out.notes.back(), "the start's folder: ")));
         const std::string folder = laid_out.notes.back().substr(std::string("the start's folder: ").size());
         const std::string copy =
             read(fs::path(std::u8string(folder.begin(), folder.end())) / "anvil" / "plugins" / "lt-layout" / "symbols.toml");
@@ -1250,17 +1272,18 @@ int main(int argc, char** argv) {
         CHECK(contains(copy, "[symbol.exported]\nexport = \"Exported_fn\"\nsha256 = \""));
         CHECK(contains(copy, "[symbol.gone]\nabsent = [\"test-build\"]\nrva = 0x1100\n"));
         const auto parsed = parse_symbols_text(copy);
-        CHECK(parsed.file && parsed.file->symbols.size() == 4 && parsed.file->symbols[0].name == "first" &&
+        CHECK((parsed.file && parsed.file->symbols.size() == 4 && parsed.file->symbols[0].name == "first" &&
               parsed.file->symbols[1].name == "exported" && parsed.file->symbols[2].name == "gone" &&
-              parsed.file->symbols[3].name == "second" && parsed.file->symbols[0].sha256 != zeros);
+              parsed.file->symbols[3].name == "second" && parsed.file->symbols[0].sha256 != zeros));
         CHECK(contains(laid_out.notes.front(), "lt-layout symbol gone is absent in test-build"));
         // What a synthetic image cannot lay out.
         const LoadTestReport shared = test(fx.plugin("lt-page", symbol("a", "rva = 0x1000\nbytes = \"90\"\nmemory = \"code\"\n") +
                                                                 "\n[symbol.b]\nrva = 0x1010\nmemory = \"read\"\ntype = \"int\"\n"));
-        CHECK(shared.exit_code == kExitCannotCheck && contains(shared.cannot_test, "(read) shares a page with lt-page symbol a (code)"));
+        CHECK((shared.exit_code == kExitCannotCheck && contains(shared.cannot_test, "(read) shares a page with lt-page symbol a (code)")));
     });
 
-    run("gen with several builds: a value is a constant only when every build has it", [] {
+    co_yield "gen with several builds: a value is a constant only when every build has it";
+    anvil_test::guarded([] {
         const auto file = parse_symbols_text("builds = [\"a\", \"b\"]\n[symbol.s]\nmemory = \"code\"\n"
                                              "values.same = { at = 0, size = 1 }\nvalues.differs = { at = 3, size = 4 }\n"
                                              "values.target = { at = 3, rip_relative = 7 }\n"
@@ -1276,11 +1299,12 @@ int main(int argc, char** argv) {
         // 0x1000 + 7 + 0x10 and 0x1010 + 7 + 0: the same RVA in both.
         CHECK(contains(h.c, "#define SYMVAL_S_TARGET UINT64_C(0x1017)"));
         CHECK(contains(h.cpp, "static constexpr ::std::uint64_t same = 0x48;"));
-        CHECK(contains(h.cpp, "// differs: differs between the game builds") && !contains(h.cpp, "differs = "));
+        CHECK((contains(h.cpp, "// differs: differs between the game builds") && !contains(h.cpp, "differs = ")));
         CHECK(contains(h.rust, "// S_DIFFERS: differs between the game builds"));
     });
 
-    run("gen: an absent symbol says where it is missing; values come from the builds it is in", [] {
+    co_yield "gen: an absent symbol says where it is missing; values come from the builds it is in";
+    anvil_test::guarded([] {
         const auto file = parse_symbols_text("builds = [\"a\", \"b\", \"c\"]\n[symbol.lobby]\nmemory = \"code\"\n"
                                              "signature = \"void (void* lobby)\"\nbytes = \"48 8B\"\n"
                                              "values.op = { at = 0, size = 1 }\nabsent = [\"b\"]\n"
@@ -1295,7 +1319,8 @@ int main(int argc, char** argv) {
         CHECK(contains(h.cpp, "static constexpr ::std::uint64_t op = 0x48;"));
     });
 
-    run("instruction boundaries: whole instructions, no JRCXZ/JECXZ/LOOP* in the stolen bytes", [&] {
+    co_yield "instruction boundaries: whole instructions, no JRCXZ/JECXZ/LOOP* in the stolen bytes";
+    anvil_test::guarded([&] {
         auto check_one = [&](const std::string& body) {
             return fx.check(fx.plugin("boundaries", symbol("s", body)), true);
         };
@@ -1338,7 +1363,8 @@ int main(int argc, char** argv) {
         CHECK(has_problem(resume, 3, "resume names slot, which is not in code (section .rdata)"));
     });
 
-    run("output formats", [] {
+    co_yield "output formats";
+    anvil_test::guarded([] {
         CheckReport report;
         report.exit_code = kExitProblems;
         report.plugin = "p";
@@ -1356,7 +1382,7 @@ int main(int argc, char** argv) {
         const std::string json = format_report(report, Format::Json);
         CHECK(contains(json, "\"result\": \"problems\""));
         CHECK(contains(json, "{\"file\": \"dir,1/symbols.toml\", \"line\": 7, \"message\": \"bad \\\"x\\\" 100%\\nnext\"}"));
-        CHECK(contains(json, "\"plugin\": \"p\"") && contains(json, "\"exit_code\": 1"));
+        CHECK((contains(json, "\"plugin\": \"p\"") && contains(json, "\"exit_code\": 1")));
 
         CheckReport cannot;
         cannot.exit_code = kExitCannotCheck;
@@ -1364,10 +1390,11 @@ int main(int argc, char** argv) {
         CHECK(contains(format_report(cannot, Format::Json), "\"result\": \"cannot-check\""));
         CHECK(contains(format_report(cannot, Format::Json), "\"plugin\": null"));
         CHECK(format_report(cannot, Format::Github) == "::error title=anvil check::no plugin.toml in x\n");
-        CHECK(parse_format("github") == Format::Github && !parse_format("xml"));
+        CHECK((parse_format("github") == Format::Github && !parse_format("xml")));
     });
 
-    run("check: a built folder's DLL carries the fingerprint of its symbols.toml (design §5.2)", [&] {
+    co_yield "check: a built folder's DLL carries the fingerprint of its symbols.toml (design §5.2)";
+    anvil_test::guarded([&] {
         const fs::path built = plugins / "hello-c";
         if (plugins.empty() || !fs::exists(built / "hello_c.dll")) {
             std::printf("  no built hello-c in the plugins folder; skipped\n");
@@ -1380,12 +1407,12 @@ int main(int argc, char** argv) {
         for (const char* name : {"plugin.toml", "symbols.toml", "hello_c.dll"}) fs::copy_file(built / name, copy / name);
         // As built: no problem with the DLL (the missing symbols.lock is one of its own).
         const Run fits = run_anvil(anvil, "check " + quoted(copy));
-        CHECK(!contains(fits.out, "hello_c.dll") && contains(fits.out, "symbols.lock"));
+        CHECK((!contains(fits.out, "hello_c.dll") && contains(fits.out, "symbols.lock")));
         // symbols.toml with its two symbols swapped: the DLL's ids point at the other one.
         const std::string text = read(copy / "symbols.toml");
         const size_t speed = text.find("[symbol.speed_object]");
         const size_t idle = text.find("[symbol.idle_exit]");
-        CHECK(speed != std::string::npos && idle != std::string::npos && speed < idle);
+        CHECK((speed != std::string::npos && idle != std::string::npos && speed < idle));
         write(copy / "symbols.toml", text.substr(0, speed) + text.substr(idle) + "\n" + text.substr(speed, idle - speed));
         const Run stale = run_anvil(anvil, "check " + quoted(copy) + " --format github");
         CHECK(stale.exit_code == 1);
@@ -1400,7 +1427,8 @@ int main(int argc, char** argv) {
         CHECK(!contains(old.out, "Anvil refuses the DLL"));
     });
 
-    run("anvil.exe exit codes and arguments", [&] {
+    co_yield "anvil.exe exit codes and arguments";
+    anvil_test::guarded([&] {
         CHECK(run_anvil(anvil, "--version").exit_code == 0);
         CHECK(contains(run_anvil(anvil, "--help").out, "check <plugin-dir> [--exe <eu4.exe> [--dump-bytes <file>]] [--format text|json|github]"));
         CHECK(run_anvil(anvil, "").exit_code == 2);
@@ -1408,13 +1436,13 @@ int main(int argc, char** argv) {
 
         const fs::path plain = fx.plugin("exe-plain", "");
         const Run ok = run_anvil(anvil, "check " + quoted(plain) + " --format=json");
-        CHECK(ok.exit_code == 0 && contains(ok.out, "\"result\": \"ok\""));
+        CHECK((ok.exit_code == 0 && contains(ok.out, "\"result\": \"ok\"")));
         const fs::path good = fx.plugin("exe-good", kGoodSymbols);
         const Run no_lock = run_anvil(anvil, "check " + quoted(good) + " --format github");
-        CHECK(no_lock.exit_code == 1 && contains(no_lock.out, "::error file=") && contains(no_lock.out, "symbols.lock is missing"));
+        CHECK((no_lock.exit_code == 1 && contains(no_lock.out, "::error file=") && contains(no_lock.out, "symbols.lock is missing")));
         // anvil.exe knows only real game builds: the synthetic exe is unknown, but every symbol verifies.
         const Run unknown = run_anvil(anvil, "check " + quoted(good) + " --exe " + quoted(fx.exe));
-        CHECK(unknown.exit_code == 1 && contains(unknown.out, "is not a game build this Anvil knows"));
+        CHECK((unknown.exit_code == 1 && contains(unknown.out, "is not a game build this Anvil knows")));
         CHECK(contains(unknown.out, "1 problem(s)"));
         CHECK(run_anvil(anvil, "check " + quoted(fx.root / "missing")).exit_code == 2);
         CHECK(run_anvil(anvil, "check " + quoted(good) + " --format xml").exit_code == 2);
@@ -1424,61 +1452,61 @@ int main(int argc, char** argv) {
         CHECK(run_anvil(anvil, "check --game " + quoted(fx.root) + " --fill").exit_code == 2);
         const fs::path to_fill = fx.plugin("cli-fill", kGoodSymbols);
         const Run fill = run_anvil(anvil, "check " + quoted(to_fill) + " --fill --exe " + quoted(fx.exe));
-        CHECK(fill.exit_code == 1 && contains(fill.out, "note: --fill: Anvil does not know the build of eu4.exe") &&
-              contains(fill.out, "symbols.toml:5: note: symbol speed_object: bytes written as sha256, size and any"));
+        CHECK((fill.exit_code == 1 && contains(fill.out, "note: --fill: Anvil does not know the build of eu4.exe") &&
+              contains(fill.out, "symbols.toml:5: note: symbol speed_object: bytes written as sha256, size and any")));
         CHECK(read(to_fill / "symbols.toml") == fill_symbols(kGoodSymbols, "symbols.toml", nullptr).text);
         // --dump-bytes goes with --exe, not with --game, and never into the plugin folder.
         CHECK(run_anvil(anvil, "check " + quoted(good) + " --dump-bytes " + quoted(fx.root / "d.toml")).exit_code == 2);
         CHECK(run_anvil(anvil, "check --game " + quoted(fx.root) + " --dump-bytes " + quoted(fx.root / "d.toml")).exit_code == 2);
         CHECK(run_anvil(anvil, "check " + quoted(good) + " --exe " + quoted(fx.exe) + " --dump-bytes").exit_code == 2);
         const Run inside = run_anvil(anvil, "check " + quoted(good) + " --exe " + quoted(fx.exe) + " --dump-bytes=" + quoted(good / "d.toml") + " --format json");
-        CHECK(inside.exit_code == 2 && contains(inside.out, "is inside the plugin folder") && !fs::exists(good / "d.toml"));
+        CHECK((inside.exit_code == 2 && contains(inside.out, "is inside the plugin folder") && !fs::exists(good / "d.toml")));
         const Run dumped = run_anvil(anvil, "check " + quoted(good) + " --exe " + quoted(fx.exe) + " --dump-bytes " + quoted(fx.root / "d.toml"));
         // anvil.exe does not know the synthetic exe's build, so it says why it writes nothing.
-        CHECK(dumped.exit_code == 1 && contains(dumped.out, "nothing written to --dump-bytes") && !fs::exists(fx.root / "d.toml"));
+        CHECK((dumped.exit_code == 1 && contains(dumped.out, "nothing written to --dump-bytes") && !fs::exists(fx.root / "d.toml")));
         CHECK(run_anvil(anvil, "check").exit_code == 2);
 
         const fs::path out = fx.root / "gen-out";
         const Run gen = run_anvil(anvil, "gen " + quoted(good / "symbols.toml") + " " + quoted(out));
-        CHECK(gen.exit_code == 0 && fs::exists(out / "symbols.gen.h") && fs::exists(out / "symbols.gen.hpp"));
+        CHECK((gen.exit_code == 0 && fs::exists(out / "symbols.gen.h") && fs::exists(out / "symbols.gen.hpp")));
         CHECK(contains(gen.out, "symbols.gen.h: written"));
         CHECK(contains(run_anvil(anvil, "gen " + quoted(good / "symbols.toml") + " " + quoted(out)).out, "symbols.gen.hpp: unchanged"));
         const fs::path c_only = fx.root / "gen-c";
         CHECK(run_anvil(anvil, "gen --lang c " + quoted(good / "symbols.toml") + " " + quoted(c_only)).exit_code == 0);
-        CHECK(fs::exists(c_only / "symbols.gen.h") && !fs::exists(c_only / "symbols.gen.hpp"));
+        CHECK((fs::exists(c_only / "symbols.gen.h") && !fs::exists(c_only / "symbols.gen.hpp")));
         const fs::path rust_only = fx.root / "gen-rust";
         const Run rust = run_anvil(anvil, "gen --lang rust " + quoted(good / "symbols.toml") + " " + quoted(rust_only));
-        CHECK(rust.exit_code == 0 && contains(rust.out, "symbols.gen.rs: written"));
-        CHECK(fs::exists(rust_only / "symbols.gen.rs") && !fs::exists(rust_only / "symbols.gen.h") &&
-              !fs::exists(rust_only / "symbols.gen.hpp"));
+        CHECK((rust.exit_code == 0 && contains(rust.out, "symbols.gen.rs: written")));
+        CHECK((fs::exists(rust_only / "symbols.gen.rs") && !fs::exists(rust_only / "symbols.gen.h") &&
+              !fs::exists(rust_only / "symbols.gen.hpp")));
         CHECK(!fs::exists(out / "symbols.gen.rs"));  // without --lang: C and C++ only
         CHECK(contains(run_anvil(anvil, "gen --lang rust " + quoted(good / "symbols.toml") + " " + quoted(rust_only)).out,
                        "symbols.gen.rs: unchanged"));
         // --lang rust-sdk: the same file name, now with sym::typed.
         const Run sdk = run_anvil(anvil, "gen --lang rust-sdk " + quoted(good / "symbols.toml") + " " + quoted(rust_only));
-        CHECK(sdk.exit_code == 0 && contains(sdk.out, "symbols.gen.rs: written"));
-        CHECK(contains(read(rust_only / "symbols.gen.rs"), "pub mod typed {") && !fs::exists(rust_only / "symbols.gen.h"));
+        CHECK((sdk.exit_code == 0 && contains(sdk.out, "symbols.gen.rs: written")));
+        CHECK((contains(read(rust_only / "symbols.gen.rs"), "pub mod typed {") && !fs::exists(rust_only / "symbols.gen.h")));
         CHECK(run_anvil(anvil, "gen --lang go " + quoted(good / "symbols.toml") + " " + quoted(out)).exit_code == 2);
         // --lang more than once: each adds its language.
         const fs::path c_cpp = fx.root / "gen-both";
         CHECK(run_anvil(anvil, "gen --lang c --lang cpp " + quoted(good / "symbols.toml") + " " + quoted(c_cpp)).exit_code == 0);
-        CHECK(fs::exists(c_cpp / "symbols.gen.h") && fs::exists(c_cpp / "symbols.gen.hpp") && !fs::exists(c_cpp / "symbols.gen.rs"));
+        CHECK((fs::exists(c_cpp / "symbols.gen.h") && fs::exists(c_cpp / "symbols.gen.hpp") && !fs::exists(c_cpp / "symbols.gen.rs")));
         const fs::path c_rust = fx.root / "gen-c-rust";
         CHECK(run_anvil(anvil, "gen --lang rust --lang=c " + quoted(good / "symbols.toml") + " " + quoted(c_rust)).exit_code == 0);
-        CHECK(fs::exists(c_rust / "symbols.gen.h") && fs::exists(c_rust / "symbols.gen.rs") && !fs::exists(c_rust / "symbols.gen.hpp"));
+        CHECK((fs::exists(c_rust / "symbols.gen.h") && fs::exists(c_rust / "symbols.gen.rs") && !fs::exists(c_rust / "symbols.gen.hpp")));
         write(fx.root / "warn" / "symbols.toml",
               "build = \"b\"\n[symbol.f]\nexport = \"F\"\nsignature = \"Root ()\"\n");
         const Run warned =
             run_anvil(anvil, "gen --lang rust " + quoted(fx.root / "warn" / "symbols.toml") + " " + quoted(fx.root / "warn"));
-        CHECK(warned.exit_code == 0 && contains(warned.out, "symbols.toml:2: warning: symbol f: result (Root)"));
+        CHECK((warned.exit_code == 0 && contains(warned.out, "symbols.toml:2: warning: symbol f: result (Root)")));
         CHECK(run_anvil(anvil, "gen " + quoted(fx.root / "none.toml") + " " + quoted(out)).exit_code == 2);
         CHECK(run_anvil(anvil, "gen " + quoted(good / "symbols.toml")).exit_code == 2);
         write(fx.root / "kw" / "symbols.toml", symbol("new", "rva = 0x10\nbytes = \"48\"\nmemory = \"code\"\n"));
         const Run keyword = run_anvil(anvil, "gen " + quoted(fx.root / "kw" / "symbols.toml") + " " + quoted(fx.root / "kw"));
-        CHECK(keyword.exit_code == 1 && contains(keyword.out, "symbols.toml:3: error: symbol new: 'new' is a C++ keyword"));
+        CHECK((keyword.exit_code == 1 && contains(keyword.out, "symbols.toml:3: error: symbol new: 'new' is a C++ keyword")));
         write(fx.root / "bad" / "symbols.toml", "build = \"b\"\nbogus = 1\n");
         const Run bad = run_anvil(anvil, "gen " + quoted(fx.root / "bad" / "symbols.toml") + " " + quoted(fx.root / "bad"));
-        CHECK(bad.exit_code == 1 && contains(bad.out, "symbols.toml:2: error: unknown key 'bogus'"));
+        CHECK((bad.exit_code == 1 && contains(bad.out, "symbols.toml:2: error: unknown key 'bogus'")));
 
         // settings.toml, by name or by its [setting.<name>] tables, with symbols.toml in one call.
         const std::string options = "[setting.mode]\ntype = \"enum\"\nvalues = [{ name = \"off\" }]\ndefault = \"off\"\n"
@@ -1488,31 +1516,88 @@ int main(int argc, char** argv) {
         const fs::path set_out = fx.root / "gen-set";
         const Run both = run_anvil(anvil, "gen " + quoted(good / "symbols.toml") + " " + quoted(fx.root / "set" / "settings.toml") +
                                               " " + quoted(set_out));
-        CHECK(both.exit_code == 0 && contains(both.out, "settings.gen.hpp: written") && fs::exists(set_out / "symbols.gen.h"));
+        CHECK((both.exit_code == 0 && contains(both.out, "settings.gen.hpp: written") && fs::exists(set_out / "symbols.gen.h")));
         CHECK(contains(read(set_out / "settings.gen.h"), "CFG_MODE_OFF = 0,"));
         const fs::path rust_set = fx.root / "gen-set-rust";
         CHECK(run_anvil(anvil, "gen --lang rust " + quoted(good / "symbols.toml") + " " + quoted(fx.root / "set" / "settings.toml") +
                                    " " + quoted(rust_set))
                   .exit_code == 0);
-        CHECK(contains(read(rust_set / "settings.gen.rs"), "pub const MODE_OFF: i64 = 0;") &&
-              fs::exists(rust_set / "symbols.gen.rs") && !fs::exists(rust_set / "settings.gen.h"));
+        CHECK((contains(read(rust_set / "settings.gen.rs"), "pub const MODE_OFF: i64 = 0;") &&
+              fs::exists(rust_set / "symbols.gen.rs") && !fs::exists(rust_set / "settings.gen.h")));
         CHECK(!contains(read(rust_set / "settings.gen.rs"), "pub mod typed"));
         const Run sdk_set = run_anvil(anvil, "gen --lang rust-sdk " + quoted(good / "symbols.toml") + " " +
                                                  quoted(fx.root / "set" / "settings.toml") + " " + quoted(rust_set));
-        CHECK(sdk_set.exit_code == 0 && contains(sdk_set.out, "settings.gen.rs: written"));
+        CHECK((sdk_set.exit_code == 0 && contains(sdk_set.out, "settings.gen.rs: written")));
         CHECK(contains(read(rust_set / "settings.gen.rs"), "pub const MODE: ::anvil::Setting<i64> = ::anvil::Setting::new(super::MODE);"));
         const fs::path by_content = fx.root / "gen-options";
         CHECK(run_anvil(anvil, "gen --lang cpp " + quoted(fx.root / "set" / "options.toml") + " " + quoted(by_content)).exit_code == 0);
-        CHECK(fs::exists(by_content / "settings.gen.hpp") && !fs::exists(by_content / "settings.gen.h"));
+        CHECK((fs::exists(by_content / "settings.gen.hpp") && !fs::exists(by_content / "settings.gen.h")));
         CHECK(run_anvil(anvil, "gen " + quoted(fx.root / "set" / "settings.toml") + " " + quoted(fx.root / "set" / "options.toml") +
                                    " " + quoted(set_out))
                   .exit_code == 2);
         write(fx.root / "set-bad" / "settings.toml", "[setting.x]\ntype = \"int\"\ndefault = 1\nlabel = \"X\"\nmin = 2\n");
         const Run set_bad = run_anvil(anvil, "gen " + quoted(fx.root / "set-bad" / "settings.toml") + " " + quoted(fx.root / "set-bad"));
-        CHECK(set_bad.exit_code == 1 && contains(set_bad.out, "settings.toml:3: error: setting x: default: 1 is below the minimum 2"));
+        CHECK((set_bad.exit_code == 1 && contains(set_bad.out, "settings.toml:3: error: setting x: default: 1 is below the minimum 2")));
         CHECK(!fs::exists(fx.root / "set-bad" / "settings.gen.h"));
     });
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "symbols.toml errors carry their line",
+    "plugin.toml errors carry their line",
+    "gen writes the symbols fingerprint of names, kinds and constants (design §5.2)",
+    "gen writes ids, function types, values and typed data",
+    "gen refuses names the headers cannot hold",
+    "gen rust: ids, function types, values and warnings",
+    "gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type",
+    "check without symbols, and the files it needs",
+    "check lists modules and warns about an anvil range older than modules (ADR 0011)",
+    "check settings.toml: module, retired, the warnings of ADR 0013",
+    "check settings.toml: the schema at its line, and the loader's reason",
+    "check reports the names gen refuses, at their line",
+    "gen writes settings headers and refuses names they cannot hold",
+    "gen rust: settings ids, enum options and key flags",
+    "check --exe verifies, writes symbols.lock, and check without it reads the lock",
+    "check --exe reports the build and every failing symbol at its line",
+    "check --exe with several builds keeps one check per build in symbols.lock",
+    "check --exe: a symbol absent on the exe's build is listed, not verified",
+    "check --exe --dump-bytes writes the bytes of each symbol that verified, outside the plugin folder",
+    "check --fill writes the digest form from bytes, and from eu4.exe for rva and size",
+    "check --exe: a fixed byte of an address the loader relocates is a problem; the dump writes ??",
+    "load-test: what it cannot test, plugins that do not load, the formats",
+    "gen with several builds: a value is a constant only when every build has it",
+    "gen: an absent symbol says where it is missing; values come from the builds it is in",
+    "instruction boundaries: whole instructions, no JRCXZ/JECXZ/LOOP* in the stolen bytes",
+    "output formats",
+    "check: a built folder's DLL carries the fingerprint of its symbols.toml (design §5.2)",
+    "anvil.exe exit codes and arguments");
+TEST_CASE("symbols.toml errors carry their line", "[test_cli]") { main_steps.step("symbols.toml errors carry their line"); }
+TEST_CASE("plugin.toml errors carry their line", "[test_cli]") { main_steps.step("plugin.toml errors carry their line"); }
+TEST_CASE("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)", "[test_cli]") { main_steps.step("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)"); }
+TEST_CASE("gen writes ids, function types, values and typed data", "[test_cli]") { main_steps.step("gen writes ids, function types, values and typed data"); }
+TEST_CASE("gen refuses names the headers cannot hold", "[test_cli]") { main_steps.step("gen refuses names the headers cannot hold"); }
+TEST_CASE("gen rust: ids, function types, values and warnings", "[test_cli]") { main_steps.step("gen rust: ids, function types, values and warnings"); }
+TEST_CASE("gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type", "[test_cli]") { main_steps.step("gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type"); }
+TEST_CASE("check without symbols, and the files it needs", "[test_cli]") { main_steps.step("check without symbols, and the files it needs"); }
+TEST_CASE("check lists modules and warns about an anvil range older than modules (ADR 0011)", "[test_cli]") { main_steps.step("check lists modules and warns about an anvil range older than modules (ADR 0011)"); }
+TEST_CASE("check settings.toml: module, retired, the warnings of ADR 0013", "[test_cli]") { main_steps.step("check settings.toml: module, retired, the warnings of ADR 0013"); }
+TEST_CASE("check settings.toml: the schema at its line, and the loader's reason", "[test_cli]") { main_steps.step("check settings.toml: the schema at its line, and the loader's reason"); }
+TEST_CASE("check reports the names gen refuses, at their line", "[test_cli]") { main_steps.step("check reports the names gen refuses, at their line"); }
+TEST_CASE("gen writes settings headers and refuses names they cannot hold", "[test_cli]") { main_steps.step("gen writes settings headers and refuses names they cannot hold"); }
+TEST_CASE("gen rust: settings ids, enum options and key flags", "[test_cli]") { main_steps.step("gen rust: settings ids, enum options and key flags"); }
+TEST_CASE("check --exe verifies, writes symbols.lock, and check without it reads the lock", "[test_cli]") { main_steps.step("check --exe verifies, writes symbols.lock, and check without it reads the lock"); }
+TEST_CASE("check --exe reports the build and every failing symbol at its line", "[test_cli]") { main_steps.step("check --exe reports the build and every failing symbol at its line"); }
+TEST_CASE("check --exe with several builds keeps one check per build in symbols.lock", "[test_cli]") { main_steps.step("check --exe with several builds keeps one check per build in symbols.lock"); }
+TEST_CASE("check --exe: a symbol absent on the exe's build is listed, not verified", "[test_cli]") { main_steps.step("check --exe: a symbol absent on the exe's build is listed, not verified"); }
+TEST_CASE("check --exe --dump-bytes writes the bytes of each symbol that verified, outside the plugin folder", "[test_cli]") { main_steps.step("check --exe --dump-bytes writes the bytes of each symbol that verified, outside the plugin folder"); }
+TEST_CASE("check --fill writes the digest form from bytes, and from eu4.exe for rva and size", "[test_cli]") { main_steps.step("check --fill writes the digest form from bytes, and from eu4.exe for rva and size"); }
+TEST_CASE("check --exe: a fixed byte of an address the loader relocates is a problem; the dump writes ??", "[test_cli]") { main_steps.step("check --exe: a fixed byte of an address the loader relocates is a problem; the dump writes ??"); }
+TEST_CASE("load-test: what it cannot test, plugins that do not load, the formats", "[test_cli]") { main_steps.step("load-test: what it cannot test, plugins that do not load, the formats"); }
+TEST_CASE("gen with several builds: a value is a constant only when every build has it", "[test_cli]") { main_steps.step("gen with several builds: a value is a constant only when every build has it"); }
+TEST_CASE("gen: an absent symbol says where it is missing; values come from the builds it is in", "[test_cli]") { main_steps.step("gen: an absent symbol says where it is missing; values come from the builds it is in"); }
+TEST_CASE("instruction boundaries: whole instructions, no JRCXZ/JECXZ/LOOP* in the stolen bytes", "[test_cli]") { main_steps.step("instruction boundaries: whole instructions, no JRCXZ/JECXZ/LOOP* in the stolen bytes"); }
+TEST_CASE("output formats", "[test_cli]") { main_steps.step("output formats"); }
+TEST_CASE("check: a built folder's DLL carries the fingerprint of its symbols.toml (design §5.2)", "[test_cli]") { main_steps.step("check: a built folder's DLL carries the fingerprint of its symbols.toml (design §5.2)"); }
+TEST_CASE("anvil.exe exit codes and arguments", "[test_cli]") { main_steps.step("anvil.exe exit codes and arguments"); }
+

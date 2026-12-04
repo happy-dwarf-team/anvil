@@ -2,6 +2,7 @@
 // a stand-in of anvil-game.world and anvil-game.game, the rows it hands the
 // overlay, and its texts. The window and its thread are tried in the game (the
 // pull request that added the plugin).
+#include "harness.hpp"
 #include "../plugins/anvil-inspector/src/rows.hpp"
 #include "../plugins/anvil-inspector/src/snapshot.hpp"
 #include "../plugins/anvil-inspector/src/texts.hpp"
@@ -22,23 +23,6 @@
 
 namespace {
 
-int g_failures = 0;
-int g_checks = 0;
-
-#define CHECK(cond)                                                         \
-    do {                                                                    \
-        ++g_checks;                                                         \
-        if (!(cond)) {                                                      \
-            ++g_failures;                                                   \
-            std::printf("  FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-        }                                                                   \
-    } while (0)
-
-void run(const char* name, const std::function<void()>& body) {
-    const int before = g_failures;
-    body();
-    std::printf("%s %s\n", g_failures == before ? "ok  " : "FAIL", name);
-}
 
 namespace ai = anvil_inspector;
 
@@ -268,63 +252,66 @@ bool heading(const std::vector<ai::Row>& rows, const std::string& label, std::ui
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     const AnvilGameService game = game_service();
     const AnvilGameWorldService world = world_service();
     const ai::Texts en{ai::Lang::en};
 
-    run("snapshot: the province in view, its owner and the player, each read once", [&] {
+    co_yield "snapshot: the province in view, its owner and the player, each read once";
+    anvil_test::guarded([&] {
         const ai::Snapshot s = ai::read_snapshot(game, &world);
-        CHECK(s.session && s.date.year == 1719 && s.view == ANVIL_OK && s.scopes.size() == 3);
+        CHECK((s.session && s.date.year == 1719 && s.view == ANVIL_OK && s.scopes.size() == 3));
         if (s.scopes.size() != 3) return;
         const ai::Scope& p = s.scopes[0];
-        CHECK(p.role == ai::Role::province && p.province == 295 && p.name == "Moskva" && p.flags.result == ANVIL_OK &&
-              p.flags.items.size() == 2 && p.flags.items[0].name == "moskva_burnt" && p.flags.items[1].name == "#7");
-        CHECK(p.variables.result == ANVIL_OK && p.variables.items.empty());
+        CHECK((p.role == ai::Role::province && p.province == 295 && p.name == "Moskva" && p.flags.result == ANVIL_OK &&
+              p.flags.items.size() == 2 && p.flags.items[0].name == "moskva_burnt" && p.flags.items[1].name == "#7"));
+        CHECK((p.variables.result == ANVIL_OK && p.variables.items.empty()));
         CHECK(p.modifiers.result == ANVIL_ERROR_NOT_DECLARED);
         const ai::Scope& rus = s.scopes[1];
-        CHECK(rus.role == ai::Role::owner && rus.tag == "RUS" && rus.flags.items.size() == 2 &&
-              rus.flags.items[1].name == "met_the_tsar" && rus.flags.items[1].date.month == 8);
-        CHECK(rus.variables.items.size() == 2 && rus.variables.items[0].name == "treasury_plan" &&
-              rus.variables.items[0].value == 2500 && rus.variables.items[1].value == -1250);
-        CHECK(rus.modifiers.result == ANVIL_OK && rus.modifiers.items.size() == 2 &&
+        CHECK((rus.role == ai::Role::owner && rus.tag == "RUS" && rus.flags.items.size() == 2 &&
+              rus.flags.items[1].name == "met_the_tsar" && rus.flags.items[1].date.month == 8));
+        CHECK((rus.variables.items.size() == 2 && rus.variables.items[0].name == "treasury_plan" &&
+              rus.variables.items[0].value == 2500 && rus.variables.items[1].value == -1250));
+        CHECK((rus.modifiers.result == ANVIL_OK && rus.modifiers.items.size() == 2 &&
               rus.modifiers.items[0].key == "obstacle_shipbuilding" && rus.modifiers.items[0].end.year == 1725 &&
               rus.modifiers.items[1].key == "tsars_reforms" &&
-              (rus.modifiers.items[1].flags & ANVIL_GAME_TIMED_NO_END) != 0);
-        CHECK(rus.monarchs[0].result == ANVIL_OK && rus.monarchs[0].name == "Pyotr I" && rus.monarchs[0].dynasty == "Romanov" &&
+              (rus.modifiers.items[1].flags & ANVIL_GAME_TIMED_NO_END) != 0));
+        CHECK((rus.monarchs[0].result == ANVIL_OK && rus.monarchs[0].name == "Pyotr I" && rus.monarchs[0].dynasty == "Romanov" &&
               rus.monarchs[0].adm == 6 && rus.monarchs[0].flags.items.size() == 1 &&
-              rus.monarchs[0].flags.items[0].name == "met_the_tsar");
-        CHECK(rus.monarchs[1].result == ANVIL_ERROR_NOT_FOUND && rus.monarchs[2].name == "Catherine");
-        CHECK(s.scopes[2].role == ai::Role::player && s.scopes[2].tag == "SWE" && s.scopes[2].flags.items.empty());
+              rus.monarchs[0].flags.items[0].name == "met_the_tsar"));
+        CHECK((rus.monarchs[1].result == ANVIL_ERROR_NOT_FOUND && rus.monarchs[2].name == "Catherine"));
+        CHECK((s.scopes[2].role == ai::Role::player && s.scopes[2].tag == "SWE" && s.scopes[2].flags.items.empty()));
     });
 
-    run("snapshot: the owner is the player; no view; no session; an older anvil-game", [&] {
+    co_yield "snapshot: the owner is the player; no view; no session; an older anvil-game";
+    anvil_test::guarded([&] {
         g_fake.player = "RUS";
         ai::Snapshot s = ai::read_snapshot(game, &world);
-        CHECK(s.scopes.size() == 2 && s.scopes[1].role == ai::Role::owner_and_player);
+        CHECK((s.scopes.size() == 2 && s.scopes[1].role == ai::Role::owner_and_player));
         g_fake.view = ANVIL_ERROR_NOT_FOUND;
         s = ai::read_snapshot(game, &world);
-        CHECK(s.view == ANVIL_ERROR_NOT_FOUND && s.scopes.size() == 1 && s.scopes[0].role == ai::Role::player);
+        CHECK((s.view == ANVIL_ERROR_NOT_FOUND && s.scopes.size() == 1 && s.scopes[0].role == ai::Role::player));
         g_fake.view = ANVIL_OK;
         g_fake.player = "SWE";
         g_fake.session = false;
         s = ai::read_snapshot(game, &world);
-        CHECK(!s.session && s.scopes.empty());
+        CHECK((!s.session && s.scopes.empty()));
         g_fake.session = true;
         // anvil-game 1.20: the table ends before the timed modifiers and the view.
         AnvilGameWorldService old = world;
         old.size = static_cast<std::uint32_t>(offsetof(AnvilGameWorldService, country_timed_modifiers));
         s = ai::read_snapshot(game, &old);
-        CHECK(s.view == ANVIL_ERROR_UNSUPPORTED && s.scopes.size() == 1 && s.scopes[0].tag == "SWE" &&
-              s.scopes[0].modifiers.result == ANVIL_ERROR_UNSUPPORTED && s.scopes[0].flags.result == ANVIL_OK);
+        CHECK((s.view == ANVIL_ERROR_UNSUPPORTED && s.scopes.size() == 1 && s.scopes[0].tag == "SWE" &&
+              s.scopes[0].modifiers.result == ANVIL_ERROR_UNSUPPORTED && s.scopes[0].flags.result == ANVIL_OK));
         s = ai::read_snapshot(game, nullptr);
-        CHECK(s.session && s.scopes.empty());
+        CHECK((s.session && s.scopes.empty()));
     });
 
-    run("key: a few calls, and it changes with the date, the view, the player and the session", [&] {
+    co_yield "key: a few calls, and it changes with the date, the view, the player and the session";
+    anvil_test::guarded([&] {
         g_fake.reads = 0;
         const ai::Key a = ai::key_of(game, &world);
-        CHECK(g_fake.reads == 2 && a.session == 1 && a.year == 1719 && a.province == 295 && a.player == "SWE");
+        CHECK((g_fake.reads == 2 && a.session == 1 && a.year == 1719 && a.province == 295 && a.player == "SWE"));
         CHECK(ai::key_of(game, &world) == a);
         g_fake.date.day = 18;
         CHECK(!(ai::key_of(game, &world) == a));
@@ -337,49 +324,51 @@ int main(int argc, char** argv) {
         g_fake.date.session = 1;
     });
 
-    run("rows: headings fold, lists and their values, within the panel's limits", [&] {
+    co_yield "rows: headings fold, lists and their values, within the panel's limits";
+    anvil_test::guarded([&] {
         const ai::Snapshot s = ai::read_snapshot(game, &world);
         ai::View view;
         std::vector<ai::Row> rows = ai::rows(s, view, en);
         CHECK(rows.size() <= ai::kMaxRows);
         const ai::Row* d = find(rows, "Date");
-        CHECK(d != nullptr && d->value == "1719.3.17");
+        CHECK((d != nullptr && d->value == "1719.3.17"));
         const ai::Row* refresh = find(rows, "Refresh");
-        CHECK(refresh != nullptr && refresh->kind == ai::kButton && ai::action_of(refresh->id) == ai::Action::refresh);
+        CHECK((refresh != nullptr && refresh->kind == ai::kButton && ai::action_of(refresh->id) == ai::Action::refresh));
         CHECK(heading(rows, "Province: Moskva (295)", 0, true));
         const std::uint64_t province = find(rows, "Province: Moskva (295)")->id;
-        CHECK(heading(rows, "Timed modifiers (-)", 1, true) && has(rows, "Not available on this game build.", 2));
+        CHECK((heading(rows, "Timed modifiers (-)", 1, true) && has(rows, "Not available on this game build.", 2)));
         const ai::Row* plan = find(rows, "treasury_plan");
-        CHECK(plan != nullptr && plan->value == "2.5" && plan->indent == 2);
+        CHECK((plan != nullptr && plan->value == "2.5" && plan->indent == 2));
         const ai::Row* debt = find(rows, "debt");
-        CHECK(debt != nullptr && debt->value == "-1.25");
+        CHECK((debt != nullptr && debt->value == "-1.25"));
         const ai::Row* hidden = find(rows, "obstacle_shipbuilding (hidden)");
-        CHECK(hidden != nullptr && hidden->value == "until 1725.1.1");
+        CHECK((hidden != nullptr && hidden->value == "until 1725.1.1"));
         const ai::Row* reforms = find(rows, "tsars_reforms (ruler modifier)");
-        CHECK(reforms != nullptr && reforms->value == "no end date");
+        CHECK((reforms != nullptr && reforms->value == "no end date"));
         CHECK(heading(rows, "Ruler, heir and consort", 1, true));
         const ai::Row* ruler = find(rows, "Ruler");
-        CHECK(ruler != nullptr && ruler->value == "Pyotr I Romanov (6/4/5)" && ruler->indent == 2);
+        CHECK((ruler != nullptr && ruler->value == "Pyotr I Romanov (6/4/5)" && ruler->indent == 2));
         const ai::Row* heir = find(rows, "Heir");
-        CHECK(heir != nullptr && heir->value == "none");
-        CHECK(has(rows, "met_the_tsar", 3) && heading(rows, "Your country: SWE", 0, true));
+        CHECK((heir != nullptr && heir->value == "none"));
+        CHECK((has(rows, "met_the_tsar", 3) && heading(rows, "Your country: SWE", 0, true)));
         for (const ai::Row& r : rows) {
-            CHECK(r.label.size() <= 4096 && r.value.size() <= 4096 && r.has_value == !r.value.empty() && r.indent <= 8);
-            CHECK(r.kind != ai::kButton || ai::action_of(r.id) == ai::Action::refresh);  // no heading as a button
+            CHECK((r.label.size() <= 4096 && r.value.size() <= 4096 && r.has_value == !r.value.empty() && r.indent <= 8));
+            CHECK((r.kind != ai::kButton || ai::action_of(r.id) == ai::Action::refresh));  // no heading as a button
         }
 
         // The panel folds the province's heading (CHANGED, state 0): its rows go.
         CHECK(ai::apply_change(view, province, false));
         CHECK(!ai::apply_change(view, province, false));  // already folded
         rows = ai::rows(s, view, en);
-        CHECK(heading(rows, "Province: Moskva (295)", 0, false) && heading(rows, "Flags (2)", 1, true));
+        CHECK((heading(rows, "Province: Moskva (295)", 0, false) && heading(rows, "Flags (2)", 1, true)));
         CHECK(find(rows, "moskva_burnt") == nullptr);
         CHECK(!ai::apply_change(view, ai::make_id(ai::Action::refresh, 0), true));
         CHECK(ai::apply_change(view, ai::make_id(ai::Action::toggle, ai::heading_key(ai::Role::province, ai::Part::all)), true));
         CHECK(has(ai::rows(s, view, en), "moskva_burnt", 2));
     });
 
-    run("rows: a name longer than a row takes is cut, so the panel takes the set", [&] {
+    co_yield "rows: a name longer than a row takes is cut, so the panel takes the set";
+    anvil_test::guarded([&] {
         ai::Snapshot s;
         s.session = true;
         s.view = ANVIL_ERROR_NOT_FOUND;
@@ -403,10 +392,11 @@ int main(int argc, char** argv) {
             if (r.indent == 2 && r.label.starts_with("\xC3\xA9") && r.label.ends_with("\xC3\xA9...")) flag = true;
             if (r.indent == 2 && r.label.starts_with("vvv") && r.label.ends_with("v...") && r.value == "1") variable = true;
         }
-        CHECK(fits && flag && variable);
+        CHECK((fits && flag && variable));
     });
 
-    run("rows: a long list stops at its limit; no session; no view", [&] {
+    co_yield "rows: a long list stops at its limit; no session; no view";
+    anvil_test::guarded([&] {
         ai::Snapshot s;
         s.session = true;
         s.view = ANVIL_ERROR_NOT_FOUND;
@@ -420,16 +410,17 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 3; ++k) c.monarchs[k].result = ANVIL_ERROR_NOT_DECLARED;
         s.scopes = {c, c, c};
         const std::vector<ai::Row> rows = ai::rows(s, ai::View{}, en);
-        CHECK(rows.size() <= ai::kMaxRows && has(rows, "440 more", 2));
+        CHECK((rows.size() <= ai::kMaxRows && has(rows, "440 more", 2)));
         CHECK(find(rows, "Open a province's view to see it and its owner here.") != nullptr);
         CHECK(has(rows, "Could not be read (" + std::to_string(static_cast<int>(ANVIL_ERROR_INTERNAL)) + ").", 2));
         ai::Snapshot none;
-        CHECK(ai::rows(none, ai::View{}, en).size() == 1 && ai::rows(none, ai::View{}, en)[0].label == "No game is running.");
-        CHECK(ai::milli_text(0) == "0" && ai::milli_text(1) == "0.001" && ai::milli_text(-1000) == "-1" &&
-              ai::milli_text(123450) == "123.45" && ai::milli_text(-500) == "-0.5");
+        CHECK((ai::rows(none, ai::View{}, en).size() == 1 && ai::rows(none, ai::View{}, en)[0].label == "No game is running."));
+        CHECK((ai::milli_text(0) == "0" && ai::milli_text(1) == "0.001" && ai::milli_text(-1000) == "-1" &&
+              ai::milli_text(123450) == "123.45" && ai::milli_text(-500) == "-0.5"));
     });
 
-    run("texts: every text has every language, with the same placeholders, and each is used", [&] {
+    co_yield "texts: every text has every language, with the same placeholders, and each is used";
+    anvil_test::guarded([&] {
         std::size_t count = 0;
         const ai::TextEntry* entries = ai::text_entries(count);
         const auto holes = [](std::string_view s) {
@@ -463,13 +454,29 @@ int main(int argc, char** argv) {
             if (!used.count(text)) std::printf("  not used: %s\n", text.c_str());
             CHECK(used.count(text) == 1);
         }
-        CHECK(std::string(ai::Texts{ai::Lang::pl}("Refresh")) == "Odśwież" &&
+        CHECK((std::string(ai::Texts{ai::Lang::pl}("Refresh")) == "Odśwież" &&
               ai::Texts{ai::Lang::de}.f("{0} more", {"3"}) == "3 weitere" && ai::lang_of("zh-Hant") == ai::Lang::zh_hant &&
-              ai::lang_of("xx") == ai::Lang::en);
+              ai::lang_of("xx") == ai::Lang::en));
     });
 
     (void)argc;
     (void)argv;
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "snapshot: the province in view, its owner and the player, each read once",
+    "snapshot: the owner is the player; no view; no session; an older anvil-game",
+    "key: a few calls, and it changes with the date, the view, the player and the session",
+    "rows: headings fold, lists and their values, within the panel's limits",
+    "rows: a name longer than a row takes is cut, so the panel takes the set",
+    "rows: a long list stops at its limit; no session; no view",
+    "texts: every text has every language, with the same placeholders, and each is used");
+TEST_CASE("snapshot: the province in view, its owner and the player, each read once", "[inspector_tests]") { main_steps.step("snapshot: the province in view, its owner and the player, each read once"); }
+TEST_CASE("snapshot: the owner is the player; no view; no session; an older anvil-game", "[inspector_tests]") { main_steps.step("snapshot: the owner is the player; no view; no session; an older anvil-game"); }
+TEST_CASE("key: a few calls, and it changes with the date, the view, the player and the session", "[inspector_tests]") { main_steps.step("key: a few calls, and it changes with the date, the view, the player and the session"); }
+TEST_CASE("rows: headings fold, lists and their values, within the panel's limits", "[inspector_tests]") { main_steps.step("rows: headings fold, lists and their values, within the panel's limits"); }
+TEST_CASE("rows: a name longer than a row takes is cut, so the panel takes the set", "[inspector_tests]") { main_steps.step("rows: a name longer than a row takes is cut, so the panel takes the set"); }
+TEST_CASE("rows: a long list stops at its limit; no session; no view", "[inspector_tests]") { main_steps.step("rows: a long list stops at its limit; no session; no view"); }
+TEST_CASE("texts: every text has every language, with the same placeholders, and each is used", "[inspector_tests]") { main_steps.step("texts: every text has every language, with the same placeholders, and each is used"); }
+

@@ -230,7 +230,8 @@ struct TrueType {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+// The program as a helper process: its mode is on the command line.
+int test_mode(int argc, char** argv) {
     // `anvil_i18n_tests --keys`: every text a catalog must translate, one per line, for translators.
     if (argc > 1 && std::string_view(argv[1]) == "--keys") {
         for (const std::string& key : catalog_keys(ANVIL_SOURCE_DIR)) std::printf("%s\n", key.c_str());
@@ -240,9 +241,15 @@ int main(int argc, char** argv) {
         const fs::path source = argc > 2 ? fs::path(argv[2]) : fs::path(ANVIL_SOURCE_DIR);
         return report(source, catalog_keys(source));
     }
+    return -1;
+}
+ANVIL_TEST_MODE(test_mode);
+
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     const fs::path root = argc > 1 ? fs::path(argv[1]) : fs::path(ANVIL_SOURCE_DIR);
 
-    run("format: placeholders, a missing argument, braces", [] {
+    co_yield "format: placeholders, a missing argument, braces";
+    anvil_test::guarded([] {
         CHECK(format("{0} and {1}", {"a", "b"}) == "a and b");
         CHECK(format("{1} before {0}", {"a", "b"}) == "b before a");
         CHECK(format("{0} {0}", {"x"}) == "x x");
@@ -252,20 +259,22 @@ int main(int argc, char** argv) {
         CHECK(format("{0}", {"{1}"}) == "{1}");  // an argument is not read again
     });
 
-    run("english: the words of a code, nested messages, literals", [] {
+    co_yield "english: the words of a code, nested messages, literals";
+    anvil_test::guarded([] {
         CHECK(english(Message("requires_missing", {"anvil-game", ">=1.2.0"})) ==
               "requires plugin 'anvil-game' (>=1.2.0), which is not loaded");
         CHECK(english(Message("from_mod", {"Mod X", Message("workshop_item", {"123"}), Message("waiting_approval", {"abcd1234"})})) ==
               "from mod 'Mod X' (Workshop 123): waiting for approval (hash abcd1234)");
         CHECK(english(Message("plugin.toml: line 3: bad")) == "plugin.toml: line 3: bad");
         CHECK(english(Message("no_such_code", {"a"})) == "no_such_code a");
-        CHECK(english(Message()).empty() && Message().empty());
+        CHECK((english(Message()).empty() && Message().empty()));
         for (const Pattern& p : patterns()) CHECK(pattern_of(p.code) == p.english);
         std::set<std::string> codes;
         for (const Pattern& p : patterns()) CHECK(codes.insert(p.code).second);
     });
 
-    run("crash_message: the level and the plugins of a report", [] {
+    co_yield "crash_message: the level and the plugins of a report";
+    anvil_test::guarded([] {
         CHECK(english(crash_message("in_plugin_code", {"tongs"}, "")) == "in plugin tongs's code");
         CHECK(english(crash_message("in_plugin_change", {"tongs", "bellows", "x"}, "")) ==
               "in plugin tongs's change (also bellows, x)");
@@ -276,7 +285,8 @@ int main(int argc, char** argv) {
         CHECK(crash_message("in_plugin_code", {"tongs"}, "in X") == Message("in X"));  // other words: as they are
     });
 
-    run("serialize and parse: codes, arguments, nesting, literals", [] {
+    co_yield "serialize and parse: codes, arguments, nesting, literals";
+    anvil_test::guarded([] {
         const Message m("from_mod", {"Mod X", Message("local_mod", {}), Message("copy_failed", {"error 5"})});
         CHECK(parse(serialize(m)) == m);
         CHECK(parse(serialize(Message("safe mode"))) == Message("safe mode"));
@@ -286,7 +296,8 @@ int main(int argc, char** argv) {
         CHECK(english(parse(serialize(Message("cannot_read", {std::string("a\x1F") + "b\x03"})))) == "cannot read ab");
     });
 
-    run("language: EU4's settings.txt", [] {
+    co_yield "language: EU4's settings.txt";
+    anvil_test::guarded([] {
         CHECK(language_of_settings("gui_scale=1.0\nlanguage=\"l_french\"\n") == Language::French);
         CHECK(language_of_settings("\xEF\xBB\xBFlanguage=\"l_german\"\r\nx=1\r\n") == Language::German);
         CHECK(language_of_settings("  language = \"l_spanish\"") == Language::Spanish);
@@ -294,21 +305,22 @@ int main(int argc, char** argv) {
         CHECK(!language_of_settings("language=\"l_russian\""));  // EU4 or a mod may have more; Anvil speaks English
         CHECK(!language_of_settings("languages=\"l_french\"\nother=1"));
         CHECK(!language_of_settings(""));
-        CHECK(language_named("de") == Language::German && language_named(" fr ") == Language::French && language_named("PL") == Language::Polish);
-        CHECK(!language_named("l_polish") && !language_named("pl-PL"));
-        CHECK(language_named("zh-Hans") == Language::SimplifiedChinese && language_named("ZH_HANT") == Language::TraditionalChinese);
-        CHECK(language_named("ja") == Language::Japanese && language_named("ko") == Language::Korean && !language_named("zh"));
+        CHECK((language_named("de") == Language::German && language_named(" fr ") == Language::French && language_named("PL") == Language::Polish));
+        CHECK((!language_named("l_polish") && !language_named("pl-PL")));
+        CHECK((language_named("zh-Hans") == Language::SimplifiedChinese && language_named("ZH_HANT") == Language::TraditionalChinese));
+        CHECK((language_named("ja") == Language::Japanese && language_named("ko") == Language::Korean && !language_named("zh")));
         for (const Language l : kLanguages) CHECK(language_named(language_code(l)) == l);
-        CHECK(!is_cjk(Language::English) && !is_cjk(Language::Spanish) && is_cjk(Language::Japanese) &&
-              is_cjk(Language::TraditionalChinese));
+        CHECK((!is_cjk(Language::English) && !is_cjk(Language::Spanish) && is_cjk(Language::Japanese) &&
+              is_cjk(Language::TraditionalChinese)));
     });
 
-    run("language: Steam's and Windows' Chinese, Japanese and Korean", [] {
+    co_yield "language: Steam's and Windows' Chinese, Japanese and Korean";
+    anvil_test::guarded([] {
         CHECK(cjk_language_of_steam("schinese") == Language::SimplifiedChinese);
         CHECK(cjk_language_of_steam("tchinese") == Language::TraditionalChinese);
         CHECK(cjk_language_of_steam("japanese") == Language::Japanese);
         CHECK(cjk_language_of_steam("koreana") == Language::Korean);
-        CHECK(!cjk_language_of_steam("english") && !cjk_language_of_steam("polish") && !cjk_language_of_steam(""));
+        CHECK((!cjk_language_of_steam("english") && !cjk_language_of_steam("polish") && !cjk_language_of_steam("")));
         CHECK(cjk_language_of_locale("zh-CN") == Language::SimplifiedChinese);
         CHECK(cjk_language_of_locale("zh-SG") == Language::SimplifiedChinese);
         CHECK(cjk_language_of_locale("zh-Hans-HK") == Language::SimplifiedChinese);
@@ -316,30 +328,32 @@ int main(int argc, char** argv) {
         CHECK(cjk_language_of_locale("zh-HK") == Language::TraditionalChinese);
         CHECK(cjk_language_of_locale("zh-MO") == Language::TraditionalChinese);
         CHECK(cjk_language_of_locale("zh-Hant-TW") == Language::TraditionalChinese);
-        CHECK(cjk_language_of_locale("ja-JP") == Language::Japanese && cjk_language_of_locale("ko-KR") == Language::Korean);
-        CHECK(!cjk_language_of_locale("pl-PL") && !cjk_language_of_locale("en-US") && !cjk_language_of_locale("jav") &&
-              !cjk_language_of_locale(""));
+        CHECK((cjk_language_of_locale("ja-JP") == Language::Japanese && cjk_language_of_locale("ko-KR") == Language::Korean));
+        CHECK((!cjk_language_of_locale("pl-PL") && !cjk_language_of_locale("en-US") && !cjk_language_of_locale("jav") &&
+              !cjk_language_of_locale("")));
     });
 
-    run("language: Steam's Polish", [] {
-        CHECK(language_of_steam("polish") == Language::Polish && language_of_steam(" polish ") == Language::Polish);
-        CHECK(!language_of_steam("english") && !language_of_steam("schinese") && !language_of_steam(""));
+    co_yield "language: Steam's Polish";
+    anvil_test::guarded([] {
+        CHECK((language_of_steam("polish") == Language::Polish && language_of_steam(" polish ") == Language::Polish));
+        CHECK((!language_of_steam("english") && !language_of_steam("schinese") && !language_of_steam("")));
         CHECK(!is_cjk(Language::Polish));
     });
 
-    run("language: the options of the overlay's setting", [&] {
+    co_yield "language: the options of the overlay's setting";
+    anvil_test::guarded([&] {
         const anvil::SettingsFileResult overlay = anvil::load_settings(root / "plugins" / "anvil-overlay" / "settings.toml");
         CHECK(overlay.file.has_value());
         if (overlay.file) {
             const anvil::Setting* setting = nullptr;
             for (const anvil::Setting& s : overlay.file->settings) if (s.name == "language") setting = &s;
-            CHECK(setting != nullptr && setting->options.size() == std::size(kLanguageSettingOptions));
+            CHECK((setting != nullptr && setting->options.size() == std::size(kLanguageSettingOptions)));
             for (size_t i = 0; setting != nullptr && i < setting->options.size() && i < std::size(kLanguageSettingOptions); ++i) {
                 CHECK(setting->options[i].name == kLanguageSettingOptions[i]);
             }
         }
-        CHECK(!language_of_setting("game") && !language_of_setting("klingon") && !language_of_setting("zh-Hans"));
-        CHECK(language_of_setting("zh_hans") == Language::SimplifiedChinese && language_of_setting("ko") == Language::Korean);
+        CHECK((!language_of_setting("game") && !language_of_setting("klingon") && !language_of_setting("zh-Hans")));
+        CHECK((language_of_setting("zh_hans") == Language::SimplifiedChinese && language_of_setting("ko") == Language::Korean));
         for (const Language l : kLanguages) {
             bool offered = false;
             for (const std::string_view option : kLanguageSettingOptions) offered = offered || language_of_setting(option) == l;
@@ -347,20 +361,21 @@ int main(int argc, char** argv) {
         }
     });
 
-    run("choose_language: ANVIL_LANGUAGE, then settings.txt, then English", [] {
+    co_yield "choose_language: ANVIL_LANGUAGE, then settings.txt, then English";
+    anvil_test::guarded([] {
         const fs::path dir = fs::temp_directory_path() / ("anvil-i18n-" + std::to_string(GetCurrentProcessId()));
         fs::create_directories(dir);
         SetEnvironmentVariableA("ANVIL_LANGUAGE", nullptr);
         // Without the system's languages: Steam on the machine may be Polish.
-        CHECK(choose_language(dir, false, {}).language == Language::English && choose_language(dir, false, {}).source == "default");
+        CHECK((choose_language(dir, false, {}).language == Language::English && choose_language(dir, false, {}).source == "default"));
         std::ofstream(dir / "settings.txt") << "language=\"l_spanish\"\n";
-        CHECK(choose_language(dir).language == Language::Spanish && choose_language(dir).source == "settings.txt");
+        CHECK((choose_language(dir).language == Language::Spanish && choose_language(dir).source == "settings.txt"));
         SetEnvironmentVariableA("ANVIL_LANGUAGE", "de");
-        CHECK(choose_language(dir).language == Language::German && choose_language(dir).source == "ANVIL_LANGUAGE");
+        CHECK((choose_language(dir).language == Language::German && choose_language(dir).source == "ANVIL_LANGUAGE"));
         SetEnvironmentVariableA("ANVIL_LANGUAGE", "klingon");
         CHECK(choose_language(dir).language == Language::Spanish);
         SetEnvironmentVariableA("ANVIL_LANGUAGE", "ja");
-        CHECK(choose_language(dir).language == Language::Japanese && choose_language(dir).source == "ANVIL_LANGUAGE");
+        CHECK((choose_language(dir).language == Language::Japanese && choose_language(dir).source == "ANVIL_LANGUAGE"));
         SetEnvironmentVariableA("ANVIL_LANGUAGE", nullptr);
 
         // Chinese, Japanese and Korean only with Mei: a translation mod
@@ -407,7 +422,8 @@ int main(int argc, char** argv) {
         fs::remove_all(dir, ignored);
     });
 
-    run("force_process_language: the Manager's --lang, not in the environment a started game inherits", [] {
+    co_yield "force_process_language: the Manager's --lang, not in the environment a started game inherits";
+    anvil_test::guarded([] {
         const fs::path dir = fs::temp_directory_path() / ("anvil-i18n-lang-" + std::to_string(GetCurrentProcessId()));
         fs::create_directories(dir);
         std::ofstream(dir / "settings.txt") << "language=\"l_french\"\n";
@@ -419,21 +435,22 @@ int main(int argc, char** argv) {
         SetEnvironmentVariableA("ANVIL_LANGUAGE", nullptr);
         force_process_language(Language::German);
         CHECK(forced_language() == Language::German);
-        CHECK(choose_manager_language(dir, {}).language == Language::German && choose_manager_language(dir, {}).source == "--lang");
+        CHECK((choose_manager_language(dir, {}).language == Language::German && choose_manager_language(dir, {}).source == "--lang"));
         CHECK(environment() == "(unset)");
         // The player's own ANVIL_LANGUAGE stays for the game; --lang wins in this process.
         SetEnvironmentVariableA("ANVIL_LANGUAGE", "ja");
         CHECK(choose_manager_language(dir, {}).language == Language::German);
         CHECK(environment() == "ja");
         force_process_language(std::nullopt);
-        CHECK(choose_manager_language(dir, {}).language == Language::Japanese && choose_manager_language(dir, {}).source == "ANVIL_LANGUAGE");
+        CHECK((choose_manager_language(dir, {}).language == Language::Japanese && choose_manager_language(dir, {}).source == "ANVIL_LANGUAGE"));
         SetEnvironmentVariableA("ANVIL_LANGUAGE", nullptr);
-        CHECK(!forced_language() && choose_manager_language(dir, {}).language == Language::French);
+        CHECK((!forced_language() && choose_manager_language(dir, {}).language == Language::French));
         std::error_code ignored;
         fs::remove_all(dir, ignored);
     });
 
-    run("tr and text: the player's language, English as the fallback", [] {
+    co_yield "tr and text: the player's language, English as the fallback";
+    anvil_test::guarded([] {
         set_language(Language::English);
         CHECK(std::string(tr("Cancel")) == "Cancel");
         CHECK(text(Message("disabled", {})) == "disabled in anvil.toml");
@@ -444,7 +461,7 @@ int main(int argc, char** argv) {
             CHECK(std::string(tr("a text no catalog has")) == "a text no catalog has");
             const std::string reason = text(Message("from_mod", {"Mod X", Message("local_mod", {}), Message("safe_mode", {})}));
             CHECK(reason.find("Mod X") != std::string::npos);
-            CHECK(reason.find(tr("local mod")) != std::string::npos && reason.find(tr("safe mode")) != std::string::npos);
+            CHECK((reason.find(tr("local mod")) != std::string::npos && reason.find(tr("safe mode")) != std::string::npos));
             CHECK(trf("{0} plugins were not loaded", {"3"}).find('3') != std::string::npos);
             CHECK(text(Message("unknown_code", {"a"})) == "unknown_code a");
             CHECK(text(Message("literal stays English")) == "literal stays English");
@@ -452,13 +469,14 @@ int main(int argc, char** argv) {
         set_language(Language::English);
     });
 
-    run("plural forms follow each language's rules", [] {
-        CHECK(plural_form(Language::English, 1) == 0 && plural_form(Language::English, 0) == 1 && plural_form(Language::English, 2) == 1);
-        CHECK(plural_form(Language::French, 0) == 0 && plural_form(Language::French, 1) == 0 && plural_form(Language::French, 2) == 1);
+    co_yield "plural forms follow each language's rules";
+    anvil_test::guarded([] {
+        CHECK((plural_form(Language::English, 1) == 0 && plural_form(Language::English, 0) == 1 && plural_form(Language::English, 2) == 1));
+        CHECK((plural_form(Language::French, 0) == 0 && plural_form(Language::French, 1) == 0 && plural_form(Language::French, 2) == 1));
         for (const long long n : {1LL}) CHECK(plural_form(Language::Polish, n) == 0);
         for (const long long n : {2LL, 3LL, 4LL, 22LL, 104LL}) CHECK(plural_form(Language::Polish, n) == 1);
         for (const long long n : {0LL, 5LL, 11LL, 12LL, 14LL, 21LL, 112LL}) CHECK(plural_form(Language::Polish, n) == 2);
-        CHECK(plural_form(Language::Japanese, 1) == 0 && plural_form(Language::Japanese, 7) == 0);
+        CHECK((plural_form(Language::Japanese, 1) == 0 && plural_form(Language::Japanese, 7) == 0));
         CHECK(trn(Language::English, "{0} setting|{0} settings", 1) == "1 setting");
         CHECK(trn(Language::English, "{0} setting|{0} settings", 3) == "3 settings");
         CHECK(trn(Language::English, "{0} change in {1}|{0} changes in {1}", 2, {"x"}) == "2 changes in x");
@@ -469,7 +487,8 @@ int main(int argc, char** argv) {
     // The Catalog page shows the plugin catalog's summaries and notes in the
     // player's language: the CJK fonts carry their characters too
     // (tools/i18n/cjk-fonts.py), so they are not drawn with Windows' fallback font.
-    run("CJK fonts: the plugin catalog's texts", [&] {
+    co_yield "CJK fonts: the plugin catalog's texts";
+    anvil_test::guarded([&] {
         const std::string json = read_file(root / "catalog" / "plugins.json");
         CHECK(!json.empty());
         for (const Language l : kLanguages) {
@@ -496,7 +515,8 @@ int main(int argc, char** argv) {
     // (plugins/<id>/translations/<code>.toml) and the words of their panels
     // (plugins/<id>/src/texts.cpp). tools/i18n/cjk-fonts.py takes their
     // characters too, so none of them is drawn as a missing glyph.
-    run("fonts: the texts of Anvil's own plugins, translations/ and the panels' words", [&] {
+    co_yield "fonts: the texts of Anvil's own plugins, translations/ and the panels' words";
+    anvil_test::guarded([&] {
         // The panels' tables, by plugin folder; a column per language but English.
         std::map<std::string, std::vector<std::vector<const char*>>> tables;
         const auto add = [&](const char* plugin, const auto* entries, size_t count) {
@@ -565,7 +585,8 @@ int main(int argc, char** argv) {
     // The Manager's About quotes the overlay's setting and its options in the
     // overlay's own words (plugins/anvil-overlay/translations), which differ from
     // the catalogs' "On" and "Off" in some languages.
-    run("About quotes the overlay's release setting in the overlay's words", [&] {
+    co_yield "About quotes the overlay's release setting in the overlay's words";
+    anvil_test::guarded([&] {
         const char* sentence = "The game follows this answer unless the Anvil panel's setting \"Check for new Anvil releases\" says On or Off.";
         for (const Language l : kLanguages) {
             if (l == Language::English) continue;
@@ -587,13 +608,15 @@ int main(int argc, char** argv) {
     });
 
     const std::set<std::string> keys = catalog_keys(root);
-    run("the sources mark their texts", [&] {
+    co_yield "the sources mark their texts";
+    anvil_test::guarded([&] {
         CHECK(keys.size() > 300);
-        CHECK(keys.contains("Approve...") && keys.contains("Install a plugin from a zip...") &&
-              keys.contains("{0} plugins were not loaded"));
+        CHECK((keys.contains("Approve...") && keys.contains("Install a plugin from a zip...") &&
+              keys.contains("{0} plugins were not loaded")));
     });
 
-    run("CJK fonts: in the resources, readable, without the Reserved Font Name", [] {
+    co_yield "CJK fonts: in the resources, readable, without the Reserved Font Name";
+    anvil_test::guarded([] {
         for (const Language l : kLanguages) {
             const FontData font = cjk_font(l);
             CHECK(is_cjk(l) == (font.size > 0));
@@ -609,7 +632,7 @@ int main(int argc, char** argv) {
                 }
             }
             CHECK(!catalog_characters(l).empty());
-            for (const uint32_t c : catalog_characters(l)) CHECK(c > 0x17F && c <= 0xFFFF);
+            for (const uint32_t c : catalog_characters(l)) CHECK((c > 0x17F && c <= 0xFFFF));
         }
         CHECK(catalog_characters(Language::English).empty());
     });
@@ -618,83 +641,95 @@ int main(int argc, char** argv) {
     // feature pull request changes the English only, the player sees English
     // until the translation follows (CONTRIBUTING.md, "Translations"). One
     // exception, below: a CJK catalog behind the Latin-script ones.
-    for (const Language l : kLanguages) {
-        if (l == Language::English) continue;
-        run((std::string("catalog ") + name_of(l) + ": the build's table is the data file, missing and stale listed").c_str(), [&] {
-            const CatalogFileResult parsed = load_catalog_file(translations_file(root, l));
-            if (!parsed.file) std::printf("  %s: line %u: %s\n", name_of(l), parsed.line, parsed.error.c_str());
-            CHECK(parsed.file.has_value());
-            if (!parsed.file) return;
-            const Catalog c = catalog(l);
-            CHECK(c.size == parsed.file->entries.size());
-            for (size_t i = 0; i < c.size && i < parsed.file->entries.size(); ++i) {
-                CHECK(parsed.file->entries[i].english == c.entries[i].english);
-                CHECK(parsed.file->entries[i].translated == c.entries[i].translated);
-            }
-            const CatalogCheck check = check_catalog(*parsed.file, keys);
-            for (const std::string& key : check.missing) {
-                std::printf("  %s: missing (shows English): %s\n", name_of(l), key.c_str());
-                // The fallback: the player reads the English words.
-                CHECK(std::string_view(tr(l, key.c_str())).data() == key.c_str());
-            }
-            for (const std::string& key : check.stale) std::printf("  %s: stale (no source uses it): %s\n", name_of(l), key.c_str());
-        });
-        run((std::string("catalog ") + name_of(l) + ": same placeholders, plural forms, characters the fonts have").c_str(), [&] {
-            const TrueType cjk(cjk_font(l));
-            const Catalog c = catalog(l);
-            for (size_t i = 0; i < c.size; ++i) {
-                const std::string english = c.entries[i].english;
-                const std::string translated = c.entries[i].translated;
-                if (translated.empty()) {
-                    std::printf("  %s: empty: %s\n", name_of(l), english.c_str());
-                    CHECK(false);
-                }
-                // A count's forms: as many as the language has, each with the English placeholders.
-                // A text that is not a count has no forms to split.
-                if (english.find('|') != std::string::npos) {
-                    const std::vector<std::string_view> forms = split_forms(translated);
-                    if (forms.size() != static_cast<size_t>(plural_forms(l))) {
-                        std::printf("  %s: %zu plural forms, not %d: %s\n", name_of(l), forms.size(), plural_forms(l), english.c_str());
-                        CHECK(false);
+    co_yield "catalog of each language: the build's table is the data file, missing and stale listed";
+    anvil_test::guarded([&] {
+        for (const Language l : kLanguages) {
+            if (l == Language::English) continue;
+            INFO("language: " << name_of(l));
+            [&] {
+                    const CatalogFileResult parsed = load_catalog_file(translations_file(root, l));
+                    if (!parsed.file) std::printf("  %s: line %u: %s\n", name_of(l), parsed.line, parsed.error.c_str());
+                    CHECK(parsed.file.has_value());
+                    if (!parsed.file) return;
+                    const Catalog c = catalog(l);
+                    CHECK(c.size == parsed.file->entries.size());
+                    for (size_t i = 0; i < c.size && i < parsed.file->entries.size(); ++i) {
+                        CHECK(parsed.file->entries[i].english == c.entries[i].english);
+                        CHECK(parsed.file->entries[i].translated == c.entries[i].translated);
                     }
-                    const std::set<std::string> wanted = placeholders(english);
-                    for (const std::string_view& english_form : split_forms(english)) {
-                        if (placeholders(english_form) != wanted) {
-                            std::printf("  English forms differ in placeholders: %s\n", english.c_str());
+                    const CatalogCheck check = check_catalog(*parsed.file, keys);
+                    for (const std::string& key : check.missing) {
+                        std::printf("  %s: missing (shows English): %s\n", name_of(l), key.c_str());
+                        // The fallback: the player reads the English words.
+                        CHECK(std::string_view(tr(l, key.c_str())).data() == key.c_str());
+                    }
+                    for (const std::string& key : check.stale) std::printf("  %s: stale (no source uses it): %s\n", name_of(l), key.c_str());
+                }();
+        }
+    });
+    co_yield "catalog of each language: same placeholders, plural forms, characters the fonts have";
+    anvil_test::guarded([&] {
+        for (const Language l : kLanguages) {
+            if (l == Language::English) continue;
+            INFO("language: " << name_of(l));
+            [&] {
+                    const TrueType cjk(cjk_font(l));
+                    const Catalog c = catalog(l);
+                    for (size_t i = 0; i < c.size; ++i) {
+                        const std::string english = c.entries[i].english;
+                        const std::string translated = c.entries[i].translated;
+                        if (translated.empty()) {
+                            std::printf("  %s: empty: %s\n", name_of(l), english.c_str());
                             CHECK(false);
                         }
-                    }
-                    for (size_t f = 0; f < forms.size(); ++f) {
-                        if (placeholders(forms[f]) != wanted) {
-                            std::printf("  %s: form %zu has other placeholders: %s\n", name_of(l), f + 1, english.c_str());
+                        // A count's forms: as many as the language has, each with the English placeholders.
+                        // A text that is not a count has no forms to split.
+                        if (english.find('|') != std::string::npos) {
+                            const std::vector<std::string_view> forms = split_forms(translated);
+                            if (forms.size() != static_cast<size_t>(plural_forms(l))) {
+                                std::printf("  %s: %zu plural forms, not %d: %s\n", name_of(l), forms.size(), plural_forms(l), english.c_str());
+                                CHECK(false);
+                            }
+                            const std::set<std::string> wanted = placeholders(english);
+                            for (const std::string_view& english_form : split_forms(english)) {
+                                if (placeholders(english_form) != wanted) {
+                                    std::printf("  English forms differ in placeholders: %s\n", english.c_str());
+                                    CHECK(false);
+                                }
+                            }
+                            for (size_t f = 0; f < forms.size(); ++f) {
+                                if (placeholders(forms[f]) != wanted) {
+                                    std::printf("  %s: form %zu has other placeholders: %s\n", name_of(l), f + 1, english.c_str());
+                                    CHECK(false);
+                                }
+                            }
+                        } else if (translated.find('|') != std::string::npos) {
+                            std::printf("  %s: '|' in a text that is not a count: %s\n", name_of(l), english.c_str());
                             CHECK(false);
                         }
+                        if (placeholders(english) != placeholders(translated)) {
+                            std::printf("  %s: placeholders differ: %s\n", name_of(l), english.c_str());
+                            CHECK(false);
+                        }
+                        for (const uint32_t cp : code_points(translated)) {
+                            if (!in_fonts(cp) && !cjk.has(cp)) {
+                                std::printf("  %s: U+%04X is not in the fonts: %s\n", name_of(l), cp, translated.c_str());
+                                CHECK(false);
+                                break;
+                            }
+                        }
                     }
-                } else if (translated.find('|') != std::string::npos) {
-                    std::printf("  %s: '|' in a text that is not a count: %s\n", name_of(l), english.c_str());
-                    CHECK(false);
-                }
-                if (placeholders(english) != placeholders(translated)) {
-                    std::printf("  %s: placeholders differ: %s\n", name_of(l), english.c_str());
-                    CHECK(false);
-                }
-                for (const uint32_t cp : code_points(translated)) {
-                    if (!in_fonts(cp) && !cjk.has(cp)) {
-                        std::printf("  %s: U+%04X is not in the fonts: %s\n", name_of(l), cp, translated.c_str());
-                        CHECK(false);
-                        break;
-                    }
-                }
-            }
-        });
-    }
+                }();
+        }
+    });
 
     // A missing text is not a failure, but a Chinese, Japanese or Korean catalog
     // may not leave out a text that French, German, Spanish and Polish all
     // translate: that is how a translation dodges the check above when its font
     // lacks a character (anvil#757 left out two in ja and zh-Hant). Write the
     // fonts again instead (src/i18n/fonts/README.md).
-    run("catalogs: Chinese, Japanese and Korean translate every text the Latin-script languages do", [&] {
+    co_yield "catalogs: Chinese, Japanese and Korean translate every text the Latin-script languages do";
+    anvil_test::guarded([&] {
         const auto missing_in = [&](Language l) {
             const CatalogFileResult parsed = load_catalog_file(translations_file(root, l));
             const std::vector<std::string> missing = parsed.file ? check_catalog(*parsed.file, keys).missing
@@ -718,7 +753,8 @@ int main(int argc, char** argv) {
         }
     });
 
-    run("check_catalog: missing and stale texts, sorted", [] {
+    co_yield "check_catalog: missing and stale texts, sorted";
+    anvil_test::guarded([] {
         CatalogFile file;
         file.entries = {{"Close", "Zamknij", Review::Checked, 1}, {"Old words", "Stare", Review::Draft, 2}};
         const CatalogCheck check = check_catalog(file, {"Close", "New words", "Another"});
@@ -736,7 +772,50 @@ int main(int argc, char** argv) {
         std::printf("  %-8s %zu of %zu texts, %zu checked by a native speaker, %zu missing, %zu stale\n", name_of(l),
                     c.translated, keys.size(), c.checked, c.missing, c.stale);
     }
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "format: placeholders, a missing argument, braces",
+    "english: the words of a code, nested messages, literals",
+    "crash_message: the level and the plugins of a report",
+    "serialize and parse: codes, arguments, nesting, literals",
+    "language: EU4's settings.txt",
+    "language: Steam's and Windows' Chinese, Japanese and Korean",
+    "language: Steam's Polish",
+    "language: the options of the overlay's setting",
+    "choose_language: ANVIL_LANGUAGE, then settings.txt, then English",
+    "force_process_language: the Manager's --lang, not in the environment a started game inherits",
+    "tr and text: the player's language, English as the fallback",
+    "plural forms follow each language's rules",
+    "CJK fonts: the plugin catalog's texts",
+    "fonts: the texts of Anvil's own plugins, translations/ and the panels' words",
+    "About quotes the overlay's release setting in the overlay's words",
+    "the sources mark their texts",
+    "CJK fonts: in the resources, readable, without the Reserved Font Name",
+    "catalog of each language: the build's table is the data file, missing and stale listed",
+    "catalog of each language: same placeholders, plural forms, characters the fonts have",
+    "catalogs: Chinese, Japanese and Korean translate every text the Latin-script languages do",
+    "check_catalog: missing and stale texts, sorted");
+TEST_CASE("format: placeholders, a missing argument, braces", "[i18n_tests]") { main_steps.step("format: placeholders, a missing argument, braces"); }
+TEST_CASE("english: the words of a code, nested messages, literals", "[i18n_tests]") { main_steps.step("english: the words of a code, nested messages, literals"); }
+TEST_CASE("crash_message: the level and the plugins of a report", "[i18n_tests]") { main_steps.step("crash_message: the level and the plugins of a report"); }
+TEST_CASE("serialize and parse: codes, arguments, nesting, literals", "[i18n_tests]") { main_steps.step("serialize and parse: codes, arguments, nesting, literals"); }
+TEST_CASE("language: EU4's settings.txt", "[i18n_tests]") { main_steps.step("language: EU4's settings.txt"); }
+TEST_CASE("language: Steam's and Windows' Chinese, Japanese and Korean", "[i18n_tests]") { main_steps.step("language: Steam's and Windows' Chinese, Japanese and Korean"); }
+TEST_CASE("language: Steam's Polish", "[i18n_tests]") { main_steps.step("language: Steam's Polish"); }
+TEST_CASE("language: the options of the overlay's setting", "[i18n_tests]") { main_steps.step("language: the options of the overlay's setting"); }
+TEST_CASE("choose_language: ANVIL_LANGUAGE, then settings.txt, then English", "[i18n_tests]") { main_steps.step("choose_language: ANVIL_LANGUAGE, then settings.txt, then English"); }
+TEST_CASE("force_process_language: the Manager's --lang, not in the environment a started game inherits", "[i18n_tests]") { main_steps.step("force_process_language: the Manager's --lang, not in the environment a started game inherits"); }
+TEST_CASE("tr and text: the player's language, English as the fallback", "[i18n_tests]") { main_steps.step("tr and text: the player's language, English as the fallback"); }
+TEST_CASE("plural forms follow each language's rules", "[i18n_tests]") { main_steps.step("plural forms follow each language's rules"); }
+TEST_CASE("CJK fonts: the plugin catalog's texts", "[i18n_tests]") { main_steps.step("CJK fonts: the plugin catalog's texts"); }
+TEST_CASE("fonts: the texts of Anvil's own plugins, translations/ and the panels' words", "[i18n_tests]") { main_steps.step("fonts: the texts of Anvil's own plugins, translations/ and the panels' words"); }
+TEST_CASE("About quotes the overlay's release setting in the overlay's words", "[i18n_tests]") { main_steps.step("About quotes the overlay's release setting in the overlay's words"); }
+TEST_CASE("the sources mark their texts", "[i18n_tests]") { main_steps.step("the sources mark their texts"); }
+TEST_CASE("CJK fonts: in the resources, readable, without the Reserved Font Name", "[i18n_tests]") { main_steps.step("CJK fonts: in the resources, readable, without the Reserved Font Name"); }
+TEST_CASE("catalog of each language: the build's table is the data file, missing and stale listed", "[i18n_tests]") { main_steps.step("catalog of each language: the build's table is the data file, missing and stale listed"); }
+TEST_CASE("catalog of each language: same placeholders, plural forms, characters the fonts have", "[i18n_tests]") { main_steps.step("catalog of each language: same placeholders, plural forms, characters the fonts have"); }
+TEST_CASE("catalogs: Chinese, Japanese and Korean translate every text the Latin-script languages do", "[i18n_tests]") { main_steps.step("catalogs: Chinese, Japanese and Korean translate every text the Latin-script languages do"); }
+TEST_CASE("check_catalog: missing and stale texts, sorted", "[i18n_tests]") { main_steps.step("check_catalog: missing and stale texts, sorted"); }
+

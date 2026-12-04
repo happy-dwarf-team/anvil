@@ -97,7 +97,7 @@ public:
                 anvil::check_plugin_folder(folder, anvil::game_image(reader, build_, anvil::i18n::Message("build_unknown", {})));
             const std::string reason = anvil::i18n::english(check.skip);
             if (!reason.empty()) std::printf("  %s: %s\n", r.manifest.id.c_str(), reason.c_str());
-            CHECK(reason.empty() && check.symbols.has_value());
+            CHECK((reason.empty() && check.symbols.has_value()));
             if (!reason.empty() || !check.symbols) return nullptr;
             anvil::SymbolFile declared = *check.symbols;
             anvil::adopt_verified_bytes(declared, check.verification);

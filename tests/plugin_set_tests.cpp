@@ -81,220 +81,219 @@ extern "C" __declspec(dllexport) AnvilResult anvil_plugin_load(const AnvilHost* 
     return ANVIL_ERROR_LIMIT;
 }
 
-void plugin_set_tests() {
-    run("plugin set: owners in load order, a plugin's modules that are on right after it, the core last", [] {
-        Code code;
-        TestStart start(code.image_base(), 0x1000);
-        start.add(plugin_toml("a", "[[modules]]\nid = \"m1\"\nname = \"M1\"\naffects_gameplay = false\n"
-                                   "\n[[modules]]\nid = \"m2\"\nname = \"M2\"\naffects_gameplay = false\ndefault = false\n"
-                                   "\n[[modules]]\nid = \"m3\"\nname = \"M3\"\naffects_gameplay = false\n"));
-        start.add(plugin_toml("b"));
-        start.skip(skipped_for("c", i18n::Message("safe_mode", {}), "c", SkipKind::safe_mode));
-        PluginSet& set = start.make();
-        // a, a.m1, a.m3 (a.m2 is off: no owner), b, then the core; a skipped plugin has none.
-        const std::vector<std::string> expected{"a", "a.m1", "a.m3", "b", "anvil"};
-        for (OwnerId i = 0; i < expected.size(); ++i) CHECK(start.changes.owner_name(i) == expected[i]);
-        CHECK(start.changes.owner_name(static_cast<OwnerId>(expected.size())) == "?");
-        CHECK(set.core_owner() == 4 && set.handle_of(set.core_owner()) == nullptr && set.handle_of(99) == nullptr);
-        CHECK(set.handle_of(start.handle("a")->owner) == start.handle("a"));
-        CHECK(set.handle_of(1) == start.module("a", "a.m1") && set.handle_of(2) == start.module("a", "a.m3"));
-        CHECK(set.handle_of(3) == start.handle("b") && start.handle("c") == nullptr);
-        // Each handle names its plugin's record; a module's names its declared module.
-        CHECK(start.module("a", "a.m3")->record == &start.plugin("a") && start.module("a", "a.m3")->module->id == "m3");
-        CHECK(start.handle("a")->module == nullptr);
-        // So in a chain the earlier plugin is outermost, its module next, whatever the order of requests.
-        void** next = reinterpret_cast<void**>(g_next);
-        CHECK(start.changes.hook_function(start.handle("b")->owner, {reinterpret_cast<uintptr_t>(code.base), false, kAddOne, nullptr, 5},
-                                          reinterpret_cast<void*>(&detour_b), &next[2]) == ChangeStatus::Ok);
-        CHECK(start.changes.hook_function(start.handle("a")->owner, {reinterpret_cast<uintptr_t>(code.base), false, kAddOne, nullptr, 5},
-                                          reinterpret_cast<void*>(&detour_a), &next[0]) == ChangeStatus::Ok);
-        CHECK(start.changes.hook_function(start.module("a", "a.m1")->owner,
-                                          {reinterpret_cast<uintptr_t>(code.base), false, kAddOne, nullptr, 5},
-                                          reinterpret_cast<void*>(&detour_m), &next[1]) == ChangeStatus::Ok);
-        CHECK((start.changes.chain_at(reinterpret_cast<uintptr_t>(code.base)) ==
-               std::vector<OwnerId>{start.handle("a")->owner, start.module("a", "a.m1")->owner, start.handle("b")->owner}));
-        CHECK(code.fn()(1) == 113);
-    });
+TEST_CASE("plugin set: owners in load order, a plugin's modules that are on right after it, the core last", "[plugin_set_tests]") {
+    Code code;
+    TestStart start(code.image_base(), 0x1000);
+    start.add(plugin_toml("a", "[[modules]]\nid = \"m1\"\nname = \"M1\"\naffects_gameplay = false\n"
+                               "\n[[modules]]\nid = \"m2\"\nname = \"M2\"\naffects_gameplay = false\ndefault = false\n"
+                               "\n[[modules]]\nid = \"m3\"\nname = \"M3\"\naffects_gameplay = false\n"));
+    start.add(plugin_toml("b"));
+    start.skip(skipped_for("c", i18n::Message("safe_mode", {}), "c", SkipKind::safe_mode));
+    PluginSet& set = start.make();
+    // a, a.m1, a.m3 (a.m2 is off: no owner), b, then the core; a skipped plugin has none.
+    const std::vector<std::string> expected{"a", "a.m1", "a.m3", "b", "anvil"};
+    for (OwnerId i = 0; i < expected.size(); ++i) CHECK(start.changes.owner_name(i) == expected[i]);
+    CHECK(start.changes.owner_name(static_cast<OwnerId>(expected.size())) == "?");
+    CHECK((set.core_owner() == 4 && set.handle_of(set.core_owner()) == nullptr && set.handle_of(99) == nullptr));
+    CHECK(set.handle_of(start.handle("a")->owner) == start.handle("a"));
+    CHECK((set.handle_of(1) == start.module("a", "a.m1") && set.handle_of(2) == start.module("a", "a.m3")));
+    CHECK((set.handle_of(3) == start.handle("b") && start.handle("c") == nullptr));
+    // Each handle names its plugin's record; a module's names its declared module.
+    CHECK((start.module("a", "a.m3")->record == &start.plugin("a") && start.module("a", "a.m3")->module->id == "m3"));
+    CHECK(start.handle("a")->module == nullptr);
+    // So in a chain the earlier plugin is outermost, its module next, whatever the order of requests.
+    void** next = reinterpret_cast<void**>(g_next);
+    CHECK(start.changes.hook_function(start.handle("b")->owner, {reinterpret_cast<uintptr_t>(code.base), false, kAddOne, nullptr, 5},
+                                      reinterpret_cast<void*>(&detour_b), &next[2]) == ChangeStatus::Ok);
+    CHECK(start.changes.hook_function(start.handle("a")->owner, {reinterpret_cast<uintptr_t>(code.base), false, kAddOne, nullptr, 5},
+                                      reinterpret_cast<void*>(&detour_a), &next[0]) == ChangeStatus::Ok);
+    CHECK(start.changes.hook_function(start.module("a", "a.m1")->owner,
+                                      {reinterpret_cast<uintptr_t>(code.base), false, kAddOne, nullptr, 5},
+                                      reinterpret_cast<void*>(&detour_m), &next[1]) == ChangeStatus::Ok);
+    CHECK((start.changes.chain_at(reinterpret_cast<uintptr_t>(code.base)) ==
+           std::vector<OwnerId>{start.handle("a")->owner, start.module("a", "a.m1")->owner, start.handle("b")->owner}));
+    CHECK(code.fn()(1) == 113);
+}
 
-    run("plugin set: a module that is off has no handle, no owner and no policy entry", [] {
-        TestStart start;
-        std::string toml = gameplay_toml("smithy", "[[modules]]\nid = \"on\"\nname = \"On\"\naffects_gameplay = true\n"
-                                                   "\n[[modules]]\nid = \"off\"\nname = \"Off\"\naffects_gameplay = true\n");
-        ResolvedPlugin& smithy = start.add(toml);
-        smithy.modules_on = {true, false};
-        start.make();
-        const PluginRecord& p = start.plugin("smithy");
-        CHECK(p.modules().size() == 2 && p.modules()[0].handle != nullptr && p.modules()[1].handle == nullptr);
-        CHECK(p.modules()[1].key == "smithy.off" && p.modules()[1].declared->id == "off");
-        CHECK(start.changes.owner_name(2) == "anvil");  // smithy, smithy.on, the core
-        CHECK(start.logged("anvil: smithy.off: module off at this start (anvil.toml)"));
-        AnvilPlugin* off = start.handle("smithy");
-        CHECK(start.host.module(start.handle("smithy"), "off", &off) == ANVIL_ERROR_DISABLED && off == nullptr);
-        // In ironman the plugin and its module that is on are suspended; the
-        // policy has nothing for the one that is off.
-        AnvilGameSession s{sizeof(s), ANVIL_GAME_SESSION_STARTED, 1, 0, 1};
-        start.bus.publish(ANVIL_GAME_EVENT_SESSION, &s);
-        CHECK(start.policy.suspended(start.handle("smithy")->owner) && start.policy.suspended(p.modules()[0].handle->owner));
-        CHECK(start.logged_containing("smithy.on: suspended") == 1 && start.logged_containing("smithy.off") == 1);
-    });
+TEST_CASE("plugin set: a module that is off has no handle, no owner and no policy entry", "[plugin_set_tests]") {
+    TestStart start;
+    std::string toml = gameplay_toml("smithy", "[[modules]]\nid = \"on\"\nname = \"On\"\naffects_gameplay = true\n"
+                                               "\n[[modules]]\nid = \"off\"\nname = \"Off\"\naffects_gameplay = true\n");
+    ResolvedPlugin& smithy = start.add(toml);
+    smithy.modules_on = {true, false};
+    start.make();
+    const PluginRecord& p = start.plugin("smithy");
+    CHECK((p.modules().size() == 2 && p.modules()[0].handle != nullptr && p.modules()[1].handle == nullptr));
+    CHECK((p.modules()[1].key == "smithy.off" && p.modules()[1].declared->id == "off"));
+    CHECK(start.changes.owner_name(2) == "anvil");  // smithy, smithy.on, the core
+    CHECK(start.logged("anvil: smithy.off: module off at this start (anvil.toml)"));
+    AnvilPlugin* off = start.handle("smithy");
+    CHECK((start.host.module(start.handle("smithy"), "off", &off) == ANVIL_ERROR_DISABLED && off == nullptr));
+    // In ironman the plugin and its module that is on are suspended; the
+    // policy has nothing for the one that is off.
+    AnvilGameSession s{sizeof(s), ANVIL_GAME_SESSION_STARTED, 1, 0, 1};
+    start.bus.publish(ANVIL_GAME_EVENT_SESSION, &s);
+    CHECK((start.policy.suspended(start.handle("smithy")->owner) && start.policy.suspended(p.modules()[0].handle->owner)));
+    CHECK((start.logged_containing("smithy.on: suspended") == 1 && start.logged_containing("smithy.off") == 1));
+}
 
-    run("plugin set: each way a load fails leaves the outcome failed, its reason, no policy entry and no changes", [] {
-        Code target;
-        g_failing_target = &target;
-        TestStart start(target.image_base(), 0x1000);
-        const fs::path probe = mod_probe_dir() / "mod-probe.dll";
-        // Gameplay plugins all: the policy would suspend them in ironman.
-        start.add(gameplay_toml("missing"));                                                // 1. LoadLibrary fails
-        with_entry(start.add(gameplay_toml("base")), probe);                        // loads
-        start.add(gameplay_toml("needs", "[[dependencies]]\nid = \"missing\"\n"));          // 2. its dependency failed
-        with_entry(start.add(gameplay_toml("copy"), mod_probe_dir()), probe).approved_hash = std::string(64, '0');  // 3. the approved copy changed
-        wchar_t kernel32[MAX_PATH] = {};
-        GetModuleFileNameW(GetModuleHandleW(L"kernel32.dll"), kernel32, MAX_PATH);
-        with_entry(start.add(gameplay_toml("no-export")), kernel32);           // 4. no anvil_plugin_load
-        with_entry(start.add(gameplay_toml("refuses", "[[modules]]\nid = \"extra\"\nname = \"Extra\"\n"
-                                                    "affects_gameplay = true\n")),
-                   this_executable());                               // 5. the load fails
-        // 6. The start could not make its approved copy (ADR 0014): failed at load time, not skipped.
-        with_entry(start.add(gameplay_toml("uncopied")), probe).cannot_load = i18n::Message("copy_failed", {"disk full"});
-        start.add(gameplay_toml("needs-copy", "[[dependencies]]\nid = \"uncopied\"\n"));  // 7. what needs it
-        PluginSet& set = start.make();
-        set.load(Phase::Main);
-        CHECK(start.loaded("base") && set.count(Outcome::Kind::loaded) == 1 && set.count(Outcome::Kind::failed) == 7);
-        const auto reason = [&](const char* id) {
-            const Outcome* o = start.plugin(id).outcome();
-            CHECK(o != nullptr && o->kind == Outcome::Kind::failed && !o->reason.empty() &&
-                  o->reason.english() == i18n::english(o->reason.why()) && o->reason.message() == i18n::serialize(o->reason.why()));
-            return o != nullptr ? o->reason.english() : std::string();
-        };
-        CHECK(reason("missing").starts_with("cannot load missing.dll (error "));
-        CHECK(reason("needs") == "requires plugin 'missing', which failed to load" && start.plugin("needs").outcome()->reason.why().code == "dependency_failed");
-        CHECK(reason("copy").starts_with("its approved copy changed (hash "));
-        CHECK(reason("no-export") == "the entry DLL does not export anvil_plugin_load" && start.plugin("no-export").dll() == nullptr);
-        CHECK(reason("refuses") == "anvil_plugin_load returned over the limit");
-        CHECK(reason("uncopied") == "cannot make its approved copy: disk full" && start.plugin("uncopied").outcome()->reason.why().code == "copy_failed");
-        CHECK(start.plugin("uncopied").dll() == nullptr);
-        CHECK(reason("needs-copy") == "requires plugin 'uncopied', which failed to load");
-        // Its log line, one per plugin.
-        CHECK(start.logged_containing("anvil: missing 1.0.0: cannot load ") == 1);
-        CHECK(start.logged("anvil: needs 1.0.0: not loaded; requires plugin 'missing', which failed to load"));
-        CHECK(start.logged_containing("anvil: copy 1.0.0: not loaded; its approved copy changed") == 1);
-        CHECK(start.logged("anvil: no-export 1.0.0: entry DLL does not export anvil_plugin_load"));
-        CHECK(start.logged("anvil: refuses 1.0.0: anvil_plugin_load returned over the limit; 2 change(s) rolled back; "
-                           "plugin stays inactive"));
-        // No changes: the two the failing load staged were rolled back, through both its handles.
-        AnvilPlugin* refuses = start.handle("refuses");
-        AnvilPlugin* extra = start.module("refuses", "refuses.extra");
-        CHECK(extra != nullptr && start.changes.count(refuses->owner) == 0 && start.changes.count(extra->owner) == 0);
-        CHECK(start.changes.staged_count(refuses->owner) == 0 && target.fn()(1) == 2);
-        // Nor later: a thread the failed load started asks for a change through either handle.
-        CHECK(g_failing_host != nullptr);
-        if (g_failing_host != nullptr) {
-            for (AnvilPlugin* handle : {refuses, extra}) {
-                CHECK(g_failing_host->hook_function_at(handle, target.base, kAddOne, 5,
-                                                       reinterpret_cast<void*>(&failing_detour), &g_failing_next[0],
-                                                       nullptr) == ANVIL_ERROR_WRONG_PHASE);
-                CHECK(g_failing_host->begin_group(handle) == ANVIL_ERROR_WRONG_PHASE);
-            }
-            CHECK(start.changes.count(refuses->owner) == 0 && start.changes.count(extra->owner) == 0 && target.fn()(1) == 2);
+TEST_CASE("plugin set: each way a load fails leaves the outcome failed, its reason, no policy entry and no changes", "[plugin_set_tests]") {
+    Code target;
+    g_failing_target = &target;
+    TestStart start(target.image_base(), 0x1000);
+    const fs::path probe = mod_probe_dir() / "mod-probe.dll";
+    // Gameplay plugins all: the policy would suspend them in ironman.
+    start.add(gameplay_toml("missing"));                                                // 1. LoadLibrary fails
+    with_entry(start.add(gameplay_toml("base")), probe);                        // loads
+    start.add(gameplay_toml("needs", "[[dependencies]]\nid = \"missing\"\n"));          // 2. its dependency failed
+    with_entry(start.add(gameplay_toml("copy"), mod_probe_dir()), probe).approved_hash = std::string(64, '0');  // 3. the approved copy changed
+    wchar_t kernel32[MAX_PATH] = {};
+    GetModuleFileNameW(GetModuleHandleW(L"kernel32.dll"), kernel32, MAX_PATH);
+    with_entry(start.add(gameplay_toml("no-export")), kernel32);           // 4. no anvil_plugin_load
+    with_entry(start.add(gameplay_toml("refuses", "[[modules]]\nid = \"extra\"\nname = \"Extra\"\n"
+                                                "affects_gameplay = true\n")),
+               this_executable());                               // 5. the load fails
+    // 6. The start could not make its approved copy (ADR 0014): failed at load time, not skipped.
+    with_entry(start.add(gameplay_toml("uncopied")), probe).cannot_load = i18n::Message("copy_failed", {"disk full"});
+    start.add(gameplay_toml("needs-copy", "[[dependencies]]\nid = \"uncopied\"\n"));  // 7. what needs it
+    PluginSet& set = start.make();
+    set.load(Phase::Main);
+    CHECK((start.loaded("base") && set.count(Outcome::Kind::loaded) == 1 && set.count(Outcome::Kind::failed) == 7));
+    const auto reason = [&](const char* id) {
+        const Outcome* o = start.plugin(id).outcome();
+        CHECK((o != nullptr && o->kind == Outcome::Kind::failed && !o->reason.empty() &&
+              o->reason.english() == i18n::english(o->reason.why()) && o->reason.message() == i18n::serialize(o->reason.why())));
+        return o != nullptr ? o->reason.english() : std::string();
+    };
+    CHECK(reason("missing").starts_with("cannot load missing.dll (error "));
+    CHECK((reason("needs") == "requires plugin 'missing', which failed to load" && start.plugin("needs").outcome()->reason.why().code == "dependency_failed"));
+    CHECK(reason("copy").starts_with("its approved copy changed (hash "));
+    CHECK((reason("no-export") == "the entry DLL does not export anvil_plugin_load" && start.plugin("no-export").dll() == nullptr));
+    CHECK(reason("refuses") == "anvil_plugin_load returned over the limit");
+    CHECK((reason("uncopied") == "cannot make its approved copy: disk full" && start.plugin("uncopied").outcome()->reason.why().code == "copy_failed"));
+    CHECK(start.plugin("uncopied").dll() == nullptr);
+    CHECK(reason("needs-copy") == "requires plugin 'uncopied', which failed to load");
+    // Its log line, one per plugin.
+    CHECK(start.logged_containing("anvil: missing 1.0.0: cannot load ") == 1);
+    CHECK(start.logged("anvil: needs 1.0.0: not loaded; requires plugin 'missing', which failed to load"));
+    CHECK(start.logged_containing("anvil: copy 1.0.0: not loaded; its approved copy changed") == 1);
+    CHECK(start.logged("anvil: no-export 1.0.0: entry DLL does not export anvil_plugin_load"));
+    CHECK(start.logged("anvil: refuses 1.0.0: anvil_plugin_load returned over the limit; 2 change(s) rolled back; "
+                       "plugin stays inactive"));
+    // No changes: the two the failing load staged were rolled back, through both its handles.
+    AnvilPlugin* refuses = start.handle("refuses");
+    AnvilPlugin* extra = start.module("refuses", "refuses.extra");
+    CHECK((extra != nullptr && start.changes.count(refuses->owner) == 0 && start.changes.count(extra->owner) == 0));
+    CHECK((start.changes.staged_count(refuses->owner) == 0 && target.fn()(1) == 2));
+    // Nor later: a thread the failed load started asks for a change through either handle.
+    CHECK(g_failing_host != nullptr);
+    if (g_failing_host != nullptr) {
+        for (AnvilPlugin* handle : {refuses, extra}) {
+            CHECK(g_failing_host->hook_function_at(handle, target.base, kAddOne, 5,
+                                                   reinterpret_cast<void*>(&failing_detour), &g_failing_next[0],
+                                                   nullptr) == ANVIL_ERROR_WRONG_PHASE);
+            CHECK(g_failing_host->begin_group(handle) == ANVIL_ERROR_WRONG_PHASE);
         }
-        // No policy entry: in ironman only the plugin that loaded is suspended.
-        AnvilGameSession s{sizeof(s), ANVIL_GAME_SESSION_STARTED, 1, 0, 1};
-        start.bus.publish(ANVIL_GAME_EVENT_SESSION, &s);
-        CHECK(start.policy.suspended(start.handle("base")->owner));
-        for (const char* id : {"missing", "needs", "copy", "no-export", "refuses", "uncopied", "needs-copy"}) {
-            CHECK(!start.policy.suspended(start.handle(id)->owner));
-            CHECK(start.logged_containing(std::string(id) + ": suspended") == 0);
-        }
-        CHECK(!start.policy.suspended(extra->owner) && start.logged_containing("refuses.extra: suspended") == 0);
-        // A phase loads a plugin once: another call changes nothing.
-        set.load(Phase::Main);
-        CHECK(set.count(Outcome::Kind::failed) == 7 && start.logged_containing("anvil: missing 1.0.0: cannot load ") == 1);
-        g_failing_target = nullptr;
-    });
+        CHECK((start.changes.count(refuses->owner) == 0 && start.changes.count(extra->owner) == 0 && target.fn()(1) == 2));
+    }
+    // No policy entry: in ironman only the plugin that loaded is suspended.
+    AnvilGameSession s{sizeof(s), ANVIL_GAME_SESSION_STARTED, 1, 0, 1};
+    start.bus.publish(ANVIL_GAME_EVENT_SESSION, &s);
+    CHECK(start.policy.suspended(start.handle("base")->owner));
+    for (const char* id : {"missing", "needs", "copy", "no-export", "refuses", "uncopied", "needs-copy"}) {
+        CHECK(!start.policy.suspended(start.handle(id)->owner));
+        CHECK(start.logged_containing(std::string(id) + ": suspended") == 0);
+    }
+    CHECK((!start.policy.suspended(extra->owner) && start.logged_containing("refuses.extra: suspended") == 0));
+    // A phase loads a plugin once: another call changes nothing.
+    set.load(Phase::Main);
+    CHECK((set.count(Outcome::Kind::failed) == 7 && start.logged_containing("anvil: missing 1.0.0: cannot load ") == 1));
+    g_failing_target = nullptr;
+}
 
-    run("plugin set: a DLL without a symbols fingerprint (an SDK before 1.29) loads, with a line when it has symbols", [] {
-        TestStart start;
-        const fs::path probe = mod_probe_dir() / "mod-probe.dll";
-        with_entry(start.add(plugin_toml("old", "symbols = \"symbols.toml\"\n")), probe);
-        with_entry(start.add(plugin_toml("bare")), probe);
-        PluginSet& set = start.make();
-        set.load(Phase::Main);
-        CHECK(start.loaded("old") && start.loaded("bare"));
-        CHECK(start.logged("anvil: old 1.0.0: its DLL has no symbols fingerprint (built with an SDK before 1.29, or "
-                           "without a generated header); Anvil cannot check that it was built from this symbols.toml"));
-        CHECK(start.logged_containing("bare 1.0.0: its DLL has no symbols fingerprint") == 0);
-    });
+TEST_CASE("plugin set: a DLL without a symbols fingerprint (an SDK before 1.29) loads, with a line when it has symbols", "[plugin_set_tests]") {
+    TestStart start;
+    const fs::path probe = mod_probe_dir() / "mod-probe.dll";
+    with_entry(start.add(plugin_toml("old", "symbols = \"symbols.toml\"\n")), probe);
+    with_entry(start.add(plugin_toml("bare")), probe);
+    PluginSet& set = start.make();
+    set.load(Phase::Main);
+    CHECK((start.loaded("old") && start.loaded("bare")));
+    CHECK(start.logged("anvil: old 1.0.0: its DLL has no symbols fingerprint (built with an SDK before 1.29, or "
+                       "without a generated header); Anvil cannot check that it was built from this symbols.toml"));
+    CHECK(start.logged_containing("bare 1.0.0: its DLL has no symbols fingerprint") == 0);
+}
 
-    run("plugin set: a change on a symbol absent on this build is refused at info and says so (#627)", [] {
-        Code code;
-        TestStart start(code.image_base(), 0x1000);
-        SymbolFile file;
-        Symbol lobby;
-        lobby.name = "lobby_close";
-        lobby.kind = SymbolKind::Function;
-        file.symbols.push_back(lobby);
-        SymbolVerification verified;
-        VerifiedSymbol absent;
-        absent.absent = true;
-        verified.symbols.push_back(absent);
-        start.add(plugin_toml("gog")).symbols = PluginSymbols(file, verified, code.image_base());
-        start.make();
-        AnvilPlugin* gog = start.handle("gog");
-        void* next = nullptr;
-        AnvilChange* change = reinterpret_cast<AnvilChange*>(uintptr_t{1});
-        void* detour = reinterpret_cast<void*>(&detour_a);
-        CHECK(start.host.address_of(gog, 0) == nullptr);
-        CHECK(start.host.redirect_call(gog, 0, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED && change == nullptr);
-        CHECK(start.host.hook_function(gog, 0, detour, &next, nullptr) == ANVIL_ERROR_NOT_DECLARED);
-        CHECK(start.logged("gog: redirect_call lobby_close refused: absent on this game build"));
-        CHECK(start.logged("gog: hook_function lobby_close refused: absent on this game build"));
-        CHECK(start.warnings.empty());
-        // A symbol the plugin did not declare is still a warning, with that reason.
-        CHECK(start.host.hook_function(gog, 1, detour, &next, nullptr) == ANVIL_ERROR_NOT_DECLARED);
-        CHECK((start.warnings == std::vector<std::string>{
-                   "gog: hook_function symbol 1 (not declared) refused: not declared in symbols.toml or settings.toml"}));
-        CHECK(start.changes.count(gog->owner) == 0);
-        if (g_failures != 0) start.dump();
-    });
+TEST_CASE("plugin set: a change on a symbol absent on this build is refused at info and says so (#627)", "[plugin_set_tests]") {
+    Code code;
+    TestStart start(code.image_base(), 0x1000);
+    SymbolFile file;
+    Symbol lobby;
+    lobby.name = "lobby_close";
+    lobby.kind = SymbolKind::Function;
+    file.symbols.push_back(lobby);
+    SymbolVerification verified;
+    VerifiedSymbol absent;
+    absent.absent = true;
+    verified.symbols.push_back(absent);
+    start.add(plugin_toml("gog")).symbols = PluginSymbols(file, verified, code.image_base());
+    start.make();
+    AnvilPlugin* gog = start.handle("gog");
+    void* next = nullptr;
+    AnvilChange* change = reinterpret_cast<AnvilChange*>(uintptr_t{1});
+    void* detour = reinterpret_cast<void*>(&detour_a);
+    CHECK(start.host.address_of(gog, 0) == nullptr);
+    CHECK((start.host.redirect_call(gog, 0, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED && change == nullptr));
+    CHECK(start.host.hook_function(gog, 0, detour, &next, nullptr) == ANVIL_ERROR_NOT_DECLARED);
+    CHECK(start.logged("gog: redirect_call lobby_close refused: absent on this game build"));
+    CHECK(start.logged("gog: hook_function lobby_close refused: absent on this game build"));
+    CHECK(start.warnings.empty());
+    // A symbol the plugin did not declare is still a warning, with that reason.
+    CHECK(start.host.hook_function(gog, 1, detour, &next, nullptr) == ANVIL_ERROR_NOT_DECLARED);
+    CHECK((start.warnings == std::vector<std::string>{
+               "gog: hook_function symbol 1 (not declared) refused: not declared in symbols.toml or settings.toml"}));
+    CHECK(start.changes.count(gog->owner) == 0);
+    if (g_failures != 0) start.dump();
+}
 
-    run("plugin set: one list answers anvil.control and the start record alike for a disabled plugin", [] {
-        TestStart start;
-        with_entry(start.add(plugin_toml("first")), mod_probe_dir() / "mod-probe.dll");
-        start.skip(skipped_for("by-player", i18n::Message("disabled", {}), "p", SkipKind::other, true));
-        Skipped by_arm = skipped_for("by-arm", i18n::Message("disabled", {}), "a", SkipKind::other, true);
-        by_arm.reason.benchmark_arm = true;
-        start.skip(by_arm);
-        start.skip(skipped_for("broken", i18n::Message("safe_mode", {}), "b", SkipKind::safe_mode));
-        PluginSet& set = start.make();
-        ControlSources sources;
-        sources.plugins = &set;
-        Control control(sources);
-        const auto record_before = record_plugins(set, {});
-        set.load(Phase::Main);
-        control.loading_done();
-        const auto record = record_plugins(set, {});
-        CHECK(record.size() == set.size() && record_before.size() == set.size());
-        CHECK(!record_before[0].outcome && record[0].outcome == Outcome::Kind::loaded);  // pending, then loaded
-        for (uint32_t i = 0; i < set.size(); ++i) {
-            AnvilControlPlugin p{};
-            p.size = sizeof(p);
-            CHECK(control.plugin(i, p) && std::string(p.id) == record[i].id);
-        }
-        // Disabled: "skipped" with the disabled flag in anvil.control, "disabled" with who did it in the record.
+TEST_CASE("plugin set: one list answers anvil.control and the start record alike for a disabled plugin", "[plugin_set_tests]") {
+    TestStart start;
+    with_entry(start.add(plugin_toml("first")), mod_probe_dir() / "mod-probe.dll");
+    start.skip(skipped_for("by-player", i18n::Message("disabled", {}), "p", SkipKind::other, true));
+    Skipped by_arm = skipped_for("by-arm", i18n::Message("disabled", {}), "a", SkipKind::other, true);
+    by_arm.reason.benchmark_arm = true;
+    start.skip(by_arm);
+    start.skip(skipped_for("broken", i18n::Message("safe_mode", {}), "b", SkipKind::safe_mode));
+    PluginSet& set = start.make();
+    ControlSources sources;
+    sources.plugins = &set;
+    Control control(sources);
+    const auto record_before = record_plugins(set, {});
+    set.load(Phase::Main);
+    control.loading_done();
+    const auto record = record_plugins(set, {});
+    CHECK((record.size() == set.size() && record_before.size() == set.size()));
+    CHECK((!record_before[0].outcome && record[0].outcome == Outcome::Kind::loaded));  // pending, then loaded
+    for (uint32_t i = 0; i < set.size(); ++i) {
         AnvilControlPlugin p{};
         p.size = sizeof(p);
-        CHECK(control.plugin(1, p) && std::string(p.state) == "skipped" && p.disabled == 1 && std::string(p.reason) == "disabled in anvil.toml");
-        CHECK(control.plugin(2, p) && std::string(p.state) == "skipped" && p.disabled == 1);
-        CHECK(control.plugin(3, p) && std::string(p.state) == "skipped" && p.disabled == 0);
-        BenchmarkRecord r;
-        r.plugins = record;
-        const std::string json = benchmark_record_json(r);
-        CHECK(json.find("{\"id\":\"first\",\"version\":\"1.0.0\",\"state\":\"loaded\",\"participant\":false}") != std::string::npos);
-        CHECK(json.find("{\"id\":\"by-player\",\"state\":\"disabled\",\"by\":\"player\",\"participant\":false}") != std::string::npos);
-        CHECK(json.find("{\"id\":\"by-arm\",\"state\":\"disabled\",\"by\":\"arm\",\"participant\":false}") != std::string::npos);
-        CHECK(json.find("{\"id\":\"broken\",\"state\":\"skipped\",\"reason\":\"safe_mode\",\"participant\":false}") != std::string::npos);
-        // The summary line's counts come from the same list.
-        CHECK(set.count(Outcome::Kind::loaded) == 1 && set.count(Outcome::Kind::disabled) == 2 &&
-              set.count(Outcome::Kind::skipped) == 1 && set.size() - set.resolved_count() == 3);
-    });
+        CHECK((control.plugin(i, p) && std::string(p.id) == record[i].id));
+    }
+    // Disabled: "skipped" with the disabled flag in anvil.control, "disabled" with who did it in the record.
+    AnvilControlPlugin p{};
+    p.size = sizeof(p);
+    CHECK((control.plugin(1, p) && std::string(p.state) == "skipped" && p.disabled == 1 && std::string(p.reason) == "disabled in anvil.toml"));
+    CHECK((control.plugin(2, p) && std::string(p.state) == "skipped" && p.disabled == 1));
+    CHECK((control.plugin(3, p) && std::string(p.state) == "skipped" && p.disabled == 0));
+    BenchmarkRecord r;
+    r.plugins = record;
+    const std::string json = benchmark_record_json(r);
+    CHECK(json.find("{\"id\":\"first\",\"version\":\"1.0.0\",\"state\":\"loaded\",\"participant\":false}") != std::string::npos);
+    CHECK(json.find("{\"id\":\"by-player\",\"state\":\"disabled\",\"by\":\"player\",\"participant\":false}") != std::string::npos);
+    CHECK(json.find("{\"id\":\"by-arm\",\"state\":\"disabled\",\"by\":\"arm\",\"participant\":false}") != std::string::npos);
+    CHECK(json.find("{\"id\":\"broken\",\"state\":\"skipped\",\"reason\":\"safe_mode\",\"participant\":false}") != std::string::npos);
+    // The summary line's counts come from the same list.
+    CHECK((set.count(Outcome::Kind::loaded) == 1 && set.count(Outcome::Kind::disabled) == 2 &&
+          set.count(Outcome::Kind::skipped) == 1 && set.size() - set.resolved_count() == 3));
 }
+

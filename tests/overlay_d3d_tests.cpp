@@ -30,7 +30,6 @@ namespace {
 using namespace anvil;
 namespace fs = std::filesystem;
 
-constexpr int kSkipped = 77;  // the test's SKIP_RETURN_CODE in CMakeLists.txt
 constexpr D3DCOLOR kClear = D3DCOLOR_XRGB(0, 0, 0);
 constexpr UINT kWidth = 1280, kHeight = 720;
 
@@ -200,10 +199,10 @@ D3DPRESENT_PARAMETERS parameters(HWND window) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: anvil_overlay_d3d_tests <plugin folder>\n");
-        return 2;
+        co_return 2;
     }
     const fs::path dir = fs::absolute(argv[1]) / "anvil-overlay";
     // One folder per process: a second run of this test at the same time does not share it.
@@ -229,7 +228,7 @@ int main(int argc, char** argv) {
     };
     {
         anvil::ResolvedPlugin* overlay = start.add(dir);
-        if (overlay == nullptr) return 1;
+        if (overlay == nullptr) co_return 1;
         overlay->data_dir = root / "anvil" / "data" / "anvil-overlay";
         start.skip(anvil::skipped_for("tongs", "requires plugin 'anvil-game', which is not loaded", root));
         start.make();
@@ -246,22 +245,23 @@ int main(int argc, char** argv) {
     AnvilPlugin& overlay = *start.handle("anvil-overlay");
     // The player's changes, as the overlay's panel makes them.
     const AnvilControlWrites& control_writes = *control.writes(&overlay);
-    run("overlay: loads early and hooks Direct3DCreate9(Ex)", [&] {
+    co_yield "overlay: loads early and hooks Direct3DCreate9(Ex)";
+    anvil_test::guarded([&] {
         start.set().load(anvil::Phase::Early);
-        CHECK(start.loaded("anvil-overlay") && changes.count(overlay.owner) == 4);
+        CHECK((start.loaded("anvil-overlay") && changes.count(overlay.owner) == 4));
         CHECK(contains(log, "Direct3DCreate9(Ex) hooked; panel key Ctrl+Shift+F12"));
         control.loading_done();
         bus.publish(ANVIL_GAME_EVENT_READY, nullptr);
     });
     if (!start.loaded("anvil-overlay")) {
-        std::printf("%d checks, %d failed\n", g_checks, g_failures);
-        return 1;
+        co_return 1;
     }
-    run("overlay: reads the test's keyboard, not the machine's", [&] {
+    co_yield "overlay: reads the test's keyboard, not the machine's";
+    anvil_test::guarded([&] {
         const HMODULE plugin = overlay.record != nullptr ? overlay.record->dll() : nullptr;
-        CHECK(plugin != nullptr &&
+        CHECK((plugin != nullptr &&
               changes.replace_import(changes.add_owner("test keyboard"), plugin, "USER32.dll", "GetKeyState",
-                                     reinterpret_cast<void*>(&test_key_state), &g_machine_key_state) == ChangeStatus::Ok);
+                                     reinterpret_cast<void*>(&test_key_state), &g_machine_key_state) == ChangeStatus::Ok));
     });
 
     WNDCLASSEXW wc{sizeof(wc)};
@@ -279,31 +279,31 @@ int main(int argc, char** argv) {
     if (d3d == nullptr || FAILED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
                                                    D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp,
                                                    &device))) {
-        // ctest shows the test as skipped (SKIP_RETURN_CODE), not passed: none of the device's cases ran.
-        std::printf("skipped: no Direct3D 9 device on this machine; only the load and the hooks were checked\n"
-                    "%d checks, %d failed\n",
-                    g_checks, g_failures);
-        return g_failures == 0 ? kSkipped : 1;
+        // The device's cases are skipped, and ctest shows the test as skipped (SKIP_RETURN_CODE), not passed.
+        std::printf("skipped: no Direct3D 9 device on this machine; only the load and the hooks were checked\n");
+        co_return g_failures == 0 ? anvil_test::kStopSkipped : anvil_test::kStopFailed;
     }
     const RECT top_right{static_cast<LONG>(kWidth) - 480, 0, static_cast<LONG>(kWidth), 200};
     const RECT middle{static_cast<LONG>(kWidth) / 2 - 100, static_cast<LONG>(kHeight) / 2 - 50,
                       static_cast<LONG>(kWidth) / 2 + 100, static_cast<LONG>(kHeight) / 2 + 50};
 
-    run("overlay: the device is hooked and a notice is drawn", [&] {
+    co_yield "overlay: the device is hooked and a notice is drawn";
+    anvil_test::guarded([&] {
         CHECK(contains(log, "Direct3D 9 device found"));
         // + CreateDevice and CreateDeviceEx (Direct3DCreate9Ex came first), EndScene, Reset.
         CHECK(changes.count(overlay.owner) == 8);
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, top_right);
-        CHECK(contains(log, "ImGui 1.93.1 started") && contains(log, "1 notice(s) at the start"));
+        CHECK((contains(log, "ImGui 1.93.1 started") && contains(log, "1 notice(s) at the start")));
         CHECK(drawn > 1000);
         CHECK(frame(device, middle) == 0);  // no panel yet
     });
 
-    run("overlay: the panel key opens the panel; a setting changes it", [&] {
+    co_yield "overlay: the panel key opens the panel; a setting changes it";
+    anvil_test::guarded([&] {
         // F11 alone, so the test needs no modifier keys held.
         AnvilControlResult result{};
-        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK((control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1));
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, middle);
@@ -318,7 +318,8 @@ int main(int argc, char** argv) {
         CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 0, &result) == ANVIL_OK);
     });
 
-    run("overlay: a device reset keeps drawing", [&] {
+    co_yield "overlay: a device reset keeps drawing";
+    anvil_test::guarded([&] {
         D3DPRESENT_PARAMETERS again = parameters(window);
         CHECK(SUCCEEDED(device->Reset(&again)));
         size_t drawn = 0;
@@ -326,7 +327,8 @@ int main(int argc, char** argv) {
         CHECK(drawn > 1000);
     });
 
-    run("overlay: a change of scale or language while something is shown keeps drawing", [&] {
+    co_yield "overlay: a change of scale or language while something is shown keeps drawing";
+    anvil_test::guarded([&] {
         AnvilControlResult result{};
         const auto drawn_after = [&] {
             size_t drawn = 0;
@@ -334,12 +336,12 @@ int main(int argc, char** argv) {
             return drawn;
         };
         for (const char* scale : {"1.5", "2.5", "0.75"}) {
-            CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 3, scale, &result) == ANVIL_OK && result.applied == 1);
+            CHECK((control_writes.setting_set_text(&overlay, "anvil-overlay", 3, scale, &result) == ANVIL_OK && result.applied == 1));
             CHECK(drawn_after() > 300);
         }
         CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 3, &result) == ANVIL_OK);
         CHECK(drawn_after() > 300);
-        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 5, "ko", &result) == ANVIL_OK && result.applied == 1);
+        CHECK((control_writes.setting_set_text(&overlay, "anvil-overlay", 5, "ko", &result) == ANVIL_OK && result.applied == 1));
         CHECK(drawn_after() > 300);
         D3DPRESENT_PARAMETERS again = parameters(window);
         CHECK(SUCCEEDED(device->Reset(&again)));
@@ -348,16 +350,18 @@ int main(int argc, char** argv) {
         CHECK(drawn_after() > 300);
     });
 
-    run("overlay: notices close after their time; then no ImGui frame", [&] {
+    co_yield "overlay: notices close after their time; then no ImGui frame";
+    anvil_test::guarded([&] {
         AnvilControlResult result{};
         CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 1, "false", &result) == ANVIL_OK);  // notifications off
         frame(device, top_right);
         CHECK(frame(device, top_right) == 0);
     });
 
-    run("overlay: a press on the panel released after the panel closed gives the mouse capture back", [&] {
+    co_yield "overlay: a press on the panel released after the panel closed gives the mouse capture back";
+    anvil_test::guarded([&] {
         AnvilControlResult result{};
-        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK((control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1));
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         for (int i = 0; i < 3; ++i) frame(device, middle);
         RECT client{};
@@ -391,14 +395,15 @@ int main(int argc, char** argv) {
         CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 0, &result) == ANVIL_OK);
     });
 
-    run("overlay: the badge in the main menu; a click on it opens the panel, one beside it reaches the game", [&] {
+    co_yield "overlay: the badge in the main menu; a click on it opens the panel, one beside it reaches the game";
+    anvil_test::guarded([&] {
         const RECT badge{0, static_cast<LONG>(kHeight) / 2 - 30, 160, static_cast<LONG>(kHeight) / 2 + 30};
         CHECK(frame(device, badge) == 0);  // not in the menu yet
         g_main_menu = true;
         bus.publish(ANVIL_GAME_EVENT_MAIN_MENU, nullptr);
         size_t drawn = 0;
         for (int i = 0; i < 2; ++i) drawn = frame(device, badge);
-        CHECK(drawn > 200 && frame(device, middle) == 0 && frame(device, top_right) == 0);
+        CHECK((drawn > 200 && frame(device, middle) == 0 && frame(device, top_right) == 0));
 
         // Over the badge: ImGui takes the press; the release still reaches the game.
         // ImGui lays out in the window's client area, which the back buffer is
@@ -447,7 +452,7 @@ int main(int argc, char** argv) {
 
         // The setting turns it off; on again; then the menu is left.
         AnvilControlResult result{};
-        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 4, "false", &result) == ANVIL_OK && result.applied == 1);
+        CHECK((control_writes.setting_set_text(&overlay, "anvil-overlay", 4, "false", &result) == ANVIL_OK && result.applied == 1));
         frame(device, badge);
         CHECK(frame(device, badge) == 0);
         CHECK(control_writes.setting_reset(&overlay, "anvil-overlay", 4, &result) == ANVIL_OK);
@@ -459,9 +464,10 @@ int main(int argc, char** argv) {
         CHECK(frame(device, badge) == 0);
     });
 
-    run("overlay: a plugin's panel is drawn, takes its clicks after a frame, and draws CJK text", [&] {
+    co_yield "overlay: a plugin's panel is drawn, takes its clicks after a frame, and draws CJK text";
+    anvil_test::guarded([&] {
         const auto* panels = static_cast<const AnvilPanelService*>(bus.get_service(ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION));
-        CHECK(panels != nullptr && panels->size == sizeof(AnvilPanelService) && ANVIL_PANEL_HAS(panels, language));
+        CHECK((panels != nullptr && panels->size == sizeof(AnvilPanelService) && ANVIL_PANEL_HAS(panels, language)));
         if (panels == nullptr) return;
         CHECK(std::string(panels->language()) == "en");
         AnvilPanel* panel = nullptr;
@@ -483,10 +489,10 @@ int main(int argc, char** argv) {
         CHECK(panels->set_rows(panel, rows, 4, sizeof(AnvilPanelRow)) == ANVIL_OK);
         static uint64_t clicked = 0;
         CHECK(panels->on_click(panel, [](void*, uint64_t id) { clicked = id; }, nullptr) == ANVIL_OK);
-        CHECK(panels->show(panel, 1) == ANVIL_OK && panels->shown(panel) == 1);
+        CHECK((panels->show(panel, 1) == ANVIL_OK && panels->shown(panel) == 1));
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, area);
-        CHECK(empty == 0 && drawn > 2000);
+        CHECK((empty == 0 && drawn > 2000));
         CHECK(!contains(log, "system fonts merged"));
 
         // The button, under the window's title bar and the two rows. ImGui lays
@@ -507,7 +513,7 @@ int main(int argc, char** argv) {
             CHECK(clicked == 0);  // only after an outer frame
             run_work();
         }
-        CHECK(clicked == 42 && g_game_button_downs == presses);
+        CHECK((clicked == 42 && g_game_button_downs == presses));
         SendMessageW(window, WM_MOUSEMOVE, 0, point(client.right - 20, client.bottom - 20));
         frame(device, area);
 
@@ -526,14 +532,15 @@ int main(int argc, char** argv) {
         frame(device, area);
         CHECK(frame(device, area) > 800);
 
-        CHECK(panels->show(panel, 0) == ANVIL_OK && panels->shown(panel) == 0);
+        CHECK((panels->show(panel, 0) == ANVIL_OK && panels->shown(panel) == 0));
         frame(device, area);
         CHECK(frame(device, area) == 0);
     });
 
-    run("overlay: a plugin's binding gets its key after a frame, and nothing while the player types or uses the panel", [&] {
+    co_yield "overlay: a plugin's binding gets its key after a frame, and nothing while the player types or uses the panel";
+    anvil_test::guarded([&] {
         const auto* input = static_cast<const AnvilInputService*>(bus.get_service(ANVIL_INPUT_SERVICE, ANVIL_INPUT_SERVICE_VERSION));
-        CHECK(input != nullptr && input->size == sizeof(AnvilInputService) && ANVIL_INPUT_HAS(input, held));
+        CHECK((input != nullptr && input->size == sizeof(AnvilInputService) && ANVIL_INPUT_HAS(input, held)));
         if (input == nullptr) return;
         static std::vector<AnvilInputEvent> got;
         const AnvilInputHandler handler = [](void*, const AnvilInputEvent* e) { got.push_back(*e); };
@@ -556,31 +563,31 @@ int main(int argc, char** argv) {
         // procedure, and the game sees Ctrl but not K.
         SendMessageW(window, WM_KEYDOWN, VK_CONTROL, 1);
         SendMessageW(window, WM_KEYDOWN, 'K', 1);
-        CHECK(got.empty() && g_work.size() == 1);
+        CHECK((got.empty() && g_work.size() == 1));
         SendMessageW(window, WM_KEYUP, 'K', 0xC0000001);
         SendMessageW(window, WM_KEYUP, VK_CONTROL, 0xC0000001);
         run_work();
-        CHECK(got.size() == 1 && got[0].code == ctrl_k && got[0].size == sizeof(AnvilInputEvent) && got[0].flags == 0);
+        CHECK((got.size() == 1 && got[0].code == ctrl_k && got[0].size == sizeof(AnvilInputEvent) && got[0].flags == 0));
         // K alone is not the binding, and reaches the game.
         g_game_keys.clear();
         SendMessageW(window, WM_KEYDOWN, 'K', 1);
         run_work();
-        CHECK(got.size() == 1 && g_game_keys == std::vector<WPARAM>{'K'});
+        CHECK((got.size() == 1 && g_game_keys == std::vector<WPARAM>{'K'}));
         SendMessageW(window, WM_KEYUP, 'K', 0xC0000001);
         press('K');
-        CHECK(got.size() == 2 && g_game_keys == std::vector<WPARAM>{VK_CONTROL});
+        CHECK((got.size() == 2 && g_game_keys == std::vector<WPARAM>{VK_CONTROL}));
         // A text field of the game has focus: the key goes to the game.
         g_game_keyboard = ANVIL_GAME_KEYBOARD_TEXT;
         CHECK((input->state() & ANVIL_INPUT_HOLD_KEYS) == ANVIL_INPUT_GAME_TEXT);
         press('K');
-        CHECK(got.size() == 2 && (g_game_keys == std::vector<WPARAM>{VK_CONTROL, 'K'}));
+        CHECK((got.size() == 2 && (g_game_keys == std::vector<WPARAM>{VK_CONTROL, 'K'})));
         g_game_keyboard = ANVIL_GAME_KEYBOARD_SHORTCUT;
         press('K');
-        CHECK(got.size() == 2 && (input->state() & ANVIL_INPUT_HOLD_KEYS) == ANVIL_INPUT_GAME_SHORTCUT);
+        CHECK((got.size() == 2 && (input->state() & ANVIL_INPUT_HOLD_KEYS) == ANVIL_INPUT_GAME_SHORTCUT));
         g_game_keyboard = 0;
         // The panel is open (F11, so no modifier is needed for it).
         AnvilControlResult result{};
-        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK((control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1));
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         for (int i = 0; i < 3; ++i) frame(device, middle);
         CHECK((input->state() & ANVIL_INPUT_OVERLAY_PANEL) != 0);
@@ -598,10 +605,10 @@ int main(int argc, char** argv) {
         SendMessageW(window, WM_RBUTTONDOWN, MK_RBUTTON | MK_CONTROL, point(120, 80));
         SendMessageW(window, WM_RBUTTONUP, MK_CONTROL, point(120, 80));
         run_work();
-        CHECK(got.size() == 4 && got[3].code == (VK_RBUTTON | ANVIL_INPUT_CTRL) && got[3].x == 120 && got[3].y == 80);
+        CHECK((got.size() == 4 && got[3].code == (VK_RBUTTON | ANVIL_INPUT_CTRL) && got[3].x == 120 && got[3].y == 80));
         CHECK(g_game_keys.empty());
         SendMessageW(window, WM_KEYDOWN, 'W', 1);
-        CHECK(input->held('W') == 1 && input->held('W' | ANVIL_INPUT_ALT) == 0);
+        CHECK((input->held('W') == 1 && input->held('W' | ANVIL_INPUT_ALT) == 0));
         g_game_keyboard = ANVIL_GAME_KEYBOARD_TEXT;
         CHECK(input->held('W') == 0);
         g_game_keyboard = 0;
@@ -609,20 +616,21 @@ int main(int argc, char** argv) {
         CHECK(input->held('W') == 0);
         // Queued, then unbound: not delivered.
         SendMessageW(window, WM_RBUTTONDOWN, MK_RBUTTON | MK_CONTROL, point(1, 1));
-        CHECK(input->unbind(binding) == ANVIL_OK && input->unbind(binding) == ANVIL_ERROR_NOT_FOUND);
+        CHECK((input->unbind(binding) == ANVIL_OK && input->unbind(binding) == ANVIL_ERROR_NOT_FOUND));
         run_work();
         CHECK(got.size() == 4);
         SendMessageW(window, WM_RBUTTONUP, 0, point(1, 1));
     });
 
-    run("overlay: a new device frees the one ImGui drew on, and the overlay draws on the new one", [&] {
+    co_yield "overlay: a new device frees the one ImGui drew on, and the overlay draws on the new one";
+    anvil_test::guarded([&] {
         const auto references = [](IDirect3DDevice9* d) {
             d->AddRef();
             return d->Release();
         };
         // The panel is open: ImGui's DX9 backend is on `device` and holds a reference to it.
         AnvilControlResult result{};
-        CHECK(control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1);
+        CHECK((control_writes.setting_set_text(&overlay, "anvil-overlay", 0, "F11", &result) == ANVIL_OK && result.applied == 1));
         SendMessageW(window, WM_KEYDOWN, VK_F11, 1);
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, middle);
@@ -649,7 +657,8 @@ int main(int argc, char** argv) {
         next->Release();
     });
 
-    run("overlay: under DXVK's window hook, devices made and released in fullscreen keep one chain to the game", [&] {
+    co_yield "overlay: under DXVK's window hook, devices made and released in fullscreen keep one chain to the game";
+    anvil_test::guarded([&] {
         // EU4 on DXVK in exclusive fullscreen: a device, released, then the
         // device it keeps, each hooking the window inside CreateDevice.
         WNDCLASSEXW dc{sizeof(dc)};
@@ -698,6 +707,34 @@ int main(int argc, char** argv) {
     device->Release();
     d3d->Release();
     DestroyWindow(window);
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "overlay: loads early and hooks Direct3DCreate9(Ex)",
+    "overlay: reads the test's keyboard, not the machine's",
+    "overlay: the device is hooked and a notice is drawn",
+    "overlay: the panel key opens the panel; a setting changes it",
+    "overlay: a device reset keeps drawing",
+    "overlay: a change of scale or language while something is shown keeps drawing",
+    "overlay: notices close after their time; then no ImGui frame",
+    "overlay: a press on the panel released after the panel closed gives the mouse capture back",
+    "overlay: the badge in the main menu; a click on it opens the panel, one beside it reaches the game",
+    "overlay: a plugin's panel is drawn, takes its clicks after a frame, and draws CJK text",
+    "overlay: a plugin's binding gets its key after a frame, and nothing while the player types or uses the panel",
+    "overlay: a new device frees the one ImGui drew on, and the overlay draws on the new one",
+    "overlay: under DXVK's window hook, devices made and released in fullscreen keep one chain to the game");
+TEST_CASE("overlay: loads early and hooks Direct3DCreate9(Ex)", "[overlay_d3d_tests]") { main_steps.step("overlay: loads early and hooks Direct3DCreate9(Ex)"); }
+TEST_CASE("overlay: reads the test's keyboard, not the machine's", "[overlay_d3d_tests]") { main_steps.step("overlay: reads the test's keyboard, not the machine's"); }
+TEST_CASE("overlay: the device is hooked and a notice is drawn", "[overlay_d3d_tests]") { main_steps.step("overlay: the device is hooked and a notice is drawn"); }
+TEST_CASE("overlay: the panel key opens the panel; a setting changes it", "[overlay_d3d_tests]") { main_steps.step("overlay: the panel key opens the panel; a setting changes it"); }
+TEST_CASE("overlay: a device reset keeps drawing", "[overlay_d3d_tests]") { main_steps.step("overlay: a device reset keeps drawing"); }
+TEST_CASE("overlay: a change of scale or language while something is shown keeps drawing", "[overlay_d3d_tests]") { main_steps.step("overlay: a change of scale or language while something is shown keeps drawing"); }
+TEST_CASE("overlay: notices close after their time; then no ImGui frame", "[overlay_d3d_tests]") { main_steps.step("overlay: notices close after their time; then no ImGui frame"); }
+TEST_CASE("overlay: a press on the panel released after the panel closed gives the mouse capture back", "[overlay_d3d_tests]") { main_steps.step("overlay: a press on the panel released after the panel closed gives the mouse capture back"); }
+TEST_CASE("overlay: the badge in the main menu; a click on it opens the panel, one beside it reaches the game", "[overlay_d3d_tests]") { main_steps.step("overlay: the badge in the main menu; a click on it opens the panel, one beside it reaches the game"); }
+TEST_CASE("overlay: a plugin's panel is drawn, takes its clicks after a frame, and draws CJK text", "[overlay_d3d_tests]") { main_steps.step("overlay: a plugin's panel is drawn, takes its clicks after a frame, and draws CJK text"); }
+TEST_CASE("overlay: a plugin's binding gets its key after a frame, and nothing while the player types or uses the panel", "[overlay_d3d_tests]") { main_steps.step("overlay: a plugin's binding gets its key after a frame, and nothing while the player types or uses the panel"); }
+TEST_CASE("overlay: a new device frees the one ImGui drew on, and the overlay draws on the new one", "[overlay_d3d_tests]") { main_steps.step("overlay: a new device frees the one ImGui drew on, and the overlay draws on the new one"); }
+TEST_CASE("overlay: under DXVK's window hook, devices made and released in fullscreen keep one chain to the game", "[overlay_d3d_tests]") { main_steps.step("overlay: under DXVK's window hook, devices made and released in fullscreen keep one chain to the game"); }
+

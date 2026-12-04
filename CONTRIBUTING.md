@@ -525,6 +525,29 @@ the instruction-boundary rule and the `symbols.lock` format.
 A change that touches game memory or the loader should also be tried on a copy
 of the game; say in the pull request what was and was not tested.
 
+### Writing a test
+
+The unit tests use [Catch2](https://github.com/catchorg/Catch2) 3, fetched for the
+test programs only (`anvil_catch_test` in `CMakeLists.txt`). A case is a
+`TEST_CASE("what it shows", "[program]")` with `CHECK` (a failure is reported and
+the case goes on) and `REQUIRE` (the case stops); `SKIP("why")` marks a case this
+machine cannot run, and `ctest` shows its program as skipped (`SKIP_RETURN_CODE 4`).
+`tests/catch_main.cpp` is every program's `main`: the paths a CMake test passes come
+first (`anvil_test::argv()`), Catch2's options and test names after them, after `--`
+when a name comes next:
+
+```powershell
+build/Release/anvil_tests.exe build/Release/version.dll -- "manifest v2: all keys"
+```
+
+Cases that share what one function builds (a plugin loaded into a fake game, a
+started session) are a sequence (`tests/sequence.hpp`): a coroutine that runs its
+setup and its cases once, in their written order, and stops at each case's
+`co_yield "name"`; each case is a `TEST_CASE` that steps it. A new case on a loaded
+plugin goes into its sequence; a case that needs nothing shared is a plain
+`TEST_CASE`. The anvil-game tests are split by area in `tests/anvil_game/`, with
+the stand-ins of eu4.exe in its headers.
+
 `anvil_parser_fuzz` (in `ctest`) feeds generated and mutated modder files to the
 readers that take them: anvil-map's map mode files, the loader's `.mod`
 descriptors and `dlc_load.json` against what the generator wrote, and the

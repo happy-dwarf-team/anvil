@@ -42,8 +42,9 @@ bool skipped(const ResolveResult& r, const std::string& id) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-    run("semver parse/compare", [] {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
+    co_yield "semver parse/compare";
+    anvil_test::guarded([] {
         CHECK(Version::parse("1.2.3").has_value());
         CHECK(!Version::parse("1.2").has_value());
         CHECK(!Version::parse("01.2.3").has_value());
@@ -53,7 +54,8 @@ int main(int argc, char** argv) {
         CHECK(Version::parse("2.0.0+build.5")->to_string() == "2.0.0");
     });
 
-    run("semver ranges", [] {
+    co_yield "semver ranges";
+    anvil_test::guarded([] {
         auto v = [](const char* s) { return *Version::parse(s); };
         CHECK(VersionRange::parse(">=1.2.0, <2")->matches(v("1.9.0")));
         CHECK(!VersionRange::parse(">=1.2.0, <2")->matches(v("2.0.0")));
@@ -66,34 +68,33 @@ int main(int argc, char** argv) {
         CHECK(!VersionRange::parse(">=x").has_value());
         // Caret below 1.0 keeps the left-most part that is not zero, or the last one written.
         auto in = [&](const char* range, const char* version) { return VersionRange::parse(range)->matches(v(version)); };
-        CHECK(in("^0", "0.9.9") && !in("^0", "1.0.0"));
-        CHECK(in("^0.0", "0.0.7") && !in("^0.0", "0.1.0"));
-        CHECK(in("^0.0.3", "0.0.3") && !in("^0.0.3", "0.0.4"));
-        CHECK(in("^0.2", "0.2.9") && !in("^0.2", "0.3.0"));
-        CHECK(in("^0.2.3", "0.2.9") && !in("^0.2.3", "0.3.0") && !in("^0.2.3", "0.2.2"));
+        CHECK((in("^0", "0.9.9") && !in("^0", "1.0.0")));
+        CHECK((in("^0.0", "0.0.7") && !in("^0.0", "0.1.0")));
+        CHECK((in("^0.0.3", "0.0.3") && !in("^0.0.3", "0.0.4")));
+        CHECK((in("^0.2", "0.2.9") && !in("^0.2", "0.3.0")));
+        CHECK((in("^0.2.3", "0.2.9") && !in("^0.2.3", "0.3.0") && !in("^0.2.3", "0.2.2")));
         // A partial bound names all of its line.
-        CHECK(in("<=1.2", "1.2.5") && !in("<=1.2", "1.3.0"));
-        CHECK(in("<=1", "1.9.0") && !in("<=1", "2.0.0"));
-        CHECK(!in(">1.2", "1.2.5") && in(">1.2", "1.3.0"));
-        CHECK(!in(">1", "1.9.0") && in(">1", "2.0.0"));
-        CHECK(in("<1.2", "1.1.9") && !in("<1.2", "1.2.0") && in(">=1.2", "1.2.0"));
-        CHECK(in("<=1.2.3", "1.2.3") && !in(">1.2.3", "1.2.3") && in(">1.2.3", "1.2.4"));
+        CHECK((in("<=1.2", "1.2.5") && !in("<=1.2", "1.3.0")));
+        CHECK((in("<=1", "1.9.0") && !in("<=1", "2.0.0")));
+        CHECK((!in(">1.2", "1.2.5") && in(">1.2", "1.3.0")));
+        CHECK((!in(">1", "1.9.0") && in(">1", "2.0.0")));
+        CHECK((in("<1.2", "1.1.9") && !in("<1.2", "1.2.0") && in(">=1.2", "1.2.0")));
+        CHECK((in("<=1.2.3", "1.2.3") && !in(">1.2.3", "1.2.3") && in(">1.2.3", "1.2.4")));
         // An upper bound's prereleases are above the range, not inside it.
-        CHECK(!in("^1.2.3", "2.0.0-beta.1") && !in("<2.0.0", "2.0.0-rc.1") && !in("<2", "2.0.0-rc.1"));
-        CHECK(in("^1.2.3", "1.5.0-beta.1") && in("<2.0.0", "1.9.9-rc.1") && in(">=1.0.0", "1.0.1-rc.1"));
+        CHECK((!in("^1.2.3", "2.0.0-beta.1") && !in("<2.0.0", "2.0.0-rc.1") && !in("<2", "2.0.0-rc.1")));
+        CHECK((in("^1.2.3", "1.5.0-beta.1") && in("<2.0.0", "1.9.9-rc.1") && in(">=1.0.0", "1.0.1-rc.1")));
         CHECK(in("*", "2.0.0-beta.1"));
         // A range can name a prerelease with all three parts (K6, #545).
-        CHECK(in(">=2.0.0-beta.2", "2.0.0-beta.10") && !in(">=2.0.0-beta.2", "2.0.0-beta.1") && in(">=2.0.0-beta.2", "2.0.0"));
-        CHECK(in("^2.0.0-rc.1", "2.0.0-rc.1") && in("^2.0.0-rc.1", "2.3.0") && !in("^2.0.0-rc.1", "3.0.0"));
-        CHECK(in("<2.0.0-rc.1", "2.0.0-beta.3") && !in("<2.0.0-rc.1", "2.0.0") && in("=1.2.3-rc.1", "1.2.3-rc.1"));
+        CHECK((in(">=2.0.0-beta.2", "2.0.0-beta.10") && !in(">=2.0.0-beta.2", "2.0.0-beta.1") && in(">=2.0.0-beta.2", "2.0.0")));
+        CHECK((in("^2.0.0-rc.1", "2.0.0-rc.1") && in("^2.0.0-rc.1", "2.3.0") && !in("^2.0.0-rc.1", "3.0.0")));
+        CHECK((in("<2.0.0-rc.1", "2.0.0-beta.3") && !in("<2.0.0-rc.1", "2.0.0") && in("=1.2.3-rc.1", "1.2.3-rc.1")));
         CHECK(in(">=1.0.0+build.5", "1.0.0"));
-        CHECK(!VersionRange::parse(">=2.0-beta.1").has_value() && !VersionRange::parse(">=2.0.0-").has_value());
+        CHECK((!VersionRange::parse(">=2.0-beta.1").has_value() && !VersionRange::parse(">=2.0.0-").has_value()));
     });
 
-    manifest_tests();
-    resolver_tests();
 
-    run("resolver: order, dependencies, builds", [] {
+    co_yield "resolver: order, dependencies, builds";
+    anvil_test::guarded([] {
         ResolveInput in;
         in.host_api = kManifestApi;
         in.manifests = {
@@ -107,7 +108,8 @@ int main(int argc, char** argv) {
         CHECK(r.skipped.empty());
     });
 
-    run("resolver: failures cascade", [] {
+    co_yield "resolver: failures cascade";
+    anvil_test::guarded([] {
         ResolveInput in;
         in.host_api = kManifestApi;
         in.manifests = {
@@ -128,19 +130,20 @@ int main(int argc, char** argv) {
         CHECK(skipped(r, "wants-v2"));
         CHECK(skipped(r, "off"));
         CHECK(skipped(r, "early-on-main"));
-        CHECK(skipped(r, "cyc-a") && skipped(r, "cyc-b") && skipped(r, "after-cycle"));
+        CHECK((skipped(r, "cyc-a") && skipped(r, "cyc-b") && skipped(r, "after-cycle")));
         CHECK((ids(r) == std::vector<std::string>{"lib"}));
-        CHECK(r.order.size() == 1 && r.order[0].version.to_string() == "1.5.0");
+        CHECK((r.order.size() == 1 && r.order[0].version.to_string() == "1.5.0"));
     });
 
-    run("byte patterns", [] {
+    co_yield "byte patterns";
+    anvil_test::guarded([] {
         std::vector<uint8_t> bytes, mask;
         std::string error;
         CHECK(parse_byte_pattern("48 8B ?? 24", bytes, mask, error));
         CHECK((bytes == std::vector<uint8_t>{0x48, 0x8B, 0x00, 0x24}));
         CHECK((mask == std::vector<uint8_t>{0xFF, 0xFF, 0x00, 0xFF}));
-        CHECK(parse_byte_pattern("488b??24", bytes, mask, error) && bytes.size() == 4 && mask[2] == 0);
-        CHECK(parse_byte_pattern("48 8B\n\t?? 24\r\n", bytes, mask, error) && bytes.size() == 4);
+        CHECK((parse_byte_pattern("488b??24", bytes, mask, error) && bytes.size() == 4 && mask[2] == 0));
+        CHECK((parse_byte_pattern("48 8B\n\t?? 24\r\n", bytes, mask, error) && bytes.size() == 4));
         CHECK(!parse_byte_pattern("", bytes, mask, error));
         CHECK(!parse_byte_pattern("4", bytes, mask, error));      // half a byte
         CHECK(!parse_byte_pattern("4G", bytes, mask, error));     // not hex
@@ -150,21 +153,9 @@ int main(int argc, char** argv) {
         CHECK(!parse_byte_pattern(std::string(2 * kMaxPatternBytes + 2, '0'), bytes, mask, error));
     });
 
-    change_tests();
-    gameplay_tests();
-    settings_tests();
-    control_tests();
-    benchmark_tests();
-    translation_tests();
-    plugin_set_tests();
-    start_plan_tests();
-    plugin_inventory_tests();
-    profile_tests();
-    player_state_tests();
-    player_save_tests();
-    start_steps_tests();
 
-    run("resolver: a failed check skips the plugin and its dependents", [] {
+    co_yield "resolver: a failed check skips the plugin and its dependents";
+    anvil_test::guarded([] {
         ResolveInput in;
         in.host_api = kManifestApi;
         in.manifests = {
@@ -184,9 +175,10 @@ int main(int argc, char** argv) {
         CHECK(skip_reason(r, "off") == "disabled in anvil.toml");
     });
 
-    run("manifest + resolver: minimum Anvil version", [] {
+    co_yield "manifest + resolver: minimum Anvil version";
+    anvil_test::guarded([] {
         auto ok = parse_manifest_text(plugin_toml("needs-new", "anvil = \">=0.2.0, <1\"\n"), L"C:\\p");
-        CHECK(ok.manifest && ok.manifest->anvil && ok.manifest->anvil->text() == ">=0.2.0, <1");
+        CHECK((ok.manifest && ok.manifest->anvil && ok.manifest->anvil->text() == ">=0.2.0, <1"));
         CHECK(!parse_manifest_text(plugin_toml("bad", "anvil = \">=x\"\n"), L"C:\\p").manifest);
         CHECK(!parse_manifest_text(plugin_toml("bad", "anvil = 2\n"), L"C:\\p").manifest);
 
@@ -205,7 +197,8 @@ int main(int argc, char** argv) {
         CHECK(skipped(resolve(in), "needs-new"));
     });
 
-    run("services and events", [] {
+    co_yield "services and events";
+    anvil_test::guarded([] {
         ServiceBus bus;
         struct Svc { uint32_t size; int value; } svc{sizeof(Svc), 7};
         CHECK(bus.register_service("ui", "ui.overlay", 1, &svc) == ANVIL_OK);
@@ -215,13 +208,14 @@ int main(int argc, char** argv) {
         CHECK(bus.get_service("ui.overlay", 2) == nullptr);
         static int calls = 0;
         CHECK(bus.subscribe("ui", "anvil.game_ready", [](const char*, const void*, void*) { ++calls; }, nullptr) == ANVIL_OK);
-        CHECK(bus.publish("anvil.game_ready", nullptr) == 1 && calls == 1);
+        CHECK((bus.publish("anvil.game_ready", nullptr) == 1 && calls == 1));
         bus.remove_owner("ui");
         CHECK(bus.get_service("ui.overlay", 1) == nullptr);
         CHECK(bus.publish("anvil.game_ready", nullptr) == 0);
     });
 
-    run("proxy forwards version.dll", [&] {
+    co_yield "proxy forwards version.dll";
+    anvil_test::guarded([&] {
         if (argc < 2) {
             std::printf("  (skipped: pass the built version.dll path)\n");
             return;
@@ -236,15 +230,15 @@ int main(int argc, char** argv) {
         GetSystemDirectoryW(systemPath, MAX_PATH);
         lstrcatW(systemPath, L"\\version.dll");
         HMODULE system = LoadLibraryW(systemPath);
-        CHECK(system != nullptr && system != proxy);
+        CHECK((system != nullptr && system != proxy));
         const auto direct = reinterpret_cast<SizeFn>(GetProcAddress(system, "GetFileVersionInfoSizeW"));
-        CHECK(viaProxy != nullptr && direct != nullptr && viaProxy != direct);
+        CHECK((viaProxy != nullptr && direct != nullptr && viaProxy != direct));
         wchar_t kernel[MAX_PATH] = {};
         GetSystemDirectoryW(kernel, MAX_PATH);
         lstrcatW(kernel, L"\\kernel32.dll");
         DWORD h1 = 0, h2 = 0;
         const DWORD a = viaProxy(kernel, &h1), b = direct(kernel, &h2);
-        CHECK(a != 0 && a == b);
+        CHECK((a != 0 && a == b));
         const char* names[] = {"GetFileVersionInfoA", "GetFileVersionInfoByHandle", "GetFileVersionInfoExA",
                                "GetFileVersionInfoExW", "GetFileVersionInfoSizeA", "GetFileVersionInfoSizeExA",
                                "GetFileVersionInfoSizeExW", "GetFileVersionInfoSizeW", "GetFileVersionInfoW",
@@ -266,17 +260,18 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> block(direct(proxyPath, &ignored));
         VS_FIXEDFILEINFO* fixed = nullptr;
         UINT fixedSize = 0;
-        CHECK(!block.empty() && info(proxyPath, 0, static_cast<DWORD>(block.size()), block.data()) &&
-              query(block.data(), L"\\", reinterpret_cast<LPVOID*>(&fixed), &fixedSize) && fixed != nullptr);
+        CHECK((!block.empty() && info(proxyPath, 0, static_cast<DWORD>(block.size()), block.data()) &&
+              query(block.data(), L"\\", reinterpret_cast<LPVOID*>(&fixed), &fixedSize) && fixed != nullptr));
         const auto expected = Version::parse(ANVIL_VERSION);
         CHECK(expected.has_value());
         if (fixed != nullptr && expected) {
-            CHECK(HIWORD(fixed->dwFileVersionMS) == expected->major && LOWORD(fixed->dwFileVersionMS) == expected->minor &&
-                  HIWORD(fixed->dwFileVersionLS) == expected->patch);
+            CHECK((HIWORD(fixed->dwFileVersionMS) == expected->major && LOWORD(fixed->dwFileVersionMS) == expected->minor &&
+                  HIWORD(fixed->dwFileVersionLS) == expected->patch));
         }
     });
 
-    run("platform: the DXVK version string", [] {
+    co_yield "platform: the DXVK version string";
+    anvil_test::guarded([] {
         using namespace std::string_view_literals;
         // As DXVK 2.7.1's d3d9.dll lays it out in .rdata.
         CHECK(find_dxvk_version("n\0  \0DXVK\0Game: \0DXVK: \0v2.7.1\0Build: \0"sv) == "v2.7.1");
@@ -288,7 +283,8 @@ int main(int argc, char** argv) {
         CHECK(!find_dxvk_version(""sv));
     });
 
-    run("platform: version resources and the log lines", [&] {
+    co_yield "platform: version resources and the log lines";
+    anvil_test::guarded([&] {
         // Microsoft's own d3d9.dll, read as a data file.
         wchar_t system[MAX_PATH] = {};
         GetSystemDirectoryW(system, MAX_PATH);
@@ -297,10 +293,10 @@ int main(int argc, char** argv) {
         CHECK(data != nullptr);
         if (data) {
             const VersionResource r = module_version_resource(data);
-            CHECK(r.strings.count("CompanyName") == 1 && r.strings.at("CompanyName").rfind("Microsoft", 0) == 0);
+            CHECK((r.strings.count("CompanyName") == 1 && r.strings.at("CompanyName").rfind("Microsoft", 0) == 0));
             CHECK(r.strings.count("ProductName") == 1);
             // Wine's own d3d9.dll carries Wine's version, not Windows 10's.
-            CHECK(under_wine() ? !r.file_version.empty() : r.file_version.rfind("10.0.", 0) == 0);
+            CHECK((under_wine() ? !r.file_version.empty() : r.file_version.rfind("10.0.", 0) == 0));
             FreeLibrary(data);
         }
         // The real d3d9.dll, loaded: on Windows the system one, no DXVK scan.
@@ -316,7 +312,7 @@ int main(int argc, char** argv) {
             CHECK(proxy != nullptr);
             if (proxy) {
                 const VersionResource r = module_version_resource(proxy);
-                CHECK(r.strings.count("CompanyName") == 1 && r.strings.at("CompanyName") == "Happy Dwarf Team");
+                CHECK((r.strings.count("CompanyName") == 1 && r.strings.at("CompanyName") == "Happy Dwarf Team"));
                 FreeLibrary(proxy);
             }
         }
@@ -330,7 +326,30 @@ int main(int argc, char** argv) {
               "Wine: 11.0 (build wine-11.0 (Proton-11.0-2e), host Linux 6.11.11-valve19)");
         CHECK(wine_log_line(WineInfo{"9.0", "", "", ""}) == "Wine: 9.0");
     });
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "semver parse/compare",
+    "semver ranges",
+    "resolver: order, dependencies, builds",
+    "resolver: failures cascade",
+    "byte patterns",
+    "resolver: a failed check skips the plugin and its dependents",
+    "manifest + resolver: minimum Anvil version",
+    "services and events",
+    "proxy forwards version.dll",
+    "platform: the DXVK version string",
+    "platform: version resources and the log lines");
+TEST_CASE("semver parse/compare", "[test_main]") { main_steps.step("semver parse/compare"); }
+TEST_CASE("semver ranges", "[test_main]") { main_steps.step("semver ranges"); }
+TEST_CASE("resolver: order, dependencies, builds", "[test_main]") { main_steps.step("resolver: order, dependencies, builds"); }
+TEST_CASE("resolver: failures cascade", "[test_main]") { main_steps.step("resolver: failures cascade"); }
+TEST_CASE("byte patterns", "[test_main]") { main_steps.step("byte patterns"); }
+TEST_CASE("resolver: a failed check skips the plugin and its dependents", "[test_main]") { main_steps.step("resolver: a failed check skips the plugin and its dependents"); }
+TEST_CASE("manifest + resolver: minimum Anvil version", "[test_main]") { main_steps.step("manifest + resolver: minimum Anvil version"); }
+TEST_CASE("services and events", "[test_main]") { main_steps.step("services and events"); }
+TEST_CASE("proxy forwards version.dll", "[test_main]") { main_steps.step("proxy forwards version.dll"); }
+TEST_CASE("platform: the DXVK version string", "[test_main]") { main_steps.step("platform: the DXVK version string"); }
+TEST_CASE("platform: version resources and the log lines", "[test_main]") { main_steps.step("platform: version resources and the log lines"); }
+

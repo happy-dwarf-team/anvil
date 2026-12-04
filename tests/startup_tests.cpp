@@ -152,42 +152,49 @@ const char* kRunning = "[mod-probe] mod probe is running";
 
 }  // namespace
 
-int main(int argc, char** argv) {
+// The program as a helper process: its mode is on the command line.
+int test_mode(int argc, char** argv) {
     if (argc >= 3 && std::string(argv[1]) == "--child") return child(fs::path(widen(argv[2])));
+    return -1;
+}
+ANVIL_TEST_MODE(test_mode);
+
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: anvil_startup_tests <mod-probe plugin folder>\n");
-        return 2;
+        co_return 2;
     }
     SetEnvironmentVariableW(L"ANVIL_DISABLE", nullptr);  // the child inherits it; its start-up must load
     SetEnvironmentVariableW(L"ANVIL_BENCHMARK", nullptr);
     const fs::path probe = fs::path(widen(argv[1]));
 
-    run("start-up: a plugin in a mod waits for approval, then loads from its approved copy", [&] {
+    co_yield "start-up: a plugin in a mod waits for approval, then loads from its approved copy";
+    anvil_test::guarded([&] {
         Game game(probe);
         const fs::path in_mod = game.mod("Probe Mod");
         std::string log = game.start();
         CHECK(contains(log, "mod-probe: skipped — from mod 'Probe Mod' (local mod): waiting for approval (hash "));
-        CHECK(contains(log, "found 1 plugin(s) in 1 enabled mod(s) at ") && !contains(log, kRunning));
+        CHECK((contains(log, "found 1 plugin(s) in 1 enabled mod(s) at ") && !contains(log, kRunning)));
 
         CHECK(game.approve("Probe Mod"));
         const fs::path copy = approved_copy(game.anvil, "mod-probe", game.approved_hash());
         log = game.start();
-        CHECK(contains(log, "mod-probe from mod 'Probe Mod' (local mod): approved on ") &&
-              contains(log, "; loads from " + narrow(copy.wstring())));
-        CHECK(contains(log, kRunning) && contains(log, "mod-probe 1.0.0: loaded (main, "));
+        CHECK((contains(log, "mod-probe from mod 'Probe Mod' (local mod): approved on ") &&
+              contains(log, "; loads from " + narrow(copy.wstring()))));
+        CHECK((contains(log, kRunning) && contains(log, "mod-probe 1.0.0: loaded (main, ")));
 
         // A missing copy of the approved hash is made again from the mod.
         fs::remove_all(copy);
         log = game.start();
-        CHECK(contains(log, "mod-probe from mod 'Probe Mod' (local mod): made the approved copy") && contains(log, kRunning));
+        CHECK((contains(log, "mod-probe from mod 'Probe Mod' (local mod): made the approved copy") && contains(log, kRunning)));
         CHECK(hash_plugin_folder(copy).sha256 == game.approved_hash());
 
         // The approved copy changed while the mod still has the approved files: made again,
         // and it loads (T4, #543).
         write(copy / "extra.txt", "changed");
         log = game.start();
-        CHECK(contains(log, "mod-probe from mod 'Probe Mod' (local mod): made the approved copy") && contains(log, kRunning));
-        CHECK(!fs::exists(copy / "extra.txt") && hash_plugin_folder(copy).sha256 == game.approved_hash());
+        CHECK((contains(log, "mod-probe from mod 'Probe Mod' (local mod): made the approved copy") && contains(log, kRunning)));
+        CHECK((!fs::exists(copy / "extra.txt") && hash_plugin_folder(copy).sha256 == game.approved_hash()));
 
         // Steam (or the author) changes the mod: the approved copy keeps loading.
         write(in_mod / "README.txt", "new");
@@ -199,34 +206,36 @@ int main(int argc, char** argv) {
         CHECK(game.approve("Probe Mod"));
         const fs::path new_copy = approved_copy(game.anvil, "mod-probe", game.approved_hash());
         log = game.start();
-        CHECK(contains(log, "; loads from " + narrow(new_copy.wstring())) && contains(log, kRunning));
-        CHECK(!fs::exists(copy) && fs::exists(new_copy));
+        CHECK((contains(log, "; loads from " + narrow(new_copy.wstring())) && contains(log, kRunning)));
+        CHECK((!fs::exists(copy) && fs::exists(new_copy)));
 
         // Disabling the mod stops the plugin; the approval stays.
         write(game.user / "dlc_load.json", "{\"enabled_mods\":[],\"disabled_dlcs\":[]}");
         log = game.start();
-        CHECK(!contains(log, kRunning) && !game.approved_hash().empty() && fs::exists(new_copy));
+        CHECK((!contains(log, kRunning) && !game.approved_hash().empty() && fs::exists(new_copy)));
     });
 
     // Two mods with one id and no approval load neither: a start plan test
     // ("two mods with one id load neither until the player approves one").
     // Here what needs a process: the approved one loads, a local one wins.
-    run("start-up: of two mods with one id the approved one loads; a local plugin wins over both", [&] {
+    co_yield "start-up: of two mods with one id the approved one loads; a local plugin wins over both";
+    anvil_test::guarded([&] {
         Game game(probe);
         game.mod("Mod A");
         game.mod("Mod B");
         CHECK(game.approve("Mod B"));
         std::string log = game.start();
-        CHECK(contains(log, "mod-probe from mod 'Mod B' (local mod): approved on ") && contains(log, kRunning));
+        CHECK((contains(log, "mod-probe from mod 'Mod B' (local mod): approved on ") && contains(log, kRunning)));
         CHECK(contains(log, "mod-probe: skipped — from mod 'Mod A' (local mod): mod 'Mod B' has this plugin too"));
 
         fs::copy(probe, game.anvil / "plugins" / "mod-probe", fs::copy_options::recursive);
         log = game.start();
         CHECK(contains(log, "mod-probe: the local plugin in anvil/plugins wins over the same id in mod(s) 'Mod A', 'Mod B'"));
-        CHECK(contains(log, kRunning) && !contains(log, "loads from"));
+        CHECK((contains(log, kRunning) && !contains(log, "loads from")));
     });
 
-    run("start-up: the benchmark arm leaves the compared plugin out without touching anvil.toml", [&] {
+    co_yield "start-up: the benchmark arm leaves the compared plugin out without touching anvil.toml";
+    anvil_test::guarded([&] {
         Game game(probe);
         fs::copy(probe, game.anvil / "plugins" / "mod-probe", fs::copy_options::recursive);
         const std::string toml = read(game.anvil / "anvil.toml");
@@ -240,25 +249,26 @@ int main(int argc, char** argv) {
 
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", L"with:mod-probe");
         log = game.start();
-        CHECK(contains(log, "benchmark start: arm with:mod-probe") && contains(log, kRunning));
+        CHECK((contains(log, "benchmark start: arm with:mod-probe") && contains(log, kRunning)));
 
         // Another plugin's arm leaves this one alone.
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", L"without:bellows");
         log = game.start();
-        CHECK(contains(log, "benchmark start: arm without:bellows") && contains(log, kRunning));
+        CHECK((contains(log, "benchmark start: arm without:bellows") && contains(log, kRunning)));
 
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", L"off:mod-probe");
         log = game.start();
         CHECK(contains(log, "ANVIL_BENCHMARK=off:mod-probe ignored, so this is not a benchmark start: expected "));
-        CHECK(contains(log, kRunning) && !contains(log, "benchmark start: arm"));
+        CHECK((contains(log, kRunning) && !contains(log, "benchmark start: arm")));
 
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", nullptr);
         log = game.start();
-        CHECK(!contains(log, "ANVIL_BENCHMARK") && contains(log, kRunning));
+        CHECK((!contains(log, "ANVIL_BENCHMARK") && contains(log, kRunning)));
         CHECK(read(game.anvil / "anvil.toml") == toml);
     });
 
-    run("start-up: a start writes a player's file of an earlier version in format 2; a benchmark start does not (ADR 0023)", [&] {
+    co_yield "start-up: a start writes a player's file of an earlier version in format 2; a benchmark start does not (ADR 0023)";
+    anvil_test::guarded([&] {
         Game game(probe);
         const fs::path local = game.anvil / "plugins" / "mod-probe";
         fs::copy(probe, local, fs::copy_options::recursive);
@@ -289,8 +299,8 @@ int main(int argc, char** argv) {
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", L"with:mod-probe");
         std::string log = game.start();
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", nullptr);
-        CHECK(contains(log, "[mod-probe] a benchmark start writes neither anvil.toml nor settings.toml") && contains(log, off_by_player));
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "flows_mode = \"off\"\n" && backups().empty());
+        CHECK((contains(log, "[mod-probe] a benchmark start writes neither anvil.toml nor settings.toml") && contains(log, off_by_player)));
+        CHECK((read(game.anvil / "anvil.toml") == toml && read(player) == "flows_mode = \"off\"\n" && backups().empty()));
 
         // A second folder with the same id loses, and the file is read by the rules of the folder that
         // loads: there flows_mode is a setting, so its value is the player's own, and the module stays on.
@@ -298,12 +308,12 @@ int main(int argc, char** argv) {
         fs::copy(local, twin, fs::copy_options::recursive);
         write(local / "settings.toml", renamed);
         log = game.start();
-        CHECK(contains(log, "skipped") && contains(log, kRunning) && !contains(log, "module off at this start"));
+        CHECK((contains(log, "skipped") && contains(log, kRunning) && !contains(log, "module off at this start")));
         CHECK(contains(log, "[mod-probe] settings.toml is now format 2: 1 own choice; backup in data/anvil/backup/20"));
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == head + "flows_mode = \"off\"\n");
-        CHECK(backups().size() == 1 && read(backups()[0] / "mod-probe" / "settings.toml") == "flows_mode = \"off\"\n");
-        CHECK(contains(read(last_start), "[settings.\"mod-probe\"]\nflows_mode = \"off\"\nlevel = 1\n") &&
-              contains(read(last_start), "[modules.\"mod-probe\"]\nflows = true\n"));
+        CHECK((read(game.anvil / "anvil.toml") == toml && read(player) == head + "flows_mode = \"off\"\n"));
+        CHECK((backups().size() == 1 && read(backups()[0] / "mod-probe" / "settings.toml") == "flows_mode = \"off\"\n"));
+        CHECK((contains(read(last_start), "[settings.\"mod-probe\"]\nflows_mode = \"off\"\nlevel = 1\n") &&
+              contains(read(last_start), "[modules.\"mod-probe\"]\nflows = true\n")));
 
         // The first folder of the id fails another check (it asks for a newer Anvil) and the second one
         // loads: the first one's retired rules leave the loaded one's data alone.
@@ -312,8 +322,8 @@ int main(int argc, char** argv) {
         write(local / "settings.toml", retired);
         write(twin / "settings.toml", renamed);
         log = game.start();
-        CHECK(contains(log, "skipped") && contains(log, kRunning) && !contains(log, "module off at this start"));
-        CHECK(!contains(log, "is now format 2") && read(player) == head + "flows_mode = \"off\"\n" && backups().size() == 1);
+        CHECK((contains(log, "skipped") && contains(log, kRunning) && !contains(log, "module off at this start")));
+        CHECK((!contains(log, "is now format 2") && read(player) == head + "flows_mode = \"off\"\n" && backups().size() == 1));
         write(local / "plugin.toml", manifest);
 
         // Alone again with its retired setting, and a file as 1.28 left it: the value is the module's own
@@ -326,20 +336,20 @@ int main(int argc, char** argv) {
         Sleep(1100);  // a backup folder is named to the second: this start's must not be the earlier one's
         log = game.start();
         CHECK(contains(log, "[mod-probe] settings.toml is now format 2: 2 own choices; 1 entry left anvil.toml; backup in data/anvil/backup/20"));
-        CHECK(contains(log, off_by_player) && contains(log, kRunning));
+        CHECK((contains(log, off_by_player) && contains(log, kRunning)));
         CHECK(contains(log, "data/mod-probe/settings.toml, line 4: 'future_knob' is not a setting of this plugin; ignored and kept in the file"));
         CHECK(read(player) == head + "level = 2\nfuture_knob = 3\nmodule-switch.flows = false\n");
         CHECK(read(game.anvil / "anvil.toml") == toml + "# mine\nenabled_modules = [\"other.x\"]\n");
         CHECK(backups().size() == 2);
         if (backups().size() == 2) {
-            CHECK(read(backups()[1] / "mod-probe" / "settings.toml") == "# The player's values\nlevel = 2\nflows_mode = \"off\"\nfuture_knob = 3\n" &&
-                  read(backups()[1] / "anvil.toml") == toml + "# mine\nenabled_modules = [\"mod-probe.flows\", \"other.x\"]\n");
+            CHECK((read(backups()[1] / "mod-probe" / "settings.toml") == "# The player's values\nlevel = 2\nflows_mode = \"off\"\nfuture_knob = 3\n" &&
+                  read(backups()[1] / "anvil.toml") == toml + "# mine\nenabled_modules = [\"mod-probe.flows\", \"other.x\"]\n"));
         }
-        CHECK(contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 2\n") && contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n"));
+        CHECK((contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 2\n") && contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n")));
         // The next start reads the same choices and writes nothing.
         const std::string player_after = read(player);
         log = game.start();
-        CHECK(!contains(log, "is now format 2") && contains(log, off_by_player) && read(player) == player_after && backups().size() == 2);
+        CHECK((!contains(log, "is now format 2") && contains(log, off_by_player) && read(player) == player_after && backups().size() == 2));
         CHECK(contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n"));
 
         // A file of an earlier version that cannot be replaced (read-only): it is left as it is, with the
@@ -349,24 +359,25 @@ int main(int argc, char** argv) {
         write(player, "level = 3\nflows_mode = \"off\"\n");
         SetFileAttributesW(player.c_str(), FILE_ATTRIBUTE_READONLY);
         log = game.start();
-        CHECK(contains(log, "[mod-probe] cannot write settings.toml") && contains(log, "the next start tries again"));
-        CHECK(contains(log, off_by_player) && contains(log, kRunning));
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == "level = 3\nflows_mode = \"off\"\n");
+        CHECK((contains(log, "[mod-probe] cannot write settings.toml") && contains(log, "the next start tries again")));
+        CHECK((contains(log, off_by_player) && contains(log, kRunning)));
+        CHECK((read(game.anvil / "anvil.toml") == toml && read(player) == "level = 3\nflows_mode = \"off\"\n"));
         CHECK(!fs::exists(game.anvil / "data" / "anvil" / "retired-moved.toml"));
-        CHECK(contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 3\n") && contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n"));
+        CHECK((contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 3\n") && contains(read(last_start), "[modules.\"mod-probe\"]\nflows = false\n")));
         SetFileAttributesW(player.c_str(), FILE_ATTRIBUTE_NORMAL);
         log = game.start();
-        CHECK(contains(log, "[mod-probe] settings.toml is now format 2: 2 own choices") && contains(log, off_by_player));
-        CHECK(read(game.anvil / "anvil.toml") == toml && read(player) == head + "level = 3\nmodule-switch.flows = false\n");
+        CHECK((contains(log, "[mod-probe] settings.toml is now format 2: 2 own choices") && contains(log, off_by_player)));
+        CHECK((read(game.anvil / "anvil.toml") == toml && read(player) == head + "level = 3\nmodule-switch.flows = false\n"));
 
         // A file that does not parse is never written over (anvil#694): the plugin's defaults apply, with a warning.
         write(player, "level = \n");
         log = game.start();
-        CHECK(contains(log, "data/mod-probe/settings.toml") && !contains(log, "module off at this start") && contains(log, kRunning));
-        CHECK(read(player) == "level = \n" && contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 1\n"));
+        CHECK((contains(log, "data/mod-probe/settings.toml") && !contains(log, "module off at this start") && contains(log, kRunning)));
+        CHECK((read(player) == "level = \n" && contains(read(last_start), "[settings.\"mod-probe\"]\nlevel = 1\n")));
     });
 
-    run("start-up: a benchmark start writes its record at ready and when it quits", [&] {
+    co_yield "start-up: a benchmark start writes its record at ready and when it quits";
+    anvil_test::guarded([&] {
         Game game(probe);
         fs::copy(probe, game.anvil / "plugins" / "mod-probe", fs::copy_options::recursive);
         // A stand-in for anvil-game: a copy of mod-probe whose id owns
@@ -383,18 +394,18 @@ int main(int argc, char** argv) {
         // Not a benchmark start: the fields are taken and checked, no record.
         std::string log = game.start();
         CHECK(contains(log, "[mod-probe] benchmark fields set (inactive)"));
-        CHECK(contains(log, "game ready at ") && !fs::exists(record_file));
+        CHECK((contains(log, "game ready at ") && !fs::exists(record_file)));
         CHECK(fs::exists(game.anvil / "data" / "anvil" / "last-start.txt"));
 
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", L"with:mod-probe");
         log = game.start();
         CHECK(contains(log, "[mod-probe] benchmark fields set (active)"));
         CHECK(contains(log, "benchmark: start record written at ready"));
-        CHECK(contains(log, "benchmark: every participant is done ") && contains(log, " after ready; quitting"));
+        CHECK((contains(log, "benchmark: every participant is done ") && contains(log, " after ready; quitting")));
         std::string record = read(record_file);
         CHECK(contains(record, "{\"format\":1,\"write\":\"end\",\"anvil\":\""));
         CHECK(contains(record, "\"arm\":{\"with\":true,\"plugin\":\"mod-probe\"}"));
-        CHECK(contains(record, "\"time_ms\":") && !contains(record, "\"ready_qpc\":null"));
+        CHECK((contains(record, "\"time_ms\":") && !contains(record, "\"ready_qpc\":null")));
         CHECK(contains(record, "{\"id\":\"anvil-game\",\"version\":\"1.0.0\",\"state\":\"loaded\",\"participant\":true"));
         CHECK(contains(record, "{\"id\":\"mod-probe\",\"version\":\"1.0.0\",\"state\":\"loaded\",\"participant\":true,"
                                "\"done\":true,\"learning\":null,\"open_cost\":{\"files\":42,\"ms\":2.25}"));
@@ -417,7 +428,7 @@ int main(int argc, char** argv) {
         // No ready: the old record is gone and no new one is written.
         SetEnvironmentVariableW(L"ANVIL_PROBE_PUBLISH", nullptr);
         log = game.start();
-        CHECK(!fs::exists(record_file) && !contains(log, "start record written"));
+        CHECK((!fs::exists(record_file) && !contains(log, "start record written")));
         SetEnvironmentVariableW(L"ANVIL_PROBE_BENCHMARK", nullptr);
         SetEnvironmentVariableW(L"ANVIL_BENCHMARK", nullptr);
     });
@@ -425,7 +436,8 @@ int main(int argc, char** argv) {
     // The game quits through the C runtime's ExitProcess; in the lab a driver's
     // DLL_PROCESS_DETACH then ended the process before Anvil's (anvil#164), so
     // the exit work runs from the import replacement, before any DLL detaches.
-    run("start-up: the exit through ExitProcess writes the call counters and ends the start", [&] {
+    co_yield "start-up: the exit through ExitProcess writes the call counters and ends the start";
+    anvil_test::guarded([&] {
         Game game(probe);
         fs::copy(probe, game.anvil / "plugins" / "mod-probe", fs::copy_options::recursive);
         write(game.anvil / "anvil.toml", "enabled = true\nprofile = true\n");
@@ -434,16 +446,29 @@ int main(int argc, char** argv) {
         SetEnvironmentVariableW(L"ANVIL_PROBE_HOOK", nullptr);
         CHECK(contains(log, "[mod-probe] probe target called 3 times"));
         CHECK(contains(log, "[anvil] call counters at exit (profile = true): 1 counted change(s)"));
-        CHECK(contains(log, "[mod-probe] calls: function hook ") && contains(log, ": 3 calls"));
+        CHECK((contains(log, "[mod-probe] calls: function hook ") && contains(log, ": 3 calls")));
         // Closed before the game was ready, without a crash: a clean end in
         // the start journal, which the next start does not count.
         std::ifstream journal_file(game.anvil / "data" / "anvil" / "start-journal.txt");
         const std::string journal((std::istreambuf_iterator<char>(journal_file)), std::istreambuf_iterator<char>());
         CHECK(contains(journal, " end clean "));
         log = game.start();
-        CHECK(contains(log, kRunning) && !contains(log, "previous start(s) failed"));
+        CHECK((contains(log, kRunning) && !contains(log, "previous start(s) failed")));
     });
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "start-up: a plugin in a mod waits for approval, then loads from its approved copy",
+    "start-up: of two mods with one id the approved one loads; a local plugin wins over both",
+    "start-up: the benchmark arm leaves the compared plugin out without touching anvil.toml",
+    "start-up: a start writes a player's file of an earlier version in format 2; a benchmark start does not (ADR 0023)",
+    "start-up: a benchmark start writes its record at ready and when it quits",
+    "start-up: the exit through ExitProcess writes the call counters and ends the start");
+TEST_CASE("start-up: a plugin in a mod waits for approval, then loads from its approved copy", "[startup_tests]") { main_steps.step("start-up: a plugin in a mod waits for approval, then loads from its approved copy"); }
+TEST_CASE("start-up: of two mods with one id the approved one loads; a local plugin wins over both", "[startup_tests]") { main_steps.step("start-up: of two mods with one id the approved one loads; a local plugin wins over both"); }
+TEST_CASE("start-up: the benchmark arm leaves the compared plugin out without touching anvil.toml", "[startup_tests]") { main_steps.step("start-up: the benchmark arm leaves the compared plugin out without touching anvil.toml"); }
+TEST_CASE("start-up: a start writes a player's file of an earlier version in format 2; a benchmark start does not (ADR 0023)", "[startup_tests]") { main_steps.step("start-up: a start writes a player's file of an earlier version in format 2; a benchmark start does not (ADR 0023)"); }
+TEST_CASE("start-up: a benchmark start writes its record at ready and when it quits", "[startup_tests]") { main_steps.step("start-up: a benchmark start writes its record at ready and when it quits"); }
+TEST_CASE("start-up: the exit through ExitProcess writes the call counters and ends the start", "[startup_tests]") { main_steps.step("start-up: the exit through ExitProcess writes the call counters and ends the start"); }
+

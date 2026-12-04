@@ -352,7 +352,7 @@ void print_rows() {
 #define CHECK_PANEL(cond)                                \
     do {                                                 \
         const int failures_before = g_failures;          \
-        CHECK(cond);                                     \
+        CHECK((cond));                                   \
         if (g_failures != failures_before) print_rows(); \
     } while (0)
 
@@ -400,109 +400,111 @@ std::string read_text(const fs::path& path) {
 
 // ---- the parts on their own ---------------------------------------------------------
 
-void recorder_tests() {
-    run("recorder: one row per root block, its calls, time and longest run; nested blocks counted", [] {
-        sp::Thread* t = sp::this_thread();
-        CHECK(t != nullptr && sp::this_thread() == t && t->thread_id == GetCurrentThreadId());
-        if (t == nullptr) return;
-        int a = 0, b = 0;
-        t->table.record(&a, sp::Kind::trigger, 100, 0x10);
-        t->table.record(&a, sp::Kind::trigger, 300, 0x20);
-        t->table.record(&b, sp::Kind::effect, 50, 0x30);
-        t->table.nested(sp::Kind::trigger);
-        t->table.nested(sp::Kind::effect);
-        t->table.nested(sp::Kind::effect);
-        t->table.nested(sp::Kind::scripted);
-        CHECK(t->table.used() == 2 && t->table.nested_triggers() == 1 && t->table.nested_effects() == 2 &&
-              t->table.nested_scripted() == 1);
-        const sp::Slot& s = t->table.nth(0);
-        CHECK(s.key.load() == reinterpret_cast<std::uintptr_t>(&a) && s.calls.load() == 2 && s.ticks.load() == 400 &&
-              s.max.load() == 300 && s.caller.load() == 0x10 && s.kind.load() == 0);
-        // Another thread's table, summed by collect; main_ticks only from the main thread.
-        std::thread([&] {
-            sp::Thread* other = sp::this_thread();
-            if (other != nullptr) other->table.record(&a, sp::Kind::trigger, 1000, 0x40);
-        }).join();
-        const sp::Snapshot snap = sp::collect(GetCurrentThreadId());
-        CHECK(snap.threads == 2 && snap.roots.size() == 2 && snap.nested_effects == 2);
-        for (const sp::RootStat& r : snap.roots) {
-            if (r.block == &a) CHECK(r.calls == 3 && r.ticks == 1400 && r.max == 1000 && r.main_ticks == 400 && r.kind == sp::Kind::trigger);
-            if (r.block == &b) CHECK(r.calls == 1 && r.kind == sp::Kind::effect && r.caller == 0x30);
-        }
-        sp::clear_all();
-        CHECK(t->table.used() == 0 && t->table.nested_effects() == 0 && sp::collect(0).roots.empty());
-    });
-    run("recorder: a full table only sums what does not fit", [] {
-        sp::Thread* t = sp::this_thread();
-        if (t == nullptr) return;
-        static char blocks[sp::ThreadTable::kLimit + 10];
-        for (std::uint32_t i = 0; i < sp::ThreadTable::kLimit + 10; ++i) t->table.record(&blocks[i], sp::Kind::trigger, 2, 0);
-        CHECK(t->table.used() == sp::ThreadTable::kLimit && t->table.dropped_calls() == 10 &&
-              t->table.dropped_ticks() == 20);
-        t->table.record(&blocks[0], sp::Kind::trigger, 2, 0);  // one it has still counts
-        CHECK(t->table.nth(0).calls.load() == 2);
-        sp::clear_all();
-    });
+TEST_CASE("recorder: one row per root block, its calls, time and longest run; nested blocks counted", "[script_profiler_tests]") {
+    sp::Thread* t = sp::this_thread();
+    CHECK((t != nullptr && sp::this_thread() == t && t->thread_id == GetCurrentThreadId()));
+    if (t == nullptr) return;
+    int a = 0, b = 0;
+    t->table.record(&a, sp::Kind::trigger, 100, 0x10);
+    t->table.record(&a, sp::Kind::trigger, 300, 0x20);
+    t->table.record(&b, sp::Kind::effect, 50, 0x30);
+    t->table.nested(sp::Kind::trigger);
+    t->table.nested(sp::Kind::effect);
+    t->table.nested(sp::Kind::effect);
+    t->table.nested(sp::Kind::scripted);
+    CHECK((t->table.used() == 2 && t->table.nested_triggers() == 1 && t->table.nested_effects() == 2 &&
+          t->table.nested_scripted() == 1));
+    const sp::Slot& s = t->table.nth(0);
+    CHECK((s.key.load() == reinterpret_cast<std::uintptr_t>(&a) && s.calls.load() == 2 && s.ticks.load() == 400 &&
+          s.max.load() == 300 && s.caller.load() == 0x10 && s.kind.load() == 0));
+    // Another thread's table, summed by collect; main_ticks only from the main thread.
+    std::thread([&] {
+        sp::Thread* other = sp::this_thread();
+        if (other != nullptr) other->table.record(&a, sp::Kind::trigger, 1000, 0x40);
+    }).join();
+    const sp::Snapshot snap = sp::collect(GetCurrentThreadId());
+    CHECK((snap.threads == 2 && snap.roots.size() == 2 && snap.nested_effects == 2));
+    for (const sp::RootStat& r : snap.roots) {
+        if (r.block == &a) CHECK((r.calls == 3 && r.ticks == 1400 && r.max == 1000 && r.main_ticks == 400 && r.kind == sp::Kind::trigger));
+        if (r.block == &b) CHECK((r.calls == 1 && r.kind == sp::Kind::effect && r.caller == 0x30));
+    }
+    sp::clear_all();
+    CHECK((t->table.used() == 0 && t->table.nested_effects() == 0 && sp::collect(0).roots.empty()));
 }
+TEST_CASE("recorder: a full table only sums what does not fit", "[script_profiler_tests]") {
+    sp::Thread* t = sp::this_thread();
+    if (t == nullptr) return;
+    static char blocks[sp::ThreadTable::kLimit + 10];
+    for (std::uint32_t i = 0; i < sp::ThreadTable::kLimit + 10; ++i) t->table.record(&blocks[i], sp::Kind::trigger, 2, 0);
+    CHECK((t->table.used() == sp::ThreadTable::kLimit && t->table.dropped_calls() == 10 &&
+          t->table.dropped_ticks() == 20));
+    t->table.record(&blocks[0], sp::Kind::trigger, 2, 0);  // one it has still counts
+    CHECK(t->table.nth(0).calls.load() == 2);
+    sp::clear_all();
+}
+
 
 constexpr std::uintptr_t kEventVtable = 0x1400001000;
 constexpr std::uintptr_t kDecisionVtable = 0x1400002000;
 
-void owner_tests() {
+anvil_test::Sequence owner_tests_sequence() {
     sp::Vtables v;
     v.event = kEventVtable;
     v.decision = kDecisionVtable;
     v.church_aspect = 0x1400003000;
     v.scripted_trigger = 0x1400004000;
     const World w(kEventVtable, kDecisionVtable, v.church_aspect, v.scripted_trigger);
-    run("owners: an event's trigger and immediate, a decision's potential, nothing for a stranger", [&] {
+    co_yield "owners: an event's trigger and immediate, a decision's potential, nothing for a stranger";
+    anvil_test::guarded([&] {
         sp::Resolver r(v);
         const sp::Owner& t = r.owner_of(w.trigger(), sp::Kind::trigger);
-        CHECK(t.kind == sp::OwnerKind::event && t.name == "test_events.1" && std::string(t.role) == "trigger" &&
-              t.object == w.event);
+        CHECK((t.kind == sp::OwnerKind::event && t.name == "test_events.1" && std::string(t.role) == "trigger" &&
+              t.object == w.event));
         const sp::Owner& i = r.owner_of(w.immediate(), sp::Kind::effect);
-        CHECK(i.kind == sp::OwnerKind::event && std::string(i.role) == "immediate");
+        CHECK((i.kind == sp::OwnerKind::event && std::string(i.role) == "immediate"));
         CHECK(r.owner_of(w.trigger(), sp::Kind::effect).kind == sp::OwnerKind::event);  // cached by address
         const sp::Owner& d = r.owner_of(w.potential(), sp::Kind::trigger);
-        CHECK(d.kind == sp::OwnerKind::decision && d.name == "my_decision_with_a_long_name" &&
-              std::string(d.role) == "potential");
+        CHECK((d.kind == sp::OwnerKind::decision && d.name == "my_decision_with_a_long_name" &&
+              std::string(d.role) == "potential"));
         CHECK(r.owner_of(w.loose, sp::Kind::trigger).kind == sp::OwnerKind::none);
         const sp::Owner& a = r.owner_of(w.aspect_trigger(), sp::Kind::trigger);
-        CHECK(a.kind == sp::OwnerKind::church_aspect && a.name == "organised_through_bishops" && std::string(a.role) == "trigger");
+        CHECK((a.kind == sp::OwnerKind::church_aspect && a.name == "organised_through_bishops" && std::string(a.role) == "trigger"));
         // A scripted trigger as a root AND block, and a call of one through its own hook (address + 1).
         const sp::Owner& st = r.owner_of(w.scripted, sp::Kind::trigger);
-        CHECK(st.kind == sp::OwnerKind::scripted_trigger && st.name == "my_scripted" && std::string(st.role) == "trigger");
+        CHECK((st.kind == sp::OwnerKind::scripted_trigger && st.name == "my_scripted" && std::string(st.role) == "trigger"));
         // From the database, before any of the aspect's own blocks was seen.
         sp::Resolver fresh(v);
         CHECK(fresh.owner_of(w.aspect_child, sp::Kind::trigger).kind == sp::OwnerKind::none);
         fresh.retry_unowned();
         fresh.add_church_aspects(reinterpret_cast<std::uintptr_t>(w.aspect_db));
         const sp::Owner& child = fresh.owner_of(w.aspect_child, sp::Kind::trigger);
-        CHECK(child.kind == sp::OwnerKind::church_aspect && child.name == "organised_through_bishops" &&
-              std::string(child.role) == "trigger");
+        CHECK((child.kind == sp::OwnerKind::church_aspect && child.name == "organised_through_bishops" &&
+              std::string(child.role) == "trigger"));
         const sp::Owner& call = r.owner_of(w.scripted + 1, sp::Kind::scripted);
-        CHECK(call.kind == sp::OwnerKind::scripted_trigger && call.name == "my_scripted" && call.object == w.scripted &&
-              std::string(call.role).empty());
+        CHECK((call.kind == sp::OwnerKind::scripted_trigger && call.name == "my_scripted" && call.object == w.scripted &&
+              std::string(call.role).empty()));
         CHECK(r.owner_of(reinterpret_cast<void*>(0x20), sp::Kind::trigger).kind == sp::OwnerKind::none);  // unreadable
         sp::Resolver absent(sp::Vtables{});
         CHECK(absent.owner_of(w.trigger(), sp::Kind::trigger).kind == sp::OwnerKind::none);
     });
-    run("owners: an option and the mean_time_to_happen are found once their event is", [&] {
+    co_yield "owners: an option and the mean_time_to_happen are found once their event is";
+    anvil_test::guarded([&] {
         sp::Resolver r(v);
         CHECK(r.owner_of(w.option_effect(1), sp::Kind::effect).kind == sp::OwnerKind::none);
         CHECK(r.owner_of(w.trigger(), sp::Kind::trigger).kind == sp::OwnerKind::event);
         CHECK(r.owner_of(w.option_effect(1), sp::Kind::effect).kind == sp::OwnerKind::none);  // still the cached answer
         r.retry_unowned();
         const sp::Owner& o = r.owner_of(w.option_effect(1), sp::Kind::effect);
-        CHECK(o.kind == sp::OwnerKind::event_option && o.option == 2 && o.name == "test_events.1" &&
-              std::string(o.role) == "effect" && o.object == w.option[1]);
-        CHECK(std::string(r.owner_of(w.mtth_block(), sp::Kind::trigger).role) == "mean_time_to_happen" &&
-              std::string(r.owner_of(w.mtth_potential(), sp::Kind::trigger).role) == "mean_time_to_happen");
+        CHECK((o.kind == sp::OwnerKind::event_option && o.option == 2 && o.name == "test_events.1" &&
+              std::string(o.role) == "effect" && o.object == w.option[1]));
+        CHECK((std::string(r.owner_of(w.mtth_block(), sp::Kind::trigger).role) == "mean_time_to_happen" &&
+              std::string(r.owner_of(w.mtth_potential(), sp::Kind::trigger).role) == "mean_time_to_happen"));
         // Without reading memory only what is known is named.
         sp::Resolver cold(v);
         CHECK(cold.owner_of(w.trigger(), sp::Kind::trigger, false).kind == sp::OwnerKind::none);
     });
-    run("crash note: owners on a stack, innermost first, an option by its effect, nothing for strangers", [&] {
+    co_yield "crash note: owners on a stack, innermost first, an option by its effect, nothing for strangers";
+    anvil_test::guarded([&] {
         // A stack as the crashed thread's: the immediate block, a decision object, then an option's effect.
         std::uintptr_t stack[16] = {};
         stack[1] = reinterpret_cast<std::uintptr_t>(w.immediate());
@@ -524,8 +526,8 @@ void owner_tests() {
         const std::size_t event = note.find("\nevent test_events.1: immediate, trigger; option 2 effect\n");
         const std::size_t decision = note.find("\ndecision my_decision_with_a_long_name: potential\n");
         const std::size_t scripted = note.find("\nscripted_trigger my_scripted\n");
-        CHECK(event != std::string::npos && decision != std::string::npos && scripted != std::string::npos);
-        CHECK(event < decision && decision < scripted);
+        CHECK((event != std::string::npos && decision != std::string::npos && scripted != std::string::npos));
+        CHECK((event < decision && decision < scripted));
         CHECK(note.find("\ndecision ", decision + 1) == std::string::npos);  // one line for one decision
         if (event == std::string::npos || decision == std::string::npos) std::printf("    note: %s\n", note.c_str());
         // Values in the skipped range are not objects; an empty stack names none; the text is cut at capacity.
@@ -534,7 +536,8 @@ void owner_tests() {
         CHECK(std::string(out, sp::write_crash_note(v, 0, 0, 0, 0, out, sizeof(out))).find("none found") != std::string::npos);
         CHECK(sp::write_crash_note(v, 0, 0, rsp, high, out, 10) == 10);
     });
-    run("report: blocks merge by owner and role; blocks without an owner by caller in the CSV only", [&] {
+    co_yield "report: blocks merge by owner and role; blocks without an owner by caller in the CSV only";
+    anvil_test::guarded([&] {
         sp::Resolver r(v);
         r.owner_of(w.trigger(), sp::Kind::trigger);
         sp::Snapshot snap;
@@ -558,18 +561,18 @@ void owner_tests() {
         span.anvil_version = "1.22.0";
         span.game_build = kBuild;
         const sp::Report split = sp::make_report(snap, r, span, true);
-        CHECK(split.triggers.size() == 4 && split.effects.size() == 1 && split.root_calls == 25);
+        CHECK((split.triggers.size() == 4 && split.effects.size() == 1 && split.root_calls == 25));
         // Two uses of one scripted trigger are one row, by its name.
-        CHECK(split.scripted.size() == 1 && split.scripted[0].name == "my_scripted" && split.scripted[0].calls == 3 &&
-              split.scripted[0].ticks == 1000 && split.scripted[0].kind == sp::OwnerKind::scripted_trigger);
+        CHECK((split.scripted.size() == 1 && split.scripted[0].name == "my_scripted" && split.scripted[0].calls == 3 &&
+              split.scripted[0].ticks == 1000 && split.scripted[0].kind == sp::OwnerKind::scripted_trigger));
         const sp::Report merged = sp::make_report(snap, r, span, false);
         CHECK(merged.triggers.size() == 3);
         if (merged.triggers.size() != 3) return;
-        CHECK(merged.triggers[0].kind == sp::OwnerKind::none && merged.triggers[0].calls == 3 &&
-              merged.triggers[0].ticks == 6100 && merged.triggers[0].max == 5000);
-        CHECK(merged.triggers[1].kind == sp::OwnerKind::event && merged.triggers[1].role == "trigger");
-        CHECK(merged.triggers[2].role == "mean_time_to_happen" && merged.triggers[2].calls == 8 &&
-              merged.triggers[2].ticks == 1500 && merged.triggers[2].max == 300);
+        CHECK((merged.triggers[0].kind == sp::OwnerKind::none && merged.triggers[0].calls == 3 &&
+              merged.triggers[0].ticks == 6100 && merged.triggers[0].max == 5000));
+        CHECK((merged.triggers[1].kind == sp::OwnerKind::event && merged.triggers[1].role == "trigger"));
+        CHECK((merged.triggers[2].role == "mean_time_to_happen" && merged.triggers[2].calls == 8 &&
+              merged.triggers[2].ticks == 1500 && merged.triggers[2].max == 300));
         const std::string text = sp::csv(split);
         CHECK(text.rfind("# format=1 plugin=anvil-script-profiler version=1.22.0 build=eu4-1.37.5-steam-win64 "
                          "status=complete ",
@@ -595,9 +598,9 @@ void owner_tests() {
                 return p.label == label && (value.empty() || p.value == value);
             });
         };
-        CHECK(has("Start") && has("Measure 30 days") && !has("Stop"));
-        CHECK(has("Last measurement", "30 days (1719.3.18 to 1719.4.16), 0.0 s") && has("Saved to logs\\x.csv"));
-        CHECK(has("Triggers", "11 \xC2\xB5s in 21 calls") && has("Effects", "3.00 ms in 1 calls"));
+        CHECK((has("Start") && has("Measure 30 days") && !has("Stop")));
+        CHECK((has("Last measurement", "30 days (1719.3.18 to 1719.4.16), 0.0 s") && has("Saved to logs\\x.csv")));
+        CHECK((has("Triggers", "11 \xC2\xB5s in 21 calls") && has("Effects", "3.00 ms in 1 calls")));
         // Each list's rows are a table: a header, then owner, time, calls, mean and max.
         const auto columns = [&](const std::string& label, const std::vector<std::string>& cells, std::uint32_t state) {
             return std::any_of(rows.begin(), rows.end(), [&](const sp::PanelRow& p) {
@@ -606,35 +609,48 @@ void owner_tests() {
         };
         CHECK(columns("Owner", {"Time", "Calls", "Mean", "Max"}, 1));
         CHECK(columns("No owner found \xC2\xB7 trigger", {"6.10 \xC2\xB5s", "3", "2.03 \xC2\xB5s", "5.00 \xC2\xB5s"}, 0));
-        CHECK(has("Event test_events.1 \xC2\xB7 trigger") && !has("Event test_events.1 \xC2\xB7 mean_time_to_happen"));
-        CHECK(has("Event test_events.1 \xC2\xB7 immediate") && has("Scripted triggers", "1.00 \xC2\xB5s in 3 calls") &&
-              has("Scripted trigger my_scripted"));
+        CHECK((has("Event test_events.1 \xC2\xB7 trigger") && !has("Event test_events.1 \xC2\xB7 mean_time_to_happen")));
+        CHECK((has("Event test_events.1 \xC2\xB7 immediate") && has("Scripted triggers", "1.00 \xC2\xB5s in 3 calls") &&
+              has("Scripted trigger my_scripted")));
         st.measuring = true;
         st.multiplayer = true;
         st.days_so_far = 4;
         st.days_to_measure = 30;
         rows = sp::panel_rows(st, nullptr, en);
-        CHECK(has("Stop") && !has("Start") && has("State", "Measuring: 4 of 30 days, 0.0 s"));
+        CHECK((has("Stop") && !has("Start") && has("State", "Measuring: 4 of 30 days, 0.0 s")));
         CHECK(has("In multiplayer the measurement slows your game down, and every player waits for the slowest."));
         st = sp::PanelState{};
         rows = sp::panel_rows(st, nullptr, en);
-        CHECK(has("Load a game to measure.") && has("State", "Not measuring: nothing in the game is hooked.") &&
-              !has("Start"));
-        CHECK(sp::format_ms(0.0123) == "12 \xC2\xB5s" && sp::format_ms(0.00123) == "1.23 \xC2\xB5s" &&
+        CHECK((has("Load a game to measure.") && has("State", "Not measuring: nothing in the game is hooked.") &&
+              !has("Start")));
+        CHECK((sp::format_ms(0.0123) == "12 \xC2\xB5s" && sp::format_ms(0.00123) == "1.23 \xC2\xB5s" &&
               sp::format_ms(1534.0) == "1.53 s" &&
-              sp::format_count(1234567) == "1 234 567");
+              sp::format_count(1234567) == "1 234 567"));
     });
+    co_return 0;
 }
 
-void text_tests(const fs::path& source) {
-    run("texts: every text of the panel has every language with the same placeholders", [&] {
+ANVIL_SEQUENCE(owner_tests_steps, owner_tests_sequence(),
+    "owners: an event's trigger and immediate, a decision's potential, nothing for a stranger",
+    "owners: an option and the mean_time_to_happen are found once their event is",
+    "crash note: owners on a stack, innermost first, an option by its effect, nothing for strangers",
+    "report: blocks merge by owner and role; blocks without an owner by caller in the CSV only");
+TEST_CASE("owners: an event's trigger and immediate, a decision's potential, nothing for a stranger", "[script_profiler_tests]") { owner_tests_steps.step("owners: an event's trigger and immediate, a decision's potential, nothing for a stranger"); }
+TEST_CASE("owners: an option and the mean_time_to_happen are found once their event is", "[script_profiler_tests]") { owner_tests_steps.step("owners: an option and the mean_time_to_happen are found once their event is"); }
+TEST_CASE("crash note: owners on a stack, innermost first, an option by its effect, nothing for strangers", "[script_profiler_tests]") { owner_tests_steps.step("crash note: owners on a stack, innermost first, an option by its effect, nothing for strangers"); }
+TEST_CASE("report: blocks merge by owner and role; blocks without an owner by caller in the CSV only", "[script_profiler_tests]") { owner_tests_steps.step("report: blocks merge by owner and role; blocks without an owner by caller in the CSV only"); }
+
+
+anvil_test::Sequence text_tests_sequence(fs::path source) {
+    co_yield "texts: every text of the panel has every language with the same placeholders";
+    anvil_test::guarded([&] {
         std::size_t count = 0;
         const sp::TextEntry* entries = sp::text_entries(count);
         std::set<std::string> table;
         for (std::size_t i = 0; i < count; ++i) {
             CHECK(table.insert(entries[i].english).second);
             for (const char* tr : entries[i].translated) {
-                CHECK(tr != nullptr && *tr != '\0' && placeholders(tr) == placeholders(entries[i].english));
+                CHECK((tr != nullptr && *tr != '\0' && placeholders(tr) == placeholders(entries[i].english)));
             }
         }
         std::set<std::string> used;
@@ -652,16 +668,22 @@ void text_tests(const fs::path& source) {
             CHECK(used.contains(t));
         }
         const sp::Texts pl{sp::Lang::pl};
-        CHECK(std::string(pl("Stop")) == "Stop" && pl.f("Measure {0} days", {"30"}) == "Zmierz 30 dni");
+        CHECK((std::string(pl("Stop")) == "Stop" && pl.f("Measure {0} days", {"30"}) == "Zmierz 30 dni"));
     });
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(text_tests_steps, text_tests_sequence(fs::path(ANVIL_SOURCE_DIR)),
+    "texts: every text of the panel has every language with the same placeholders");
+TEST_CASE("texts: every text of the panel has every language with the same placeholders", "[script_profiler_tests]") { text_tests_steps.step("texts: every text of the panel has every language with the same placeholders"); }
+
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: anvil_script_profiler_tests <plugins folder> -userdir=<folder>\n");
-        return 2;
+        co_return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const fs::path plugins_dir = fs::absolute(argv[1]);
@@ -672,7 +694,7 @@ int main(int argc, char** argv) {
     }
     if (user.empty()) {
         std::printf("-userdir=<folder> is needed: the plugin writes its CSV files there\n");
-        return 2;
+        co_return 2;
     }
     std::error_code ignored;
     fs::remove_all(user / "logs", ignored);
@@ -680,9 +702,6 @@ int main(int argc, char** argv) {
     fs::remove_all(game_user / "logs", ignored);
     g_game_user = game_user.wstring();
     g_main_thread = GetCurrentThreadId();
-    recorder_tests();
-    owner_tests();
-    text_tests(fs::path(ANVIL_SOURCE_DIR));
 
     // As in the game, the image and the host outlive the plugin.
     FakeEu4& image = *new FakeEu4;
@@ -711,10 +730,11 @@ int main(int argc, char** argv) {
     const fs::path data = fs::temp_directory_path() / ("anvil-script-profiler-tests-" + std::to_string(GetCurrentProcessId()));
     AnvilPlugin* plugin = nullptr;
 
-    run("profiler plugin: symbols verify, it loads idle with no change and a hidden panel", [&] {
+    co_yield "profiler plugin: symbols verify, it loads idle with no change and a hidden panel";
+    anvil_test::guarded([&] {
         const auto dir = plugins_dir / "anvil-script-profiler";
         const auto parsed = load_manifest(dir);
-        CHECK(parsed.manifest && parsed.manifest->phase == Phase::Main && !parsed.manifest->affects_gameplay);
+        CHECK((parsed.manifest && parsed.manifest->phase == Phase::Main && !parsed.manifest->affects_gameplay));
         if (!parsed.manifest) return;
         // anvil-game first, as its required dependency: a stand-in that loads
         // mod-probe and publishes the session events through its handle below.
@@ -725,17 +745,17 @@ int main(int argc, char** argv) {
         CHECK(!laid_out.empty());
         if (laid_out.empty()) return;
         anvil::ResolvedPlugin* resolved = start.add(laid_out);
-        CHECK(resolved != nullptr && resolved->symbols.size() == 13);
+        CHECK((resolved != nullptr && resolved->symbols.size() == 13));
         if (resolved == nullptr) return;
         resolved->data_dir = data;
         start.make();
         CHECK(start.load(ANVIL_GAME_ID) != nullptr);
         AnvilPlugin* p = start.load("anvil-script-profiler");
-        CHECK(p != nullptr && changes.count(p->owner) == 0);
+        CHECK((p != nullptr && changes.count(p->owner) == 0));
         if (p == nullptr) return;
-        CHECK(g_title == "Script profiler" && g_shown == 0 && g_click != nullptr && g_event != nullptr);
+        CHECK((g_title == "Script profiler" && g_shown == 0 && g_click != nullptr && g_event != nullptr));
         // Hidden: no rows and no refresh until the modder shows the window.
-        CHECK(g_set_rows_calls == 0 && g_refresh_ms == 0);
+        CHECK((g_set_rows_calls == 0 && g_refresh_ms == 0));
         panel_event(ANVIL_PANEL_EVENT_SHOWN);
         CHECK_PANEL(row_labelled("Load a game to measure.") != nullptr && button("Start") == 0);
         CHECK(contains(log, "anvil-script-profiler: idle: no hooks until a profiling span starts in the panel (9 owner "
@@ -744,8 +764,7 @@ int main(int argc, char** argv) {
     });
     if (plugin == nullptr) {
         for (const auto& l : log) std::printf("    log: %s\n", l.c_str());
-        std::printf("%d checks, %d failed\n", g_checks, g_failures);
-        return 1;
+        co_return 1;
     }
 
     AnvilPlugin& game_plugin = *start.handle(ANVIL_GAME_ID);
@@ -801,7 +820,8 @@ int main(int argc, char** argv) {
         return out;
     };
 
-    run("profiler plugin: Start hooks the gate and the effect blocks, Stop removes them and writes the CSV", [&] {
+    co_yield "profiler plugin: Start hooks the gate and the effect blocks, Stop removes them and writes the CSV";
+    anvil_test::guarded([&] {
         session(ANVIL_GAME_SESSION_STARTED, 0);
         CHECK_PANEL(button("Start") != 0 && button("Measure 30 days") != 0);
         play();  // before the span: nothing is hooked, nothing recorded
@@ -813,7 +833,7 @@ int main(int argc, char** argv) {
                             "effect_execute and scripted_trigger_evaluate"));
         g_evaluated = g_executed = 0;
         play();
-        CHECK(g_evaluated == 15 && g_executed == 1);  // 5 x (trigger + nested), 2 potentials, the limit, the scripted, the aspect
+        CHECK((g_evaluated == 15 && g_executed == 1));  // 5 x (trigger + nested), 2 potentials, the limit, the scripted, the aspect
         day();
         day();
         // The days reach the panel at its REFRESH, not at each day.
@@ -829,9 +849,9 @@ int main(int argc, char** argv) {
         CHECK(!fs::exists(user / "logs"));  // the game's folder, not the command line's
         if (files.size() != 1) return;
         const std::string text = read_text(files[0]);
-        CHECK(text.find(" status=complete ") != std::string::npos && text.find(" days=2 ") != std::string::npos &&
+        CHECK((text.find(" status=complete ") != std::string::npos && text.find(" days=2 ") != std::string::npos &&
               text.find(" first_day=1719.3.15 last_day=1719.3.16 ") != std::string::npos &&
-              text.find(" threads=2 ") != std::string::npos && text.find(" nested_triggers=5 ") != std::string::npos);
+              text.find(" threads=2 ") != std::string::npos && text.find(" nested_triggers=5 ") != std::string::npos));
         CHECK(text.find(",event,test_events.1,,trigger,5,") != std::string::npos);
         CHECK(text.find(",decision,my_decision_with_a_long_name,,potential,2,") != std::string::npos);
         CHECK(text.find("effect,1,event,test_events.1,,immediate,1,") != std::string::npos);
@@ -848,7 +868,8 @@ int main(int argc, char** argv) {
         CHECK(g_evaluated == 15);  // the game's code runs as before
     });
 
-    run("profiler plugin: a Start whose hooks Anvil refuses leaves the next Start free to hook", [&] {
+    co_yield "profiler plugin: a Start whose hooks Anvil refuses leaves the next Start free to hook";
+    anvil_test::guarded([&] {
         // scripted_trigger_evaluate's bytes changed (another program patched them): its hook
         // fails after the gate's and the effect's were requested, so the group is aborted.
         const auto before = csv_files();
@@ -867,7 +888,8 @@ int main(int argc, char** argv) {
         }
     });
 
-    run("profiler plugin: Measure N days stops by itself; the setting changes N", [&] {
+    co_yield "profiler plugin: Measure N days stops by itself; the setting changes N";
+    anvil_test::guarded([&] {
         CHECK(plugin->record->settings().set_text(0, "3").applied);
         run_work();
         click("Measure 3 days");
@@ -882,7 +904,8 @@ int main(int argc, char** argv) {
         CHECK(csv_files().size() == 2);  // a second file, even within the same second
     });
 
-    run("profiler plugin: a load or leaving the session interrupts the span; the CSV says so", [&] {
+    co_yield "profiler plugin: a load or leaving the session interrupts the span; the CSV says so";
+    anvil_test::guarded([&] {
         Sleep(1100);  // the newest file sorts last
         click("Start");
         play();
@@ -892,12 +915,13 @@ int main(int argc, char** argv) {
         CHECK_PANEL(row_labelled("Interrupted: the game was loaded or left.") != nullptr);
         CHECK(any_starts(log, "anvil-script-profiler: profiling span ended (interrupted: the session ended): 1 days"));
         const auto files = csv_files();
-        CHECK(!files.empty() && read_text(files.back()).find(" status=interrupted_session ") != std::string::npos);
+        CHECK((!files.empty() && read_text(files.back()).find(" status=interrupted_session ") != std::string::npos));
         session(ANVIL_GAME_SESSION_STARTED, 1);
         CHECK_PANEL(row_labelled("In multiplayer the measurement slows your game down") != nullptr && button("Start") != 0);
     });
 
-    run("profiler plugin: a hidden window gets no rows; showing it fills them", [&] {
+    co_yield "profiler plugin: a hidden window gets no rows; showing it fills them";
+    anvil_test::guarded([&] {
         panel_event(ANVIL_PANEL_EVENT_HIDDEN);
         const int calls = g_set_rows_calls;
         const auto before = csv_files();
@@ -905,7 +929,7 @@ int main(int argc, char** argv) {
         play();
         day();
         panel_event(ANVIL_PANEL_EVENT_REFRESH);
-        CHECK(changes.count(plugin->owner) == 3 && g_set_rows_calls == calls);
+        CHECK((changes.count(plugin->owner) == 3 && g_set_rows_calls == calls));
         panel_event(ANVIL_PANEL_EVENT_SHOWN);
         CHECK_PANEL(g_set_rows_calls == calls + 1 && button("Stop") != 0 &&
                     row_labelled("State")->value.rfind("Measuring: 1 days", 0) == 0);
@@ -919,6 +943,20 @@ int main(int argc, char** argv) {
     if (g_failures) {
         for (const auto& l : log) std::printf("    log: %s\n", l.c_str());
     }
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "profiler plugin: symbols verify, it loads idle with no change and a hidden panel",
+    "profiler plugin: Start hooks the gate and the effect blocks, Stop removes them and writes the CSV",
+    "profiler plugin: a Start whose hooks Anvil refuses leaves the next Start free to hook",
+    "profiler plugin: Measure N days stops by itself; the setting changes N",
+    "profiler plugin: a load or leaving the session interrupts the span; the CSV says so",
+    "profiler plugin: a hidden window gets no rows; showing it fills them");
+TEST_CASE("profiler plugin: symbols verify, it loads idle with no change and a hidden panel", "[script_profiler_tests]") { main_steps.step("profiler plugin: symbols verify, it loads idle with no change and a hidden panel"); }
+TEST_CASE("profiler plugin: Start hooks the gate and the effect blocks, Stop removes them and writes the CSV", "[script_profiler_tests]") { main_steps.step("profiler plugin: Start hooks the gate and the effect blocks, Stop removes them and writes the CSV"); }
+TEST_CASE("profiler plugin: a Start whose hooks Anvil refuses leaves the next Start free to hook", "[script_profiler_tests]") { main_steps.step("profiler plugin: a Start whose hooks Anvil refuses leaves the next Start free to hook"); }
+TEST_CASE("profiler plugin: Measure N days stops by itself; the setting changes N", "[script_profiler_tests]") { main_steps.step("profiler plugin: Measure N days stops by itself; the setting changes N"); }
+TEST_CASE("profiler plugin: a load or leaving the session interrupts the span; the CSV says so", "[script_profiler_tests]") { main_steps.step("profiler plugin: a load or leaving the session interrupts the span; the CSV says so"); }
+TEST_CASE("profiler plugin: a hidden window gets no rows; showing it fills them", "[script_profiler_tests]") { main_steps.step("profiler plugin: a hidden window gets no rows; showing it fills them"); }
+

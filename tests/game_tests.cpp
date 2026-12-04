@@ -196,15 +196,16 @@ std::string version_dll_of(const fs::path& built, std::string_view version) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 3) {
         std::printf("usage: anvil_game_tests <anvil.exe> <version.dll>\n");
-        return 2;
+        co_return 2;
     }
     const std::string anvil = fs::path(argv[1]).make_preferred().string();
     const fs::path built_dll = fs::path(argv[2]).make_preferred();
 
-    run("host version: the installed version.dll's, this build's without one, or --host-version (#544)", [&] {
+    co_yield "host version: the installed version.dll's, this build's without one, or --host-version (#544)";
+    anvil_test::guarded([&] {
         const Game game;
         // Needs this build or newer: an older Anvil installed in the folder skips it.
         game.plugin("a-new", "anvil = \">=" + std::string(ANVIL_VERSION) + "\"\n");
@@ -212,9 +213,9 @@ int main(int argc, char** argv) {
 
         // No version.dll: this build's own version, and why.
         const GameReport none = game.check();
-        CHECK(none.host_source == HostVersionSource::Tool && none.host_version == ANVIL_VERSION);
+        CHECK((none.host_source == HostVersionSource::Tool && none.host_version == ANVIL_VERSION));
         CHECK(contains(none.host_note, "no version.dll in"));
-        CHECK(loaded(none) == "a-new,b-any" && none.exit_code == kExitOk);
+        CHECK((loaded(none) == "a-new,b-any" && none.exit_code == kExitOk));
         const std::string none_text = format_game_report(none, Format::Text);
         CHECK(contains(none_text, "plugins checked against Anvil " + std::string(ANVIL_VERSION) +
                                       ", the version of this anvil check: no version.dll in "));
@@ -225,13 +226,13 @@ int main(int argc, char** argv) {
         const auto image = TestImage().file();
         write(game.dir / "version.dll", std::string(image.begin(), image.end()));
         const GameReport foreign = game.check();
-        CHECK(foreign.host_source == HostVersionSource::Tool && foreign.host_version == ANVIL_VERSION);
-        CHECK(contains(foreign.host_note, "version.dll is not Anvil's") && loaded(foreign) == "a-new,b-any");
+        CHECK((foreign.host_source == HostVersionSource::Tool && foreign.host_version == ANVIL_VERSION));
+        CHECK((contains(foreign.host_note, "version.dll is not Anvil's") && loaded(foreign) == "a-new,b-any"));
 
         // This build's version.dll: its version resource.
         write(game.dir / "version.dll", read(built_dll));
         const GameReport same = game.check();
-        CHECK(same.host_source == HostVersionSource::VersionDll && same.host_version == ANVIL_VERSION && same.host_note.empty());
+        CHECK((same.host_source == HostVersionSource::VersionDll && same.host_version == ANVIL_VERSION && same.host_note.empty()));
         CHECK(loaded(same) == "a-new,b-any");
         CHECK(contains(format_game_report(same, Format::Text), "plugins checked against Anvil " + std::string(ANVIL_VERSION) +
                                                                    " (the version.dll installed in "));
@@ -239,14 +240,14 @@ int main(int argc, char** argv) {
         // An older Anvil installed: the plan is that Anvil's, as its loader decides.
         write(game.dir / "version.dll", version_dll_of(built_dll, "0.0.1"));
         const GameReport older = game.check();
-        CHECK(older.host_source == HostVersionSource::VersionDll && older.host_version == "0.0.1");
-        CHECK(loaded(older) == "b-any" && skipped_for(older, "a-new", "0.0.1") && older.exit_code == kExitProblems);
+        CHECK((older.host_source == HostVersionSource::VersionDll && older.host_version == "0.0.1"));
+        CHECK((loaded(older) == "b-any" && skipped_for(older, "a-new", "0.0.1") && older.exit_code == kExitProblems));
         CHECK(contains(format_game_report(older, Format::Json), "\"host\": {\"version\": \"0.0.1\", \"source\": \"version.dll\"},"));
 
         // An Anvil version.dll without a version: this build's, with that reason.
         write(game.dir / "version.dll", version_dll_of(built_dll, ""));
         const GameReport unnamed = game.check();
-        CHECK(unnamed.host_source == HostVersionSource::Tool && unnamed.host_version == ANVIL_VERSION);
+        CHECK((unnamed.host_source == HostVersionSource::Tool && unnamed.host_version == ANVIL_VERSION));
         CHECK(contains(unnamed.host_note, "names no version"));
 
         // --host-version overrides the installed version.dll.
@@ -258,38 +259,39 @@ int main(int argc, char** argv) {
         options.build_of = [sha](std::string_view actual) -> const char* { return actual == sha ? "test-build" : nullptr; };
         options.host_version = Version::parse(ANVIL_VERSION);
         const GameReport chosen = check_game(options);
-        CHECK(chosen.host_source == HostVersionSource::Option && chosen.host_version == ANVIL_VERSION);
+        CHECK((chosen.host_source == HostVersionSource::Option && chosen.host_version == ANVIL_VERSION));
         CHECK(loaded(chosen) == "a-new,b-any");
         CHECK(contains(format_game_report(chosen, Format::Text), " (--host-version)\n"));
 
         // anvil.exe: the option, and its usage errors.
         const std::string at = " --user-dir " + quoted(game.user);
         const Run installed = run_anvil(anvil, "check --game " + quoted(game.dir) + at);
-        CHECK(installed.exit_code == 1 && contains(installed.out, "plugins checked against Anvil 0.0.1 (the version.dll installed in "));
+        CHECK((installed.exit_code == 1 && contains(installed.out, "plugins checked against Anvil 0.0.1 (the version.dll installed in ")));
         const Run picked = run_anvil(anvil, "check --game " + quoted(game.dir) + at + " --host-version " + ANVIL_VERSION + " --format json");
-        CHECK(picked.exit_code == 0 && contains(picked.out, "\"source\": \"option\""));
+        CHECK((picked.exit_code == 0 && contains(picked.out, "\"source\": \"option\"")));
         const Run picked_eq = run_anvil(anvil, "check --game " + quoted(game.dir) + at + " --host-version=0.0.2");
-        CHECK(picked_eq.exit_code == 1 && contains(picked_eq.out, "Anvil 0.0.2 (--host-version)"));
+        CHECK((picked_eq.exit_code == 1 && contains(picked_eq.out, "Anvil 0.0.2 (--host-version)")));
         CHECK(run_anvil(anvil, "check --game " + quoted(game.dir) + " --host-version").exit_code == 2);
         CHECK(run_anvil(anvil, "check --game " + quoted(game.dir) + " --host-version one").exit_code == 2);
         CHECK(run_anvil(anvil, "check " + quoted(game.dir) + " --host-version 1.0.0").exit_code == 2);
         CHECK(contains(run_anvil(anvil, "--help").out, "[--host-version <x.y.z>]"));
     });
 
-    run("a game folder without plugins is fine, one that is not a game folder cannot be checked", [&] {
+    co_yield "a game folder without plugins is fine, one that is not a game folder cannot be checked";
+    anvil_test::guarded([&] {
         const Game game;
         const GameReport empty = game.check();
-        CHECK(empty.exit_code == kExitOk && empty.plugins.empty() && empty.plan.load.empty() && empty.plan.skipped.empty());
-        CHECK(empty.exe_build == "test-build" && empty.plan.enabled);
+        CHECK((empty.exit_code == kExitOk && empty.plugins.empty() && empty.plan.load.empty() && empty.plan.skipped.empty()));
+        CHECK((empty.exe_build == "test-build" && empty.plan.enabled));
 
         CHECK(game.check(game.root / "missing").exit_code == kExitCannotCheck);
         fs::create_directories(game.root / "no-exe" / "anvil");
         const GameReport no_exe = game.check(game.root / "no-exe");
-        CHECK(no_exe.exit_code == kExitCannotCheck && contains(no_exe.cannot_check, "no eu4.exe in"));
+        CHECK((no_exe.exit_code == kExitCannotCheck && contains(no_exe.cannot_check, "no eu4.exe in")));
         fs::create_directories(game.root / "no-anvil");
         write(game.root / "no-anvil" / "eu4.exe", "MZ");
         const GameReport no_anvil = game.check(game.root / "no-anvil");
-        CHECK(no_anvil.exit_code == kExitCannotCheck && contains(no_anvil.cannot_check, "no anvil folder in"));
+        CHECK((no_anvil.exit_code == kExitCannotCheck && contains(no_anvil.cannot_check, "no anvil folder in")));
         fs::create_directories(game.root / "bad-exe" / "anvil");
         write(game.root / "bad-exe" / "eu4.exe", "not a pe file");
         CHECK(game.check(game.root / "bad-exe").exit_code == kExitCannotCheck);
@@ -298,7 +300,8 @@ int main(int argc, char** argv) {
         CHECK(game.check().exit_code == kExitOk);
     });
 
-    run("plugins are resolved as at start-up: order, skips and their reasons", [&] {
+    co_yield "plugins are resolved as at start-up: order, skips and their reasons";
+    anvil_test::guarded([&] {
         const Game game;
         game.plugin("a-core", "", symbols("test-build"), "early");
         game.plugin("b-user", requires_plugin("a-core"), symbols("test-build"));
@@ -320,95 +323,98 @@ int main(int argc, char** argv) {
         const GameReport r = game.check();
         CHECK(r.exit_code == kExitProblems);
         CHECK(loaded(r) == "a-core,b-user,c-plain");  // early first, then main by id
-        CHECK(r.plan.load[0].manifest->phase == Phase::Early && r.plan.load[1].manifest->phase == Phase::Main &&
-              r.plan.load[0].manifest->version.to_string() == "1.0.0");
+        CHECK((r.plan.load[0].manifest->phase == Phase::Early && r.plan.load[1].manifest->phase == Phase::Main &&
+              r.plan.load[0].manifest->version.to_string() == "1.0.0"));
         CHECK(r.plugins[static_cast<size_t>(r.plan.load[0].local)].folder == "a-core");
         CHECK(skipped_for(r, "d-stale", "symbols.toml is for build other-build, the game is test-build"));
         CHECK(skipped_for(r, "e-conflict", "conflicts with a-core 1.0.0; disable one of them"));
         CHECK(skipped_for(r, "f-needs-d", "requires plugin 'd-stale'"));
         CHECK(skipped_for(r, "g-off", "disabled in anvil.toml", true));
         CHECK(skipped_for(r, "h-no-entry", "entry h-no-entry.dll not found"));
-        CHECK(skipped_for(r, "k-one", "cycle") && skipped_for(r, "k-two", "cycle"));
+        CHECK((skipped_for(r, "k-one", "cycle") && skipped_for(r, "k-two", "cycle")));
         CHECK(skipped_for(r, "m-bad-symbol", "(EU4 updated or eu4.exe modified?)"));
         CHECK(skipped_for(r, "i-broken", "bogus"));
         CHECK(skipped_for(r, "not-a-plugin", "plugin.toml"));
         CHECK(r.plugins.size() == 13);  // folders only, in discovery order
-        CHECK(status_of(r, "a-core") == "loaded" && status_of(r, "g-off") == "disabled" && status_of(r, "d-stale") == "skipped");
+        CHECK((status_of(r, "a-core") == "loaded" && status_of(r, "g-off") == "disabled" && status_of(r, "d-stale") == "skipped"));
         // The plugins' own problems are reported at their lines, and nothing is written into the game folder.
         const GamePlugin* stale = plugin_of(r, "d-stale");
-        CHECK(stale->report.exit_code == kExitProblems && !stale->report.problems.empty() && stale->report.lock.empty());
+        CHECK((stale->report.exit_code == kExitProblems && !stale->report.problems.empty() && stale->report.lock.empty()));
         CHECK(!fs::exists(game.dir / "anvil" / "plugins" / "a-core" / "symbols.lock"));
         CHECK(plugin_of(r, "a-core")->report.exit_code == kExitOk);
-        CHECK(plugin_of(r, "i-broken")->report.problems.size() == 1 && plugin_of(r, "i-broken")->report.problems[0].line == 8);
+        CHECK((plugin_of(r, "i-broken")->report.problems.size() == 1 && plugin_of(r, "i-broken")->report.problems[0].line == 8));
         CHECK(plugin_of(r, "not-a-plugin")->report.problems.size() == 1);
         CHECK(r.plan.skipped.size() == 10);
         // The same folder on a second run gives the same answer.
         const GameReport again = game.check();
-        CHECK(loaded(again) == loaded(r) && again.plan.skipped.size() == r.plan.skipped.size());
+        CHECK((loaded(again) == loaded(r) && again.plan.skipped.size() == r.plan.skipped.size()));
     });
 
-    run("what the player disabled does not make the check fail", [&] {
+    co_yield "what the player disabled does not make the check fail";
+    anvil_test::guarded([&] {
         const Game game;
         game.plugin("a-ok");
         game.plugin("b-stale", "", symbols("other-build"));
         CHECK(game.check().exit_code == kExitProblems);
         game.settings("disabled_plugins = [\"b-stale\"]\n");
         const GameReport disabled = game.check();
-        CHECK(disabled.exit_code == kExitOk && loaded(disabled) == "a-ok");
-        CHECK(!plugin_of(disabled, "b-stale")->report.problems.empty() && turned_off(disabled, *plugin_of(disabled, "b-stale")));
+        CHECK((disabled.exit_code == kExitOk && loaded(disabled) == "a-ok"));
+        CHECK((!plugin_of(disabled, "b-stale")->report.problems.empty() && turned_off(disabled, *plugin_of(disabled, "b-stale"))));
         game.settings("enabled = false\n");
         const GameReport off = game.check();
-        CHECK(off.exit_code == kExitOk && !off.plan.enabled && off.plan.load.empty() && off.plan.skipped.size() == 2);
+        CHECK((off.exit_code == kExitOk && !off.plan.enabled && off.plan.load.empty() && off.plan.skipped.size() == 2));
         CHECK(skipped_for(off, "a-ok", "enabled = false", true));
         // A broken anvil.toml loads no plugin (K3, #537): a problem here, with its line.
         game.settings("enabled = [\n");
         const GameReport broken = game.check();
-        CHECK(broken.exit_code == kExitProblems && broken.problems.size() == 1 && broken.problems[0].line != 0);
-        CHECK(contains(broken.problems[0].file, "anvil.toml") && !broken.plan.enabled && broken.plan.load.empty());
+        CHECK((broken.exit_code == kExitProblems && broken.problems.size() == 1 && broken.problems[0].line != 0));
+        CHECK((contains(broken.problems[0].file, "anvil.toml") && !broken.plan.enabled && broken.plan.load.empty()));
         CHECK(contains(broken.problems[0].message, "loads no plugin"));
         CHECK(skipped_for(broken, "a-ok", "anvil.toml cannot be read (line 1)", true));
         // A list of the wrong type is the same error, at the key's line: b-stale would load again otherwise.
         game.settings("# the player's\ndisabled_plugins = \"b-stale\"\n");
         const GameReport wrong = game.check();
-        CHECK(wrong.exit_code == kExitProblems && wrong.problems.size() == 1 && wrong.problems[0].line == 2);
-        CHECK(!wrong.plan.enabled && wrong.plan.load.empty() && skipped_for(wrong, "a-ok", "(line 2)", true));
+        CHECK((wrong.exit_code == kExitProblems && wrong.problems.size() == 1 && wrong.problems[0].line == 2));
+        CHECK((!wrong.plan.enabled && wrong.plan.load.empty() && skipped_for(wrong, "a-ok", "(line 2)", true)));
         game.settings("disabled_plugins = [\"b-stale\", 3]\n");
         CHECK(game.check().plan.load.empty());
     });
 
-    run("overlapping code ranges of plugins that load together are warnings", [&] {
+    co_yield "overlapping code ranges of plugins that load together are warnings";
+    anvil_test::guarded([&] {
         const Game game;
         game.plugin("a-first", "", symbols("test-build"));
         game.plugin("b-same", "", symbols("test-build", "same_function"));  // the same range: a chain
         game.plugin("c-inside", "", symbols("test-build", "tail", 0x1005, "00 00 C3"));
         game.plugin("d-apart", "", symbols("test-build", "elsewhere", 0x1010, "48 8B 05 F1 1F 00 00"));
         const GameReport r = game.check();
-        CHECK(r.exit_code == kExitOk && loaded(r) == "a-first,b-same,c-inside,d-apart");
+        CHECK((r.exit_code == kExitOk && loaded(r) == "a-first,b-same,c-inside,d-apart"));
         CHECK(r.warnings.size() == 2);  // a-first/c-inside and b-same/c-inside
-        CHECK(r.warnings[0].plugin == "a-first" && r.warnings[0].other == "c-inside" && r.warnings[0].line == 3);
+        CHECK((r.warnings[0].plugin == "a-first" && r.warnings[0].other == "c-inside" && r.warnings[0].line == 3));
         CHECK(contains(r.warnings[0].message, "symbol speed_object (rva 0x1000, 8 byte(s)) overlaps symbol tail of plugin c-inside"));
-        CHECK(contains(r.warnings[0].file, "a-first") && contains(r.warnings[0].file, "symbols.toml"));
-        CHECK(r.warnings[1].plugin == "b-same" && r.warnings[1].other == "c-inside");
+        CHECK((contains(r.warnings[0].file, "a-first") && contains(r.warnings[0].file, "symbols.toml")));
+        CHECK((r.warnings[1].plugin == "b-same" && r.warnings[1].other == "c-inside"));
 
         // The same address with fewer verified bytes is a chain too: the length is not what a plugin changes.
         const Game shorter;
         shorter.plugin("a-first", "", symbols("test-build"));
         shorter.plugin("b-shorter", "", symbols("test-build", "shorter", 0x1000, "4A 8B 81 18"));
         const GameReport chain = shorter.check();
-        CHECK(chain.exit_code == kExitOk && loaded(chain) == "a-first,b-shorter" && chain.warnings.empty());
+        CHECK((chain.exit_code == kExitOk && loaded(chain) == "a-first,b-shorter" && chain.warnings.empty()));
 
         // A plugin that is skipped overlaps nothing.
         game.plugin("c-inside", conflicts_with("a-first"), symbols("test-build", "tail", 0x1005, "00 00 C3"));
         const GameReport skipped = game.check();
-        CHECK(skipped.warnings.empty() && skipped_for(skipped, "c-inside", "conflicts with a-first"));
+        CHECK((skipped.warnings.empty() && skipped_for(skipped, "c-inside", "conflicts with a-first")));
         // Overlaps within one plugin are its own business.
         const Game alone;
         alone.plugin("e-self", "", "build = \"test-build\"\n\n[symbol.one]\nrva = 0x1000\nbytes = \"4A 8B 81 18\"\nmemory = \"code\"\n"
                                   "\n[symbol.two]\nrva = 0x1002\nbytes = \"81 18 04 00\"\nmemory = \"code\"\n");
-        CHECK(alone.check().warnings.empty() && alone.check().exit_code == kExitOk);
+        CHECK((alone.check().warnings.empty() && alone.check().exit_code == kExitOk));
     });
 
-    run("plugins in mods: approved, pending, conflicting, shadowed and invalid ones with their reasons", [&] {
+    co_yield "plugins in mods: approved, pending, conflicting, shadowed and invalid ones with their reasons";
+    anvil_test::guarded([&] {
         Game game;
         game.plugin("a-local");
         game.plugin("z-needs-mod", requires_plugin("m-approved"));
@@ -426,33 +432,33 @@ int main(int argc, char** argv) {
             }
             return nullptr;
         };
-        CHECK(r.inventory.playset.found && r.inventory.playset.mods.size() == 2 && r.mod_plugins.size() == 6 && r.mod_warnings.empty());
+        CHECK((r.inventory.playset.found && r.inventory.playset.mods.size() == 2 && r.mod_plugins.size() == 6 && r.mod_warnings.empty()));
         CHECK(loaded(r) == "a-local,m-approved,z-needs-mod");
         const GameModPlugin* approved = mod_plugin("m-approved", "Mod One");
-        CHECK(approved->state == ModPluginState::Approved && status_of(r, *approved) == "loaded" && !approved->copy_missing);
+        CHECK((approved->state == ModPluginState::Approved && status_of(r, *approved) == "loaded" && !approved->copy_missing));
         CHECK(contains(approved->loads_from, "/anvil/data/anvil/approved/m-approved/" + approved->hash));
-        CHECK(approved->approved_hash == approved->hash && approved->approved_version == "1.0.0" && approved->workshop_id.empty());
-        CHECK(approved->report.manifest && approved->report.manifest->folder.wstring().find(L"approved") != std::wstring::npos);
-        CHECK(mod_plugin("m-pending", "Mod One")->state == ModPluginState::Pending && status_of(r, *mod_plugin("m-pending", "Mod One")) == "skipped");
+        CHECK((approved->approved_hash == approved->hash && approved->approved_version == "1.0.0" && approved->workshop_id.empty()));
+        CHECK((approved->report.manifest && approved->report.manifest->folder.wstring().find(L"approved") != std::wstring::npos));
+        CHECK((mod_plugin("m-pending", "Mod One")->state == ModPluginState::Pending && status_of(r, *mod_plugin("m-pending", "Mod One")) == "skipped"));
         CHECK(mod_plugin("a-local", "Mod One")->state == ModPluginState::Shadowed);
-        CHECK(mod_plugin("m-twice", "Mod One")->state == ModPluginState::Conflict && mod_plugin("m-twice", "Mod Two")->others[0] == "Mod One");
+        CHECK((mod_plugin("m-twice", "Mod One")->state == ModPluginState::Conflict && mod_plugin("m-twice", "Mod Two")->others[0] == "Mod One"));
         CHECK(mod_plugin("Bad", "Mod Two")->state == ModPluginState::Invalid);
         CHECK(r.exit_code == kExitProblems);  // the invalid one; the others wait for the player
 
         const std::string text = format_game_report(r, Format::Text);
         CHECK(contains(text, "plugins in mods (6, 2 enabled mod(s) in "));
         CHECK(contains(text, "  m-approved 1.0.0 in mod 'Mod One' (local mod): approved; approved on "));
-        CHECK(contains(text, " (loads)\n") && contains(text, "  m-pending 1.0.0 in mod 'Mod One' (local mod): pending; waiting for approval"));
+        CHECK((contains(text, " (loads)\n") && contains(text, "  m-pending 1.0.0 in mod 'Mod One' (local mod): pending; waiting for approval")));
         CHECK(contains(text, "  2. m-approved 1.0.0 (main) from mod 'Mod One'\n"));
         CHECK(contains(text, ", 6 in mods (3 waiting for the player): 1 problem(s)\n"));
         const std::string json = format_game_report(r, Format::Json);
-        CHECK(contains(json, "\"mods\": {\"user_dir\": ") && contains(json, "\"dlc_load\": true, \"enabled\": 2, \"warnings\": []},"));
-        CHECK(contains(json, "\"mod_plugins\": [\n    {\n      \"id\": ") && contains(json, "\"state\": \"conflict\""));
+        CHECK((contains(json, "\"mods\": {\"user_dir\": ") && contains(json, "\"dlc_load\": true, \"enabled\": 2, \"warnings\": []},")));
+        CHECK((contains(json, "\"mod_plugins\": [\n    {\n      \"id\": ") && contains(json, "\"state\": \"conflict\"")));
         CHECK(contains(json, "\"phase\": \"main\", \"folder\": \"\", \"mod\": \"Mod One\"}"));
         CHECK(contains(json, "\"approved\": {\"version\": \"1.0.0\", \"hash\": \"" + approved->hash + "\", \"date\": \""));
-        CHECK(contains(json, "\"workshop_id\": null") && contains(json, "\"approved\": null"));
+        CHECK((contains(json, "\"workshop_id\": null") && contains(json, "\"approved\": null")));
         const std::string github = format_game_report(r, Format::Github);
-        CHECK(contains(github, "::error file=") && contains(github, "Mod Two/anvil/Bad/plugin.toml,title=anvil check::Bad in mod"));
+        CHECK((contains(github, "::error file=") && contains(github, "Mod Two/anvil/Bad/plugin.toml,title=anvil check::Bad in mod")));
 
         fs::remove_all(game.user / "mod" / "Mod Two" / "anvil" / "Bad");
         CHECK(game.check().exit_code == kExitOk);
@@ -460,12 +466,13 @@ int main(int argc, char** argv) {
         // Disabled in anvil.toml: listed as such, and what needs it is skipped.
         game.settings("disabled_plugins = [\"m-approved\"]\n");
         r = game.check();
-        CHECK(status_of(r, *mod_plugin("m-approved", "Mod One")) == "disabled" && skipped_for(r, "m-approved", "disabled in anvil.toml", true));
-        CHECK(skipped_for(r, "z-needs-mod", "m-approved") && r.exit_code == kExitProblems);
+        CHECK((status_of(r, *mod_plugin("m-approved", "Mod One")) == "disabled" && skipped_for(r, "m-approved", "disabled in anvil.toml", true)));
+        CHECK((skipped_for(r, "z-needs-mod", "m-approved") && r.exit_code == kExitProblems));
         CHECK(contains(format_game_report(r, Format::Text), "  m-approved from mod 'Mod One' (disabled): disabled in anvil.toml\n"));
     });
 
-    run("plugins in mods: an update loads the approved copy; a missing copy is reported, not made", [&] {
+    co_yield "plugins in mods: an update loads the approved copy; a missing copy is reported, not made";
+    anvil_test::guarded([&] {
         Game game;
         const fs::path folder = game.mod_plugin("M", "p");
         CHECK(game.approve("p", "M"));
@@ -474,20 +481,21 @@ int main(int argc, char** argv) {
         const fs::path copy = approved_copy(game.dir / "anvil", "p", hash);
         write(folder / "p.dll", "MZ new");  // Steam updates the mod
         r = game.check();
-        CHECK(r.mod_plugins[0].state == ModPluginState::UpdatePending && status_of(r, r.mod_plugins[0]) == "loaded" && loaded(r) == "p");
-        CHECK(r.mod_plugins[0].hash != hash && r.mod_plugins[0].approved_hash == hash && r.exit_code == kExitOk);
-        CHECK(r.mod_plugins[0].report.manifest && r.mod_plugins[0].report.manifest->folder == copy);
+        CHECK((r.mod_plugins[0].state == ModPluginState::UpdatePending && status_of(r, r.mod_plugins[0]) == "loaded" && loaded(r) == "p"));
+        CHECK((r.mod_plugins[0].hash != hash && r.mod_plugins[0].approved_hash == hash && r.exit_code == kExitOk));
+        CHECK((r.mod_plugins[0].report.manifest && r.mod_plugins[0].report.manifest->folder == copy));
 
         write(folder / "p.dll", "MZ M");  // back to the approved files, without the copy
         fs::remove_all(copy);
         r = game.check();
-        CHECK(r.mod_plugins[0].state == ModPluginState::Approved && r.mod_plugins[0].copy_missing && loaded(r) == "p");
-        CHECK(r.mod_plugins[0].report.manifest && r.mod_plugins[0].report.manifest->folder == folder);
+        CHECK((r.mod_plugins[0].state == ModPluginState::Approved && r.mod_plugins[0].copy_missing && loaded(r) == "p"));
+        CHECK((r.mod_plugins[0].report.manifest && r.mod_plugins[0].report.manifest->folder == folder));
         CHECK(!fs::exists(copy));
         CHECK(contains(format_game_report(r, Format::Json), "\"copy_missing\": true"));
     });
 
-    run("plugin inventory: every folder, checked once, and the approved copies that may load", [&] {
+    co_yield "plugin inventory: every folder, checked once, and the approved copies that may load";
+    anvil_test::guarded([&] {
         Game game;
         game.plugin("a-local", "", symbols("test-build"));
         write(game.dir / "anvil" / "plugins" / "broken" / "plugin.toml", "id = ");
@@ -495,21 +503,21 @@ int main(int argc, char** argv) {
         CHECK(game.approve("p", "M"));
         GameReport r = game.check();
         const PluginInventory& inv = r.inventory;
-        CHECK(inv.local.size() == 2 && inv.local[0].id == "a-local" && inv.local[1].id == "broken");
-        CHECK(inv.local[0].check.loadable() && inv.local[0].check.verified && inv.local[0].check.symbols.has_value());
-        CHECK(!inv.local[1].check.loadable() && !inv.local[1].check.manifest.manifest);
-        CHECK((inv.local_ids() == std::set<std::string>{"a-local", "broken"}) && inv.installed("p") && !inv.installed("q"));
-        CHECK(inv.mods.size() == 1 && inv.mods[0].found.id == "p" && inv.mods[0].check.loadable());
+        CHECK((inv.local.size() == 2 && inv.local[0].id == "a-local" && inv.local[1].id == "broken"));
+        CHECK((inv.local[0].check.loadable() && inv.local[0].check.verified && inv.local[0].check.symbols.has_value()));
+        CHECK((!inv.local[1].check.loadable() && !inv.local[1].check.manifest.manifest));
+        CHECK(((inv.local_ids() == std::set<std::string>{"a-local", "broken"}) && inv.installed("p") && !inv.installed("q")));
+        CHECK((inv.mods.size() == 1 && inv.mods[0].found.id == "p" && inv.mods[0].check.loadable()));
         // The copy has the mod's own hash: the folder's check stands for it.
         const std::string hash = inv.mods[0].found.hash;
-        CHECK(inv.copies.size() == 1 && inv.copies[0].name == hash && !inv.copies[0].check && inv.copy_exists("p", hash));
+        CHECK((inv.copies.size() == 1 && inv.copies[0].name == hash && !inv.copies[0].check && inv.copy_exists("p", hash)));
 
         // An update waits: the copy that still loads is checked on its own.
         write(folder / "p.dll", "MZ new");
         write(folder / "plugin.toml", "id = ");
         r = game.check();
-        CHECK(r.inventory.copies.size() == 1 && r.inventory.copies[0].check && r.inventory.copies[0].check->loadable());
-        CHECK(!r.inventory.mods[0].check.loadable() && loaded(r) == "a-local,p");
+        CHECK((r.inventory.copies.size() == 1 && r.inventory.copies[0].check && r.inventory.copies[0].check->loadable()));
+        CHECK((!r.inventory.mods[0].check.loadable() && loaded(r) == "a-local,p"));
         CHECK(r.mod_plugins[0].state == ModPluginState::UpdatePending);
 
         // An unfinished copy (a name starting with '.') is never checked, and the next start removes it.
@@ -517,31 +525,33 @@ int main(int argc, char** argv) {
         r = game.check();
         const auto partial = std::find_if(r.inventory.copies.begin(), r.inventory.copies.end(),
                                           [](const InventoryCopy& c) { return c.name == ".partial"; });
-        CHECK(partial != r.inventory.copies.end() && !partial->check);
-        CHECK(r.plan.writes.remove.size() == 1 && r.plan.writes.remove[0].filename() == ".partial");
+        CHECK((partial != r.inventory.copies.end() && !partial->check));
+        CHECK((r.plan.writes.remove.size() == 1 && r.plan.writes.remove[0].filename() == ".partial"));
         CHECK(contains(format_game_report(r, Format::Json), "\"remove\": [\""));
     });
 
-    run("plugins in mods: a dlc_load.json or trust.toml that does not parse is a problem", [&] {
+    co_yield "plugins in mods: a dlc_load.json or trust.toml that does not parse is a problem";
+    anvil_test::guarded([&] {
         Game game;
         game.mod_plugin("M", "p");
         write(game.user / "dlc_load.json", "{");
         GameReport r = game.check();
-        CHECK(r.exit_code == kExitProblems && r.mod_plugins.empty() && r.problems.size() == 1);
-        CHECK(contains(r.problems[0].file, "dlc_load.json") && contains(r.problems[0].message, "no plugins from mods"));
+        CHECK((r.exit_code == kExitProblems && r.mod_plugins.empty() && r.problems.size() == 1));
+        CHECK((contains(r.problems[0].file, "dlc_load.json") && contains(r.problems[0].message, "no plugins from mods")));
         game.mod_plugin("M", "p");
         write(game.dir / "anvil" / "trust.toml", "[[plugin]]\nid = 1\n");
         r = game.check();
-        CHECK(r.exit_code == kExitProblems && r.problems.size() == 1 && r.problems[0].line == 2);
-        CHECK(contains(r.problems[0].message, "approves no plugin from a mod") && r.mod_plugins[0].state == ModPluginState::Pending);
+        CHECK((r.exit_code == kExitProblems && r.problems.size() == 1 && r.problems[0].line == 2));
+        CHECK((contains(r.problems[0].message, "approves no plugin from a mod") && r.mod_plugins[0].state == ModPluginState::Pending));
         fs::remove(game.dir / "anvil" / "trust.toml");
         write(game.user / "mod" / "M.mod", "name=\"M\"\n");
         r = game.check();
-        CHECK(r.mod_warnings.size() == 1 && contains(r.mod_warnings[0], "mod mod/M.mod: the descriptor has no path"));
-        CHECK(r.exit_code == kExitOk && contains(format_game_report(r, Format::Text), "warning: mod mod/M.mod: the descriptor has no path"));
+        CHECK((r.mod_warnings.size() == 1 && contains(r.mod_warnings[0], "mod mod/M.mod: the descriptor has no path")));
+        CHECK((r.exit_code == kExitOk && contains(format_game_report(r, Format::Text), "warning: mod mod/M.mod: the descriptor has no path")));
     });
 
-    run("output formats", [&] {
+    co_yield "output formats";
+    anvil_test::guarded([&] {
         const Game game;
         game.plugin("a-core", "", symbols("test-build"));
         game.plugin("b-tail", "", symbols("test-build", "tail", 0x1005, "00 00 C3"));
@@ -570,33 +580,34 @@ int main(int argc, char** argv) {
         CHECK(!contains(github, "e-off is skipped"));
 
         const std::string json = format_game_report(r, Format::Json);
-        CHECK(contains(json, "\"result\": \"problems\"") && contains(json, "\"exit_code\": 1"));
-        CHECK(contains(json, "\"game\": {\"folder\": ") && contains(json, "\"exe\": {\"name\": \"eu4.exe\", \"sha256\": \"" + game.exe_sha256));
+        CHECK((contains(json, "\"result\": \"problems\"") && contains(json, "\"exit_code\": 1")));
+        CHECK((contains(json, "\"game\": {\"folder\": ") && contains(json, "\"exe\": {\"name\": \"eu4.exe\", \"sha256\": \"" + game.exe_sha256)));
         CHECK(contains(json, "\"build\": \"test-build\"}"));
         CHECK(contains(json, "\"anvil_toml\": {\"enabled\": true, \"disabled_plugins\": [\"e-off\"], \"trusted_list\": false, \"warnings\": []}"));
         CHECK(contains(json, "\"plugins\": [\n    {\n      \"folder\": \"a-core\",\n      \"status\": \"loaded\",\n      \"result\": \"ok\""));
-        CHECK(contains(json, "\"status\": \"disabled\"") && contains(json, "\"status\": \"skipped\""));
+        CHECK((contains(json, "\"status\": \"disabled\"") && contains(json, "\"status\": \"skipped\"")));
         CHECK(contains(json, "\"load_order\": [\n    {\"id\": \"a-core\", \"version\": \"1.0.0\", \"phase\": \"main\", \"folder\": \"a-core\"},\n"));
         CHECK(contains(json, "{\"id\": \"e-off\", \"folder\": \"e-off\", \"reason\": \"disabled in anvil.toml\", \"disabled\": true}"));
-        CHECK(contains(json, "\"warnings\": [\n    {\"file\": ") && contains(json, "\"plugins\": [\"a-core\", \"b-tail\"]}"));
-        CHECK(json.back() == '\n' && json.find("\"tool\": \"anvil ") != std::string::npos);
+        CHECK((contains(json, "\"warnings\": [\n    {\"file\": ") && contains(json, "\"plugins\": [\"a-core\", \"b-tail\"]}")));
+        CHECK((json.back() == '\n' && json.find("\"tool\": \"anvil ") != std::string::npos));
 
         // The same folder with nothing wrong.
         const Game clean;
         clean.plugin("a-core", "", symbols("test-build"));
         const std::string clean_json = format_game_report(clean.check(), Format::Json);
-        CHECK(contains(clean_json, "\"result\": \"ok\"") && contains(clean_json, "\"problems\": [],\n  \"plugins\": ["));
+        CHECK((contains(clean_json, "\"result\": \"ok\"") && contains(clean_json, "\"problems\": [],\n  \"plugins\": [")));
         CHECK(contains(clean_json, "\"skipped\": [],\n  \"next_start\": {\"safe_mode\": false, \"unfinished_starts\": 0, \"safe\": \"none\", "
                                    "\"crashed_in\": [], "
                                    "\"writes\": {\"remove\": [], \"copies\": [], \"player_files\": []}},\n"));
         CHECK(contains(clean_json, "\"warnings\": []\n}\n"));
         const std::string cannot_json = format_game_report(clean.check(clean.root / "none"), Format::Json);
-        CHECK(contains(cannot_json, "\"result\": \"cannot-check\"") && contains(cannot_json, "\"cannot_check\": ") &&
-              contains(cannot_json, "\"plugins\": [],"));
+        CHECK((contains(cannot_json, "\"result\": \"cannot-check\"") && contains(cannot_json, "\"cannot_check\": ") &&
+              contains(cannot_json, "\"plugins\": [],")));
         CHECK(format_game_report(clean.check(clean.root / "none"), Format::Github).starts_with("::error title=anvil check::"));
     });
 
-    run("anvil.toml warnings and the start journal's decision (design §10, §16)", [&] {
+    co_yield "anvil.toml warnings and the start journal's decision (design §10, §16)";
+    anvil_test::guarded([&] {
         Game game;
         game.plugin("anvil-game");
         game.plugin("anvil-overlay");
@@ -607,7 +618,7 @@ int main(int argc, char** argv) {
         // line, which never change the exit code.
         game.settings("disabled_plugin = [\"y-plain\"]\nlog_level = \"loud\"\n");
         GameReport r = game.check();
-        CHECK(r.exit_code == kExitOk && r.settings_warnings.size() == 2 && r.problems.empty());
+        CHECK((r.exit_code == kExitOk && r.settings_warnings.size() == 2 && r.problems.empty()));
         std::string text = format_game_report(r, Format::Text);
         CHECK(contains(text, "anvil/anvil.toml:1: warning: unknown key 'disabled_plugin' (did you mean 'disabled_plugins'?); ignored\n"));
         CHECK(contains(text, "anvil/anvil.toml:2: warning: log_level is not \"debug\", \"info\", \"warning\" or \"error\""));
@@ -635,7 +646,7 @@ int main(int argc, char** argv) {
         // One failed start: counted, no safe start yet.
         journal("start 1-A stage early_plugins end unknown safe none\n");
         r = game.check();
-        CHECK(r.next_start.unfinished == 1 && r.next_start.safe() == SafeStart::none);
+        CHECK((r.next_start.unfinished == 1 && r.next_start.safe() == SafeStart::none));
         text = format_game_report(r, Format::Text);
         CHECK(contains(text, "\nthe last start failed; after 2 failed starts in a row the next start is a safe start\n"));
         CHECK(!contains(format_game_report(r, Format::Github), "::warning title=anvil check::the last start"));
@@ -645,7 +656,7 @@ int main(int argc, char** argv) {
         // Two failed starts without a report naming a plugin: safe mode.
         journal("start 1-A stage early_plugins end unknown safe none\nstart 1-B stage main_plugins end unknown safe none\n");
         r = game.check();
-        CHECK(r.next_start.safe() == SafeStart::all_off && r.exit_code == kExitOk);
+        CHECK((r.next_start.safe() == SafeStart::all_off && r.exit_code == kExitOk));
         text = format_game_report(r, Format::Text);
         CHECK(contains(text, "\nthe next start is in safe mode after 2 failed starts in a row: it loads only the standard plugins "
                              "the overlay needs; the load order above is that of a normal start\n"));
@@ -660,7 +671,7 @@ int main(int argc, char** argv) {
         journal("start 2-A stage main_plugins end crash safe none report 2026-12-03_01-00-00\n"
                 "start 2-B stage main_plugins end crash safe none report 2026-12-03_01-00-01\n");
         r = game.check();
-        CHECK(r.next_start.safe() == SafeStart::plugins_off && r.next_start.unfinished == 2);
+        CHECK((r.next_start.safe() == SafeStart::plugins_off && r.next_start.unfinished == 2));
         text = format_game_report(r, Format::Text);
         CHECK(contains(text, "\nthe next start is a safe start after 2 failed starts in a row: it leaves out only x-crashy, which a "
                              "crash of those starts was in; the other plugins load; the load order above is that of a normal start\n"));
@@ -681,7 +692,8 @@ int main(int argc, char** argv) {
         CHECK(contains(format_game_report(r, Format::Json), "\"safe\": \"all_off\", \"crashed_in\": [\"anvil-overlay\", \"x-crashy\"], "));
     });
 
-    run("a hold in trust.toml: anvil check --game skips the plugin with held, or loads it overruled (ADR 0016 A2)", [&] {
+    co_yield "a hold in trust.toml: anvil check --game skips the plugin with held, or loads it overruled (ADR 0016 A2)";
+    anvil_test::guarded([&] {
         Game game;
         game.plugin("l-held");
         game.plugin("l-overruled");
@@ -701,14 +713,14 @@ int main(int argc, char** argv) {
         // No hold names l-free: the check hashes only l-held and l-overruled. Neither the hold nor the plugin
         // that needs the held one fails the check (ADR 0016 A3).
         const GameReport r = game.check();
-        CHECK(loaded(r) == "l-free,l-overruled" && r.exit_code == kExitOk);
+        CHECK((loaded(r) == "l-free,l-overruled" && r.exit_code == kExitOk));
         CHECK(skipped_for(r, "l-needs", "requires plugin 'l-held'"));
-        CHECK(r.choices.held_local_hashes.size() == 2 && r.choices.trust.holds.size() == 3);
+        CHECK((r.choices.held_local_hashes.size() == 2 && r.choices.trust.holds.size() == 3));
         CHECK(skipped_for(r, "l-held", "the Anvil team's list marks this version as harmful (held since 2026-12-07)"));
         CHECK(skipped_for(r, "m-held", "from mod 'Mod A' (local mod): the Anvil team's list marks this version as harmful"));
         const std::string json = format_game_report(r, Format::Json);
-        CHECK(contains(json, "\"id\": \"l-held\", \"folder\": ") &&
-              contains(json, "\"disabled\": false, \"held\": {\"why\": \"blocked\", \"since\": \"2026-12-07T18:05:11Z\"}}"));
+        CHECK((contains(json, "\"id\": \"l-held\", \"folder\": ") &&
+              contains(json, "\"disabled\": false, \"held\": {\"why\": \"blocked\", \"since\": \"2026-12-07T18:05:11Z\"}}")));
         CHECK(contains(json, "\"mod\": \"Mod A\", \"held\": {\"why\": \"blocked\", \"since\": \"2026-12-07T18:05:11Z\"}}"));
         CHECK(contains(json, "\"held\": {\"why\": \"withdrawn\", \"since\": \"2026-12-07T18:05:11Z\", \"overruled\": "
                              "\"2026-12-08T09:12:40Z\"}}"));
@@ -718,7 +730,8 @@ int main(int argc, char** argv) {
         CHECK(!contains(text, "problem(s)"));
     });
 
-    run("the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)", [&] {
+    co_yield "the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)";
+    anvil_test::guarded([&] {
         Game game;
         game.plugin("anvil-game", "repository = \"https://github.com/happy-dwarf-team/anvil\"\n");
         game.plugin("l-verified");
@@ -730,7 +743,7 @@ int main(int argc, char** argv) {
         const fs::path m_verified = game.mod_plugin("Mod A", "m-verified");
         const fs::path m_blocked = game.mod_plugin("Mod A", "m-blocked");
         const fs::path m_update = game.mod_plugin("Mod A", "m-update", "repository = \"https://github.com/o/m-update\"\n");
-        CHECK(game.approve("m-verified", "Mod A") && game.approve("m-update", "Mod A"));
+        CHECK((game.approve("m-verified", "Mod A") && game.approve("m-update", "Mod A")));
         // The list approved m-verified (A9 writes this; here by hand).
         const fs::path trust_file = game.dir / "anvil" / "trust.toml";
         TrustFile trust = read_trust(trust_file);
@@ -780,22 +793,22 @@ int main(int argc, char** argv) {
             }
             throw std::runtime_error("no mod plugin " + id);
         };
-        CHECK(source("anvil-game").standard && source("anvil-game").level == trusted::Level::Declared);
-        CHECK(source("l-verified").level == trusted::Level::Verified && !source("l-verified").standard);
-        CHECK(source("l-verified").repository == "https://github.com/o/l-verified" && source("l-verified").commit == std::string(40, 'a'));
-        CHECK(source("l-declared").level == trusted::Level::Declared && source("l-declared").repository == "https://codeberg.org/x/l-declared");
-        CHECK(source("l-none").level == trusted::Level::None && source("l-http").level == trusted::Level::None);
-        CHECK(source("l-withdrawn").level == trusted::Level::Verified && plugin_of(r, "l-withdrawn")->list.withdrawn);
-        CHECK(source("l-blocked").level == trusted::Level::None && plugin_of(r, "l-blocked")->list.blocked);
+        CHECK((source("anvil-game").standard && source("anvil-game").level == trusted::Level::Declared));
+        CHECK((source("l-verified").level == trusted::Level::Verified && !source("l-verified").standard));
+        CHECK((source("l-verified").repository == "https://github.com/o/l-verified" && source("l-verified").commit == std::string(40, 'a')));
+        CHECK((source("l-declared").level == trusted::Level::Declared && source("l-declared").repository == "https://codeberg.org/x/l-declared"));
+        CHECK((source("l-none").level == trusted::Level::None && source("l-http").level == trusted::Level::None));
+        CHECK((source("l-withdrawn").level == trusted::Level::Verified && plugin_of(r, "l-withdrawn")->list.withdrawn));
+        CHECK((source("l-blocked").level == trusted::Level::None && plugin_of(r, "l-blocked")->list.blocked));
         CHECK(plugin_of(r, "l-none")->hash == hash_of(local / "l-none"));
-        CHECK(mod("m-verified").list.source.level == trusted::Level::Verified && mod("m-verified").approved_by == "list");
-        CHECK(mod("m-blocked").list.blocked && mod("m-blocked").state == ModPluginState::Pending);
+        CHECK((mod("m-verified").list.source.level == trusted::Level::Verified && mod("m-verified").approved_by == "list"));
+        CHECK((mod("m-blocked").list.blocked && mod("m-blocked").state == ModPluginState::Pending));
         const GameModPlugin& update = mod("m-update");
-        CHECK(update.state == ModPluginState::UpdatePending && update.approved_by == "player");
-        CHECK(update.list.source.level == trusted::Level::Declared && !update.list.withdrawn);
-        CHECK(update.approved_list && update.approved_list->withdrawn && update.approved_list->source.level == trusted::Level::Verified);
+        CHECK((update.state == ModPluginState::UpdatePending && update.approved_by == "player"));
+        CHECK((update.list.source.level == trusted::Level::Declared && !update.list.withdrawn));
+        CHECK((update.approved_list && update.approved_list->withdrawn && update.approved_list->source.level == trusted::Level::Verified));
         // Warnings, never problems: the exit code is the one without the list.
-        CHECK(r.list_warnings.size() == 4 && r.exit_code == kExitOk && game.check().exit_code == kExitOk);
+        CHECK((r.list_warnings.size() == 4 && r.exit_code == kExitOk && game.check().exit_code == kExitOk));
         CHECK(game.check().list_warnings.empty());
 
         const std::string json = format_game_report(r, Format::Json);
@@ -812,8 +825,8 @@ int main(int argc, char** argv) {
         CHECK(contains(json, "\"source\": {\"level\": \"verified\", \"repository\": \"https://github.com/o/m-verified\", \"commit\": \"" +
                              std::string(40, 'b') + "\", \"basis\": \"baseline\"},"));
         CHECK(contains(json, "\"blocked\": {\"date\": \"2026-12-08\", \"reason\": \"Also harmful.\"},\n"));
-        CHECK(contains(json, "\"by\": \"list\"}") && contains(json, "\"by\": \"player\", \"withdrawn\": {\"date\": \"2026-12-06\", "
-                                                                     "\"kind\": \"crash\", \"reason\": \"Crashes.\"}}"));
+        CHECK((contains(json, "\"by\": \"list\"}") && contains(json, "\"by\": \"player\", \"withdrawn\": {\"date\": \"2026-12-06\", "
+                                                                     "\"kind\": \"crash\", \"reason\": \"Crashes.\"}}")));
 
         const std::string text = format_game_report(r, Format::Text);
         CHECK(contains(text, "l-withdrawn/plugin.toml: warning: l-withdrawn 1.0.0: the team withdrew this version from its list "
@@ -823,13 +836,14 @@ int main(int argc, char** argv) {
         CHECK(contains(text, "warning: the approved copy of m-update 1.0.0 from mod 'Mod A': the team withdrew this version"));
         CHECK(contains(text, ", 4 warning(s): OK\n"));
         const std::string github = format_game_report(r, Format::Github);
-        CHECK(contains(github, "::warning file=") && contains(github, "title=anvil check::l-withdrawn 1.0.0: the team withdrew"));
+        CHECK((contains(github, "::warning file=") && contains(github, "title=anvil check::l-withdrawn 1.0.0: the team withdrew")));
 
         game.settings("trusted_list = true\n");
         CHECK(contains(format_game_report(game.check({}, list), Format::Json), "\"trusted_list\": true, \"warnings\": []}"));
     });
 
-    run("anvil.exe check --game: arguments, exit codes and output", [&] {
+    co_yield "anvil.exe check --game: arguments, exit codes and output";
+    anvil_test::guarded([&] {
         const Game game;
         game.plugin("a-plain");
         game.plugin("b-conflict", conflicts_with("a-plain"));
@@ -837,18 +851,18 @@ int main(int argc, char** argv) {
         game.plugin("c-symbols", "", symbols("test-build"));
 
         const Run json = run_anvil(anvil, "check --game " + quoted(game.dir) + " --user-dir " + quoted(game.user) + " --format json");
-        CHECK(json.exit_code == 1 && contains(json.out, "\"load_order\"") && contains(json.out, "\"skipped\""));
+        CHECK((json.exit_code == 1 && contains(json.out, "\"load_order\"") && contains(json.out, "\"skipped\"")));
         CHECK(contains(json.out, "is not a game build this Anvil knows"));
         const Run text = run_anvil(anvil, "check --game=" + quoted(game.dir) + " --user-dir=" + quoted(game.user));
         std::printf("%d\n%s\n", text.exit_code, text.out.c_str());
-        CHECK(text.exit_code == 1 && contains(text.out, "load order (1):\n  1. a-plain 1.0.0 (main)\n"));
+        CHECK((text.exit_code == 1 && contains(text.out, "load order (1):\n  1. a-plain 1.0.0 (main)\n")));
         CHECK(contains(text.out, "  b-conflict: conflicts with a-plain 1.0.0"));
         CHECK(!fs::exists(game.dir / "anvil" / "plugins" / "c-symbols" / "symbols.lock"));
 
         const Game clean;
         clean.plugin("a-plain");
         const Run ok = run_anvil(anvil, "check --game " + quoted(clean.dir) + " --user-dir " + quoted(clean.user) + " --format github");
-        CHECK(ok.exit_code == 0 && contains(ok.out, "1 will load, 0 skipped: OK"));
+        CHECK((ok.exit_code == 0 && contains(ok.out, "1 will load, 0 skipped: OK")));
 
         CHECK(run_anvil(anvil, "check --game " + quoted(game.root / "missing")).exit_code == 2);
         CHECK(run_anvil(anvil, "check --game").exit_code == 2);
@@ -859,7 +873,36 @@ int main(int argc, char** argv) {
         CHECK(run_anvil(anvil, "check " + quoted(game.dir) + " --user-dir " + quoted(game.user)).exit_code == 2);
         CHECK(contains(run_anvil(anvil, "--help").out, "check --game <EU4 folder> [--format text|json|github]"));
     });
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "host version: the installed version.dll's, this build's without one, or --host-version (#544)",
+    "a game folder without plugins is fine, one that is not a game folder cannot be checked",
+    "plugins are resolved as at start-up: order, skips and their reasons",
+    "what the player disabled does not make the check fail",
+    "overlapping code ranges of plugins that load together are warnings",
+    "plugins in mods: approved, pending, conflicting, shadowed and invalid ones with their reasons",
+    "plugins in mods: an update loads the approved copy; a missing copy is reported, not made",
+    "plugin inventory: every folder, checked once, and the approved copies that may load",
+    "plugins in mods: a dlc_load.json or trust.toml that does not parse is a problem",
+    "output formats",
+    "anvil.toml warnings and the start journal's decision (design §10, §16)",
+    "a hold in trust.toml: anvil check --game skips the plugin with held, or loads it overruled (ADR 0016 A2)",
+    "the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)",
+    "anvil.exe check --game: arguments, exit codes and output");
+TEST_CASE("host version: the installed version.dll's, this build's without one, or --host-version (#544)", "[game_tests]") { main_steps.step("host version: the installed version.dll's, this build's without one, or --host-version (#544)"); }
+TEST_CASE("a game folder without plugins is fine, one that is not a game folder cannot be checked", "[game_tests]") { main_steps.step("a game folder without plugins is fine, one that is not a game folder cannot be checked"); }
+TEST_CASE("plugins are resolved as at start-up: order, skips and their reasons", "[game_tests]") { main_steps.step("plugins are resolved as at start-up: order, skips and their reasons"); }
+TEST_CASE("what the player disabled does not make the check fail", "[game_tests]") { main_steps.step("what the player disabled does not make the check fail"); }
+TEST_CASE("overlapping code ranges of plugins that load together are warnings", "[game_tests]") { main_steps.step("overlapping code ranges of plugins that load together are warnings"); }
+TEST_CASE("plugins in mods: approved, pending, conflicting, shadowed and invalid ones with their reasons", "[game_tests]") { main_steps.step("plugins in mods: approved, pending, conflicting, shadowed and invalid ones with their reasons"); }
+TEST_CASE("plugins in mods: an update loads the approved copy; a missing copy is reported, not made", "[game_tests]") { main_steps.step("plugins in mods: an update loads the approved copy; a missing copy is reported, not made"); }
+TEST_CASE("plugin inventory: every folder, checked once, and the approved copies that may load", "[game_tests]") { main_steps.step("plugin inventory: every folder, checked once, and the approved copies that may load"); }
+TEST_CASE("plugins in mods: a dlc_load.json or trust.toml that does not parse is a problem", "[game_tests]") { main_steps.step("plugins in mods: a dlc_load.json or trust.toml that does not parse is a problem"); }
+TEST_CASE("output formats", "[game_tests]") { main_steps.step("output formats"); }
+TEST_CASE("anvil.toml warnings and the start journal's decision (design §10, §16)", "[game_tests]") { main_steps.step("anvil.toml warnings and the start journal's decision (design §10, §16)"); }
+TEST_CASE("a hold in trust.toml: anvil check --game skips the plugin with held, or loads it overruled (ADR 0016 A2)", "[game_tests]") { main_steps.step("a hold in trust.toml: anvil check --game skips the plugin with held, or loads it overruled (ADR 0016 A2)"); }
+TEST_CASE("the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)", "[game_tests]") { main_steps.step("the team's list: source levels, withdrawals, blocks and who approved (ADR 0016, design §16)"); }
+TEST_CASE("anvil.exe check --game: arguments, exit codes and output", "[game_tests]") { main_steps.step("anvil.exe check --game: arguments, exit codes and output"); }
+
