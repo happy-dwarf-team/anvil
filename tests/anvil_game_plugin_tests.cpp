@@ -450,6 +450,30 @@ int32_t* fake_modifier_value(const uint8_t* modifier, int32_t* out, int32_t type
     return out;
 }
 
+// The stand-ins of the country name (0x2892A0) and adjective (0x289600) getters: the game's
+// string for TUR, or RUS's for any other tag; with g_game_text_faults they fault, as on a
+// database torn down under them. g_name_flags keeps the name getter's last three flags.
+bool g_game_text_faults = false;
+uint32_t g_name_flags = 0xFFFFFFFF;
+alignas(8) uint8_t g_country_texts[4][0x20] = {};  // the names of RUS and TUR, then their adjectives
+const void* country_text(const void* tag, int adjective) {
+    if (g_game_text_faults) return reinterpret_cast<const void*>(static_cast<std::intptr_t>(*g_fault_at));
+    return g_country_texts[adjective * 2 + (std::memcmp(tag, "TUR", 3) == 0 ? 1 : 0)];
+}
+const void* fake_country_name(const void* tag, uint8_t a, uint8_t b, uint8_t c) {
+    g_name_flags = uint32_t{a} | uint32_t{b} << 8 | uint32_t{c} << 16;
+    return country_text(tag, 0);
+}
+const void* fake_country_adjective(const void* tag) { return country_text(tag, 1); }
+
+// The stand-in of the localisation lookup (0x16FD880): the text of a key it knows, else null.
+const char* fake_localise(const char* key) {
+    if (g_game_text_faults) return reinterpret_cast<const char*>(static_cast<std::intptr_t>(*g_fault_at));
+    if (std::strcmp(key, "prestige") == 0) return "Prestige";
+    if (std::strcmp(key, "SUMMER_WAR") == 0) return "Guerre d'\xE9t\xE9 \xA7Y$NAME$\xA7!";
+    return nullptr;
+}
+
 struct FakeWorld {
     static constexpr uint32_t kDefinitions = 0x2358080;
     static constexpr uint32_t kModifierValue = 0x8E6BD0;
@@ -472,6 +496,7 @@ struct FakeWorld {
     std::string long_name = "S\xE3o Tom\xE9 and a name long enough for the heap";
     std::string tax_key = "local_tax_modifier";
     std::string long_key = "a_modifier_key_too_long_to_be_kept_in_place";
+    std::string tur_name = "Devlet-i \xC2liyye-i Osm\xE2niyye";  // Windows-1252, long enough for the heap
     alignas(8) uint8_t war_a[0x218] = {};
     alignas(8) uint8_t war_b[0x218] = {};
     uintptr_t wars[2] = {};
@@ -1043,6 +1068,14 @@ struct FakeWorld {
         set(province(1), 0x998 + 0x24, int32_t{100});
         // The value function: after its 16 declared bytes (NOPs), a jump to the stand-in.
         image.jump(kModifierValue + 16, &fake_modifier_value);
+        // The country text getters (53 and 41 declared bytes) and the localisation lookup (62).
+        set_key(g_country_texts[0], "Russia");
+        set_key(g_country_texts[1], tur_name);
+        set_key(g_country_texts[2], "Russian");
+        set_key(g_country_texts[3], "Ottoman");
+        image.jump(0x2892A0 + 53, &fake_country_name);
+        image.jump(0x289600 + 41, &fake_country_adjective);
+        image.jump(0x16FD880 + 62, &fake_localise);
         // The Great War: RUS and O00 against TUR.
         set(war_a, 0x28 + 0x10, uint64_t{9});
         set(war_a, 0x28 + 0x18, uint64_t{15});
@@ -2576,7 +2609,7 @@ int main(int argc, char** argv) {
         start.add(gp_toml);
         start.add(plugin_toml("other"));
         start.make();
-        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 215);
+        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 218);
         AnvilPlugin* p = start.load(ANVIL_GAME_ID);
         CHECK(p != nullptr);
         if (p == nullptr) return;
@@ -3464,6 +3497,45 @@ int main(int argc, char** argv) {
             CHECK(world->countries(ANVIL_GAME_COUNTRIES_ON_MAP, listed, 4, &count) == ANVIL_ERROR_INTERNAL);
             fake.countries[1] = reinterpret_cast<uintptr_t>(fake.tur);
             CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 2);
+            // Names and localised text, from the game's getters, in UTF-8 without the colour codes.
+            char game_text[64] = {};
+            uint32_t text_length = 0;
+            g_name_flags = 0xFFFFFFFF;
+            CHECK(world->country_name("rus", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Russia" && text_length == 6 && g_name_flags == 0);
+            CHECK(world->country_name("TUR", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Devlet-i \xC3\x82liyye-i Osm\xC3\xA2niyye" && text_length == 29);
+            CHECK(world->country_name("TUR", game_text, 11, &text_length) == ANVIL_OK && text_length == 29 &&
+                  std::string(game_text) == "Devlet-i ");  // cut before the two bytes of the tenth character
+            CHECK(world->country_adjective("RUS", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Russian");
+            CHECK(world->country_adjective("TUR", nullptr, 0, &text_length) == ANVIL_OK && text_length == 7);
+            CHECK(world->country_name("XXX", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_NOT_FOUND);
+            CHECK(world->country_name("RU", game_text, sizeof(game_text), &text_length) ==
+                      ANVIL_ERROR_INVALID_ARGUMENT &&
+                  world->country_name(nullptr, game_text, sizeof(game_text), &text_length) ==
+                      ANVIL_ERROR_INVALID_ARGUMENT &&
+                  world->country_adjective("RUS", nullptr, 8, &text_length) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Prestige");
+            CHECK(world->localised("SUMMER_WAR", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Guerre d'\xC3\xA9t\xC3\xA9 $NAME$");
+            CHECK(world->localised("NO_SUCH_KEY", game_text, sizeof(game_text), &text_length) ==
+                  ANVIL_ERROR_NOT_FOUND);
+            const std::string long_text_key(1025, 'K');
+            CHECK(world->localised("", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INVALID_ARGUMENT &&
+                  world->localised(nullptr, game_text, sizeof(game_text), &text_length) ==
+                      ANVIL_ERROR_INVALID_ARGUMENT &&
+                  world->localised(long_text_key.c_str(), game_text, sizeof(game_text), &text_length) ==
+                      ANVIL_ERROR_INVALID_ARGUMENT);
+            // A getter that faults costs that answer, not the game.
+            g_game_text_faults = true;
+            CHECK(world->country_name("RUS", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL &&
+                  world->country_adjective("RUS", game_text, sizeof(game_text), &text_length) ==
+                      ANVIL_ERROR_INTERNAL &&
+                  world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL);
+            g_game_text_faults = false;
+            CHECK(world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_OK);
 
             uint64_t war_ids[4] = {};
             CHECK(world->war_ids(war_ids, 4, &count) == ANVIL_OK && count == 1 &&
@@ -3561,6 +3633,16 @@ int main(int argc, char** argv) {
         CHECK(anvil_game::read_countries(l, 2, list) == ANVIL_ERROR_INVALID_ARGUMENT);
         l.country_count = 0x100;
         CHECK(anvil_game::read_countries(l, ANVIL_GAME_COUNTRIES_ALL, list) == ANVIL_OK && list.size() == 2);
+        // So are the text getters: their reads answer so, after the arguments.
+        std::string absent_text;
+        CHECK(anvil_game::read_country_text(l, "RUS", false, absent_text) == ANVIL_ERROR_NOT_DECLARED &&
+              anvil_game::read_country_text(l, "RUS", true, absent_text) == ANVIL_ERROR_NOT_DECLARED &&
+              anvil_game::read_localised(l, "prestige", absent_text) == ANVIL_ERROR_NOT_DECLARED &&
+              anvil_game::read_localised(l, "", absent_text) == ANVIL_ERROR_INVALID_ARGUMENT);
+        l.localise = &fake_localise;
+        CHECK(anvil_game::read_localised(l, "prestige", absent_text) == ANVIL_OK && absent_text == "Prestige");
+        CHECK(anvil_game::read_localised(l, std::string_view("PRE\0STIGE", 9), absent_text) ==
+              ANVIL_ERROR_INVALID_ARGUMENT);
     });
 
     run("anvil-game.world: units and the selection", [&] {

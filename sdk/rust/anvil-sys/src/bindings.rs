@@ -1976,12 +1976,36 @@ pub struct AnvilGameWorldService {
             count: *mut u32,
         ) -> AnvilResult,
     >,
+    pub country_name: ::core::option::Option<
+        unsafe extern "C" fn(
+            tag: *const core::ffi::c_char,
+            utf8: *mut core::ffi::c_char,
+            capacity: u32,
+            length: *mut u32,
+        ) -> AnvilResult,
+    >,
+    pub country_adjective: ::core::option::Option<
+        unsafe extern "C" fn(
+            tag: *const core::ffi::c_char,
+            utf8: *mut core::ffi::c_char,
+            capacity: u32,
+            length: *mut u32,
+        ) -> AnvilResult,
+    >,
+    pub localised: ::core::option::Option<
+        unsafe extern "C" fn(
+            key: *const core::ffi::c_char,
+            utf8: *mut core::ffi::c_char,
+            capacity: u32,
+            length: *mut u32,
+        ) -> AnvilResult,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of AnvilGameWorldService",
-    ][::core::mem::size_of::<AnvilGameWorldService>() - 488usize];
+    ][::core::mem::size_of::<AnvilGameWorldService>() - 512usize];
     [
         "Alignment of AnvilGameWorldService",
     ][::core::mem::align_of::<AnvilGameWorldService>() - 8usize];
@@ -2174,6 +2198,15 @@ const _: () = {
     [
         "Offset of field: AnvilGameWorldService::countries",
     ][::core::mem::offset_of!(AnvilGameWorldService, countries) - 480usize];
+    [
+        "Offset of field: AnvilGameWorldService::country_name",
+    ][::core::mem::offset_of!(AnvilGameWorldService, country_name) - 488usize];
+    [
+        "Offset of field: AnvilGameWorldService::country_adjective",
+    ][::core::mem::offset_of!(AnvilGameWorldService, country_adjective) - 496usize];
+    [
+        "Offset of field: AnvilGameWorldService::localised",
+    ][::core::mem::offset_of!(AnvilGameWorldService, localised) - 504usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
