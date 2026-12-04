@@ -1,0 +1,8 @@
+# The rule of examples/player-cores as a map mode file (docs/spec/map-mode-files-v1.md):
+# the game's own triggers, with ROOT the player's country. Needs Anvil 1.29.
+player_cores_file = {
+    label = "Player's cores (file)"
+    description = "Your cores: green where you hold them, orange where another country does."
+    rule = { trigger = { is_core = ROOT owned_by = ROOT } color = { 46 160 67 } label = "Your core, held by you" }
+    rule = { trigger = { is_core = ROOT } color = { 230 120 30 } label = "Your core, held by another country" }
+}

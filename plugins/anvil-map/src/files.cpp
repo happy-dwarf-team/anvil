@@ -166,6 +166,39 @@ public:
     int depth() const { return depth_; }
     int line() const { return line_; }
 
+    // The text of a block whose { next() just gave, up to its }, which it
+    // reads too: comments left out (their line breaks kept), quoted texts and
+    // inner blocks as written. Throws at a quoted text with no end and at the
+    // file's end, which leave the depth recover() goes on from.
+    std::string block_text(int line) {
+        const int outer = depth_ - 1;
+        std::string out;
+        while (at_ < text_.size()) {
+            const char c = text_[at_];
+            if (c == '#') {
+                while (at_ < text_.size() && text_[at_] != '\n') ++at_;
+                continue;
+            }
+            if (c == '"') {
+                const std::size_t end = text_.find_first_of("\"\n", at_ + 1);
+                if (end == std::string_view::npos || text_[end] != '"') {
+                    at_ = end == std::string_view::npos ? text_.size() : end;
+                    unclosed_ = true;
+                    throw Fault{line_, "a quoted text has no end"};
+                }
+                out.append(text_.substr(at_, end + 1 - at_));
+                at_ = end + 1;
+                continue;
+            }
+            ++at_;
+            if (c == '\n') ++line_;
+            if (c == '{') ++depth_;
+            if (c == '}' && --depth_ == outer) return out;
+            out.push_back(c);
+        }
+        throw Fault{line, "trigger = { has no }"};
+    }
+
     // After a fault: on to the end of the block at depth 0 the fault is in.
     void recover() {
         // After "a quoted text has no end", the first quote met on a later line
@@ -406,6 +439,26 @@ public:
                 r.name = k;
                 r.yes = yes_no(k.c_str());
                 ++tests;
+            } else if (k == "trigger") {
+                expect(Token::open, "{ after trigger =");
+                r.test = Test::trigger;
+                r.name = k;
+                r.trigger = lex_.block_text(key.line);
+                if (r.trigger.size() > kTriggerMax) {
+                    throw Fault{key.line, "a trigger's text is longer than 16384 bytes"};
+                }
+                const bool ascii = std::all_of(r.trigger.begin(), r.trigger.end(), [](char ch) {
+                    return ch == '\t' || ch == '\n' || ch == '\r' || (ch >= 0x20 && ch <= 0x7E);
+                });
+                if (!ascii) {
+                    throw Fault{key.line, "a trigger is ASCII outside its comments: the game's reader takes no other "
+                                          "text there"};
+                }
+                if (std::all_of(r.trigger.begin(), r.trigger.end(),
+                                [](char ch) { return std::isspace(static_cast<unsigned char>(ch)) != 0; })) {
+                    throw Fault{key.line, "trigger = { } is empty: write always = yes"};
+                }
+                ++tests;
             } else if (k == "flag" || k == "variable" || k == "modifier") {
                 r.test = k == "flag" ? Test::flag : k == "variable" ? Test::variable : Test::modifier;
                 r.name = text(k.c_str());
@@ -447,7 +500,7 @@ public:
             throw Fault{line, "a rule needs one of always, flag, variable, modifier, value, owned_by, controlled_by, "
                               "core, occupied, subject, subject_of, religion, religion_group, culture, "
                               "culture_group, trade_goods, area, region, superregion, continent, trade_node, capital, "
-                              "hre, city, coastal or state"};
+                              "hre, city, coastal, state or trigger"};
         }
         if (!has_color) throw Fault{line, "a rule needs color = { r g b }"};
         if (!has_label || r.label.empty() || r.label.size() > kLabelMax) {
@@ -629,7 +682,16 @@ bool is_yes_no(Test test) {
            test == Test::religion || test == Test::culture || test == Test::trade_goods ||
            test == Test::religion_group || test == Test::culture_group || is_place(test) ||
            test == Test::capital || test == Test::hre || test == Test::city ||
-           test == Test::coastal || test == Test::state;
+           test == Test::coastal || test == Test::state || test == Test::trigger;
+}
+
+std::string trigger_source(const FileMode& mode, const Rule& rule) {
+    std::string out = mode.source + ":" + std::to_string(rule.line);
+    for (char& c : out) {
+        if (c < 0x20 || c > 0x7E) c = '?';
+    }
+    if (out.size() > kTriggerSourceMax) out.erase(0, out.size() - kTriggerSourceMax);
+    return out;
 }
 
 Evaluator::Evaluator(const FileMode& mode, World& world) : mode_(mode), world_(world) {
@@ -640,6 +702,10 @@ Evaluator::Evaluator(const FileMode& mode, World& world) : mode_(mode), world_(w
         if (r.test == Test::modifier) {
             id = world.modifier_id(r.name);
             if (!id) unknown_.push_back(r.name);
+        }
+        if (r.test == Test::trigger) {
+            id = world.trigger_id(r.trigger, trigger_source(mode, r));
+            if (!id) uncompiled_.push_back(r.line);
         }
         ids_.push_back(id);
     }
@@ -694,6 +760,11 @@ std::optional<std::int64_t> Evaluator::read_country(std::size_t i, const std::st
             if (!key.empty()) v = key == r.name ? 1 : 0;
             break;
         }
+        case Test::trigger:
+            if (ids_[i]) {
+                if (const std::optional<bool> yes = world_.country_trigger(*ids_[i], tag)) v = *yes ? 1 : 0;
+            }
+            break;
         case Test::trade_goods:
         case Test::area:
         case Test::region:
@@ -787,6 +858,12 @@ std::optional<std::int64_t> Evaluator::read(std::size_t i, std::int32_t province
             const std::string key = world_.province_key(province, r.test);
             if (key.empty()) return std::nullopt;
             return key == r.name ? 1 : 0;
+        }
+        case Test::trigger: {
+            if (!ids_[i]) return std::nullopt;
+            const std::optional<bool> yes = world_.trigger(*ids_[i], province);
+            if (!yes) return std::nullopt;
+            return *yes ? 1 : 0;
         }
         case Test::subject:
         case Test::subject_of:

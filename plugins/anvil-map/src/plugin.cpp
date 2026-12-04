@@ -27,6 +27,7 @@
 #include <anvil/anvil_map.h>
 #include <anvil/anvil_modset.h>
 #include <anvil/anvil_panel.h>
+#include <anvil/anvil_script.h>
 
 #define NOMINMAX
 #include <windows.h>
@@ -38,8 +39,10 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "symbols.gen.hpp"
 
@@ -361,6 +364,50 @@ public:
         record_of_ = kNone;
         flags_of_ = kNone;
         cores_of_ = kNone;
+        player_read_ = false;
+    }
+    // A new session: its lack of a player's country is logged again.
+    void new_session() { no_player_logged_ = false; }
+    // Whether anvil-script.triggers answers here (asked at the first trigger rule).
+    bool has_triggers() const { return triggers_ != nullptr; }
+
+    // Compiles each text once for the process; the same text in another rule
+    // or after a reload gets the same id. The service keeps 1024 per plugin,
+    // more than the edits of a session make.
+    std::optional<std::int32_t> trigger_id(const std::string& text, const std::string& source) override {
+        if (!triggers_asked_) {
+            triggers_asked_ = true;
+            const anvil::Host host;
+            triggers_ = host.service_table<AnvilScriptTriggersService>(ANVIL_SCRIPT_TRIGGERS_SERVICE,
+                                                                      ANVIL_SCRIPT_TRIGGERS_SERVICE_VERSION)
+                            .get();
+            if (triggers_ == nullptr) {
+                host.warn("map mode files: trigger rules need anvil-script.triggers (Anvil 1.29); they pass no "
+                          "province");
+            }
+        }
+        if (triggers_ == nullptr) return std::nullopt;
+        if (const auto it = trigger_ids_.find(text); it != trigger_ids_.end()) return it->second;
+        AnvilScriptTrigger* trigger = nullptr;
+        std::optional<std::int32_t> id;
+        if (triggers_->compile(anvil::Host{}.self(), text.c_str(), source.c_str(), &trigger) == ANVIL_OK) {
+            id = static_cast<std::int32_t>(compiled_.size());
+            compiled_.push_back(trigger);
+        }
+        trigger_ids_.emplace(text, id);
+        return id;
+    }
+    std::optional<bool> trigger(std::int32_t id, std::int32_t province) override {
+        AnvilScriptTriggerScope scope{};
+        scope.size = sizeof(scope);
+        scope.province = province;
+        return evaluate(id, scope);
+    }
+    std::optional<bool> country_trigger(std::int32_t id, const std::string& tag) override {
+        AnvilScriptTriggerScope scope{};
+        scope.size = sizeof(scope);
+        std::memcpy(scope.country, tag.data(), std::min<std::size_t>(tag.size(), 3));
+        return evaluate(id, scope);
     }
     std::int32_t province_limit() override { return g_world->province_limit(); }
     std::optional<std::int32_t> flag_id(const std::string& name) override {
@@ -589,6 +636,37 @@ private:
         return record_ok_ ? &record_ : nullptr;
     }
 
+    // The trigger on the scope with ROOT the local player's country, read
+    // once per pass and tooltip.
+    std::optional<bool> evaluate(std::int32_t id, AnvilScriptTriggerScope& scope) {
+        if (triggers_ == nullptr || id < 0 || static_cast<std::size_t>(id) >= compiled_.size()) return std::nullopt;
+        if (!player_read_) {
+            player_read_ = true;
+            AnvilGameTag tag{};
+            player_ok_ = g_world->player(&tag) == ANVIL_OK && tag.text[0] != '\0' && tag.text[0] != '-';
+            std::memcpy(player_, tag.text, 3);
+            if (!player_ok_ && !no_player_logged_) {
+                no_player_logged_ = true;
+                anvil::Host{}.info("map mode files: no player's country to be ROOT; trigger rules pass no province");
+            }
+        }
+        if (!player_ok_) return std::nullopt;
+        std::memcpy(scope.root, player_, 3);
+        std::uint32_t yes = 0;
+        if (triggers_->evaluate(anvil::Host{}.self(), compiled_[static_cast<std::size_t>(id)], &scope, &yes) !=
+            ANVIL_OK) {
+            return std::nullopt;  // anvil-script logs a refusal once per reason
+        }
+        return yes != 0;
+    }
+
+    const AnvilScriptTriggersService* triggers_ = nullptr;
+    bool triggers_asked_ = false;
+    std::map<std::string, std::optional<std::int32_t>> trigger_ids_;  // by text
+    std::vector<AnvilScriptTrigger*> compiled_;                       // by id
+    bool player_read_ = false, player_ok_ = false, no_player_logged_ = false;
+    char player_[3] = {};
+
     std::int32_t record_of_ = kNone;
     AnvilGameProvince record_{};
     bool record_ok_ = false;
@@ -604,7 +682,7 @@ struct FileEntry {
     // Kept from pass to pass (ids hold while the game runs), and of the last
     // computation for the tooltip; reset when the rules are read again.
     std::unique_ptr<files::Evaluator> evaluator;
-    bool warned = false;                          // unknown modifiers were logged
+    bool warned = false;  // unknown modifiers and uncompiled triggers were logged
 };
 
 GameWorld g_game_world;
@@ -654,11 +732,18 @@ void compute(FileEntry& entry) {
         entry.evaluator->refresh();
     }
     g_game_world.forget();
-    if (!entry.warned && !entry.evaluator->unknown().empty()) {
+    if (!entry.warned) {
         entry.warned = true;
         const anvil::Host host;
         for (const std::string& key : entry.evaluator->unknown()) {
             host.warn("{}: the game has no modifier {}; its rule never passes", entry.def.source, key);
+        }
+        if (g_game_world.has_triggers()) {
+            for (const int line : entry.evaluator->uncompiled()) {
+                host.warn("{}:{}: the game did not compile the rule's trigger (anvil.log and error.log say why); "
+                          "the rule never passes",
+                          entry.def.source, line);
+            }
         }
     }
     const std::vector<std::uint32_t> colors = entry.evaluator->colors();
@@ -900,6 +985,7 @@ void on_session(const void* payload) {
     const auto* s = static_cast<const AnvilGameSession*>(payload);
     if (s == nullptr) return;
     if (s->change == ANVIL_GAME_SESSION_STARTED) {
+        g_game_world.new_session();
         g_province_limit.store(g_world != nullptr ? g_world->province_limit() : 0, std::memory_order_relaxed);
         g_in_session.store(true, std::memory_order_release);
         return;
