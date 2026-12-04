@@ -47,7 +47,7 @@ A2. **An end the Windows session caused is not.** When the game ended without it
 
 - Point 5: the helper process records `session_end` as well (A2), and checks the session before the exit code.
 - Point 6: replaced by A1 and A2.
-- [Design §10](../design.md#10-load-order-and-failure-policy), the start journal and a failed start; the glossary's *failed start*.
+- [Design §10](../design/10-load-order-and-failure-policy.md#10-load-order-and-failure-policy), the start journal and a failed start; the glossary's *failed start*.
 - **The overlay's safe start notices** named the newest crash report in one sentence. After two starts ended before the menu, which write no report, that is an older crash, not why this start is safe. `anvil.control`'s `AnvilControlCrash` gains `of_failed_starts` (appended within v2): the report was written by a failed start this start counted. The notices name the crash only then. The words "the last {0} starts failed" stay true: those starts are failed starts under A1.
 
 ### Compatibility

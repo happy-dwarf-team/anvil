@@ -1,8 +1,13 @@
 # Anvil: repository rules
 
 - Plugin loader for EU4 1.37.5 through a proxy `version.dll`; it never changes `eu4.exe` on
-  disk. Design in [docs/design.md](docs/design.md), terms in [GLOSSARY.md](GLOSSARY.md).
-- [CONTRIBUTING.md](CONTRIBUTING.md) holds the titles and scopes, the plugin API contract
+  disk. Terms in [GLOSSARY.md](GLOSSARY.md).
+- The design is one file per area in [docs/design/](docs/design/). Start from its index,
+  [docs/design.md](docs/design.md): a table of the files (what each holds, when to read it)
+  and every section number (the `§N` of comments and other documents) with its file. Load
+  the files a task needs, not the folder.
+- [CONTRIBUTING.md](CONTRIBUTING.md) holds the titles and scopes, where a change writes its
+  design and what was tried in the game, the plugin API contract
   (append-only within API 2, regenerated Rust bindings), releases, the build and tests, and
   when the microbenchmarks and memory budgets run. Run its build and `ctest` before
   finishing a change; CI runs them.

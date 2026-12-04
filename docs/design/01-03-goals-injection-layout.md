@@ -1,0 +1,52 @@
+# Anvil design: goals, injection and folder layout
+
+Part of the [Anvil design](../design.md), whose index lists every file and section. Words in **bold** at first use are defined in [GLOSSARY.md](../../GLOSSARY.md).
+
+## 1. Goals
+
+For players:
+- Native plugins load into EU4 1.37.5 (Windows, 64-bit) **without modifying `eu4.exe` or any game file**. Removing Anvil returns the game to vanilla.
+- An unknown game build, a broken plugin or a crash never prevents the game from starting, and the player is told what happened and why.
+- Plugins that change the simulation never act in ironman or multiplayer unless both the author and the player allow it.
+
+For plugin authors:
+- A modder who already writes hooks ports one hook in an evening. Every game address is declared once, verified before load and typed in code. The author writes no register-save assembly, no byte profiles and no own proxy DLL.
+- Mistakes surface early: a signature mismatch fails to compile, and `anvil check` finds byte, memory and conflict problems without starting the game.
+
+For both:
+- Anvil's own cost stays within published budgets (§17), and everything Anvil does is visible in its log.
+
+Non-goals: Linux/macOS, 32-bit, other Paradox games, game builds other than 1.37.5, loading EU4DLL-style `plugins/*.dll` (EU4DLL is treated as legacy), a scripting layer for modders without C/C++.
+
+## 2. Injection: proxy `version.dll` (unchanged)
+
+`eu4.exe` imports `VERSION.dll`, which is not in `KnownDLLs`. Anvil ships as `version.dll` next to `eu4.exe`:
+- it forwards the 17 exports to `%SystemRoot%\System32\version.dll`;
+- `DllMain` checks that the process is `eu4.exe` and overwrites the executable's entry point with a jump to Anvil;
+- at the entry point Anvil restores those bytes, runs the `early` phase and continues into the game.
+
+This is verified for direct starts and through the Paradox launcher (EU4 engine lab, `docs/anvil-real-folder.md`).
+
+## 3. Folder layout
+
+```
+<EU4>/eu4.exe
+<EU4>/version.dll                      Anvil (proxy + core)
+<EU4>/AnvilManager.exe                 player tool, also the installer (§15)
+<EU4>/anvil/
+    anvil.toml                         enabled, disabled_plugins, profile, log_level, allow_ironman/allow_multiplayer (§13)
+    anvil.log, anvil.prev.log
+    anvil-crash.exe                    the crash helper process: minidumps, how a start ended (§12, ADR 0022)
+    trust.toml                         approvals of plugins from mods (§14)
+    crashes/<time>.json|.txt|.dmp      last 10 crash reports with minidumps (§12)
+    plugins/<plugin-id>/               local plugins: trusted by placement
+        plugin.toml  symbols.toml  settings.toml  translations/<code>.toml  <entry>.dll  (+ read-only files)
+    data/<plugin-id>/                  writable per plugin; settings.toml holds the player's own choices (§11)
+    data/anvil/approved/<id>/<hash>/   the approved copy a plugin from a mod loads from (§14)
+    data/anvil/start-journal.txt       the last starts: how far each came and how it ended (§10)
+    data/anvil/crash-shown.txt         the last crash report the overlay announced (§15)
+    data/anvil/catalog-seen.toml       the highest signed sequence of each catalog file accepted here (§14.2)
+    data/anvil/last-start.toml         what the last start used: anvil.toml's lists, approvals, settings, modules (§11)
+    data/anvil/backup/<UTC time>/      the files Anvil replaced when it wrote them in a newer format; the five newest stay (§11)
+<mod folder of an enabled mod>/anvil/<plugin-id>/   plugins from mods, Workshop or local (§14)
+```
