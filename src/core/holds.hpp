@@ -33,6 +33,10 @@ struct HoldMarks {
 };
 HoldMarks marks_of(const trusted::List& list);
 
+// The marks of a copy as trusted::hash_marks lists them: what the overlay
+// hands the core (anvil.control update_holds), which holds no copy of the list.
+HoldMarks marks_of(std::vector<trusted::HashMark> marks);
+
 struct HoldChange {
     Hold hold;
     std::string version;   // the plugin's, for the log line

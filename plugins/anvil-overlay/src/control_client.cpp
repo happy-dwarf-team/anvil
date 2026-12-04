@@ -386,6 +386,9 @@ NextStartRow next_start_row(const AnvilControlNextStart& n) {
     row.why_message = anvil::i18n::parse(text_or_empty(n.reason_message));
     row.needs = text_or_empty(n.needs);
     row.through = split_list(text_or_empty(n.through));
+    row.hold_why = text_or_empty(n.hold_why);
+    row.hold_since = text_or_empty(n.hold_since);
+    row.hold_overruled = text_or_empty(n.hold_overruled);
     return row;
 }
 }  // namespace
@@ -485,6 +488,33 @@ std::string ControlClient::record_catalog_seen(const std::string& file, int64_t 
     AnvilControlResult out{};
     out.size = sizeof(out);
     return result_text(writes_->record_catalog_seen(self_, file.c_str(), sequence, &out), out);
+}
+
+std::string ControlClient::update_holds(const std::vector<anvil::trusted::HashMark>& marks, bool& changed) const {
+    changed = false;
+    if (writes_ == nullptr) return kNoWrites;
+    if (writes_->size < offsetof(AnvilControlWrites, update_holds) + sizeof(void*)) return "this Anvil cannot write holds";
+    std::vector<AnvilControlHoldMark> entries;
+    entries.reserve(marks.size());
+    for (const anvil::trusted::HashMark& m : marks) {
+        AnvilControlHoldMark e{};
+        e.size = sizeof(e);
+        e.hash = m.hash.c_str();
+        e.why = m.harmful ? anvil::trusted::why_name(m.harmful->why) : "";
+        e.id = m.harmful ? m.harmful->id.c_str() : "";
+        e.version = m.harmful ? m.harmful->version.c_str() : "";
+        e.date = m.harmful ? m.harmful->date.c_str() : "";
+        e.reason = m.harmful ? m.harmful->reason.c_str() : "";
+        e.cleared_date = m.cleared ? m.cleared->date.c_str() : "";
+        e.cleared_reason = m.cleared ? m.cleared->reason.c_str() : "";
+        entries.push_back(e);
+    }
+    AnvilControlResult out{};
+    out.size = sizeof(out);
+    const std::string error =
+        result_text(writes_->update_holds(self_, entries.data(), static_cast<uint32_t>(entries.size()), &out), out);
+    changed = error.empty() && out.saved != 0;
+    return error;
 }
 
 std::string ControlClient::revoke_mod_plugin_declined(const ModRow& plugin) const {

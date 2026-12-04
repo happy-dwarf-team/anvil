@@ -111,6 +111,31 @@ NoticeRow warned_row(const std::vector<const ListWarning*>& warned) {
 
 }  // namespace
 
+bool held_reason(const anvil::i18n::Message& why) {
+    if (why.code == "held") return true;
+    return why.code == "from_mod" && why.args.size() == 3 && why.args[2].code == "held";
+}
+
+std::vector<Notice> held_notices(const std::vector<HeldPlugin>& held, bool can_restart) {
+    std::vector<Notice> notices;
+    for (const HeldPlugin& p : held) {
+        const std::string named = (p.name.empty() ? p.id : p.name) + (p.version.empty() ? "" : " " + p.version);
+        Notice n;
+        n.id = p.runs ? "held-next" : "held";
+        n.kind = NoticeKind::Error;
+        n.until_closed = true;
+        n.always = true;
+        n.title = p.runs ? trf("{0} is known to be harmful. Anvil stops loading it at the next start.", {named})
+                         : trf("{0} didn't load: the Anvil team's list marks this version as harmful.", {named});
+        if (!p.runs) n.weak_lines.push_back(tr("Anvil stopped loading it. It can't undo what the plugin did while it ran."));
+        n.actions.push_back({NoticeAction::Type::Close, {}, tr("Later")});
+        if (p.runs && can_restart) n.actions.push_back({NoticeAction::Type::Restart, {}, tr("Restart game...")});
+        n.actions.push_back({NoticeAction::Type::OpenPanel, p.id, tr("Details")});
+        notices.push_back(std::move(n));
+    }
+    return notices;
+}
+
 std::string crash_sentence(const CrashInfo& crash) {
     if (crash.level == "no_plugin") return tr("No plugin was involved.");
     const anvil::i18n::Message m = anvil::i18n::crash_message(crash.level, crash.plugins, crash.summary);
@@ -244,9 +269,15 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
     }
 
     std::vector<std::string> lines;
+    std::vector<HeldPlugin> held;
     for (const PluginRow& p : facts.plugins) {
         const auto same = [&](const PluginRow* other) { return other == &p; };
         if (std::any_of(unknown.begin(), unknown.end(), same)) continue;
+        // A hold kept it out: its own notice, which shows also with notifications off (ADR 0016 A3).
+        if (p.state == "skipped" && held_reason(p.why)) {
+            held.push_back({p.id, p.name, p.version, false});
+            continue;
+        }
         if (std::any_of(waiting_plugins.begin(), waiting_plugins.end(), same)) continue;
         if (p.state == "failed") {
             lines.push_back(trf("{0}: failed: {1}", {p.id, p.reason_text()}));
@@ -267,6 +298,7 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Details")});
         notices.push_back(std::move(n));
     }
+    for (Notice& n : held_notices(held, false)) notices.push_back(std::move(n));
     return notices;
 }
 

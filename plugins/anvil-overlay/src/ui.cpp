@@ -89,6 +89,10 @@ struct Ui {
     bool look_built = false;   // look_notices: then, or when the team's list's request ends
     std::vector<ShownNotice> start;
     ULONGLONG last_frame = 0;  // the previous ui_frame, for seen_ms
+    // The copy of the team's list whose holds were last written (ADR 0016 A2),
+    // and the running plugins already told that a hold stops them.
+    std::shared_ptr<const anvil::trusted::List> holds_from;
+    std::set<std::string> held_next_told;
     std::vector<Notice> session;
     std::vector<bool> session_closed;  // per session notice: closed by the player in this session
 
@@ -588,6 +592,37 @@ anvil::ui::LocalTime local_now() {
     return {t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute};
 }
 
+// trust.toml's holds from the copy of the team's list that may hold (ADR 0016
+// A2, A5), once per copy: the built-in one when the game is ready, then one a
+// fetch verified (ADR 0021). The game is the file's writer while it runs, so
+// the core writes them. A plugin that runs now and that a new hold stops at
+// the next start gets a notice (A3).
+void write_holds() {
+    Ui& u = ui();
+    const ControlClient& control = shared().control;
+    const std::shared_ptr<const anvil::trusted::List> list = anvil::trusted::run_copies().holding();
+    if (!list || list == u.holds_from) return;
+    u.holds_from = list;
+    bool changed = false;
+    const std::string error = control.update_holds(anvil::trusted::hash_marks(*list), changed);
+    if (!error.empty()) {
+        log_warning(("team's list: no hold was written: " + error).c_str());
+        return;
+    }
+    if (!changed) return;
+    u.model_stale = true;
+    std::vector<HeldPlugin> stopped;
+    for (const PluginRow& p : control.plugins()) {
+        if (p.state != "loaded" || u.held_next_told.contains(p.id)) continue;
+        const std::optional<NextStartRow> next = control.next_start(p.id);
+        if (!next || next->why != "held") continue;
+        stopped.push_back({p.id, p.name, p.version, true});
+        u.held_next_told.insert(p.id);
+    }
+    for (Notice& n : held_notices(stopped, restart_service() != nullptr)) u.start.push_back({std::move(n), 0, false});
+    shared().mark_dirty();
+}
+
 // The request's answer: offered to the copies under its consent, one anvil.log
 // line, and the approvals of the list this run fetched under the opt-in
 // (ADR 0016 point 18).
@@ -604,6 +639,7 @@ void take_list_result(anvil::ui::TeamListFetch fetch) {
         if (!unrecorded.empty()) log_warning(("team's list: its sequence is not recorded: " + unrecorded).c_str());
     }
     if (taken.approved_nothing) log_info(anvil::ui::kTeamListApprovedNothing);
+    write_holds();  // a copy that verified may hold now
     u.model_stale = true;
     const std::shared_ptr<const anvil::trusted::List> list = anvil::trusted::run_copies().approving();
     if (list == nullptr) return;
@@ -671,6 +707,7 @@ void build_start_notices() {
         shared().mark_dirty();  // retry with the next frame
         return;
     }
+    write_holds();
     if (!u.list_planned) {
         u.list_planned = true;
         if (control.trusted_list() && list_request_allowed(false)) start_list_fetch(false);
@@ -759,6 +796,7 @@ bool notice_alive(const ShownNotice& n) {
     if (n.closed) return false;
     // The security part of the team's list's notice shows when notifications are off.
     if (n.notice.without_notifications) return !shared().notifications.load();
+    if (n.notice.always) return true;  // a held plugin (ADR 0016 A3), until closed
     if (!shared().notifications.load()) return false;
     if (n.notice.until_closed) return true;
     const int64_t seconds = shared().notification_seconds.load();

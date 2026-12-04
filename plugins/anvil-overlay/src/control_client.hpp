@@ -3,6 +3,7 @@
 #pragma once
 
 #include "anvil_control.h"
+#include "core/trusted_list.hpp"
 #include "i18n/translate.hpp"
 
 #include <cstdint>
@@ -109,6 +110,9 @@ struct NextStartRow {
     anvil::i18n::Message why_message;  // `reason` by code
     std::string needs;    // "needs", "not-installed": the plugin id
     std::vector<std::string> through;
+    // The hold in trust.toml on the copy it loads from (ADR 0016 A2, A4): "blocked" or
+    // "withdrawn", UTC since and overruled; hold_why "" without one (or from a core before 1.29).
+    std::string hold_why, hold_since, hold_overruled;
 
     std::string reason_text() const { return why_message.empty() ? reason : anvil::i18n::text(why_message); }
 };
@@ -226,6 +230,10 @@ public:
     // Anvil 1.29 (ADR 0021): records an accepted envelope's sequence of `file`
     // ("trusted.json") in catalog-seen.toml ("" on success, otherwise why).
     std::string record_catalog_seen(const std::string& file, int64_t sequence) const;
+    // Anvil 1.29 (ADR 0016 A2, A5): trust.toml's holds from the marks of a copy
+    // of the team's list that may hold ("" on success, otherwise why);
+    // `changed` says whether the file changed.
+    std::string update_holds(const std::vector<anvil::trusted::HashMark>& marks, bool& changed) const;
 
 private:
     const AnvilControlService* service_;

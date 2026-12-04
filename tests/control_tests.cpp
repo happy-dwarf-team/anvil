@@ -1869,6 +1869,87 @@ restart = false
         CHECK(svc.next_start("b", &n) == 0);
         fs::remove_all(dir);
     });
+    run("control: the overlay writes holds from a copy's marks, and the next start's plan skips a held hash (ADR 0016 A2, A5)", [] {
+        const fs::path dir = fresh_dir("anvil-control-holds");
+        const fs::path anvil = dir / "anvil";
+        const fs::path user = dir / "user";
+        for (const char* id : {"a", "b"}) {
+            write_file(anvil / "plugins" / id / "plugin.toml", plugin_toml(id));
+            write_file(anvil / "plugins" / id / (std::string(id) + ".dll"), "MZ");
+        }
+        const fs::path mod = user / "mod" / "probe-mod";
+        write_file(mod / "anvil" / "probe" / "plugin.toml", plugin_toml("probe"));
+        write_file(mod / "anvil" / "probe" / "probe.dll", "MZ");
+        write_file(user / "mod" / "probe-mod.mod", "name=\"Probe Mod\"\npath=\"mod/probe-mod\"\n");
+        write_file(user / "dlc_load.json", "{\"enabled_mods\":[\"mod/probe-mod.mod\"]}");
+
+        const PluginInventory inventory = take_inventory(anvil, user, GameImage{});
+        ModDiscovery mods = discover_mod_plugins(anvil, user, inventory.local_ids());
+        TestStart start;
+        add_plugin(start, "a", true, "", anvil / "data");
+        add_plugin(start, "b", true, "", anvil / "data");
+        ControlSources sources;
+        sources.anvil_dir = anvil;
+        sources.plugins = &start.make();
+        sources.mods = &mods;
+        sources.inventory = &inventory;
+        sources.overlay = test_overlay();
+        Control control(sources);
+        control.loading_done();
+        const AnvilControlService& svc = *control.service();
+        AnvilControlModPlugin m{};
+        m.size = sizeof(m);
+        CHECK(svc.mod_plugin(0, &m) == 1);
+        const std::string probe = m.hash;
+        AnvilControlResult result{};
+        CHECK(writes_of(svc).approve_mod_plugin(test_overlay(), 0, probe.c_str(), &result) == ANVIL_OK);
+        const std::string a = hash_plugin_folder(anvil / "plugins" / "a").sha256;
+        // A copy that blocks the approved hash of probe and withdraws a's version as harmful;
+        // b is named by no mark, so its folder is not hashed and nothing holds it.
+        const auto mark = [](const std::string& hash, const char* why, const char* id, const char* cleared) {
+            return AnvilControlHoldMark{sizeof(AnvilControlHoldMark), hash.c_str(), why, id, "", "2026-12-05",
+                                        "Sends the save to a server.", cleared, *cleared ? "Another plugin's report." : ""};
+        };
+        AnvilControlHoldMark marks[2] = {mark(probe, "blocked", "probe", ""), mark(a, "withdrawn", "a", "")};
+        CHECK(writes_of(svc).update_holds(test_overlay(), marks, 2, &result) == ANVIL_OK && result.saved == 1);
+        TrustFile trust = read_trust(anvil / "trust.toml");
+        CHECK(trust.error.empty() && trust.holds.size() == 2 && trust.find("probe") != nullptr);
+        CHECK(trust.hold(probe)->why == "blocked" && trust.hold(probe)->holds() && trust.hold(a)->why == "withdrawn");
+        AnvilControlNextStart n{};
+        n.size = sizeof(n);
+        CHECK(svc.mod_plugin_next_start(0, &n) == 1 && n.loads == 0 && std::string(n.why) == "held");
+        CHECK(std::string(n.hold_why) == "blocked" && std::string(n.hold_since) == trust.hold(probe)->since &&
+              std::string(n.hold_overruled).empty());
+        CHECK(svc.next_start("a", &n) == 1 && n.loads == 0 && std::string(n.why) == "held");
+        // The hold's own facts, for an overlay whose copy of the list in hand no longer marks it.
+        CHECK(std::string(n.hold_why) == "withdrawn" && std::string(n.hold_since) == trust.hold(a)->since);
+        CHECK(svc.next_start("b", &n) == 1 && n.loads == 1 && std::string(n.hold_why).empty());
+        // The same copy again: nothing to write.
+        CHECK(writes_of(svc).update_holds(test_overlay(), marks, 2, &result) == ANVIL_OK && result.saved == 0);
+        // The team takes back its mark on probe (A5): its hold goes and it loads again; a's stays.
+        AnvilControlHoldMark cleared = mark(probe, "", "", "2026-12-09");
+        CHECK(writes_of(svc).update_holds(test_overlay(), &cleared, 1, &result) == ANVIL_OK && result.saved == 1);
+        trust = read_trust(anvil / "trust.toml");
+        CHECK(trust.holds.size() == 1 && trust.hold(probe) == nullptr && trust.hold(a) != nullptr);
+        CHECK(svc.mod_plugin_next_start(0, &n) == 1 && n.loads == 1);
+        // Refused, and nothing written: a short hash, a `why` that is not a hold's, a mark that
+        // neither holds nor clears, an entry size that is not the core's.
+        AnvilControlHoldMark bad = marks[1];
+        const std::string two_digits = "00";
+        bad.hash = two_digits.c_str();
+        CHECK(writes_of(svc).update_holds(test_overlay(), &bad, 1, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad = marks[1];
+        bad.why = "crash";
+        CHECK(writes_of(svc).update_holds(test_overlay(), &bad, 1, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad.why = "";
+        CHECK(writes_of(svc).update_holds(test_overlay(), &bad, 1, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad = marks[1];
+        bad.size = sizeof(bad) - 1;
+        CHECK(writes_of(svc).update_holds(test_overlay(), &bad, 1, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(writes_of(svc).update_holds(test_overlay(), nullptr, 1, &result) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(read_trust(anvil / "trust.toml").holds.size() == 1);
+        fs::remove_all(dir);
+    });
 
     run("control: only the overlay Anvil ships writes, and anvil.log names the writer (design §15)", [] {
         const fs::path dir = fresh_dir("anvil-control-writer");

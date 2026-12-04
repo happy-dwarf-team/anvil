@@ -402,6 +402,28 @@ std::optional<HarmfulMark> List::harmful(std::string_view hash) const {
     return std::nullopt;
 }
 
+std::vector<HashMark> hash_marks(const List& list) {
+    std::vector<HashMark> out;
+    std::set<std::string> seen;
+    const auto add = [&](const std::string& hash) {
+        if (hash.empty() || !seen.insert(hash).second) return;
+        HashMark m{hash, list.harmful(hash), list.cleared(hash)};
+        if (m.harmful || m.cleared) out.push_back(std::move(m));
+    };
+    for (const std::vector<BlockedHash>* blocks : {&list.blocked, &list.cleared_blocks}) {
+        for (const BlockedHash& b : *blocks) {
+            if (b.game == kGame) add(b.hash);
+        }
+    }
+    for (const ListedPlugin& p : list.plugins) {
+        if (p.game != kGame) continue;
+        for (const ListedVersion& v : p.versions) {
+            if ((v.withdrawn && v.withdrawn->harmful) || v.cleared_withdrawal) add(v.hash);
+        }
+    }
+    return out;
+}
+
 std::optional<Cleared> List::cleared(std::string_view hash) const {
     if (hash.empty()) return std::nullopt;
     if (const auto listing = listed(hash); listing && listing->version->cleared_withdrawal) {

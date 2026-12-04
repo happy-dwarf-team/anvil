@@ -307,6 +307,14 @@ typedef struct AnvilControlNextStart {
     const char *reason_message; /* `reason` as a message, as AnvilControlPlugin's */
     const char *needs;          /* "needs", "not-installed": the plugin id; "" otherwise */
     const char *through;        /* the plugin ids between this one and `needs`, ", " between them */
+    /* Appended in 1.29: the hold in trust.toml on the copy the next start
+     * loads from (ADR 0016 A2, A4), whether or not a copy of the team's list
+     * in hand still marks it; "" each without one. hold_why: "blocked" or
+     * "withdrawn"; hold_since and hold_overruled: UTC, hold_overruled "" while
+     * it holds (it does not load, why "held"). */
+    const char *hold_why;
+    const char *hold_since;
+    const char *hold_overruled;
 } AnvilControlNextStart;
 
 /* Which value setting_value gives. */
@@ -336,6 +344,25 @@ typedef struct AnvilControlResult {
     uint32_t notified; /* settings: callbacks run */
     char error[256];   /* why, when the call did not return ANVIL_OK or the file was not written */
 } AnvilControlResult;
+
+/* What a copy of the team's list says of one folder hash, for update_holds
+ * (appended in 1.29, ADR 0016 A1 and A5). Every string is UTF-8 and not
+ * null; "" where the mark has no such value. */
+typedef struct AnvilControlHoldMark {
+    uint32_t size;      /* sizeof(AnvilControlHoldMark) */
+    const char *hash;   /* the folder hash, 64 lower-case hex digits */
+    /* The mark in force that holds it: "blocked", or "withdrawn" (a
+     * withdrawal marked harmful); "" for none. */
+    const char *why;
+    const char *id;      /* the block's or the listed plugin's id */
+    const char *version; /* the listed version; "" for a block */
+    const char *date;    /* the mark's date */
+    const char *reason;  /* the team's words, English */
+    /* The team took back a mark on this hash (A5): its date and reason;
+     * "" when it did not. */
+    const char *cleared_date;
+    const char *cleared_reason;
+} AnvilControlHoldMark;
 
 /* Which switch switch_state and switch_set read or write (appended in 1.23,
  * ADR 0013 point 7). */
@@ -518,6 +545,26 @@ typedef struct AnvilControlWrites {
      * the file's writer while it runs. INVALID_ARGUMENT for another file or
      * a sequence below 1. */
     AnvilResult (*record_catalog_seen)(AnvilPlugin *self, const char *file, int64_t sequence, AnvilControlResult *out);
+
+    /* --- holds (ADR 0016 A2, A5; appended in 1.29) --- */
+    /* Writes trust.toml's [[held]] tables from the marks of a copy of the
+     * team's list that may hold (the built-in copy, or a fetched one whose
+     * signature verified, ADR 0021), which the caller checked: a hold for
+     * each hash a mark holds that an approval of an enabled mod or a plugin of
+     * anvil/plugins has (a local plugin's folder is hashed only when a mark
+     * or a hold names its id), the hold of a hash a mark clears lifted,
+     * overruled or not, and a hold whose hash no approval and no local plugin
+     * has any more dropped. It writes only when something changes, never into
+     * a file that does not parse, and anvil.log gets a line for each change.
+     * `marks` is an array of `count` entries of marks[0].size bytes, which
+     * must be sizeof(AnvilControlHoldMark) (INVALID_ARGUMENT otherwise, and
+     * for a hash that is not 64 lower-case hex digits, a `why` other than
+     * "", "blocked" and "withdrawn", or a mark that neither holds nor
+     * clears). `out->saved` is 1 when the file changed; the next start's
+     * plan follows (AnvilControlNextStart's "held"). The overlay calls it
+     * when the game is ready and for each copy that may hold it takes later. */
+    AnvilResult (*update_holds)(AnvilPlugin *self, const AnvilControlHoldMark *marks, uint32_t count,
+                                AnvilControlResult *out);
 } AnvilControlWrites;
 
 typedef struct AnvilControlService {

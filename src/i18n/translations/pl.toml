@@ -46,6 +46,10 @@ status = "checked"
 "Anvil knows this game version, but these plugins do not support it yet. Look for an update of each." = "Anvil zna tę wersję gry, ale te wtyczki jeszcze jej nie obsługują. Poszukaj aktualizacji każdej z nich."
 "Anvil never revokes a plugin by itself." = { text = "Anvil nigdy sam nie cofa zatwierdzenia wtyczki.", status = "draft" }
 "Anvil doesn't load it." = { text = "Anvil jej nie ładuje.", status = "draft" }
+"To load it anyway, use Anvil Manager." = { text = "Aby ją mimo to ładować, użyj Anvil Managera.", status = "draft" }
+"{0} didn't load: the Anvil team's list marks this version as harmful." = { text = "{0} nie załadowała się: lista zespołu Anvila oznacza tę wersję jako szkodliwą.", status = "draft" }
+"{0} is known to be harmful. Anvil stops loading it at the next start." = { text = "Wiadomo, że {0} jest szkodliwa. Anvil przestanie ją ładować od następnego uruchomienia.", status = "draft" }
+"Anvil stopped loading it. It can't undo what the plugin did while it ran." = { text = "Anvil przestał ją ładować. Nie cofnie tego, co wtyczka zrobiła, gdy działała.", status = "draft" }
 "You chose to load it anyway on {0}." = { text = "{0} wybrano ładowanie jej mimo to.", status = "draft" }
 "Anvil on GitHub" = "Anvil na GitHubie"
 "Anvil safe mode" = "Tryb awaryjny Anvila"
