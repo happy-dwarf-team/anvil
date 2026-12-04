@@ -108,6 +108,12 @@ struct AddressAttribution {
     // For a stack walk through code without unwind data:
     uintptr_t original = 0;       // in a trampoline: the game instruction it is a copy of, 0 if none
     bool context_return = false;  // the return address of a context stub's call to its callbacks
+    // In a call stub: where the call returns to in the game (the address after
+    // the site's stolen bytes), and what the stub has pushed onto the game's
+    // stack before this address (0 or 8 bytes; from its jump on, that return
+    // address). The game's frame is at rsp + call_pushed.
+    uintptr_t call_return = 0;
+    size_t call_pushed = 0;
     size_t count = 0;             // changes listed (at most kMaxChanges)
     size_t total = 0;             // changes found
     AddressChange changes[kMaxChanges];
@@ -280,6 +286,13 @@ public:
     static size_t context_stub_return();
     static size_t context_stub_site_slot();
     bool attribute_context(uintptr_t state, AddressAttribution& out) const;
+    // read_original() for the crash writer's scan, which tells a return
+    // address by the call before it: puts the shipped bytes back over
+    // `bytes`, the caller's copy of the `size` bytes at `address`, where a
+    // change has changed them (a hook's jump over its stolen bytes, a patch).
+    // It neither allocates nor waits, and returns false, leaving `bytes` as
+    // they are, when the registry is busy.
+    bool shipped_bytes(uintptr_t address, uint8_t* bytes, size_t size) const;
 
 private:
     struct Site;
@@ -346,6 +359,7 @@ private:
     uint8_t* context_stub(const uint8_t* from);
     bool in_image(uintptr_t address, size_t size) const;
     bool read_original_locked(uintptr_t address, void* out, size_t size) const;
+    void undo_changes_locked(uintptr_t address, uint8_t* bytes, size_t size) const;
     void* alloc_near_locked(size_t size);
     std::string where(uintptr_t address) const;
 
