@@ -1,7 +1,7 @@
 name: deps-check
 
 # The monthly check of the dependencies CMake fetches (toml++, SafetyHook,
-# Zydis, Dear ImGui, miniz). Each is pinned to a commit with its release tag in
+# Zydis, Dear ImGui, miniz, and Catch2 for the tests). Each is pinned to a commit with its release tag in
 # a comment; tools/deps-check.py fails when a tag moved or vanished and reports
 # newer release tags, since Dependabot does not read CMake files. A failure or
 # an available update comments on the open issue labelled deps-check, or opens
