@@ -3,6 +3,7 @@
 // against a stand-in of the game's mesh types and console, the window's rows
 // and its texts. The game's memory and console (game.cpp) and the window's
 // thread are tried in the game (the pull request that added the plugin).
+#include "harness.hpp"
 #include "../plugins/anvil-model-reload/src/files.hpp"
 #include "../plugins/anvil-model-reload/src/gfx_file.hpp"
 #include "../plugins/anvil-model-reload/src/reload.hpp"
@@ -27,23 +28,6 @@
 
 namespace {
 
-int g_failures = 0;
-int g_checks = 0;
-
-#define CHECK(cond)                                                         \
-    do {                                                                    \
-        ++g_checks;                                                         \
-        if (!(cond)) {                                                      \
-            ++g_failures;                                                   \
-            std::printf("  FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-        }                                                                   \
-    } while (0)
-
-void run(const char* name, const std::function<void()>& body) {
-    const int before = g_failures;
-    body();
-    std::printf("%s %s\n", g_failures == before ? "ok  " : "FAIL", name);
-}
 
 namespace mr = model_reload;
 namespace fs = std::filesystem;
@@ -214,40 +198,44 @@ const mr::Row* find_row(const std::vector<mr::Row>& rows, const std::string& lab
 
 }  // namespace
 
-int main() {
-    run("gfx: pdxmesh blocks at any depth, the last field wins, defaults, other keys", [] {
+anvil_test::Sequence main_sequence() {
+    co_yield "gfx: pdxmesh blocks at any depth, the last field wins, defaults, other keys";
+    anvil_test::guarded([] {
         const mr::GfxFile f = mr::parse_gfx(kEastern);
-        CHECK(!f.unbalanced && f.meshes.size() == 3);
+        CHECK((!f.unbalanced && f.meshes.size() == 3));
         if (f.meshes.size() != 3) return;
         const mr::MeshEntry& a = f.meshes[0];
-        CHECK(a.name == "RUS_INFANTRY_1" && a.has_file && a.file == "gfx/models/Units/RUS_03.mesh" && a.scale == 1.5f &&
+        CHECK((a.name == "RUS_INFANTRY_1" && a.has_file && a.file == "gfx/models/Units/RUS_03.mesh" && a.scale == 1.5f &&
               a.cull_distance == 430.0f && a.animations.size() == 2 && a.animations[0].id == "idle" &&
-              a.animations[0].type == "rifleman_attack_animation" && a.line == 3 && !a.malformed);
+              a.animations[0].type == "rifleman_attack_animation" && a.line == 3 && !a.malformed));
         CHECK(a.other_keys == std::vector<std::string>{"meshsettings"});
-        CHECK(f.meshes[1].scale == 0.5f && f.meshes[1].other_keys.empty());
-        CHECK(f.meshes[2].name == "NEW_TYPE" && f.meshes[2].scale == 1.0f && f.meshes[2].animations.empty());
+        CHECK((f.meshes[1].scale == 0.5f && f.meshes[1].other_keys.empty()));
+        CHECK((f.meshes[2].name == "NEW_TYPE" && f.meshes[2].scale == 1.0f && f.meshes[2].animations.empty()));
     });
 
-    run("gfx: comments, BOM, cull_distance, a bad number, unbalanced braces", [] {
+    co_yield "gfx: comments, BOM, cull_distance, a bad number, unbalanced braces";
+    anvil_test::guarded([] {
         mr::GfxFile f = mr::parse_gfx("\xEF\xBB\xBFobjectTypes = { pdxmesh = { name = a # x = {\n cull_distance = 200 } }");
-        CHECK(!f.unbalanced && f.meshes.size() == 1 && f.meshes[0].cull_distance == 200.0f &&
-              mr::cull_square(f.meshes[0].cull_distance) == 40000.0f);
+        CHECK((!f.unbalanced && f.meshes.size() == 1 && f.meshes[0].cull_distance == 200.0f &&
+              mr::cull_square(f.meshes[0].cull_distance) == 40000.0f));
         f = mr::parse_gfx("objectTypes = { pdxmesh = { name = a scale = big } }");
-        CHECK(f.meshes.size() == 1 && f.meshes[0].malformed);
+        CHECK((f.meshes.size() == 1 && f.meshes[0].malformed));
         f = mr::parse_gfx("objectTypes = { pdxmesh = { name = a scale = 2 }");
-        CHECK(f.unbalanced && f.meshes.empty());
+        CHECK((f.unbalanced && f.meshes.empty()));
         f = mr::parse_gfx("objectTypes = { } }");
         CHECK(f.unbalanced);
         f = mr::parse_gfx("");
-        CHECK(!f.unbalanced && f.meshes.empty());
+        CHECK((!f.unbalanced && f.meshes.empty()));
     });
 
-    run("gfx: the animation id hash is the game's", [] {
-        CHECK(mr::animation_hash("idle") == 0x6FB760FFu && mr::animation_hash("attack") == 0x0AC4AEEDu &&
-              mr::animation_hash("walk") == 0x7DB16DBEu && mr::animation_hash("") == 0x811C9DC5u);
+    co_yield "gfx: the animation id hash is the game's";
+    anvil_test::guarded([] {
+        CHECK((mr::animation_hash("idle") == 0x6FB760FFu && mr::animation_hash("attack") == 0x0AC4AEEDu &&
+              mr::animation_hash("walk") == 0x7DB16DBEu && mr::animation_hash("") == 0x811C9DC5u));
     });
 
-    run("files: what each path is, case-insensitive", [] {
+    co_yield "files: what each path is, case-insensitive";
+    anvil_test::guarded([] {
         CHECK(mr::classify("interface/assets/eastern.gfx") == mr::Kind::gfx);
         CHECK(mr::classify("Interface/Assets/Eastern.GFX") == mr::Kind::gfx);
         CHECK(!mr::classify("interface/eastern.dds"));
@@ -257,7 +245,7 @@ int main() {
         CHECK(mr::classify("gfx/particles/fire.asset") == mr::Kind::asset);
         CHECK(mr::classify("gfx/models/Units/RUS_01_diffuse.dds") == mr::Kind::model_texture);
         CHECK(mr::classify("gfx/particles/fire.dds") == mr::Kind::particle_texture);
-        CHECK(!mr::classify("gfx/flags/RUS.tga") && !mr::classify("gfx/interface/x.dds") && !mr::classify("common/x.txt"));
+        CHECK((!mr::classify("gfx/flags/RUS.tga") && !mr::classify("gfx/interface/x.dds") && !mr::classify("common/x.txt")));
     });
 
     const fs::path temp = fs::temp_directory_path() / ("anvil-model-reload-tests-" + std::to_string(GetCurrentProcessId()));
@@ -265,7 +253,8 @@ int main() {
     const fs::path user = temp / "user";
     const fs::path outside = temp / "outside mod ąć";
 
-    run("files: the enabled mods from dlc_load.json and their descriptors", [&] {
+    co_yield "files: the enabled mods from dlc_load.json and their descriptors";
+    anvil_test::guarded([&] {
         write(user / "dlc_load.json",
               R"({"enabled_mods":["mod/local.mod","mod/abs.mod","mod/zip.mod","mod/gone.mod","mod/none.mod"],"disabled_dlcs":[]})");
         write(user / "mod/local.mod", "name=\"Local\"\npath=\"mod/local\"\ntags={\n\t\"Graphics\"\n}\n");
@@ -277,14 +266,15 @@ int main() {
         write(user / "mod/zip.mod", "name=\"Zipped\"\narchive=\"mod/zipped.zip\"\n");
         write(user / "mod/gone.mod", "name=\"Gone\"\npath=\"mod/gone\"\n");
         const mr::Mods m = mr::enabled_mods(user);
-        CHECK(m.folders.size() == 2 && m.problems.size() == 3);
+        CHECK((m.folders.size() == 2 && m.problems.size() == 3));
         if (m.folders.size() != 2) return;
-        CHECK(m.folders[0].name == "Local" && fs::equivalent(m.folders[0].root, user / "mod/local"));
-        CHECK(m.folders[1].name == "Outside" && fs::equivalent(m.folders[1].root, outside));
+        CHECK((m.folders[0].name == "Local" && fs::equivalent(m.folders[0].root, user / "mod/local")));
+        CHECK((m.folders[1].name == "Outside" && fs::equivalent(m.folders[1].root, outside)));
         CHECK(mr::enabled_mods(temp / "nowhere").problems.size() == 1);
     });
 
-    run("files: a scan, then a saved, a new and an untouched file", [&] {
+    co_yield "files: a scan, then a saved, a new and an untouched file";
+    anvil_test::guarded([&] {
         const fs::path local = user / "mod/local";
         write(local / "gfx/models/Units/RUS_01.mesh", "mesh");
         write(local / "gfx/models/Units/RUS_01_diffuse.dds", "dds");
@@ -295,15 +285,15 @@ int main() {
         const mr::Mods m = mr::enabled_mods(user);
         bool cut = true;
         const mr::Snapshot before = mr::scan(m.folders, 1000, &cut);
-        CHECK(!cut && before.size() == 4);
+        CHECK((!cut && before.size() == 4));
         write(local / "gfx/models/Units/RUS_01.mesh", "mesh, longer");
         write(local / "gfx/entities/eastern_units.asset", "asset");
         const mr::Snapshot now = mr::scan(m.folders, 1000, &cut);
         const std::vector<mr::Change> c = mr::changes(before, now);
         CHECK(c.size() == 2);
         if (c.size() == 2) {
-            CHECK(c[0].kind == mr::Kind::mesh && c[0].key.relative == "gfx/models/Units/RUS_01.mesh" && c[0].key.mod == 0);
-            CHECK(c[1].kind == mr::Kind::asset && c[1].key.relative == "gfx/entities/eastern_units.asset");
+            CHECK((c[0].kind == mr::Kind::mesh && c[0].key.relative == "gfx/models/Units/RUS_01.mesh" && c[0].key.mod == 0));
+            CHECK((c[1].kind == mr::Kind::asset && c[1].key.relative == "gfx/entities/eastern_units.asset"));
         }
         CHECK(mr::changes(now, now).empty());
         mr::scan(m.folders, 2, &cut);
@@ -312,13 +302,14 @@ int main() {
         // A deleted file is not a change; saved again, it is one.
         fs::remove(local / "gfx/models/Units/RUS_01.mesh");
         const mr::Snapshot gone = mr::scan(m.folders, 1000, &cut);
-        CHECK(gone.size() == now.size() - 1 && mr::changes(now, gone).empty());
+        CHECK((gone.size() == now.size() - 1 && mr::changes(now, gone).empty()));
         write(local / "gfx/models/Units/RUS_01.mesh", "mesh, again");
         const std::vector<mr::Change> back = mr::changes(gone, mr::scan(m.folders, 1000, &cut));
-        CHECK(back.size() == 1 && back[0].kind == mr::Kind::mesh && back[0].key.relative == "gfx/models/Units/RUS_01.mesh");
+        CHECK((back.size() == 1 && back[0].kind == mr::Kind::mesh && back[0].key.relative == "gfx/models/Units/RUS_01.mesh"));
     });
 
-    run("files: the steps in order, once each; a .gfx a later mod has is skipped", [] {
+    co_yield "files: the steps in order, once each; a .gfx a later mod has is skipped";
+    anvil_test::guarded([] {
         auto change = [](std::size_t mod, const char* path) {
             return mr::Change{mr::FileKey{mod, path}, *mr::classify(path)};
         };
@@ -346,21 +337,23 @@ int main() {
         };
         CHECK(got == want);
         for (const std::string& g : got) std::printf("    %s\n", g.c_str());
-        for (const mr::Step& x : s) CHECK(x.what != W::reload_gfx || x.path != "interface/assets/western.gfx");
+        for (const mr::Step& x : s) CHECK((x.what != W::reload_gfx || x.path != "interface/assets/western.gfx"));
     });
 
-    run("run: a .mesh reloads every type of its file; one no type uses", [] {
+    co_yield "run: a .mesh reloads every type of its file; one no type uses";
+    anvil_test::guarded([] {
         FakeGame g = vanilla();
         mr::RunInput in;
         in.steps = {{mr::Step::What::reload_mesh, "gfx/models/units/rus_01.MESH", 0},
                     {mr::Step::What::reload_mesh, "gfx/models/Units/none.mesh", 0}};
         const mr::RunResult r = mr::run(g, in);
-        CHECK(r.steps.size() == 2 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 2);
-        CHECK(r.steps[1].status == mr::Status::nothing && !r.faulted && !r.load_a_save);
+        CHECK((r.steps.size() == 2 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 2));
+        CHECK((r.steps[1].status == mr::Status::nothing && !r.faulted && !r.load_a_save));
         CHECK((g.calls == std::vector<std::string>{"reload RUS_INFANTRY_1", "reload RUS_INFANTRY_1_shadow"}));
     });
 
-    run("run: a .gfx writes only what changed, then reloads; new types and missing files stay", [] {
+    co_yield "run: a .gfx writes only what changed, then reloads; new types and missing files stay";
+    anvil_test::guarded([] {
         FakeGame g = vanilla();
         mr::RunInput in;
         in.steps = {{mr::Step::What::reload_gfx, "interface/assets/eastern.gfx", 0}};
@@ -374,10 +367,10 @@ int main() {
             return true;
         };
         mr::RunResult r = mr::run(g, in);
-        CHECK(r.steps.size() == 1 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 1 &&
-              r.steps[0].unchanged == 1);
-        CHECK(r.steps[0].types.size() == 1 && r.steps[0].types[0].name == "NEW_TYPE" &&
-              r.steps[0].types[0].status == mr::TypeStatus::not_found);
+        CHECK((r.steps.size() == 1 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 1 &&
+              r.steps[0].unchanged == 1));
+        CHECK((r.steps[0].types.size() == 1 && r.steps[0].types[0].name == "NEW_TYPE" &&
+              r.steps[0].types[0].status == mr::TypeStatus::not_found));
         CHECK(r.steps[0].ignored_keys == std::vector<std::string>{"meshsettings"});
         CHECK((g.calls == std::vector<std::string>{"scale RUS_INFANTRY_1 1.500000", "file RUS_INFANTRY_1 gfx/models/Units/RUS_03.mesh",
                                                     "anim RUS_INFANTRY_1 0 rifleman_attack_animation", "reload RUS_INFANTRY_1"}));
@@ -385,16 +378,17 @@ int main() {
         // The same file again: nothing to write.
         g.calls.clear();
         r = mr::run(g, in);
-        CHECK(r.steps[0].count == 0 && r.steps[0].unchanged == 2 && g.calls.empty());
+        CHECK((r.steps[0].count == 0 && r.steps[0].unchanged == 2 && g.calls.empty()));
         // A file that is nowhere.
         g = vanilla();
         in.file_exists = [](std::string_view) { return false; };
         r = mr::run(g, in);
-        CHECK(r.steps[0].count == 0 && r.steps[0].types.size() == 2 &&
-              r.steps[0].types[0].status == mr::TypeStatus::missing_file && g.calls.empty());
+        CHECK((r.steps[0].count == 0 && r.steps[0].types.size() == 2 &&
+              r.steps[0].types[0].status == mr::TypeStatus::missing_file && g.calls.empty()));
     });
 
-    run("run: changed animation ids, a bad value, a cull distance, the later of two blocks", [] {
+    co_yield "run: changed animation ids, a bad value, a cull distance, the later of two blocks";
+    anvil_test::guarded([] {
         FakeGame g = vanilla();
         mr::RunInput in;
         in.steps = {{mr::Step::What::reload_gfx, "interface/assets/a.gfx", 0}};
@@ -411,7 +405,7 @@ int main() {
             return true;
         };
         const mr::RunResult r = mr::run(g, in);
-        CHECK(r.steps[0].status == mr::Status::ok && r.steps[0].count == 1 && r.steps[0].types.size() == 2);
+        CHECK((r.steps[0].status == mr::Status::ok && r.steps[0].count == 1 && r.steps[0].types.size() == 2));
         if (r.steps[0].types.size() == 2) {
             CHECK(r.steps[0].types[0].status == mr::TypeStatus::animations);
             CHECK(r.steps[0].types[1].status == mr::TypeStatus::malformed);
@@ -423,7 +417,8 @@ int main() {
         CHECK(mr::run(g, in).steps[0].status == mr::Status::unreadable);
     });
 
-    run("run: the console steps, a texture's folder as the game spells it, assets recreate the units", [] {
+    co_yield "run: the console steps, a texture's folder as the game spells it, assets recreate the units";
+    anvil_test::guarded([] {
         FakeGame g = vanilla();
         g.answers["reload particle"] = mr::ConsoleAnswer{true, false, false, "no"};
         mr::RunInput in;
@@ -437,46 +432,48 @@ int main() {
                                                     "console reloadtexture gfx/models/Other/x.dds", "console reload anim",
                                                     "console reload particle", "console reload assets",
                                                     "refresh map"}));
-        CHECK(r.steps[0].status == mr::Status::ok && r.steps[0].texture == "gfx/models/Units/RUS_01_diffuse.dds" &&
-              r.steps[0].answer == "gfx/models/Units/RUS_01_diffuse.dds reloaded");
-        CHECK(r.steps[3].status == mr::Status::failed && r.steps[3].answer == "no");
-        CHECK(r.map_refreshed && r.unit_instances == 7 && r.provinces == 4940 && !r.load_a_save && !r.faulted);
-        CHECK(r.envoys == 12 && r.trade_goods == 30 && r.ambient == 5);
+        CHECK((r.steps[0].status == mr::Status::ok && r.steps[0].texture == "gfx/models/Units/RUS_01_diffuse.dds" &&
+              r.steps[0].answer == "gfx/models/Units/RUS_01_diffuse.dds reloaded"));
+        CHECK((r.steps[3].status == mr::Status::failed && r.steps[3].answer == "no"));
+        CHECK((r.map_refreshed && r.unit_instances == 7 && r.provinces == 4940 && !r.load_a_save && !r.faulted));
+        CHECK((r.envoys == 12 && r.trade_goods == 30 && r.ambient == 5));
         g.units = mr::MapRefresh{false, false, 0};  // no map: a save load shows them
         const mr::RunResult no_map = mr::run(g, in);
-        CHECK(!no_map.map_refreshed && no_map.load_a_save && !no_map.faulted);
+        CHECK((!no_map.map_refreshed && no_map.load_a_save && !no_map.faulted));
         g.units = mr::MapRefresh{true, true, 3, 120};
         const mr::RunResult fault = mr::run(g, in);
-        CHECK(fault.faulted && !fault.map_refreshed && fault.load_a_save);
-        CHECK(fault.steps[4].status == mr::Status::faulted && fault.steps[0].status == mr::Status::ok);
+        CHECK((fault.faulted && !fault.map_refreshed && fault.load_a_save));
+        CHECK((fault.steps[4].status == mr::Status::faulted && fault.steps[0].status == mr::Status::ok));
         g.units = mr::MapRefresh{true, false, 7, 4940, 12, 30, 5};
         g.console_present = false;
         g.calls.clear();
         const mr::RunResult none = mr::run(g, in);
-        CHECK(none.steps[2].status == mr::Status::no_console && !none.load_a_save && !none.map_refreshed);
+        CHECK((none.steps[2].status == mr::Status::no_console && !none.load_a_save && !none.map_refreshed));
         CHECK(std::find(g.calls.begin(), g.calls.end(), "refresh map") == g.calls.end());
     });
 
-    run("run: an exception in the game's code stops the rest", [] {
+    co_yield "run: an exception in the game's code stops the rest";
+    anvil_test::guarded([] {
         FakeGame g = vanilla();
         g.fault_on_reload = 0x1000;
         mr::RunInput in;
         in.steps = {{mr::Step::What::reload_mesh, "gfx/models/Units/RUS_01.mesh", 0}, {mr::Step::What::reload_assets, "", 0}};
         const mr::RunResult r = mr::run(g, in);
-        CHECK(r.faulted && r.steps[0].status == mr::Status::faulted && r.steps[1].status == mr::Status::not_run);
+        CHECK((r.faulted && r.steps[0].status == mr::Status::faulted && r.steps[1].status == mr::Status::not_run));
         CHECK(g.calls == std::vector<std::string>{"reload RUS_INFANTRY_1"});
         g.table = false;
         g.fault_on_reload = 0;
         CHECK(mr::run(g, in).steps[0].status == mr::Status::no_table);
     });
 
-    run("run: an empty or damaged mesh, animation or texture is not handed to the game", [] {
+    co_yield "run: an empty or damaged mesh, animation or texture is not handed to the game";
+    anvil_test::guarded([] {
         CHECK(mr::plausible_file("gfx/models/a.MESH", std::string("@@b@!\x08pdxasset", 14)));
         CHECK(!mr::plausible_file("gfx/models/a.mesh", ""));
         CHECK(!mr::plausible_file("gfx/models/a.anim", "@@b"));
         CHECK(!mr::plausible_file("gfx/models/a.anim", "PK\x03\x04xxxx"));
-        CHECK(mr::plausible_file("gfx/models/a.dds", "DDS |...") && !mr::plausible_file("gfx/models/a.dds", "@@b@"));
-        CHECK(mr::plausible_file("gfx/models/a.tga", std::string(18, '\0')) && !mr::plausible_file("gfx/models/a.tga", "x"));
+        CHECK((mr::plausible_file("gfx/models/a.dds", "DDS |...") && !mr::plausible_file("gfx/models/a.dds", "@@b@")));
+        CHECK((mr::plausible_file("gfx/models/a.tga", std::string(18, '\0')) && !mr::plausible_file("gfx/models/a.tga", "x")));
         CHECK(mr::plausible_file("gfx/entities/a.asset", ""));  // text: not looked at
 
         // The plan names the files of the once-only steps.
@@ -485,7 +482,7 @@ int main() {
             {mr::FileKey{1, "gfx/models/b.anim"}, mr::Kind::animation},
             {mr::FileKey{0, "gfx/particles/fire.dds"}, mr::Kind::particle_texture}};
         const std::vector<mr::Step> s = mr::plan(c, {});
-        CHECK(s.size() == 2 && s[0].files.size() == 2 && s[0].files[1].mod == 1 && s[1].files.size() == 1);
+        CHECK((s.size() == 2 && s[0].files.size() == 2 && s[0].files[1].mod == 1 && s[1].files.size() == 1));
 
         FakeGame g = vanilla();
         mr::RunInput in;
@@ -502,18 +499,18 @@ int main() {
             return true;
         };
         const mr::RunResult r = mr::run(g, in);
-        CHECK(r.steps.size() == 4 && r.steps[0].status == mr::Status::bad_file &&
-              r.steps[0].bad_file == "gfx/models/Units/RUS_01.mesh");
+        CHECK((r.steps.size() == 4 && r.steps[0].status == mr::Status::bad_file &&
+              r.steps[0].bad_file == "gfx/models/Units/RUS_01.mesh"));
         CHECK(r.steps[1].status == mr::Status::ok);
-        CHECK(r.steps[2].status == mr::Status::bad_file && r.steps[2].bad_file == "gfx/models/b.anim");
-        CHECK(r.steps[3].status == mr::Status::ok && !r.faulted && r.map_refreshed);
+        CHECK((r.steps[2].status == mr::Status::bad_file && r.steps[2].bad_file == "gfx/models/b.anim"));
+        CHECK((r.steps[3].status == mr::Status::ok && !r.faulted && r.map_refreshed));
         CHECK((g.calls == std::vector<std::string>{"console reloadtexture gfx/models/Units/RUS_01_diffuse.dds",
                                                     "console reload assets", "refresh map"}));
         const std::vector<std::string> log = mr::log_lines(r);
-        CHECK(log.size() >= 3 && log[0] == "mesh gfx/models/Units/RUS_01.mesh: not reloaded, a file is empty or not in the "
-                                           "game's format (gfx/models/Units/RUS_01.mesh)");
-        CHECK(log.size() >= 3 && log[2] == "reload anim: not reloaded, a file is empty or not in the game's format "
-                                           "(gfx/models/b.anim)");
+        CHECK((log.size() >= 3 && log[0] == "mesh gfx/models/Units/RUS_01.mesh: not reloaded, a file is empty or not in the "
+                                           "game's format (gfx/models/Units/RUS_01.mesh)"));
+        CHECK((log.size() >= 3 && log[2] == "reload anim: not reloaded, a file is empty or not in the game's format "
+                                           "(gfx/models/b.anim)"));
         mr::PanelState ps;
         ps.looked = true;
         ps.mode = mr::Mode::game;
@@ -527,7 +524,8 @@ int main() {
         CHECK(shown);
     });
 
-    run("run: a mesh or texture deleted before the reload is left out; a mesh cut after its mark goes to the game", [] {
+    co_yield "run: a mesh or texture deleted before the reload is left out; a mesh cut after its mark goes to the game";
+    anvil_test::guarded([] {
         FakeGame g = vanilla();
         mr::RunInput in;
         in.steps = {{mr::Step::What::reload_mesh, "gfx/models/Units/RUS_01.mesh", 0},
@@ -540,22 +538,23 @@ int main() {
             return true;
         };
         mr::RunResult r = mr::run(g, in);
-        CHECK(r.steps.size() == 2 && r.steps[0].status == mr::Status::bad_file &&
-              r.steps[0].bad_file == "gfx/models/Units/RUS_01.mesh");
-        CHECK(r.steps.size() == 2 && r.steps[1].status == mr::Status::bad_file &&
-              r.steps[1].bad_file == "gfx/models/Units/RUS_01_diffuse.dds");
-        CHECK(!r.faulted && !r.load_a_save && g.calls.empty());
+        CHECK((r.steps.size() == 2 && r.steps[0].status == mr::Status::bad_file &&
+              r.steps[0].bad_file == "gfx/models/Units/RUS_01.mesh"));
+        CHECK((r.steps.size() == 2 && r.steps[1].status == mr::Status::bad_file &&
+              r.steps[1].bad_file == "gfx/models/Units/RUS_01_diffuse.dds"));
+        CHECK((!r.faulted && !r.load_a_save && g.calls.empty()));
         // Saved again, only the mark left of the mesh (an export cut short): the
         // check lets it through, and the game logs that it will not render.
         disk = {{"gfx/models/Units/RUS_01.mesh", "@@b@"}, {"gfx/models/Units/RUS_01_diffuse.dds", "DDS "}};
         r = mr::run(g, in);
-        CHECK(r.steps.size() == 2 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 2 &&
-              r.steps[1].status == mr::Status::ok);
+        CHECK((r.steps.size() == 2 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 2 &&
+              r.steps[1].status == mr::Status::ok));
         CHECK((g.calls == std::vector<std::string>{"reload RUS_INFANTRY_1", "reload RUS_INFANTRY_1_shadow",
                                                     "console reloadtexture gfx/models/Units/RUS_01_diffuse.dds"}));
     });
 
-    run("run: ten reloads in a row give the same calls and results; a .gfx saved back restores the type", [] {
+    co_yield "run: ten reloads in a row give the same calls and results; a .gfx saved back restores the type";
+    anvil_test::guarded([] {
         FakeGame g = vanilla();
         const mr::MeshType original = g.types[1];
         const auto entry = [](const char* scale) {
@@ -578,15 +577,15 @@ int main() {
             text = entry(bigger ? "1.5" : "0.5");
             g.calls.clear();
             const mr::RunResult r = mr::run(g, gfx);
-            CHECK(r.steps.size() == 1 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 1 &&
-                  r.steps[0].types.empty() && !r.faulted);
+            CHECK((r.steps.size() == 1 && r.steps[0].status == mr::Status::ok && r.steps[0].count == 1 &&
+                  r.steps[0].types.empty() && !r.faulted));
             CHECK((g.calls == std::vector<std::string>{std::string("scale RUS_INFANTRY_2 ") + (bigger ? "1.500000" : "0.500000"),
                                                         "reload RUS_INFANTRY_2"}));
         }
         const mr::MeshType& now = g.types[1];
-        CHECK(now.scale == original.scale && now.file == original.file && now.cull_square == original.cull_square &&
+        CHECK((now.scale == original.scale && now.file == original.file && now.cull_square == original.cull_square &&
               now.lookups.size() == original.lookups.size() && now.lookups[0].name == original.lookups[0].name &&
-              now.lookups[1].name == original.lookups[1].name);
+              now.lookups[1].name == original.lookups[1].name));
 
         // A mesh and the entities, ten times: the same calls and counts each
         // time, and a refresh that faulted once does not hold back the next.
@@ -600,33 +599,34 @@ int main() {
             const mr::RunResult r = mr::run(g, mesh);
             CHECK(g.calls == want);
             if (i == 4) {
-                CHECK(r.faulted && r.load_a_save && r.steps[1].status == mr::Status::faulted);
+                CHECK((r.faulted && r.load_a_save && r.steps[1].status == mr::Status::faulted));
             } else {
-                CHECK(!r.faulted && r.map_refreshed && r.steps[0].count == 2 && r.unit_instances == 7 &&
-                      r.provinces == 4940 && r.envoys == 12 && r.trade_goods == 30 && r.ambient == 5);
+                CHECK((!r.faulted && r.map_refreshed && r.steps[0].count == 2 && r.unit_instances == 7 &&
+                      r.provinces == 4940 && r.envoys == 12 && r.trade_goods == 30 && r.ambient == 5));
             }
         }
     });
 
-    run("rows: the menu, changed files and the button, the last run", [] {
+    co_yield "rows: the menu, changed files and the button, the last run";
+    anvil_test::guarded([] {
         const mr::Texts t{mr::Lang::en};
         mr::PanelState s;
         s.looked = true;
         s.mods = {"Local", "Outside"};
         std::vector<mr::Row> rows = mr::rows(s, t);
-        CHECK(find_row(rows, "Mods watched") != nullptr && find_row(rows, "Mods watched")->value == "Local, Outside");
+        CHECK((find_row(rows, "Mods watched") != nullptr && find_row(rows, "Mods watched")->value == "Local, Outside"));
         CHECK(find_row(rows, "No file changed since the last reload.") != nullptr);
-        CHECK(find_row(rows, "Load a game to reload.") != nullptr && find_row(rows, "Reload the changed files") == nullptr);
+        CHECK((find_row(rows, "Load a game to reload.") != nullptr && find_row(rows, "Reload the changed files") == nullptr));
         s.mode = mr::Mode::game;
         s.changed = {mr::Change{mr::FileKey{0, "gfx/models/Units/RUS_01.mesh"}, mr::Kind::mesh}};
         rows = mr::rows(s, t);
         const mr::Row* b = find_row(rows, "Reload the changed files");
-        CHECK(b != nullptr && b->kind == mr::kButton && b->id == mr::kReload);
-        CHECK(find_row(rows, "gfx/models/Units/RUS_01.mesh") != nullptr &&
-              find_row(rows, "gfx/models/Units/RUS_01.mesh")->value == "mesh");
+        CHECK((b != nullptr && b->kind == mr::kButton && b->id == mr::kReload));
+        CHECK((find_row(rows, "gfx/models/Units/RUS_01.mesh") != nullptr &&
+              find_row(rows, "gfx/models/Units/RUS_01.mesh")->value == "mesh"));
         s.mode = mr::Mode::ironman;
         rows = mr::rows(s, t);
-        CHECK(find_row(rows, "Not in ironman or multiplayer games.") != nullptr && find_row(rows, "Reload the changed files") == nullptr);
+        CHECK((find_row(rows, "Not in ironman or multiplayer games.") != nullptr && find_row(rows, "Reload the changed files") == nullptr));
         s.mode = mr::Mode::game;
         for (int i = 0; i < 50; ++i) s.changed.push_back(s.changed[0]);
         rows = mr::rows(s, t);
@@ -644,21 +644,21 @@ int main() {
         in.file_exists = [](std::string_view) { return true; };
         s.last = mr::run(g, in);
         rows = mr::rows(s, t);
-        CHECK(find_row(rows, "Last reload") != nullptr && find_row(rows, "Last reload")->value == "12:04:31");
-        CHECK(find_row(rows, "reload assets") != nullptr && find_row(rows, "reload assets")->value == "ok");
-        CHECK(find_row(rows, "    NEW_TYPE") != nullptr && find_row(rows, "    NEW_TYPE")->value == "A new mesh type: it needs a restart.");
-        CHECK(find_row(rows, "    pdxmesh") != nullptr && find_row(rows, "    pdxmesh")->value == "Not reloaded: meshsettings");
+        CHECK((find_row(rows, "Last reload") != nullptr && find_row(rows, "Last reload")->value == "12:04:31"));
+        CHECK((find_row(rows, "reload assets") != nullptr && find_row(rows, "reload assets")->value == "ok"));
+        CHECK((find_row(rows, "    NEW_TYPE") != nullptr && find_row(rows, "    NEW_TYPE")->value == "A new mesh type: it needs a restart."));
+        CHECK((find_row(rows, "    pdxmesh") != nullptr && find_row(rows, "    pdxmesh")->value == "Not reloaded: meshsettings"));
         CHECK(find_row(rows, "Units, cities, ports and flags on the map are drawn again with the reloaded entities.") != nullptr);
         CHECK(find_row(rows, "Objects already on the map keep their old entity: load a save to see the change.") == nullptr);
         const std::vector<std::string> log = mr::log_lines(s.last);
-        CHECK(log.size() == 4 && log[3] == "entities reloaded: map objects of 4940 provinces deleted (7 unit instances), the game creates them "
+        CHECK((log.size() == 4 && log[3] == "entities reloaded: map objects of 4940 provinces deleted (7 unit instances), the game creates them "
                                            "again; 12 envoys and 30 trade goods created again, 5 ambient objects "
-                                           "removed for the game to create again");
-        CHECK(log.size() == 4 && log[0] == "mesh gfx/models/Units/RUS_01.mesh: ok, 2 mesh types reloaded");
-        CHECK(log.size() == 4 && log[2] == "pdxmesh interface/assets/eastern.gfx: ok, 1 updated, 1 unchanged; NEW_TYPE not in "
-                                           "the game (restart); not reloaded: meshsettings");
+                                           "removed for the game to create again"));
+        CHECK((log.size() == 4 && log[0] == "mesh gfx/models/Units/RUS_01.mesh: ok, 2 mesh types reloaded"));
+        CHECK((log.size() == 4 && log[2] == "pdxmesh interface/assets/eastern.gfx: ok, 1 updated, 1 unchanged; NEW_TYPE not in "
+                                           "the game (restart); not reloaded: meshsettings"));
         for (const std::string& l : log) std::printf("    %s\n", l.c_str());
-        for (const mr::Row& r : rows) CHECK(r.label.size() < 4096 && r.value.size() < 4096);
+        for (const mr::Row& r : rows) CHECK((r.label.size() < 4096 && r.value.size() < 4096));
         const std::vector<mr::Row> pl = mr::rows(s, mr::Texts{mr::Lang::pl});
         CHECK(find_row(pl, "Ostatnie przeładowanie") != nullptr);
         s.last.map_refreshed = false;
@@ -668,14 +668,15 @@ int main() {
         CHECK(mr::log_lines(s.last).back() == "entities reloaded: objects on the map show them after a save load");
     });
 
-    run("texts: every text the window uses has every language, with its placeholders", [] {
+    co_yield "texts: every text the window uses has every language, with its placeholders";
+    anvil_test::guarded([] {
         std::size_t n = 0;
         const mr::TextEntry* e = mr::text_entries(n);
         std::set<std::string> known;
         for (std::size_t i = 0; i < n; ++i) {
             CHECK(known.insert(e[i].english).second);
             for (std::size_t k = 0; k < mr::kTranslations; ++k) {
-                CHECK(e[i].translated[k] != nullptr && std::strlen(e[i].translated[k]) > 0);
+                CHECK((e[i].translated[k] != nullptr && std::strlen(e[i].translated[k]) > 0));
                 if (e[i].translated[k] != nullptr && placeholders(e[i].translated[k]) != placeholders(e[i].english)) {
                     std::printf("  placeholders differ: %s [%zu]\n", e[i].english, k);
                     CHECK(false);
@@ -696,12 +697,48 @@ int main() {
             if (!used.count(text)) std::printf("  not used: %s\n", text.c_str());
             CHECK(used.count(text) == 1);
         }
-        CHECK(mr::Texts{mr::Lang::de}.f("{0} more", {"3"}) == "3 weitere" && mr::lang_of("zh-Hant") == mr::Lang::zh_hant &&
-              mr::lang_of("xx") == mr::Lang::en);
+        CHECK((mr::Texts{mr::Lang::de}.f("{0} more", {"3"}) == "3 weitere" && mr::lang_of("zh-Hant") == mr::Lang::zh_hant &&
+              mr::lang_of("xx") == mr::Lang::en));
     });
 
     std::error_code ignored;
     fs::remove_all(temp, ignored);
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(),
+    "gfx: pdxmesh blocks at any depth, the last field wins, defaults, other keys",
+    "gfx: comments, BOM, cull_distance, a bad number, unbalanced braces",
+    "gfx: the animation id hash is the game's",
+    "files: what each path is, case-insensitive",
+    "files: the enabled mods from dlc_load.json and their descriptors",
+    "files: a scan, then a saved, a new and an untouched file",
+    "files: the steps in order, once each; a .gfx a later mod has is skipped",
+    "run: a .mesh reloads every type of its file; one no type uses",
+    "run: a .gfx writes only what changed, then reloads; new types and missing files stay",
+    "run: changed animation ids, a bad value, a cull distance, the later of two blocks",
+    "run: the console steps, a texture's folder as the game spells it, assets recreate the units",
+    "run: an exception in the game's code stops the rest",
+    "run: an empty or damaged mesh, animation or texture is not handed to the game",
+    "run: a mesh or texture deleted before the reload is left out; a mesh cut after its mark goes to the game",
+    "run: ten reloads in a row give the same calls and results; a .gfx saved back restores the type",
+    "rows: the menu, changed files and the button, the last run",
+    "texts: every text the window uses has every language, with its placeholders");
+TEST_CASE("gfx: pdxmesh blocks at any depth, the last field wins, defaults, other keys", "[model_reload_tests]") { main_steps.step("gfx: pdxmesh blocks at any depth, the last field wins, defaults, other keys"); }
+TEST_CASE("gfx: comments, BOM, cull_distance, a bad number, unbalanced braces", "[model_reload_tests]") { main_steps.step("gfx: comments, BOM, cull_distance, a bad number, unbalanced braces"); }
+TEST_CASE("gfx: the animation id hash is the game's", "[model_reload_tests]") { main_steps.step("gfx: the animation id hash is the game's"); }
+TEST_CASE("files: what each path is, case-insensitive", "[model_reload_tests]") { main_steps.step("files: what each path is, case-insensitive"); }
+TEST_CASE("files: the enabled mods from dlc_load.json and their descriptors", "[model_reload_tests]") { main_steps.step("files: the enabled mods from dlc_load.json and their descriptors"); }
+TEST_CASE("files: a scan, then a saved, a new and an untouched file", "[model_reload_tests]") { main_steps.step("files: a scan, then a saved, a new and an untouched file"); }
+TEST_CASE("files: the steps in order, once each; a .gfx a later mod has is skipped", "[model_reload_tests]") { main_steps.step("files: the steps in order, once each; a .gfx a later mod has is skipped"); }
+TEST_CASE("run: a .mesh reloads every type of its file; one no type uses", "[model_reload_tests]") { main_steps.step("run: a .mesh reloads every type of its file; one no type uses"); }
+TEST_CASE("run: a .gfx writes only what changed, then reloads; new types and missing files stay", "[model_reload_tests]") { main_steps.step("run: a .gfx writes only what changed, then reloads; new types and missing files stay"); }
+TEST_CASE("run: changed animation ids, a bad value, a cull distance, the later of two blocks", "[model_reload_tests]") { main_steps.step("run: changed animation ids, a bad value, a cull distance, the later of two blocks"); }
+TEST_CASE("run: the console steps, a texture's folder as the game spells it, assets recreate the units", "[model_reload_tests]") { main_steps.step("run: the console steps, a texture's folder as the game spells it, assets recreate the units"); }
+TEST_CASE("run: an exception in the game's code stops the rest", "[model_reload_tests]") { main_steps.step("run: an exception in the game's code stops the rest"); }
+TEST_CASE("run: an empty or damaged mesh, animation or texture is not handed to the game", "[model_reload_tests]") { main_steps.step("run: an empty or damaged mesh, animation or texture is not handed to the game"); }
+TEST_CASE("run: a mesh or texture deleted before the reload is left out; a mesh cut after its mark goes to the game", "[model_reload_tests]") { main_steps.step("run: a mesh or texture deleted before the reload is left out; a mesh cut after its mark goes to the game"); }
+TEST_CASE("run: ten reloads in a row give the same calls and results; a .gfx saved back restores the type", "[model_reload_tests]") { main_steps.step("run: ten reloads in a row give the same calls and results; a .gfx saved back restores the type"); }
+TEST_CASE("rows: the menu, changed files and the button, the last run", "[model_reload_tests]") { main_steps.step("rows: the menu, changed files and the button, the last run"); }
+TEST_CASE("texts: every text the window uses has every language, with its placeholders", "[model_reload_tests]") { main_steps.step("texts: every text the window uses has every language, with its placeholders"); }
+

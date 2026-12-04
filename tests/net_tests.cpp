@@ -7,6 +7,7 @@
 // cannot be taken the server tests say so and pass. No request leaves the
 // machine.
 
+#include "harness.hpp"
 #include "net/https.hpp"
 
 #include <winsock2.h>
@@ -23,23 +24,6 @@
 
 namespace {
 
-int g_failures = 0;
-int g_checks = 0;
-
-#define CHECK(cond)                                                         \
-    do {                                                                    \
-        ++g_checks;                                                         \
-        if (!(cond)) {                                                      \
-            ++g_failures;                                                   \
-            std::printf("  FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-        }                                                                   \
-    } while (0)
-
-void run(const char* name, const std::function<void()>& body) {
-    const int before = g_failures;
-    body();
-    std::printf("%s %s\n", g_failures == before ? "ok  " : "FAIL", name);
-}
 
 using anvil::net::Clock;
 using anvil::net::Millis;
@@ -132,19 +116,21 @@ void ends_with_timeout(const Timeouts& timeouts, Millis not_before, Millis withi
 
 }  // namespace
 
-int main() {
-    run("net: the limits anvil#540 decided", [] {
+anvil_test::Sequence main_sequence() {
+    co_yield "net: the limits anvil#540 decided";
+    anvil_test::guarded([] {
         const Timeouts small = anvil::net::small_request_timeouts();
-        CHECK(small.resolve == seconds(10) && small.connect == seconds(10));
-        CHECK(small.send == seconds(30) && small.receive == seconds(30));
-        CHECK(small.deadline == seconds(60) && !small.stall);
+        CHECK((small.resolve == seconds(10) && small.connect == seconds(10)));
+        CHECK((small.send == seconds(30) && small.receive == seconds(30)));
+        CHECK((small.deadline == seconds(60) && !small.stall));
         const Timeouts download = anvil::net::download_timeouts();
-        CHECK(download.resolve == seconds(10) && download.connect == seconds(10));
-        CHECK(download.send == seconds(30) && download.receive == seconds(30));
-        CHECK(!download.deadline && download.stall == seconds(60));
+        CHECK((download.resolve == seconds(10) && download.connect == seconds(10)));
+        CHECK((download.send == seconds(30) && download.receive == seconds(30)));
+        CHECK((!download.deadline && download.stall == seconds(60)));
     });
 
-    run("net: a deadline counts from the start, whatever arrives", [] {
+    co_yield "net: a deadline counts from the start, whatever arrives";
+    anvil_test::guarded([] {
         const Timeouts small = anvil::net::small_request_timeouts();
         const Clock::time_point t0{};
         CHECK(anvil::net::overrun(small, t0, t0, t0) == Overrun::none);
@@ -154,7 +140,8 @@ int main() {
         CHECK(anvil::net::next_overrun(small, t0, t0 + seconds(30)) == t0 + seconds(60));
     });
 
-    run("net: a stall counts from the last byte, and from the start before the first", [] {
+    co_yield "net: a stall counts from the last byte, and from the start before the first";
+    anvil_test::guarded([] {
         const Timeouts download = anvil::net::download_timeouts();
         const Clock::time_point t0{};
         CHECK(anvil::net::overrun(download, t0, t0, t0 + seconds(59)) == Overrun::none);
@@ -166,7 +153,8 @@ int main() {
         CHECK(anvil::net::next_overrun(download, t0, t0 + seconds(100)) == t0 + seconds(160));
     });
 
-    run("net: with both limits the earlier one ends it; with neither nothing does", [] {
+    co_yield "net: with both limits the earlier one ends it; with neither nothing does";
+    anvil_test::guarded([] {
         Timeouts both;
         both.deadline = seconds(60);
         both.stall = seconds(20);
@@ -183,34 +171,38 @@ int main() {
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         std::printf("WSAStartup failed\n");
-        return 1;
+        co_return 1;
     }
     {
         SilentServer server;
         g_server = &server;
 
-        run("net: the deadline ends a request that waits on a silent server", [] {
+        co_yield "net: the deadline ends a request that waits on a silent server";
+        anvil_test::guarded([] {
             if (!server_up()) return;
             Timeouts timeouts = long_winhttp();
             timeouts.deadline = Millis(1000);
             ends_with_timeout(timeouts, Millis(900), Millis(10'000));
         });
 
-        run("net: the stall limit ends a request that gets no byte from a silent server", [] {
+        co_yield "net: the stall limit ends a request that gets no byte from a silent server";
+        anvil_test::guarded([] {
             if (!server_up()) return;
             Timeouts timeouts = long_winhttp();
             timeouts.stall = Millis(1000);
             ends_with_timeout(timeouts, Millis(900), Millis(10'000));
         });
 
-        run("net: WinHTTP's receive timeout is set on the session", [] {
+        co_yield "net: WinHTTP's receive timeout is set on the session";
+        anvil_test::guarded([] {
             if (!server_up()) return;
             Timeouts timeouts;
             timeouts.receive = Millis(1000);  // the TLS handshake waits for the server's hello
             ends_with_timeout(timeouts, Millis(900), Millis(10'000));
         });
 
-        run("net: cancel_all ends a request that waits on a silent server, and refuses later ones", [] {
+        co_yield "net: cancel_all ends a request that waits on a silent server, and refuses later ones";
+        anvil_test::guarded([] {
             if (!server_up()) return;
             const int before = g_server->accepted();
             auto first = std::async(std::launch::async, get, long_winhttp());
@@ -231,14 +223,14 @@ int main() {
                 const std::string error = first.get();
                 const auto ms = std::chrono::duration_cast<Millis>(Clock::now() - cancelled_at).count();
                 std::printf("    ended %lld ms after cancel_all: %s\n", static_cast<long long>(ms), error.c_str());
-                CHECK(error != "answered" && !error.empty());
+                CHECK((error != "answered" && !error.empty()));
                 CHECK(error != "cannot reach the test server (error 12002)");  // not a timeout
             }
 
             // Later requests fail without connecting.
             const auto started = Clock::now();
             const std::string later = get(long_winhttp());
-            CHECK(later != "answered" && !later.empty());
+            CHECK((later != "answered" && !later.empty()));
             CHECK(Clock::now() - started < seconds(5));
             std::this_thread::sleep_for(Millis(200));
             CHECK(g_server->accepted() == before + 1);
@@ -246,6 +238,24 @@ int main() {
         g_server = nullptr;
     }
     WSACleanup();
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(),
+    "net: the limits anvil#540 decided",
+    "net: a deadline counts from the start, whatever arrives",
+    "net: a stall counts from the last byte, and from the start before the first",
+    "net: with both limits the earlier one ends it; with neither nothing does",
+    "net: the deadline ends a request that waits on a silent server",
+    "net: the stall limit ends a request that gets no byte from a silent server",
+    "net: WinHTTP's receive timeout is set on the session",
+    "net: cancel_all ends a request that waits on a silent server, and refuses later ones");
+TEST_CASE("net: the limits anvil#540 decided", "[net_tests]") { main_steps.step("net: the limits anvil#540 decided"); }
+TEST_CASE("net: a deadline counts from the start, whatever arrives", "[net_tests]") { main_steps.step("net: a deadline counts from the start, whatever arrives"); }
+TEST_CASE("net: a stall counts from the last byte, and from the start before the first", "[net_tests]") { main_steps.step("net: a stall counts from the last byte, and from the start before the first"); }
+TEST_CASE("net: with both limits the earlier one ends it; with neither nothing does", "[net_tests]") { main_steps.step("net: with both limits the earlier one ends it; with neither nothing does"); }
+TEST_CASE("net: the deadline ends a request that waits on a silent server", "[net_tests]") { main_steps.step("net: the deadline ends a request that waits on a silent server"); }
+TEST_CASE("net: the stall limit ends a request that gets no byte from a silent server", "[net_tests]") { main_steps.step("net: the stall limit ends a request that gets no byte from a silent server"); }
+TEST_CASE("net: WinHTTP's receive timeout is set on the session", "[net_tests]") { main_steps.step("net: WinHTTP's receive timeout is set on the session"); }
+TEST_CASE("net: cancel_all ends a request that waits on a silent server, and refuses later ones", "[net_tests]") { main_steps.step("net: cancel_all ends a request that waits on a silent server, and refuses later ones"); }
+

@@ -316,17 +316,18 @@ template <class F> F export_of(const AnvilPlugin* plugin, const char* name) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: anvil_plugin_tests <plugins folder>\n");
-        return 2;
+        co_return 2;
     }
     const std::filesystem::path plugins_dir = std::filesystem::absolute(argv[1]);
 
-    run("api 2: the host table is complete", [] {
+    co_yield "api 2: the host table is complete";
+    anvil_test::guarded([] {
         const AnvilHost h = make_host(nullptr);
         static_assert(ANVIL_API_VERSION == 2 && sizeof(AnvilCpuContext) == 408);
-        CHECK(h.size == sizeof(AnvilHost) && h.api_version == ANVIL_API_VERSION);
+        CHECK((h.size == sizeof(AnvilHost) && h.api_version == ANVIL_API_VERSION));
         CHECK(ANVIL_HOST_HAS(&h, publish));
         // Every function pointer is set (the fields after `game` are all functions).
         const auto* first = reinterpret_cast<const void* const*>(&h.log);
@@ -370,12 +371,13 @@ int main(int argc, char** argv) {
     const auto tick_slot = reinterpret_cast<IntFn const*>(game.address(0xFFE000));
     AnvilPlugin* probe = nullptr;
 
-    run("api 2: the probe loads through the C++ wrapper", [&] {
+    co_yield "api 2: the probe loads through the C++ wrapper";
+    anvil_test::guarded([&] {
         probe = start.load("probe");
         CHECK(probe != nullptr);
         if (probe == nullptr) return start.dump();
         // Staged during load, enabled together afterwards.
-        CHECK(start.changes.count(probe->owner) == 5 && start.logged_containing("probe 1.0.0: loaded (main, ") == 1);
+        CHECK((start.changes.count(probe->owner) == 5 && start.logged_containing("probe 1.0.0: loaded (main, ") == 1));
         CHECK(start.logged("probe: twice(21) = 42"));
         CHECK(start.logged("probe: counter 7 through the same address"));
         CHECK(start.logged("probe: patch_bytes twice: invalid argument (1)"));
@@ -384,7 +386,8 @@ int main(int argc, char** argv) {
         if (g_failures != 0) start.dump();
     });
 
-    run("api 2: wrapper changes act on the game", [&] {
+    co_yield "api 2: wrapper changes act on the game";
+    anvil_test::guarded([&] {
         CHECK(add_one(1) == 102);                // function hook: next + 100
         CHECK(adjust(5) == 1010);                // mid hook: rcx + 1000
         CHECK(triple(7) == 21);                  // block replacement
@@ -393,7 +396,8 @@ int main(int argc, char** argv) {
         CHECK(start.logged("probe: plugins loaded"));
     });
 
-    run("api 2: an exception in a callback is logged once and the game continues", [&] {
+    co_yield "api 2: an exception in a callback is logged once and the game continues";
+    anvil_test::guarded([&] {
         CHECK(thrower(1) == 7);    // rcx + 1, then + 5
         CHECK(thrower(13) == 18);  // threw before changing rcx
         CHECK(thrower(13) == 18);
@@ -401,25 +405,27 @@ int main(int argc, char** argv) {
         CHECK(thrower(2) == 8);
     });
 
-    run("api 2: a throw in load() rolls back what it staged", [&] {
+    co_yield "api 2: a throw in load() rolls back what it staged";
+    anvil_test::guarded([&] {
         CHECK(start.load("throwing") == nullptr);
         const PluginRecord& record = start.plugin("throwing");
         const AnvilPlugin* throwing = record.handle();
-        CHECK(record.outcome() != nullptr && record.outcome()->kind == Outcome::Kind::failed);
+        CHECK((record.outcome() != nullptr && record.outcome()->kind == Outcome::Kind::failed));
         CHECK(start.logged("anvil: throwing 1.0.0: anvil_plugin_load returned internal error; 2 change(s) rolled back; plugin stays "
                            "inactive"));
-        CHECK(start.changes.count(throwing->owner) == 0 && start.changes.staged_count(throwing->owner) == 0);
+        CHECK((start.changes.count(throwing->owner) == 0 && start.changes.staged_count(throwing->owner) == 0));
         CHECK(start.logged("throwing: load() failed: refused on purpose"));
         // Its hook (-1) and mid hook (rcx = 0) never reached the game.
         CHECK(add_one(1) == 102);
         CHECK(adjust(5) == 1010);
     });
 
-    run("api 2: the C and C++ hello examples", [&] {
+    co_yield "api 2: the C and C++ hello examples";
+    anvil_test::guarded([&] {
         AnvilPlugin* hello_c = start.load("hello-c");
         AnvilPlugin* hello_cpp = start.load("hello-cpp");
-        CHECK(hello_c != nullptr && start.changes.count(hello_c->owner) == 2);
-        CHECK(hello_cpp != nullptr && start.changes.count(hello_cpp->owner) == 2);
+        CHECK((hello_c != nullptr && start.changes.count(hello_c->owner) == 2));
+        CHECK((hello_cpp != nullptr && start.changes.count(hello_cpp->owner) == 2));
         if (hello_c == nullptr || hello_cpp == nullptr) return;
         CHECK(start.logged_containing("hello-c: hello from C on Anvil ") == 1);
         CHECK(start.logged("hello-cpp: hello from C++ on Anvil " ANVIL_VERSION ", game build eu4-1.37.5-steam-win64"));
@@ -441,14 +447,14 @@ int main(int argc, char** argv) {
         CHECK(start.logged_containing("hello-cpp: returning to the menu (rcx=0x") == 2);
         CHECK(start.logged_containing(", 2 so far)") == 1);
         start.bus.publish(ANVIL_EVENT_PLUGINS_LOADED, nullptr);
-        CHECK(start.logged("hello-c: every plugin is loaded") && start.logged("hello-cpp: every plugin is loaded"));
+        CHECK((start.logged("hello-c: every plugin is loaded") && start.logged("hello-cpp: every plugin is loaded")));
 
         // Its setting (restart = false), changed as the overlay would: the
         // subscription runs and the next return to the menu reads the new value.
         PluginSettings& settings = hello_cpp->record->settings();
-        CHECK(settings.size() == 1 && start.host.setting_bool(hello_cpp, 0) == 1);
+        CHECK((settings.size() == 1 && start.host.setting_bool(hello_cpp, 0) == 1));
         const auto change = settings.set_text(0, "false");
-        CHECK(change.result == ANVIL_OK && change.applied && change.saved && change.notified == 1);
+        CHECK((change.result == ANVIL_OK && change.applied && change.saved && change.notified == 1));
         CHECK(start.logged("hello-cpp: logging returns to the menu: off"));
         idle_exit();
         CHECK(start.logged_containing("hello-cpp: returning to the menu (rcx=0x") == 2);
@@ -460,7 +466,8 @@ int main(int argc, char** argv) {
         if (g_failures != 0) start.dump();
     });
 
-    run("api 2: the Rust hello example", [&] {
+    co_yield "api 2: the Rust hello example";
+    anvil_test::guarded([&] {
         const bool required = rust_required;
         if (!hello_rust_built) {
             std::printf("  hello-rust is not built (cargo build -p hello-rust --release); skipped\n");
@@ -468,12 +475,12 @@ int main(int argc, char** argv) {
             return;
         }
         AnvilPlugin* hello_rust = start.load("hello-rust");
-        CHECK(hello_rust != nullptr && start.changes.count(hello_rust->owner) == 2);
+        CHECK((hello_rust != nullptr && start.changes.count(hello_rust->owner) == 2));
         if (hello_rust == nullptr) return;
         CHECK(start.logged("hello-rust: hello from Rust on Anvil " ANVIL_VERSION ", game build eu4-1.37.5-steam-win64"));
         // After hello-c and hello-cpp on speed_object: the third change of the chain.
         const auto chain = start.changes.chain_at(game.address(0x8024D0));
-        CHECK(chain.size() == 3 && chain.back() == hello_rust->owner);
+        CHECK((chain.size() == 3 && chain.back() == hello_rust->owner));
         alignas(8) uint8_t session[0x420] = {};
         void* const speed = &session[0];
         std::memcpy(session + 0x418, &speed, sizeof(speed));
@@ -494,7 +501,8 @@ int main(int argc, char** argv) {
     static const AnvilGameService game_service = fake::game_service();
     static const AnvilGameWorldService world_service = fake::world_service();
     static const AnvilPanelService panel_service = fake::panel_service();
-    run("api 2: the Rust panel example", [&] {
+    co_yield "api 2: the Rust panel example";
+    anvil_test::guarded([&] {
         if (!panel_rust_built) {
             std::printf("  panel-rust is not built (cargo build -p panel-rust --release); skipped\n");
             CHECK(!rust_required);
@@ -507,10 +515,10 @@ int main(int argc, char** argv) {
         CHECK(start.bus.register_service("anvil-overlay", ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION,
                                           &panel_service) == ANVIL_OK);
         AnvilPlugin* panel = start.load("panel-rust");
-        CHECK(panel != nullptr && start.changes.count(panel->owner) == 0);
+        CHECK((panel != nullptr && start.changes.count(panel->owner) == 0));
         if (panel == nullptr) return;
         CHECK(start.logged("panel-rust: country panel loaded (world service: yes, panel: yes, events: yes)"));
-        CHECK(fake::shown == 1 && fake::click != nullptr && fake::events != nullptr && fake::refresh_ms == 1000);
+        CHECK((fake::shown == 1 && fake::click != nullptr && fake::events != nullptr && fake::refresh_ms == 1000));
         CHECK((fake::rows == std::vector<std::string>{"No game is loaded."}));  // SHOWN outside a session
 
         fake::in_session = true;
@@ -526,7 +534,7 @@ int main(int argc, char** argv) {
         CHECK(fake::rows == folded_open);
         // A REFRESH with nothing new: the rows again, no new log line.
         fake::send(ANVIL_PANEL_EVENT_REFRESH);
-        CHECK(start.logged_containing(summary) == 1 && fake::rows == folded_open);
+        CHECK((start.logged_containing(summary) == 1 && fake::rows == folded_open));
         // The heading folds, the checkbox stops the refresh.
         fake::send(ANVIL_PANEL_EVENT_CHANGED, 3, 0);
         fake::send(ANVIL_PANEL_EVENT_CHANGED, 4, 0);
@@ -548,43 +556,45 @@ int main(int argc, char** argv) {
         if (g_failures != 0) start.dump();
     });
 
-    run("api 2: anvil::Host and Change after load", [&] {
+    co_yield "api 2: anvil::Host and Change after load";
+    anvil_test::guarded([&] {
         const auto adjusted = export_of<int (*)()>(probe, "probe_adjusted");
         const auto remove_adjust = export_of<void (*)()>(probe, "probe_remove_adjust");
         const auto remove_add = export_of<void (*)()>(probe, "probe_remove_add");
         const auto patch_in_group = export_of<int (*)(int)>(probe, "probe_patch_in_group");
         const auto hook_again = export_of<int (*)()>(probe, "probe_hook_again");
-        CHECK(adjusted && remove_adjust && remove_add && patch_in_group && hook_again);
+        CHECK((adjusted && remove_adjust && remove_add && patch_in_group && hook_again));
         if (!adjusted || !remove_adjust || !remove_add || !patch_in_group || !hook_again) return;
         const int before = adjusted();
-        CHECK(adjust(5) == 1010 && adjusted() == before + 1);
+        CHECK((adjust(5) == 1010 && adjusted() == before + 1));
         remove_adjust();  // Change::reset
-        CHECK(adjust(5) == 10 && adjusted() == before + 1);
+        CHECK((adjust(5) == 10 && adjusted() == before + 1));
         // One change per hook object: again only after remove().
-        CHECK(hook_again() == ANVIL_ERROR_INVALID_ARGUMENT && add_one(1) == 102);
+        CHECK((hook_again() == ANVIL_ERROR_INVALID_ARGUMENT && add_one(1) == 102));
         remove_add();     // FunctionHook::remove
         CHECK(add_one(1) == 2);
-        CHECK(hook_again() == ANVIL_OK && add_one(1) == 102);
+        CHECK((hook_again() == ANVIL_OK && add_one(1) == 102));
         remove_add();
         CHECK(add_one(1) == 2);
         // A group after load: enabled together, or dropped when its body throws.
-        CHECK(patch_in_group(1) == 1 && patch_site() == 1);
-        CHECK(patch_in_group(0) == 0 && patch_site() == 2);
+        CHECK((patch_in_group(1) == 1 && patch_site() == 1));
+        CHECK((patch_in_group(0) == 0 && patch_site() == 2));
         CHECK(start.changes.count(probe->owner) == 4);  // triple, thrower, swap, patch
     });
 
-    run("api 2: host calls refuse what the C ABI forbids", [&] {
+    co_yield "api 2: host calls refuse what the C ABI forbids";
+    anvil_test::guarded([&] {
         if (probe == nullptr) return;
         const AnvilHost& h = start.host;
         void* next = nullptr;
         AnvilChange* change = nullptr;
         auto detour = reinterpret_cast<void*>(+[](int x) { return x; });
-        CHECK(h.hook_function(probe, 999, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED && change == nullptr);
+        CHECK((h.hook_function(probe, 999, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED && change == nullptr));
         CHECK(h.hook_function(probe, 2 /* triple: a site */, detour, &next, &change) == ANVIL_ERROR_WRONG_KIND);
-        CHECK(h.size >= offsetof(AnvilHost, hook_function_innermost) + sizeof(void*) &&
-              h.hook_function_innermost != nullptr);
-        CHECK(h.hook_function_innermost(probe, 999, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED &&
-              change == nullptr);
+        CHECK((h.size >= offsetof(AnvilHost, hook_function_innermost) + sizeof(void*) &&
+              h.hook_function_innermost != nullptr));
+        CHECK((h.hook_function_innermost(probe, 999, detour, &next, &change) == ANVIL_ERROR_NOT_DECLARED &&
+              change == nullptr));
         CHECK(h.hook_function_innermost(probe, 2, detour, &next, &change) == ANVIL_ERROR_WRONG_KIND);
         CHECK(h.swap_pointer(probe, 0 /* add_one */, detour, nullptr, nullptr) == ANVIL_ERROR_WRONG_KIND);
         // Raw addresses inside the image are not declared symbols.
@@ -592,37 +602,61 @@ int main(int argc, char** argv) {
                                  nullptr) == ANVIL_ERROR_NOT_DECLARED);
         CHECK(h.remove(probe, reinterpret_cast<AnvilChange*>(uintptr_t{99999})) == ANVIL_ERROR_NOT_FOUND);
         uint64_t value = 0;
-        CHECK(h.symbol_value(probe, 5, "counter_ref", &value) == ANVIL_OK && value == 0xFFF000);
+        CHECK((h.symbol_value(probe, 5, "counter_ref", &value) == ANVIL_OK && value == 0xFFF000));
         CHECK(h.symbol_value(probe, 5, "nope", &value) == ANVIL_ERROR_NOT_DECLARED);
-        CHECK(h.address_of(probe, 0) == reinterpret_cast<void*>(game.address(0x1000)) && h.address_of(probe, 99) == nullptr);
+        CHECK((h.address_of(probe, 0) == reinterpret_cast<void*>(game.address(0x1000)) && h.address_of(probe, 99) == nullptr));
         CHECK(h.publish(probe, "anvil.forged", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
         // The probe declares no settings: every one reads as 0 or "".
-        CHECK(h.setting_int(probe, 0) == 0 && h.setting_bool(probe, 0) == 0 && h.setting_float(probe, 0) == 0.0);
+        CHECK((h.setting_int(probe, 0) == 0 && h.setting_bool(probe, 0) == 0 && h.setting_float(probe, 0) == 0.0));
         CHECK(std::string(h.setting_string(probe, 0)).empty());
         CHECK(h.subscribe_setting(probe, 0, [](AnvilSetting, void*) {}, nullptr) == ANVIL_ERROR_NOT_DECLARED);
         CHECK(start.logged("probe: subscribe_setting setting 0 (not declared) refused: not declared in symbols.toml or "
                             "settings.toml"));
-        CHECK(h.setting_int(nullptr, 0) == 0 && std::string(h.setting_string(nullptr, 0)).empty());
+        CHECK((h.setting_int(nullptr, 0) == 0 && std::string(h.setting_string(nullptr, 0)).empty()));
     });
 
-    run("api 2: a DLL built from another symbols.toml is refused before its load (design 5.2)", [&] {
+    co_yield "api 2: a DLL built from another symbols.toml is refused before its load (design 5.2)";
+    anvil_test::guarded([&] {
         CHECK(start.load("hello-c-stale") == nullptr);
         const PluginRecord& stale = start.plugin("hello-c-stale");
         const Outcome* o = stale.outcome();
-        CHECK(o != nullptr && o->kind == Outcome::Kind::failed && o->reason.why().code == "symbols_stale");
-        CHECK(o != nullptr && o->reason.english() == "its DLL was built for another symbols.toml; update the plugin");
+        CHECK((o != nullptr && o->kind == Outcome::Kind::failed && o->reason.why().code == "symbols_stale"));
+        CHECK((o != nullptr && o->reason.english() == "its DLL was built for another symbols.toml; update the plugin"));
         CHECK(start.logged_containing("anvil: hello-c-stale 0.1.0: its DLL was built from another symbols.toml (the "
                                       "DLL's list: 2 symbol(s), anvil-symbols-1:2:") == 1);
         CHECK(start.logged_containing("Authors: run anvil gen on this symbols.toml and rebuild the DLL. Players: update "
                                       "the plugin") == 1);
-        CHECK(stale.dll() == nullptr && start.changes.count(stale.handle()->owner) == 0);
+        CHECK((stale.dll() == nullptr && start.changes.count(stale.handle()->owner) == 0));
         CHECK(start.logged_containing("hello-c-stale: hello from C") == 0);  // its load never ran
         // Every DLL of this run that loaded came with its fingerprint: C, C++ and Rust.
         CHECK(start.logged_containing("has no symbols fingerprint") == 0);
-        CHECK(start.loaded("probe") && start.loaded("hello-c") && start.loaded("hello-cpp"));
-        CHECK(!hello_rust_built || start.loaded("hello-rust"));
+        CHECK((start.loaded("probe") && start.loaded("hello-c") && start.loaded("hello-cpp")));
+        CHECK((!hello_rust_built || start.loaded("hello-rust")));
     });
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "api 2: the host table is complete",
+    "api 2: the probe loads through the C++ wrapper",
+    "api 2: wrapper changes act on the game",
+    "api 2: an exception in a callback is logged once and the game continues",
+    "api 2: a throw in load() rolls back what it staged",
+    "api 2: the C and C++ hello examples",
+    "api 2: the Rust hello example",
+    "api 2: the Rust panel example",
+    "api 2: anvil::Host and Change after load",
+    "api 2: host calls refuse what the C ABI forbids",
+    "api 2: a DLL built from another symbols.toml is refused before its load (design 5.2)");
+TEST_CASE("api 2: the host table is complete", "[plugin_tests]") { main_steps.step("api 2: the host table is complete"); }
+TEST_CASE("api 2: the probe loads through the C++ wrapper", "[plugin_tests]") { main_steps.step("api 2: the probe loads through the C++ wrapper"); }
+TEST_CASE("api 2: wrapper changes act on the game", "[plugin_tests]") { main_steps.step("api 2: wrapper changes act on the game"); }
+TEST_CASE("api 2: an exception in a callback is logged once and the game continues", "[plugin_tests]") { main_steps.step("api 2: an exception in a callback is logged once and the game continues"); }
+TEST_CASE("api 2: a throw in load() rolls back what it staged", "[plugin_tests]") { main_steps.step("api 2: a throw in load() rolls back what it staged"); }
+TEST_CASE("api 2: the C and C++ hello examples", "[plugin_tests]") { main_steps.step("api 2: the C and C++ hello examples"); }
+TEST_CASE("api 2: the Rust hello example", "[plugin_tests]") { main_steps.step("api 2: the Rust hello example"); }
+TEST_CASE("api 2: the Rust panel example", "[plugin_tests]") { main_steps.step("api 2: the Rust panel example"); }
+TEST_CASE("api 2: anvil::Host and Change after load", "[plugin_tests]") { main_steps.step("api 2: anvil::Host and Change after load"); }
+TEST_CASE("api 2: host calls refuse what the C ABI forbids", "[plugin_tests]") { main_steps.step("api 2: host calls refuse what the C ABI forbids"); }
+TEST_CASE("api 2: a DLL built from another symbols.toml is refused before its load (design 5.2)", "[plugin_tests]") { main_steps.step("api 2: a DLL built from another symbols.toml is refused before its load (design 5.2)"); }
+

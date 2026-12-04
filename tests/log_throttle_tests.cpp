@@ -51,9 +51,10 @@ lt::Verdict record(lt::Throttle& t, const void* sink, std::string_view text, std
     return t.record(sink, channel, "C:\\src\\triggerimplementation.cpp", line, text, now, config, out);
 }
 
-void throttle_tests() {
+anvil_test::Sequence throttle_tests_sequence() {
     const int a = 0, b = 0;  // two sinks
-    run("log throttle: the first lines are written, then a notice, then counts", [&] {
+    co_yield "log throttle: the first lines are written, then a notice, then counts";
+    anvil_test::guarded([&] {
         lt::Throttle t;
         lt::Config c;
         c.repeats = 3;
@@ -61,20 +62,21 @@ void throttle_tests() {
         for (int i = 0; i < 3; ++i) CHECK(record(t, &a, "Unknown culture group x", 100, out, c) == lt::Verdict::write);
         CHECK(out.empty());
         CHECK(record(t, &a, "Unknown culture group x", 100, out, c) == lt::Verdict::count);
-        CHECK(out.size() == 1 && out[0].notice && out[0].sink == &a && out[0].channel == 0x10003 &&
-              out[0].line == 7256 && out[0].file == "C:\\src\\triggerimplementation.cpp");
-        CHECK(!out.empty() && out[0].text ==
+        CHECK((out.size() == 1 && out[0].notice && out[0].sink == &a && out[0].channel == 0x10003 &&
+              out[0].line == 7256 && out[0].file == "C:\\src\\triggerimplementation.cpp"));
+        CHECK((!out.empty() && out[0].text ==
                                   "[anvil-log-throttle] logged 3 times; further repeats are counted and reported "
-                                  "every 60 s: Unknown culture group x");
-        CHECK(!out.empty() && out[0].text.substr(out[0].message_at) == "Unknown culture group x");
+                                  "every 60 s: Unknown culture group x"));
+        CHECK((!out.empty() && out[0].text.substr(out[0].message_at) == "Unknown culture group x"));
         out.clear();
         for (int i = 0; i < 5; ++i) CHECK(record(t, &a, "Unknown culture group x", 200, out, c) == lt::Verdict::count);
         CHECK(out.empty());
         const lt::SinkStats s = t.stats(&a);
-        CHECK(s.lines == 9 && s.written == 3 && s.counted == 6 && s.messages == 1);
+        CHECK((s.lines == 9 && s.written == 3 && s.counted == 6 && s.messages == 1));
     });
 
-    run("log throttle: a message is the sink, channel, source line and text", [&] {
+    co_yield "log throttle: a message is the sink, channel, source line and text";
+    anvil_test::guarded([&] {
         lt::Throttle t;
         lt::Config c;
         c.repeats = 1;
@@ -84,11 +86,12 @@ void throttle_tests() {
         CHECK(record(t, &a, "m", 0, out, c, 1) == lt::Verdict::write);
         CHECK(record(t, &a, "m", 0, out, c, 7256, 0x301) == lt::Verdict::write);
         CHECK(record(t, &a, "n", 0, out, c) == lt::Verdict::write);
-        CHECK(out.empty() && t.tracked() == 5);
-        CHECK(record(t, &a, "m", 0, out, c) == lt::Verdict::count && out.size() == 1);
+        CHECK((out.empty() && t.tracked() == 5));
+        CHECK((record(t, &a, "m", 0, out, c) == lt::Verdict::count && out.size() == 1));
     });
 
-    run("log throttle: a count is reported once it is due, at the next line of its own sink", [&] {
+    co_yield "log throttle: a count is reported once it is due, at the next line of its own sink";
+    anvil_test::guarded([&] {
         lt::Throttle t;
         lt::Config c;
         c.repeats = 1;
@@ -99,17 +102,17 @@ void throttle_tests() {
         for (int i = 0; i < 4; ++i) record(t, &a, "spam", 2'000 + i, out, c);
         out.clear();
         // Not due yet.
-        CHECK(record(t, &a, "other 1", 10'999, out, c) == lt::Verdict::write && out.empty());
+        CHECK((record(t, &a, "other 1", 10'999, out, c) == lt::Verdict::write && out.empty()));
         // Due, but the due counts are looked for at most once a second.
-        CHECK(record(t, &a, "other 2", 11'500, out, c) == lt::Verdict::write && out.empty());
+        CHECK((record(t, &a, "other 2", 11'500, out, c) == lt::Verdict::write && out.empty()));
         // Another sink's line never writes them: that would be a write into this
         // sink from another log's thread.
-        CHECK(record(t, &b, "elsewhere 1", 12'000, out, c) == lt::Verdict::write && out.empty());
+        CHECK((record(t, &b, "elsewhere 1", 12'000, out, c) == lt::Verdict::write && out.empty()));
         // Reported before the next line of its own sink.
         CHECK(record(t, &a, "other 3", 12'000, out, c) == lt::Verdict::write);
-        CHECK(out.size() == 1 && !out[0].notice && out[0].sink == &a &&
+        CHECK((out.size() == 1 && !out[0].notice && out[0].sink == &a &&
               out[0].text == "[anvil-log-throttle] repeated 5 more times in the last 11 s: spam" &&
-              out[0].text.substr(out[0].message_at) == "spam");
+              out[0].text.substr(out[0].message_at) == "spam"));
         out.clear();
         // The next report counts from the last one.
         record(t, &a, "spam", 15'000, out, c);
@@ -119,14 +122,15 @@ void throttle_tests() {
         record(t, &b, "elsewhere 2", 23'000, out, c);
         CHECK(out.empty());
         record(t, &a, "other 5", 23'000, out, c);
-        CHECK(out.size() == 1 && out[0].text == "[anvil-log-throttle] repeated 1 more times in the last 11 s: spam");
+        CHECK((out.size() == 1 && out[0].text == "[anvil-log-throttle] repeated 1 more times in the last 11 s: spam"));
         out.clear();
         // Nothing new: no report.
         record(t, &a, "other 6", 40'000, out, c);
         CHECK(out.empty());
     });
 
-    run("log throttle: each sink looks for its due counts on its own second", [&] {
+    co_yield "log throttle: each sink looks for its due counts on its own second";
+    anvil_test::guarded([&] {
         lt::Throttle t;
         lt::Config c;
         c.repeats = 1;
@@ -137,13 +141,14 @@ void throttle_tests() {
         out.clear();
         // b's busy lines do not use up a's scan: a still reports at its next line.
         record(t, &b, "x", 1'000, out, c);
-        CHECK(out.size() == 1 && out[0].sink == &b);
+        CHECK((out.size() == 1 && out[0].sink == &b));
         out.clear();
         record(t, &a, "y", 1'200, out, c);
-        CHECK(out.size() == 1 && out[0].sink == &a && out[0].text.ends_with(": spam a"));
+        CHECK((out.size() == 1 && out[0].sink == &a && out[0].text.ends_with(": spam a")));
     });
 
-    run("log throttle: a closing sink reports its counts and is forgotten", [&] {
+    co_yield "log throttle: a closing sink reports its counts and is forgotten";
+    anvil_test::guarded([&] {
         lt::Throttle t;
         lt::Config c;
         c.repeats = 2;
@@ -152,21 +157,22 @@ void throttle_tests() {
         for (int i = 0; i < 4; ++i) record(t, &b, "spam", 1'000, out, c);
         out.clear();
         const lt::SinkStats s = t.close(&a, 1'400, out);
-        CHECK(s.lines == 10 && s.written == 2 && s.counted == 8 && s.messages == 1);
-        CHECK(out.size() == 1 && out[0].sink == &a &&
-              out[0].text == "[anvil-log-throttle] repeated 8 more times in the last 1 s: spam");
-        CHECK(t.tracked() == 1 && t.stats(&a).lines == 0);
+        CHECK((s.lines == 10 && s.written == 2 && s.counted == 8 && s.messages == 1));
+        CHECK((out.size() == 1 && out[0].sink == &a &&
+              out[0].text == "[anvil-log-throttle] repeated 8 more times in the last 1 s: spam"));
+        CHECK((t.tracked() == 1 && t.stats(&a).lines == 0));
         // The address may come back as another sink: it starts from 0.
         out.clear();
-        CHECK(record(t, &a, "spam", 2'000, out, c) == lt::Verdict::write && out.empty());
+        CHECK((record(t, &a, "spam", 2'000, out, c) == lt::Verdict::write && out.empty()));
         // A sink without counts reports nothing.
         out.clear();
         lt::Throttle quiet;
         record(quiet, &a, "once", 0, out, c);
-        CHECK(quiet.close(&a, 10, out).lines == 1 && out.empty());
+        CHECK((quiet.close(&a, 10, out).lines == 1 && out.empty()));
     });
 
-    run("log throttle: full_log writes every line; earlier counts are still reported", [&] {
+    co_yield "log throttle: full_log writes every line; earlier counts are still reported";
+    anvil_test::guarded([&] {
         lt::Throttle t;
         lt::Config c;
         c.repeats = 1;
@@ -177,13 +183,14 @@ void throttle_tests() {
         record(t, &a, "spam", 0, out, c);
         out.clear();
         c.full_log = true;
-        CHECK(record(t, &a, "spam", 500, out, c) == lt::Verdict::write && out.empty());
+        CHECK((record(t, &a, "spam", 500, out, c) == lt::Verdict::write && out.empty()));
         CHECK(record(t, &a, "spam", 1'500, out, c) == lt::Verdict::write);
-        CHECK(out.size() == 1 && out[0].text == "[anvil-log-throttle] repeated 2 more times in the last 2 s: spam");
+        CHECK((out.size() == 1 && out[0].text == "[anvil-log-throttle] repeated 2 more times in the last 2 s: spam"));
         CHECK(t.stats(&a).written == 3);
     });
 
-    run("log throttle: a full table forgets what is not counted, else writes untracked", [&] {
+    co_yield "log throttle: a full table forgets what is not counted, else writes untracked";
+    anvil_test::guarded([&] {
         lt::Throttle t(2);
         lt::Config c;
         c.repeats = 1;
@@ -194,97 +201,117 @@ void throttle_tests() {
         // Full: "one" and "two" are forgotten and "three" is tracked.
         record(t, &a, "three", 0, out, c);
         CHECK(t.tracked() == 1);
-        CHECK(record(t, &a, "three", 0, out, c) == lt::Verdict::count && out.size() == 1);
+        CHECK((record(t, &a, "three", 0, out, c) == lt::Verdict::count && out.size() == 1));
         record(t, &a, "four", 0, out, c);
-        CHECK(record(t, &a, "four", 0, out, c) == lt::Verdict::count && t.tracked() == 2);
+        CHECK((record(t, &a, "four", 0, out, c) == lt::Verdict::count && t.tracked() == 2));
         // Every tracked message is counted: a new one is written, every time.
         out.clear();
         for (int i = 0; i < 5; ++i) CHECK(record(t, &a, "five", 0, out, c) == lt::Verdict::write);
-        CHECK(out.empty() && t.tracked() == 2);
+        CHECK((out.empty() && t.tracked() == 2));
     });
 
-    run("log throttle: the logs setting", [] {
+    co_yield "log throttle: the logs setting";
+    anvil_test::guarded([] {
         const lt::LogNames d = lt::LogNames::parse("error.log");
-        CHECK(!d.all && d.names == std::vector<std::string>{"error.log"});
-        CHECK(d.matches("logs/error.log") && d.matches("C:\\Users\\x\\logs\\ERROR.LOG") && d.matches("error.log"));
-        CHECK(!d.matches("logs/error_old.log") && !d.matches("logs/setup_error.log") && !d.matches(""));
+        CHECK((!d.all && d.names == std::vector<std::string>{"error.log"}));
+        CHECK((d.matches("logs/error.log") && d.matches("C:\\Users\\x\\logs\\ERROR.LOG") && d.matches("error.log")));
+        CHECK((!d.matches("logs/error_old.log") && !d.matches("logs/setup_error.log") && !d.matches("")));
         const lt::LogNames two = lt::LogNames::parse(" Error.log ,game.log,, ");
-        CHECK(two.names == (std::vector<std::string>{"error.log", "game.log"}) && two.matches("logs/game.log"));
+        CHECK((two.names == (std::vector<std::string>{"error.log", "game.log"}) && two.matches("logs/game.log")));
         const lt::LogNames all = lt::LogNames::parse("error.log, *");
-        CHECK(all.all && all.matches("logs/anything.log"));
+        CHECK((all.all && all.matches("logs/anything.log")));
         const lt::LogNames none = lt::LogNames::parse(" , ");
-        CHECK(!none.all && none.names.empty() && !none.matches("logs/error.log"));
+        CHECK((!none.all && none.names.empty() && !none.matches("logs/error.log")));
     });
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(throttle_tests_steps, throttle_tests_sequence(),
+    "log throttle: the first lines are written, then a notice, then counts",
+    "log throttle: a message is the sink, channel, source line and text",
+    "log throttle: a count is reported once it is due, at the next line of its own sink",
+    "log throttle: each sink looks for its due counts on its own second",
+    "log throttle: a closing sink reports its counts and is forgotten",
+    "log throttle: full_log writes every line; earlier counts are still reported",
+    "log throttle: a full table forgets what is not counted, else writes untracked",
+    "log throttle: the logs setting");
+TEST_CASE("log throttle: the first lines are written, then a notice, then counts", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: the first lines are written, then a notice, then counts"); }
+TEST_CASE("log throttle: a message is the sink, channel, source line and text", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: a message is the sink, channel, source line and text"); }
+TEST_CASE("log throttle: a count is reported once it is due, at the next line of its own sink", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: a count is reported once it is due, at the next line of its own sink"); }
+TEST_CASE("log throttle: each sink looks for its due counts on its own second", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: each sink looks for its due counts on its own second"); }
+TEST_CASE("log throttle: a closing sink reports its counts and is forgotten", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: a closing sink reports its counts and is forgotten"); }
+TEST_CASE("log throttle: full_log writes every line; earlier counts are still reported", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: full_log writes every line; earlier counts are still reported"); }
+TEST_CASE("log throttle: a full table forgets what is not counted, else writes untracked", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: a full table forgets what is not counted, else writes untracked"); }
+TEST_CASE("log throttle: the logs setting", "[log_throttle_tests]") { throttle_tests_steps.step("log throttle: the logs setting"); }
+
 
 
 // ---- the table of messages and the script errors panel ---------------------------
 
 namespace se = script_errors;
 
-void tally_tests() {
-    run("tally: nothing before keep, then every line by message, with written and counted", [] {
-        lt::Tally t;
-        t.add("error.log", "C:\\src\\a.cpp", 5, "lost", false);
-        CHECK(!t.keeping() && t.totals().messages == 0 && t.totals().version == 0);
-        t.keep(1'000);
-        t.keep(2'000);
-        CHECK(t.keeping() && t.totals().since_ms == 1'000);
-        for (int i = 0; i < 3; ++i) t.add("error.log", "C:\\src\\a.cpp", 5, "one\r\n", false);
-        for (int i = 0; i < 4; ++i) t.add("error.log", "C:\\src\\a.cpp", 5, "one", true);
-        t.add("error.log", "C:\\src\\a.cpp", 6, "one", false);
-        t.add("game.log", "C:\\src\\a.cpp", 5, "one", false);
-        const lt::TallyTotals totals = t.totals();
-        CHECK(totals.messages == 3 && totals.written == 5 && totals.counted == 4 && totals.version == 9 &&
-              totals.untracked == 0);
-        std::vector<lt::TallyRow> rows;
-        CHECK(t.read(0, 0, 100, rows) == 3 && rows.size() == 3);
-        CHECK(rows[0].index == 0 && rows[0].written == 3 && rows[0].counted == 4 && rows[0].version == 7 &&
-              rows[0].message->text == "one" && rows[0].message->source == "a.cpp" &&
-              rows[0].message->source_line == 5 && rows[0].message->log == "error.log");
-        CHECK(rows[1].message->source_line == 6 && rows[2].message->log == "game.log");
-        // Only what changed after a version; from a position; at most a capacity.
-        rows.clear();
-        CHECK(t.read(0, 7, 100, rows) == 3 && rows.size() == 2 && rows[0].index == 1);
-        rows.clear();
-        CHECK(t.read(1, 0, 1, rows) == 2 && rows.size() == 1 && rows[0].index == 1);
-        rows.clear();
-        CHECK(t.read(3, 0, 100, rows) == 3 && rows.empty());
-        // The strings stay where they are as the table grows.
-        std::vector<lt::TallyRow> before;
-        t.read(0, 0, 1, before);
-        for (int i = 0; i < 2000; ++i) t.add("error.log", "a.cpp", 1, "m" + std::to_string(i), false);
-        std::vector<lt::TallyRow> after;
-        t.read(0, 0, 1, after);
-        CHECK(before[0].message == after[0].message && after[0].message->text == "one");
-    });
-
-    run("tally: a full table counts the lines of new messages as untracked", [] {
-        lt::Tally t(2);
-        t.keep(0);
-        t.add("error.log", "a.cpp", 1, "one", false);
-        t.add("error.log", "a.cpp", 1, "two", false);
-        t.add("error.log", "a.cpp", 1, "three", false);
-        t.add("error.log", "a.cpp", 1, "one", true);
-        const lt::TallyTotals totals = t.totals();
-        CHECK(totals.messages == 2 && totals.untracked == 1 && totals.written == 3 && totals.counted == 1);
-    });
-
-    run("tally: Windows-1252 becomes UTF-8, UTF-8 stays", [] {
-        CHECK(lt::utf8_text("plain") == "plain");
-        CHECK(lt::utf8_text("Caf\xE9 \x80 \x9C") == "Caf\xC3\xA9 \xE2\x82\xAC \xC5\x93");
-        CHECK(lt::utf8_text("\xE5\x8C\x97\xE4\xBA\xAC") == "\xE5\x8C\x97\xE4\xBA\xAC");
-        // An overlong form is not UTF-8.
-        CHECK(lt::utf8_text("\xC0\xAF") == "\xC3\x80\xC2\xAF");
-        lt::Tally t;
-        t.keep(0);
-        t.add("error.log", "a.cpp", 1, "Kh\xE9mer", false);
-        t.add("error.log", "a.cpp", 1, "Kh\xE9mer", true);
-        std::vector<lt::TallyRow> rows;
-        t.read(0, 0, 10, rows);
-        CHECK(rows.size() == 1 && rows[0].message->text == "Kh\xC3\xA9mer" && rows[0].written == 1 && rows[0].counted == 1);
-    });
+TEST_CASE("tally: nothing before keep, then every line by message, with written and counted", "[log_throttle_tests]") {
+    lt::Tally t;
+    t.add("error.log", "C:\\src\\a.cpp", 5, "lost", false);
+    CHECK((!t.keeping() && t.totals().messages == 0 && t.totals().version == 0));
+    t.keep(1'000);
+    t.keep(2'000);
+    CHECK((t.keeping() && t.totals().since_ms == 1'000));
+    for (int i = 0; i < 3; ++i) t.add("error.log", "C:\\src\\a.cpp", 5, "one\r\n", false);
+    for (int i = 0; i < 4; ++i) t.add("error.log", "C:\\src\\a.cpp", 5, "one", true);
+    t.add("error.log", "C:\\src\\a.cpp", 6, "one", false);
+    t.add("game.log", "C:\\src\\a.cpp", 5, "one", false);
+    const lt::TallyTotals totals = t.totals();
+    CHECK((totals.messages == 3 && totals.written == 5 && totals.counted == 4 && totals.version == 9 &&
+          totals.untracked == 0));
+    std::vector<lt::TallyRow> rows;
+    CHECK((t.read(0, 0, 100, rows) == 3 && rows.size() == 3));
+    CHECK((rows[0].index == 0 && rows[0].written == 3 && rows[0].counted == 4 && rows[0].version == 7 &&
+          rows[0].message->text == "one" && rows[0].message->source == "a.cpp" &&
+          rows[0].message->source_line == 5 && rows[0].message->log == "error.log"));
+    CHECK((rows[1].message->source_line == 6 && rows[2].message->log == "game.log"));
+    // Only what changed after a version; from a position; at most a capacity.
+    rows.clear();
+    CHECK((t.read(0, 7, 100, rows) == 3 && rows.size() == 2 && rows[0].index == 1));
+    rows.clear();
+    CHECK((t.read(1, 0, 1, rows) == 2 && rows.size() == 1 && rows[0].index == 1));
+    rows.clear();
+    CHECK((t.read(3, 0, 100, rows) == 3 && rows.empty()));
+    // The strings stay where they are as the table grows.
+    std::vector<lt::TallyRow> before;
+    t.read(0, 0, 1, before);
+    for (int i = 0; i < 2000; ++i) t.add("error.log", "a.cpp", 1, "m" + std::to_string(i), false);
+    std::vector<lt::TallyRow> after;
+    t.read(0, 0, 1, after);
+    CHECK((before[0].message == after[0].message && after[0].message->text == "one"));
 }
+
+TEST_CASE("tally: a full table counts the lines of new messages as untracked", "[log_throttle_tests]") {
+    lt::Tally t(2);
+    t.keep(0);
+    t.add("error.log", "a.cpp", 1, "one", false);
+    t.add("error.log", "a.cpp", 1, "two", false);
+    t.add("error.log", "a.cpp", 1, "three", false);
+    t.add("error.log", "a.cpp", 1, "one", true);
+    const lt::TallyTotals totals = t.totals();
+    CHECK((totals.messages == 2 && totals.untracked == 1 && totals.written == 3 && totals.counted == 1));
+}
+
+TEST_CASE("tally: Windows-1252 becomes UTF-8, UTF-8 stays", "[log_throttle_tests]") {
+    CHECK(lt::utf8_text("plain") == "plain");
+    CHECK(lt::utf8_text("Caf\xE9 \x80 \x9C") == "Caf\xC3\xA9 \xE2\x82\xAC \xC5\x93");
+    CHECK(lt::utf8_text("\xE5\x8C\x97\xE4\xBA\xAC") == "\xE5\x8C\x97\xE4\xBA\xAC");
+    // An overlong form is not UTF-8.
+    CHECK(lt::utf8_text("\xC0\xAF") == "\xC3\x80\xC2\xAF");
+    lt::Tally t;
+    t.keep(0);
+    t.add("error.log", "a.cpp", 1, "Kh\xE9mer", false);
+    t.add("error.log", "a.cpp", 1, "Kh\xE9mer", true);
+    std::vector<lt::TallyRow> rows;
+    t.read(0, 0, 10, rows);
+    CHECK((rows.size() == 1 && rows[0].message->text == "Kh\xC3\xA9mer" && rows[0].written == 1 && rows[0].counted == 1));
+}
+
 
 se::Message classified(std::string text, std::string source = "triggerimplementation.cpp") {
     se::Message m;
@@ -314,83 +341,86 @@ std::set<std::string> panel_texts(const fs::path& file) {
     return out;
 }
 
-void panel_tests(const fs::path& source_dir) {
-    run("panel: what the game's text says", [] {
+anvil_test::Sequence panel_tests_sequence(fs::path source_dir) {
+    co_yield "panel: what the game's text says";
+    anvil_test::guarded([] {
         se::Message m = classified(
             "Script error! Script Object Token: \"has_country_flag\", Error: Trigger condition set on the wrong scope: province");
-        CHECK(m.kind == se::Kind::script && m.token == "has_country_flag" && m.find.empty() && m.file.empty() &&
-              m.context.empty());
+        CHECK((m.kind == se::Kind::script && m.token == "has_country_flag" && m.find.empty() && m.file.empty() &&
+              m.context.empty()));
         m = classified("Undefined event target: destination_province", "gamestate.cpp");
-        CHECK(m.kind == se::Kind::target && m.token == "destination_province" && m.find == "destination_province" &&
-              m.find_in == se::FindIn::script && !m.tooltip && m.context.empty());
+        CHECK((m.kind == se::Kind::target && m.token == "destination_province" && m.find == "destination_province" &&
+              m.find_in == se::FindIn::script && !m.tooltip && m.context.empty()));
         m = classified("Undefined event target in tooltip: destination_province", "gamestate.cpp");
-        CHECK(m.kind == se::Kind::target && m.token == "destination_province" && m.tooltip);
+        CHECK((m.kind == se::Kind::target && m.token == "destination_province" && m.tooltip));
         CHECK(se::item_key(classified("Undefined event target: destination_province")) == se::item_key(m));
         m = classified("Unknown country 'Z99' in a tag trigger");
-        CHECK(m.kind == se::Kind::script && m.token == "Z99" && m.find == "Z99" && m.find_in == se::FindIn::script);
+        CHECK((m.kind == se::Kind::script && m.token == "Z99" && m.find == "Z99" && m.find_in == se::FindIn::script));
         m = classified("Could not open file: history/provinces/1 - Stockholm.txt, error: not found");
-        CHECK(m.kind == se::Kind::files && m.group == "Could not open file" && m.file == "history/provinces/1 - Stockholm.txt");
+        CHECK((m.kind == se::Kind::files && m.group == "Could not open file" && m.file == "history/provinces/1 - Stockholm.txt"));
         m = classified("Invalid file when updating checksum: history/provinces/2.txt");
-        CHECK(m.kind == se::Kind::files && m.group == "Invalid file when updating checksum");
+        CHECK((m.kind == se::Kind::files && m.group == "Invalid file when updating checksum"));
         m = classified("Unexpected token: foo, near line: 4640 file: interface/countrydecisionsview.gui", "guitype.cpp");
-        CHECK(m.kind == se::Kind::located && m.file == "interface/countrydecisionsview.gui" && m.line == 4640);
+        CHECK((m.kind == se::Kind::located && m.file == "interface/countrydecisionsview.gui" && m.line == 4640));
         m = classified("Error: \"Unexpected token\" in file: \"interface/settings.gui\" near line: 2640", "pdx_parser.cpp");
-        CHECK(m.kind == se::Kind::located && m.file == "interface/settings.gui" && m.line == 2640);
+        CHECK((m.kind == se::Kind::located && m.file == "interface/settings.gui" && m.line == 2640));
         m = classified("Failed to read sprite file: interface/x.gfx", "spritetype.cpp");
-        CHECK(m.kind == se::Kind::gui && m.line == 0);
+        CHECK((m.kind == se::Kind::gui && m.line == 0));
         m = classified("Missing localization key: \"abc\"", "localizer.cpp");
         CHECK(m.kind == se::Kind::loc);
         m = classified("Something else");
-        CHECK(m.kind == se::Kind::other && m.token.empty() && m.find.empty() && m.context.empty());
+        CHECK((m.kind == se::Kind::other && m.token.empty() && m.find.empty() && m.context.empty()));
     });
 
     // Lines of Anbennar's error.log (EU4 1.37.5 Steam, eu4-engine-lab runs it4-arg-seed1 and
     // sp164-steam-anb), without the "[file.cpp:line]: " the table keeps apart; the colour
     // codes as the table holds them, converted from Windows-1252.
-    run("panel: the game's own Context: text and what Find looks for", [] {
+    co_yield "panel: the game's own Context: text and what Find looks for";
+    anvil_test::guarded([] {
         se::Message m = classified(
             "Script error! Script Object Token: \"culture_group\", Context: \"province event '6033'\", Error: Unknown "
             "culture group \"ROOT\". Root Country: ---. Root Province: 4696");
-        CHECK(m.kind == se::Kind::script && m.token == "culture_group" && m.context == "province event '6033'" &&
-              m.find == "6033" && m.find_in == se::FindIn::events && m.file.empty());
+        CHECK((m.kind == se::Kind::script && m.token == "culture_group" && m.context == "province event '6033'" &&
+              m.find == "6033" && m.find_in == se::FindIn::events && m.file.empty()));
         m = classified(
             "Script error! Script Object Token: \"join_all_offensive_wars_of\", Context: \"flavor_spiked_log.1.a\", "
             "Error: I35cannot join war 'Spiked Log Conquest of Oubbligschild' with I36': \xC2\xA7R- Already called to one "
             "of the active wars.\xC2\xA7!",
             "effectimplementation.cpp");
-        CHECK(m.kind == se::Kind::script && m.token == "join_all_offensive_wars_of" &&
-              m.context == "flavor_spiked_log.1.a" && m.find == "flavor_spiked_log.1.a" && m.find_in == se::FindIn::events);
+        CHECK((m.kind == se::Kind::script && m.token == "join_all_offensive_wars_of" &&
+              m.context == "flavor_spiked_log.1.a" && m.find == "flavor_spiked_log.1.a" && m.find_in == se::FindIn::events));
         // The same line echoed by the font code: the context is read there too.
         m = classified(
             "Could not find coloring for character '[effectimplementation.cpp:29078]: Script error! Script Object Token: "
             "\"join_all_defensive_wars_of\", Context: \"flavour_baihon_xinh.5.a\", Error: Y72cannot join war 'War For "
             "The Mantle of Baihon Xinh' with Y66': \xC2\xA7R- Already called to one of the active wars.\xC2\xA7!",
             "bitmapfont.cpp");
-        CHECK(m.kind == se::Kind::gfx && m.context == "flavour_baihon_xinh.5.a" && m.find == "flavour_baihon_xinh.5.a");
+        CHECK((m.kind == se::Kind::gfx && m.context == "flavour_baihon_xinh.5.a" && m.find == "flavour_baihon_xinh.5.a"));
         // The other forms the game writes (docs/script-context-service-research.md in the lab).
         m = classified("Script error! Script Object Token: \"is_year\", Context: \"country event 'ns.12'\", Error: x");
-        CHECK(m.context == "country event 'ns.12'" && m.find == "ns.12" && m.find_in == se::FindIn::events);
+        CHECK((m.context == "country event 'ns.12'" && m.find == "ns.12" && m.find_in == se::FindIn::events));
         m = classified("Script error! Script Object Token: \"x\", Context: \"on_action random event 'a.1'\", Error: y");
-        CHECK(m.find == "a.1" && m.find_in == se::FindIn::events);
+        CHECK((m.find == "a.1" && m.find_in == se::FindIn::events));
         m = classified("Script error! Script Object Token: \"x\", Context: \"on_action event 'b.2'\", Error: y");
-        CHECK(m.find == "b.2" && m.find_in == se::FindIn::events);
+        CHECK((m.find == "b.2" && m.find_in == se::FindIn::events));
         m = classified("Script error! Script Object Token: \"x\", Context: \"lor_unite_the_lake.IsFulfilled\", Error: y");
-        CHECK(m.context == "lor_unite_the_lake.IsFulfilled" && m.find == "lor_unite_the_lake" &&
-              m.find_in == se::FindIn::missions);
+        CHECK((m.context == "lor_unite_the_lake.IsFulfilled" && m.find == "lor_unite_the_lake" &&
+              m.find_in == se::FindIn::missions));
         // Game text is data: shown, but what is not a script name is not searched for.
         m = classified("Script error! Script Object Token: \"x\", Context: \"province event '../../x'\", Error: y");
-        CHECK(m.context == "province event '../../x'" && m.find.empty() && m.find_in == se::FindIn::none);
+        CHECK((m.context == "province event '../../x'" && m.find.empty() && m.find_in == se::FindIn::none));
         m = classified("Script error! Script Object Token: \"x\", Context: \"C:\\Windows\\notepad.exe\", Error: y");
-        CHECK(!m.context.empty() && m.find.empty());
+        CHECK((!m.context.empty() && m.find.empty()));
         m = classified("Script error! Script Object Token: \"x\", Context: \"\", Error: y");
-        CHECK(m.context.empty() && m.find.empty());
+        CHECK((m.context.empty() && m.find.empty()));
         m = classified("Script error! Script Object Token: \"x\", Context: \"unclosed");
-        CHECK(m.context.empty() && m.find.empty());
-        CHECK(se::find_folder(se::FindIn::events) == "events" && se::find_folder(se::FindIn::missions) == "missions" &&
-              se::find_folder(se::FindIn::script).empty());
+        CHECK((m.context.empty() && m.find.empty()));
+        CHECK((se::find_folder(se::FindIn::events) == "events" && se::find_folder(se::FindIn::missions) == "missions" &&
+              se::find_folder(se::FindIn::script).empty()));
     });
 
-    run("panel: an item with a context shows it and offers a Find in events", [] {
+    co_yield "panel: an item with a context shows it and offers a Find in events";
+    anvil_test::guarded([] {
         se::Model model;
         const std::string text =
             "Script error! Script Object Token: \"culture_group\", Context: \"province event '6033'\", Error: Unknown "
@@ -411,7 +441,7 @@ void panel_tests(const fs::path& source_dir) {
             if (r.label.ends_with("Find '6033' in events") && se::action_of(r.id) == se::Action::find) find = true;
             if (r.label.ends_with("in the playset's script")) script_find = true;
         }
-        CHECK(context && find && !script_find);
+        CHECK((context && find && !script_find));
         // The item's row in the list is the same as without a context: its token, then the game's text.
         bool listed = false;
         for (const se::Row& r : rows) {
@@ -426,7 +456,7 @@ void panel_tests(const fs::path& source_dir) {
             if (r.label.ends_with("Context")) context = true;
             if (se::action_of(r.id) == se::Action::find) find = true;
         }
-        CHECK(!context && !find);
+        CHECK((!context && !find));
         // While Find runs, and its definitions once done.
         se::Message& m = *model.message(0);
         m.search = 1;
@@ -446,10 +476,11 @@ void panel_tests(const fs::path& source_dir) {
             if (r.indent == 3 && r.label == "defined at events/Flavour.txt:40" && se::action_of(r.id) == se::Action::open_hit) defined = true;
             if (r.label.ends_with("used at events/Flavour.txt:90")) used = true;
         }
-        CHECK(defined && used);
+        CHECK((defined && used));
     });
 
-    run("panel: a very long token, file or game file keeps every row within the panel's 4096 bytes", [] {
+    co_yield "panel: a very long token, file or game file keeps every row within the panel's 4096 bytes";
+    anvil_test::guarded([] {
         // The overlay refuses a whole set of rows when one text is longer than 4096 bytes.
         se::Model model;
         const std::string target(5000, 't');
@@ -468,11 +499,12 @@ void panel_tests(const fs::path& source_dir) {
                 if ((r.label.ends_with("Event target") || r.label.ends_with("File")) && r.value.find("...") != std::string::npos)
                     cut = true;
             }
-            CHECK(fits && cut);
+            CHECK((fits && cut));
         }
     });
 
-    run("panel: a heading per kind, file and line first, missing files folded and last", [] {
+    co_yield "panel: a heading per kind, file and line first, missing files folded and last";
+    anvil_test::guarded([] {
         se::Model model;
         model.update(0, "a.cpp", 1, "Could not open file: history/a.txt", 1, 0);
         model.update(1, "a.cpp", 1, "Could not open file: history/b.txt", 1, 0);
@@ -492,26 +524,26 @@ void panel_tests(const fs::path& source_dir) {
             }
             return out;
         };
-        CHECK(rows[0].label == "Messages" && rows[0].value == "6, 2 469 008 times");
+        CHECK((rows[0].label == "Messages" && rows[0].value == "6, 2 469 008 times"));
         const std::vector<std::string> c = controls(rows);
         if (c.size() != 7) for (const std::string& b : c) std::printf("    control: %s\n", b.c_str());
-        CHECK(c.size() == 7 && c[0] == "6:0:0 Show only new (6)" && c[1] == "2:0:0 Mark all seen" &&
+        CHECK((c.size() == 7 && c[0] == "6:0:0 Show only new (6)" && c[1] == "2:0:0 Mark all seen" &&
               c[2] == "5:0:1 With a file and line: 1 messages, 1 times, 1 new" &&
               c[3].starts_with("5:1:0 * 1  interface/x.gui:12: ") &&
               c[4] == "5:0:0 Script: triggers and effects: 1 messages, 2 times, 1 new" &&
               c[5] == "5:0:0 Undefined event targets: 2 messages, 2 469 003 times, 1 new" &&
-              c[6] == "5:0:0 Files the game could not open or check: 2 messages, 2 times, 1 new");
+              c[6] == "5:0:0 Files the game could not open or check: 2 messages, 2 times, 1 new"));
         // The panel opens the event targets (CHANGED, state 1): one item for both messages of the target.
         const std::uint64_t targets = se::make_id(se::Action::toggle, static_cast<int>(se::Kind::target));
-        CHECK(se::Model::apply_change(view, targets, true) && !se::Model::apply_change(view, targets, true));
+        CHECK((se::Model::apply_change(view, targets, true) && !se::Model::apply_change(view, targets, true)));
         CHECK(!model.apply_click(view, targets));  // a heading is no button
         rows = model.rows(view, {}, en);
         std::uint64_t target = 0;
         for (const se::Row& r : rows) {
             if (r.kind == se::kHeading && r.indent == 1 && r.label == "* 2 469 003  event_target:dest") target = se::arg_of(r.id);
         }
-        CHECK(target != 0 && model.item(target).size() == 2);
-        CHECK(se::Model::apply_change(view, se::make_id(se::Action::select, target), true) && view.selected == target);
+        CHECK((target != 0 && model.item(target).size() == 2));
+        CHECK((se::Model::apply_change(view, se::make_id(se::Action::select, target), true) && view.selected == target));
         rows = model.rows(view, {}, en);
         bool count = false, find = false;
         for (const se::Row& r : rows) {
@@ -519,10 +551,10 @@ void panel_tests(const fs::path& source_dir) {
             if (r.indent == 2 && r.label == "Find 'dest' in the playset's script" && se::action_of(r.id) == se::Action::find)
                 find = true;
         }
-        CHECK(count && find);
+        CHECK((count && find));
         // Closing another item changes nothing; closing this one closes it.
-        CHECK(!se::Model::apply_change(view, se::make_id(se::Action::select, target + 1), false) && view.selected == target);
-        CHECK(se::Model::apply_change(view, se::make_id(se::Action::select, target), false) && view.selected == 0);
+        CHECK((!se::Model::apply_change(view, se::make_id(se::Action::select, target + 1), false) && view.selected == target));
+        CHECK((se::Model::apply_change(view, se::make_id(se::Action::select, target), false) && view.selected == 0));
         // The missing files: one row per kind of line.
         CHECK(se::Model::apply_change(view, se::make_id(se::Action::toggle, static_cast<int>(se::Kind::files)), true));
         rows = model.rows(view, {}, en);
@@ -533,7 +565,7 @@ void panel_tests(const fs::path& source_dir) {
         CHECK(folded);
         // Mark all seen, then only new (the checkbox ticked): nothing; a new line of one message brings it back.
         CHECK(model.apply_click(view, se::make_id(se::Action::mark, 0)));
-        CHECK(se::Model::apply_change(view, se::make_id(se::Action::new_only, 0), true) && view.new_only);
+        CHECK((se::Model::apply_change(view, se::make_id(se::Action::new_only, 0), true) && view.new_only));
         CHECK(controls(model.rows(view, {}, en))[0] == "6:0:1 Show only new (0)");
         rows = model.rows(view, {}, en);
         int headings = 0;
@@ -547,15 +579,16 @@ void panel_tests(const fs::path& source_dir) {
         for (const se::Row& r : rows) {
             if (se::action_of(r.id) == se::Action::toggle) ++headings;
         }
-        CHECK(headings == 1 && !model.apply_click(view, se::make_id(se::Action::open, 0)));
+        CHECK((headings == 1 && !model.apply_click(view, se::make_id(se::Action::open, 0))));
         for (const se::Row& r : rows) CHECK(r.indent <= 3);
         // Not from the start, and a full table: said in the header.
         rows = model.rows(view, {7, false}, en);
-        CHECK(rows[1].label == "Counted since the panel was turned on: earlier lines are not in it." &&
-              rows[2].label == "7 lines of further messages are not counted: the table is full.");
+        CHECK((rows[1].label == "Counted since the panel was turned on: earlier lines are not in it." &&
+              rows[2].label == "7 lines of further messages are not counted: the table is full."));
     });
 
-    run("panel: rows stay within what anvil-overlay.panel takes", [] {
+    co_yield "panel: rows stay within what anvil-overlay.panel takes";
+    anvil_test::guarded([] {
         se::Model model;
         for (int i = 0; i < 5000; ++i) {
             model.update(static_cast<std::uint64_t>(i), "t.cpp", 1, std::string(5000, 'x') + std::to_string(i), 1, 0);
@@ -565,11 +598,12 @@ void panel_tests(const fs::path& source_dir) {
         view.selected = 1;
         const std::vector<se::Row> rows = model.rows(view, {}, se::Texts{se::Lang::pl});
         CHECK(rows.size() <= 1024);
-        for (const se::Row& r : rows) CHECK(r.label.size() <= 4096 && r.value.size() <= 4096);
-        CHECK(se::cut("\xC5\x82\xC5\x82\xC5\x82", 5) == "\xC5\x82..." && se::cut("a\xC5\x82\xC5\x82\xC5\x82", 5) == "a..." && se::cut("abcdef", 5) == "ab...");
+        for (const se::Row& r : rows) CHECK((r.label.size() <= 4096 && r.value.size() <= 4096));
+        CHECK((se::cut("\xC5\x82\xC5\x82\xC5\x82", 5) == "\xC5\x82..." && se::cut("a\xC5\x82\xC5\x82\xC5\x82", 5) == "a..." && se::cut("abcdef", 5) == "ab..."));
     });
 
-    run("panel: every text has every language, with the same placeholders", [&] {
+    co_yield "panel: every text has every language, with the same placeholders";
+    anvil_test::guarded([&] {
         std::size_t count = 0;
         const se::TextEntry* entries = se::text_entries(count);
         std::set<std::string> known;
@@ -601,13 +635,14 @@ void panel_tests(const fs::path& source_dir) {
             if (!used.count(text)) std::printf("  not used: %s\n", text.c_str());
             CHECK(used.count(text) == 1);
         }
-        CHECK(std::string(se::Texts{se::Lang::pl}("Mark all seen")) == "Oznacz wszystko jako przejrzane" &&
+        CHECK((std::string(se::Texts{se::Lang::pl}("Mark all seen")) == "Oznacz wszystko jako przejrzane" &&
               se::Texts{se::Lang::de}.f("{0} more", {"3"}) == "3 weitere" &&
               std::string(se::Texts{se::Lang::en}("Mark all seen")) == "Mark all seen" &&
-              se::lang_of("zh-Hant") == se::Lang::zh_hant && se::lang_of("xx") == se::Lang::en);
+              se::lang_of("zh-Hant") == se::Lang::zh_hant && se::lang_of("xx") == se::Lang::en));
     });
 
-    run("panel: the playset's layers, a file in the last layer, and Find", [] {
+    co_yield "panel: the playset's layers, a file in the last layer, and Find";
+    anvil_test::guarded([] {
         const fs::path root = fs::temp_directory_path() / ("anvil-panel-tests-" + std::to_string(GetCurrentProcessId()));
         std::error_code ec;
         fs::remove_all(root, ec);
@@ -622,13 +657,13 @@ void panel_tests(const fs::path& source_dir) {
         put(root / "user" / "mod" / "m" / "common" / "b.txt", "\n\nevent_target:dest = { }\ndestination = 1\n");
         put(root / "user" / "dlc_load.json", "{\"enabled_mods\":[\"mod/m.mod\"],\"disabled_dlcs\":[]}");
         const std::vector<se::Layer> layers = se::playset_layers(root / "user" / "dlc_load.json", root / "user", root / "game");
-        CHECK(layers.size() == 2 && layers[1].name == "My mod");
+        CHECK((layers.size() == 2 && layers[1].name == "My mod"));
         std::string path, layer;
-        CHECK(se::resolve(layers, "interface/x.gui", path, layer) && layer == "My mod" && path.ends_with("x.gui"));
+        CHECK((se::resolve(layers, "interface/x.gui", path, layer) && layer == "My mod" && path.ends_with("x.gui")));
         CHECK(!se::resolve(layers, "interface/none.gui", path, layer));
         const se::Search found = se::search(layers, "dest");
-        CHECK(found.total == 2 && found.files == 2 && found.hits.size() == 2 && found.hits[0].defines &&
-              found.hits[0].rel == "events/a.txt" && found.hits[1].rel == "common/b.txt" && found.hits[1].line == 3);
+        CHECK((found.total == 2 && found.files == 2 && found.hits.size() == 2 && found.hits[0].defines &&
+              found.hits[0].rel == "events/a.txt" && found.hits[1].rel == "common/b.txt" && found.hits[1].line == 3));
         // An event key, an option and a mission: their folder alone, a dot inside the name.
         put(root / "user" / "mod" / "m" / "events" / "Flavour.txt",
             "namespace = flavor_spiked_log\ncountry_event = {\n\tid = flavor_spiked_log.1\n\toption = {\n"
@@ -640,14 +675,14 @@ void panel_tests(const fs::path& source_dir) {
             "lor_missions = {\n\tlor_unite_the_lake = {\n\t\ticon = x\n\t}\n\tlor_next = { required_missions = { lor_unite_the_lake } }\n}\n");
         const se::Search event = se::search(layers, "flavor_spiked_log.1", se::FindIn::events);
         // The event's own id first; its calls, on one line or several, are uses.
-        CHECK(event.total == 3 && event.files == 1 && event.hits.size() == 3 && event.hits[0].defines &&
+        CHECK((event.total == 3 && event.files == 1 && event.hits.size() == 3 && event.hits[0].defines &&
               event.hits[0].line == 3 && !event.hits[1].defines && event.hits[1].line == 11 &&
-              !event.hits[2].defines && event.hits[2].line == 14 && event.hits[0].rel == "events/Flavour.txt");
+              !event.hits[2].defines && event.hits[2].line == 14 && event.hits[0].rel == "events/Flavour.txt"));
         const se::Search option = se::search(layers, "flavor_spiked_log.1.a", se::FindIn::events);
-        CHECK(option.total == 1 && option.hits.size() == 1 && option.hits[0].defines && option.hits[0].line == 5);
+        CHECK((option.total == 1 && option.hits.size() == 1 && option.hits[0].defines && option.hits[0].line == 5));
         const se::Search mission = se::search(layers, "lor_unite_the_lake", se::FindIn::missions);
-        CHECK(mission.total == 2 && mission.hits.size() == 2 && mission.hits[0].defines && mission.hits[0].line == 2 &&
-              !mission.hits[1].defines && mission.hits[1].line == 5);
+        CHECK((mission.total == 2 && mission.hits.size() == 2 && mission.hits[0].defines && mission.hits[0].line == 2 &&
+              !mission.hits[1].defines && mission.hits[1].line == 5));
         CHECK(se::search(layers, "flavor_spiked_log.1", se::FindIn::none).total == 0);
         // A later mod's replace_path hides the folder of every earlier layer, as in the game
         // (Anbennar replaces events: the game's own event 6033 is not in it).
@@ -656,29 +691,49 @@ void panel_tests(const fs::path& source_dir) {
         put(root / "user" / "dlc_load.json", "{\"enabled_mods\":[\"mod/m.mod\",\"mod/r.mod\"],\"disabled_dlcs\":[]}");
         const std::vector<se::Layer> replaced = se::playset_layers(root / "user" / "dlc_load.json", root / "user", root / "game");
         const std::vector<std::string> folders{"common/ideas", "events"};
-        CHECK(replaced.size() == 3 && replaced[1].replaced.empty() && replaced[2].replaced == folders);
+        CHECK((replaced.size() == 3 && replaced[1].replaced.empty() && replaced[2].replaced == folders));
         const se::Search only = se::search(replaced, "flavor_spiked_log.1", se::FindIn::events);
-        CHECK(only.total == 1 && only.hits.size() == 1 && only.hits[0].defines && only.hits[0].rel == "events/R.txt");
+        CHECK((only.total == 1 && only.hits.size() == 1 && only.hits[0].defines && only.hits[0].rel == "events/R.txt"));
         const se::Search dest = se::search(replaced, "dest");
-        CHECK(dest.total == 1 && dest.hits.size() == 1 && dest.hits[0].rel == "common/b.txt");
+        CHECK((dest.total == 1 && dest.hits.size() == 1 && dest.hits[0].rel == "common/b.txt"));
         // A replaced subfolder of a searched folder: common is read, common/ideas of the earlier layers is not.
         put(root / "user" / "mod" / "m" / "common" / "ideas" / "i.txt", "lor_ideas = { lor_unite_the_lake = yes }\n");
         put(root / "user" / "mod" / "m" / "common" / "y.txt", "lor_unite_the_lake = { }\n");
         const se::Search ideas = se::search(replaced, "lor_unite_the_lake");
         bool in_ideas = false;
         for (const se::Hit& h : ideas.hits) in_ideas = in_ideas || h.rel.starts_with("common/ideas/");
-        CHECK(!in_ideas && ideas.total == 3);  // common/y.txt and the two in missions/lorent.txt
+        CHECK((!in_ideas && ideas.total == 3));  // common/y.txt and the two in missions/lorent.txt
         // replace_path hides only the files directly in the folder: the game (1.37.5) still loads an
         // earlier layer's events/<sub>/*.txt with replace_path = "events".
         put(root / "user" / "mod" / "m" / "events" / "sub" / "S.txt", "country_event = {\n\tid = flavor_spiked_log.1\n}\n");
         const se::Search sub = se::search(replaced, "flavor_spiked_log.1", se::FindIn::events);
         bool in_sub = false;
         for (const se::Hit& h : sub.hits) in_sub = in_sub || h.rel == "events/sub/S.txt";
-        CHECK(sub.total == 2 && sub.files == 2 && in_sub);  // events/R.txt and events/sub/S.txt, not events/Flavour.txt
+        CHECK((sub.total == 2 && sub.files == 2 && in_sub));  // events/R.txt and events/sub/S.txt, not events/Flavour.txt
         CHECK(se::vscode_uri("C:\\Program Files (x86)\\a b.txt", 12) == "vscode://file/C:/Program%20Files%20%28x86%29/a%20b.txt:12");
         fs::remove_all(root, ec);
     });
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(panel_tests_steps, panel_tests_sequence(anvil_test::argc() > 2 ? fs::path(anvil_test::argv()[2]) : fs::path(ANVIL_SOURCE_DIR)),
+    "panel: what the game's text says",
+    "panel: the game's own Context: text and what Find looks for",
+    "panel: an item with a context shows it and offers a Find in events",
+    "panel: a very long token, file or game file keeps every row within the panel's 4096 bytes",
+    "panel: a heading per kind, file and line first, missing files folded and last",
+    "panel: rows stay within what anvil-overlay.panel takes",
+    "panel: every text has every language, with the same placeholders",
+    "panel: the playset's layers, a file in the last layer, and Find");
+TEST_CASE("panel: what the game's text says", "[log_throttle_tests]") { panel_tests_steps.step("panel: what the game's text says"); }
+TEST_CASE("panel: the game's own Context: text and what Find looks for", "[log_throttle_tests]") { panel_tests_steps.step("panel: the game's own Context: text and what Find looks for"); }
+TEST_CASE("panel: an item with a context shows it and offers a Find in events", "[log_throttle_tests]") { panel_tests_steps.step("panel: an item with a context shows it and offers a Find in events"); }
+TEST_CASE("panel: a very long token, file or game file keeps every row within the panel's 4096 bytes", "[log_throttle_tests]") { panel_tests_steps.step("panel: a very long token, file or game file keeps every row within the panel's 4096 bytes"); }
+TEST_CASE("panel: a heading per kind, file and line first, missing files folded and last", "[log_throttle_tests]") { panel_tests_steps.step("panel: a heading per kind, file and line first, missing files folded and last"); }
+TEST_CASE("panel: rows stay within what anvil-overlay.panel takes", "[log_throttle_tests]") { panel_tests_steps.step("panel: rows stay within what anvil-overlay.panel takes"); }
+TEST_CASE("panel: every text has every language, with the same placeholders", "[log_throttle_tests]") { panel_tests_steps.step("panel: every text has every language, with the same placeholders"); }
+TEST_CASE("panel: the playset's layers, a file in the last layer, and Find", "[log_throttle_tests]") { panel_tests_steps.step("panel: the playset's layers, a file in the last layer, and Find"); }
+
 
 // ---- the plugin end to end ------------------------------------------------------
 
@@ -892,15 +947,12 @@ const AnvilGameService kFakeGame = [] {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: anvil_log_throttle_tests <plugins folder>\n");
-        return 2;
+        co_return 2;
     }
     const fs::path plugins_dir = fs::absolute(argv[1]);
-    throttle_tests();
-    tally_tests();
-    panel_tests(argc > 2 ? fs::path(argv[2]) : fs::path(ANVIL_SOURCE_DIR));
 
     // As in the game, the image and the host outlive the plugin.
     FakeEu4& image = *new FakeEu4;
@@ -911,16 +963,17 @@ int main(int argc, char** argv) {
     const fs::path data = fs::temp_directory_path() / ("anvil-log-throttle-tests-" + std::to_string(GetCurrentProcessId()));
     AnvilPlugin* plugin = nullptr;
 
-    run("log throttle plugin: symbols verify and it swaps the file sink's write and destructor", [&] {
+    co_yield "log throttle plugin: symbols verify and it swaps the file sink's write and destructor";
+    anvil_test::guarded([&] {
         const auto dir = plugins_dir / "anvil-log-throttle";
         const auto parsed = load_manifest(dir);
-        CHECK(parsed.manifest && parsed.manifest->phase == Phase::Early && !parsed.manifest->affects_gameplay);
+        CHECK((parsed.manifest && parsed.manifest->phase == Phase::Early && !parsed.manifest->affects_gameplay));
         if (!parsed.manifest) return;
         const fs::path laid_out = synthetic::synthetic_plugin(dir, image.base, FakeEu4::kSize, kBuild);
         CHECK(!laid_out.empty());
         if (laid_out.empty()) return;
         anvil::ResolvedPlugin* resolved = start.add(laid_out);
-        CHECK(resolved != nullptr && resolved->symbols.size() == 3);
+        CHECK((resolved != nullptr && resolved->symbols.size() == 3));
         if (resolved == nullptr) return;
         resolved->data_dir = data;
         CHECK(bus.register_service("anvil-overlay", ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION, &kFakePanels) == ANVIL_OK);
@@ -932,33 +985,34 @@ int main(int argc, char** argv) {
         };
         start.make();
         AnvilPlugin* p = start.load("anvil-log-throttle");
-        CHECK(p != nullptr && changes.count(p->owner) == 2);
+        CHECK((p != nullptr && changes.count(p->owner) == 2));
         if (p == nullptr) return;
         auto* const* slots = static_cast<void* const*>(image.vtable());
-        CHECK(reinterpret_cast<uintptr_t>(slots[0]) != image.address(0x1562B90) &&
-              reinterpret_cast<uintptr_t>(slots[1]) != image.address(0x1562BE0));
+        CHECK((reinterpret_cast<uintptr_t>(slots[0]) != image.address(0x1562B90) &&
+              reinterpret_cast<uintptr_t>(slots[1]) != image.address(0x1562BE0)));
         CHECK(contains(log, "anvil-log-throttle: throttling error.log after 3 lines per message, reports every 60 s"));
         plugin = p;
     });
     if (plugin == nullptr) {
         for (const auto& l : log) std::printf("    log: %s\n", l.c_str());
-        std::printf("%d checks, %d failed\n", g_checks, g_failures);
-        return 1;
+        co_return 1;
     }
 
     Sink& game_log = *new Sink(image, "logs/game.log");
     Sink& error_log = *new Sink(image, "C:/Users/player/Documents/Paradox Interactive/Europa Universalis IV/logs/error.log");
     const std::string spam = "Script error! Script Object Token: \"x\", Error: Unknown culture group y. Root Country: RUS";
 
-    run("log throttle plugin: other logs are written as they come", [&] {
+    co_yield "log throttle plugin: other logs are written as they come";
+    anvil_test::guarded([&] {
         g_written.clear();
         for (int i = 0; i < 20; ++i) write(game_log, "Monthly tick");
-        CHECK(g_written.size() == 20 && g_written[0].sink == &game_log.sink && g_written[0].text == "Monthly tick" &&
+        CHECK((g_written.size() == 20 && g_written[0].sink == &game_log.sink && g_written[0].text == "Monthly tick" &&
               g_written[0].line == 7256 && g_written[0].channel == 0x10003 &&
-              g_written[0].file == "C:\\mnt\\gsg\\eu4\\eu4\\eu4\\source\\triggerimplementation.cpp");
+              g_written[0].file == "C:\\mnt\\gsg\\eu4\\eu4\\eu4\\source\\triggerimplementation.cpp"));
     });
 
-    run("log throttle plugin: error.log keeps three lines of a message, then a notice, then counts", [&] {
+    co_yield "log throttle plugin: error.log keeps three lines of a message, then a notice, then counts";
+    anvil_test::guarded([&] {
         g_written.clear();
         for (int i = 0; i < 10; ++i) {
             write(error_log, spam);
@@ -967,8 +1021,8 @@ int main(int argc, char** argv) {
         const std::string notice =
             "[anvil-log-throttle] logged 3 times; further repeats are counted and reported every 60 s: " + spam;
         CHECK((texts() == std::vector<std::string>{spam, spam, spam, notice, "short"}));
-        CHECK(g_written.size() == 5 && g_written[3].sink == &error_log.sink && g_written[3].line == 7256 &&
-              g_written[3].channel == 0x10003 && g_written[4].line == 12);
+        CHECK((g_written.size() == 5 && g_written[3].sink == &error_log.sink && g_written[3].line == 7256 &&
+              g_written[3].channel == 0x10003 && g_written[4].line == 12));
         CHECK(contains(log, "anvil-log-throttle: error.log: counting the repeats of [triggerimplementation.cpp:7256]: " +
                                 spam));
         // CALL_STACK, which the game's writer drops, passes untouched however often it comes.
@@ -977,21 +1031,23 @@ int main(int argc, char** argv) {
         CHECK((texts() == std::vector<std::string>(5, "CALL_STACK")));
     });
 
-    run("log throttle plugin: anvil.log names a message without the line break it ends with", [&] {
+    co_yield "log throttle plugin: anvil.log names a message without the line break it ends with";
+    anvil_test::guarded([&] {
         Sink& localization = *new Sink(image, "logs/error.log");
         const std::string message =
             "Error in localization value! Key: \"MODIFIER_ALLOW_CLIENT_STATES\", Error: \"Couldn't find Latin1 character\"";
         g_written.clear();
         for (int i = 0; i < 4; ++i) write(localization, message + "\r\n", 1063);
         // The game's lines and the notice keep it: only the bytes of anvil.log change.
-        CHECK(g_written.size() == 4 && g_written[3].text.ends_with(message + "\r\n"));
+        CHECK((g_written.size() == 4 && g_written[3].text.ends_with(message + "\r\n")));
         CHECK(contains(log, "anvil-log-throttle: error.log: counting the repeats of [triggerimplementation.cpp:1063]: " +
                                 message));
         // Closed here, so that its count is not reported in a later test.
         destroy(localization);
     });
 
-    run("log throttle plugin: full_log writes every line", [&] {
+    co_yield "log throttle plugin: full_log writes every line";
+    anvil_test::guarded([&] {
         g_written.clear();
         CHECK(plugin->record->settings().set_text(0, "true").applied);
         for (int i = 0; i < 4; ++i) write(error_log, spam);
@@ -1002,22 +1058,24 @@ int main(int argc, char** argv) {
         CHECK(g_written.empty());
     });
 
-    run("log throttle plugin: the closing log gets the counts, then the game's destructor runs", [&] {
+    co_yield "log throttle plugin: the closing log gets the counts, then the game's destructor runs";
+    anvil_test::guarded([&] {
         g_written.clear();
         g_destroyed.clear();
         destroy(error_log);
-        CHECK(g_written.size() == 1 && g_written[0].sink == &error_log.sink && g_written[0].line == 7256 &&
+        CHECK((g_written.size() == 1 && g_written[0].sink == &error_log.sink && g_written[0].line == 7256 &&
               g_written[0].text.starts_with("[anvil-log-throttle] repeated 8 more times in the last ") &&
-              g_written[0].text.ends_with(" s: " + spam));
+              g_written[0].text.ends_with(" s: " + spam)));
         CHECK(g_destroyed == std::vector<const void*>{&error_log.sink});
         CHECK(contains(log, "anvil-log-throttle: error.log: 16 lines, 8 written, 8 counted (repeating messages: 1)"));
         // Another log closes without a word.
         g_written.clear();
         destroy(game_log);
-        CHECK(g_written.empty() && g_destroyed.size() == 2);
+        CHECK((g_written.empty() && g_destroyed.size() == 2));
     });
 
-    run("log throttle plugin: a count is reported when it is due", [&] {
+    co_yield "log throttle plugin: a count is reported when it is due";
+    anvil_test::guarded([&] {
         CHECK(plugin->record->settings().set_text(2, "1").applied);
         Sink& fresh = *new Sink(image, "logs/error.log");
         g_written.clear();
@@ -1025,22 +1083,23 @@ int main(int argc, char** argv) {
         CHECK(g_written.size() == 4);
         Sleep(1100);
         write(fresh, "after a second");
-        CHECK(g_written.size() == 6 && g_written[4].text.starts_with("[anvil-log-throttle] repeated 3 more times in the last ") &&
-              g_written[5].text == "after a second");
+        CHECK((g_written.size() == 6 && g_written[4].text.starts_with("[anvil-log-throttle] repeated 3 more times in the last ") &&
+              g_written[5].text == "after a second"));
     });
 
-    run("log throttle plugin: anvil-log-throttle.messages gives the messages with their counts as they come", [&] {
+    co_yield "log throttle plugin: anvil-log-throttle.messages gives the messages with their counts as they come";
+    anvil_test::guarded([&] {
         const auto* svc = static_cast<const AnvilLogMessagesService*>(
             bus.get_service(ANVIL_LOG_MESSAGES_SERVICE, ANVIL_LOG_MESSAGES_SERVICE_VERSION));
-        CHECK(svc != nullptr && svc->size == sizeof(AnvilLogMessagesService));
+        CHECK((svc != nullptr && svc->size == sizeof(AnvilLogMessagesService)));
         if (svc == nullptr) return;
         AnvilLogTotals totals{};
         totals.size = sizeof(totals);
         // The panel is off by default: nothing is kept until keep().
-        CHECK(svc->totals(&totals) == ANVIL_OK && totals.keeping == 0 && totals.messages == 0);
+        CHECK((svc->totals(&totals) == ANVIL_OK && totals.keeping == 0 && totals.messages == 0));
         AnvilLogTotals small{};
         small.size = 8;
-        CHECK(svc->totals(&small) == ANVIL_ERROR_INVALID_ARGUMENT && svc->totals(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK((svc->totals(&small) == ANVIL_ERROR_INVALID_ARGUMENT && svc->totals(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
         CHECK(svc->keep() == ANVIL_OK);
         CHECK(plugin->record->settings().set_text(2, "60").applied);
         Sink& log2 = *new Sink(image, "logs/error.log");
@@ -1048,21 +1107,21 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 25; ++i) write(log2, spam);
         write(log2, "Caf\xE9", 3);
         CHECK(g_written.size() == 5);
-        CHECK(svc->totals(&totals) == ANVIL_OK && totals.keeping == 1 && totals.messages == 2 && totals.written == 4 &&
-              totals.counted == 22 && totals.version == 26);
+        CHECK((svc->totals(&totals) == ANVIL_OK && totals.keeping == 1 && totals.messages == 2 && totals.written == 4 &&
+              totals.counted == 22 && totals.version == 26));
         AnvilLogMessage out[4]{};
         std::uint32_t count = 0;
         std::uint64_t next = 0;
-        CHECK(svc->read(0, 0, out, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && count == 2 && next == 2);
-        CHECK(out[0].index == 0 && out[0].written == 3 && out[0].counted == 22 && std::string(out[0].text) == spam &&
+        CHECK((svc->read(0, 0, out, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && count == 2 && next == 2));
+        CHECK((out[0].index == 0 && out[0].written == 3 && out[0].counted == 22 && std::string(out[0].text) == spam &&
               std::string(out[0].source) == "triggerimplementation.cpp" && out[0].source_line == 7256 &&
-              std::string(out[0].log) == "error.log");
-        CHECK(std::string(out[1].text) == "Caf\xC3\xA9" && out[1].source_line == 3 && out[1].version == 26);
+              std::string(out[0].log) == "error.log"));
+        CHECK((std::string(out[1].text) == "Caf\xC3\xA9" && out[1].source_line == 3 && out[1].version == 26));
         // Only what changed since a version; a NULL out with no room; bad arguments.
-        CHECK(svc->read(0, 25, out, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && count == 1 && out[0].index == 1);
-        CHECK(svc->read(0, 0, nullptr, 0, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && count == 0 && next == 0);
-        CHECK(svc->read(0, 0, out, 4, 8, &count, &next) == ANVIL_ERROR_INVALID_ARGUMENT &&
-              svc->read(0, 0, nullptr, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK((svc->read(0, 25, out, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && count == 1 && out[0].index == 1));
+        CHECK((svc->read(0, 0, nullptr, 0, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && count == 0 && next == 0));
+        CHECK((svc->read(0, 0, out, 4, 8, &count, &next) == ANVIL_ERROR_INVALID_ARGUMENT &&
+              svc->read(0, 0, nullptr, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_ERROR_INVALID_ARGUMENT));
         // After the log closes, its counts are what error.log says: lines plus the repeats of the reports.
         destroy(log2);
         std::uint64_t in_log = 0;
@@ -1073,22 +1132,43 @@ int main(int argc, char** argv) {
             if (t.starts_with(report) && t.ends_with(spam)) in_log += std::stoull(std::string(t.substr(report.size())));
         }
         CHECK(in_log == 25);
-        CHECK(svc->read(0, 0, out, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && out[0].written + out[0].counted == 25);
+        CHECK((svc->read(0, 0, out, 4, sizeof(AnvilLogMessage), &count, &next) == ANVIL_OK && out[0].written + out[0].counted == 25));
     });
 
     // Last: it turns the panel on, which keeps the table from then on.
-    run("log throttle plugin: the panel waits until Anvil has loaded every plugin", [&] {
+    co_yield "log throttle plugin: the panel waits until Anvil has loaded every plugin";
+    anvil_test::guarded([&] {
         CHECK(plugin->record->settings().set_text(4, "true").applied);
         // Before anvil.plugins_loaded the plugin's changes may still be rolled back: no panel, no work.
-        CHECK(g_panels_asked.load() == 0 && g_work.load() == 0);
+        CHECK((g_panels_asked.load() == 0 && g_work.load() == 0));
         CHECK(bus.publish(ANVIL_EVENT_PLUGINS_LOADED, nullptr) >= 1);
         // Then one piece of main-thread work creates it, and no thread of the plugin waits for it.
-        CHECK(g_work.load() == 1 && g_panels_asked.load() == 1);
+        CHECK((g_work.load() == 1 && g_panels_asked.load() == 1));
         CHECK(contains(log, "anvil-log-throttle: the script errors panel: the overlay has no room for another panel"));
     });
 
     std::error_code ec;
     fs::remove_all(data, ec);
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "log throttle plugin: symbols verify and it swaps the file sink's write and destructor",
+    "log throttle plugin: other logs are written as they come",
+    "log throttle plugin: error.log keeps three lines of a message, then a notice, then counts",
+    "log throttle plugin: anvil.log names a message without the line break it ends with",
+    "log throttle plugin: full_log writes every line",
+    "log throttle plugin: the closing log gets the counts, then the game's destructor runs",
+    "log throttle plugin: a count is reported when it is due",
+    "log throttle plugin: anvil-log-throttle.messages gives the messages with their counts as they come",
+    "log throttle plugin: the panel waits until Anvil has loaded every plugin");
+TEST_CASE("log throttle plugin: symbols verify and it swaps the file sink's write and destructor", "[log_throttle_tests]") { main_steps.step("log throttle plugin: symbols verify and it swaps the file sink's write and destructor"); }
+TEST_CASE("log throttle plugin: other logs are written as they come", "[log_throttle_tests]") { main_steps.step("log throttle plugin: other logs are written as they come"); }
+TEST_CASE("log throttle plugin: error.log keeps three lines of a message, then a notice, then counts", "[log_throttle_tests]") { main_steps.step("log throttle plugin: error.log keeps three lines of a message, then a notice, then counts"); }
+TEST_CASE("log throttle plugin: anvil.log names a message without the line break it ends with", "[log_throttle_tests]") { main_steps.step("log throttle plugin: anvil.log names a message without the line break it ends with"); }
+TEST_CASE("log throttle plugin: full_log writes every line", "[log_throttle_tests]") { main_steps.step("log throttle plugin: full_log writes every line"); }
+TEST_CASE("log throttle plugin: the closing log gets the counts, then the game's destructor runs", "[log_throttle_tests]") { main_steps.step("log throttle plugin: the closing log gets the counts, then the game's destructor runs"); }
+TEST_CASE("log throttle plugin: a count is reported when it is due", "[log_throttle_tests]") { main_steps.step("log throttle plugin: a count is reported when it is due"); }
+TEST_CASE("log throttle plugin: anvil-log-throttle.messages gives the messages with their counts as they come", "[log_throttle_tests]") { main_steps.step("log throttle plugin: anvil-log-throttle.messages gives the messages with their counts as they come"); }
+TEST_CASE("log throttle plugin: the panel waits until Anvil has loaded every plugin", "[log_throttle_tests]") { main_steps.step("log throttle plugin: the panel waits until Anvil has loaded every plugin"); }
+

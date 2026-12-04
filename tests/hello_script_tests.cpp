@@ -264,7 +264,6 @@ void reset_world() {
 
 int finish(const TestStart& start) {
     if (g_failures) start.dump();
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
 
@@ -272,7 +271,7 @@ int finish(const TestStart& start) {
 // that does not answer inside a callback (version 1 only). The example loads,
 // keeps its plain effect and changes nothing. A process of its own, since the
 // plugin's DLL loads once.
-int old_anvil_tests(const fs::path& plugin_dir) {
+anvil_test::Sequence old_anvil_tests_sequence(fs::path plugin_dir) {
     TestStart& start = *new TestStart;
     static AnvilGameWorldService world{};
     world.size = sizeof world;
@@ -285,12 +284,13 @@ int old_anvil_tests(const fs::path& plugin_dir) {
     CHECK(start.bus.register_service("anvil-script", ANVIL_SCRIPT_DAY_END_SERVICE, ANVIL_SCRIPT_DAY_END_SERVICE_VERSION,
                                      &kDayEnd) == ANVIL_OK);
     reset_world();
-    run("hello-script on an Anvil before 1.29: it loads with its plain effect and changes nothing", [&] {
+    co_yield "hello-script on an Anvil before 1.29: it loads with its plain effect and changes nothing";
+    anvil_test::guarded([&] {
         CHECK(start.add(plugin_dir) != nullptr);
         start.make();
         CHECK(start.load("hello-script") != nullptr);
-        CHECK(g_registered.size() == 1 && registered("hello_script_log") != nullptr);
-        CHECK(g_subscriptions == 0 && g_runs.empty());
+        CHECK((g_registered.size() == 1 && registered("hello_script_log") != nullptr));
+        CHECK((g_subscriptions == 0 && g_runs.empty()));
         CHECK(start.logged("hello-script: no version 2 of anvil-game.world on this Anvil: the example reads nothing"));
         CHECK(start.logged("hello-script: no anvil-script.scripted_effects on this Anvil or build: the example changes "
                            "nothing"));
@@ -301,22 +301,28 @@ int old_anvil_tests(const fs::path& plugin_dir) {
         execute(*log, Call(*log, "the capital", 33, ""));
         CHECK(start.logged("hello-script: hello_script_log = the capital in province 33 of ''"));
     });
-    return finish(start);
+    co_return finish(start);
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(old_anvil_tests_steps, old_anvil_tests_sequence(std::filesystem::absolute(anvil_test::argv()[1])),
+    "hello-script on an Anvil before 1.29: it loads with its plain effect and changes nothing");
+TEST_CASE("hello-script on an Anvil before 1.29: it loads with its plain effect and changes nothing", "[.old-anvil]") { old_anvil_tests_steps.step("hello-script on an Anvil before 1.29: it loads with its plain effect and changes nothing"); }
+
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 3) {
         std::printf("usage: anvil_hello_script_tests <the built plugin's folder> <the example's mod folder> [--old-anvil]\n");
-        return 2;
+        co_return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const fs::path plugin_dir = fs::absolute(argv[1]);
     const fs::path mod_dir = fs::absolute(argv[2]);
-    if (argc > 3 && std::string(argv[3]) == "--old-anvil") return old_anvil_tests(plugin_dir);
 
-    run("hello-script's mod defines the scripted effects, each with the game's effects the stand-in knows", [&] {
+    co_yield "hello-script's mod defines the scripted effects, each with the game's effects the stand-in knows";
+    anvil_test::guarded([&] {
         read_definitions(mod_dir / "common" / "scripted_effects" / "hello_script.txt");
         CHECK(g_definitions.size() == 2);
         CHECK((g_definitions["hello_script_add_base_tax"] == std::vector<Statement>{{"add_base_tax", "$AMOUNT$"}}));
@@ -343,31 +349,33 @@ int main(int argc, char** argv) {
                                      &kDayEnd) == ANVIL_OK);
     reset_world();
 
-    run("hello-script: an early gameplay plugin that registers a plain effect, a block effect and a Day end handler", [&] {
+    co_yield "hello-script: an early gameplay plugin that registers a plain effect, a block effect and a Day end handler";
+    anvil_test::guarded([&] {
         anvil::ResolvedPlugin* resolved = start.add(plugin_dir);
         CHECK(resolved != nullptr);
         if (resolved == nullptr) return;
-        CHECK(resolved->manifest.phase == anvil::Phase::Early && resolved->manifest.affects_gameplay);
+        CHECK((resolved->manifest.phase == anvil::Phase::Early && resolved->manifest.affects_gameplay));
         CHECK(resolved->manifest.symbols.empty());
         start.make();
         AnvilPlugin* plugin = start.load("hello-script");
-        CHECK(plugin != nullptr && plugin == g_registrant);
+        CHECK((plugin != nullptr && plugin == g_registrant));
         const Registered* log = registered("hello_script_log");
         const Registered* develop = registered("hello_script_develop");
-        CHECK(g_registered.size() == 2 && log != nullptr && develop != nullptr);
+        CHECK((g_registered.size() == 2 && log != nullptr && develop != nullptr));
         if (log == nullptr || develop == nullptr) return;
         // The plain effect through version 1, the block effect through version 2 with its flag.
-        CHECK(log->version == 1 && log->flags == 0 && log->describe != nullptr);
-        CHECK(develop->version == 2 && develop->flags == ANVIL_SCRIPT_EFFECT_BLOCK && develop->describe != nullptr);
-        CHECK(g_subscriptions == 1 && g_day_end != nullptr);
+        CHECK((log->version == 1 && log->flags == 0 && log->describe != nullptr));
+        CHECK((develop->version == 2 && develop->flags == ANVIL_SCRIPT_EFFECT_BLOCK && develop->describe != nullptr));
+        CHECK((g_subscriptions == 1 && g_day_end != nullptr));
         CHECK(start.logged("hello-script: hello_script_log and hello_script_develop are script effects now"));
         CHECK(start.changes.count(plugin->owner) == 0);  // no change of its own in the game
     });
     const Registered* log = registered("hello_script_log");
     const Registered* develop = registered("hello_script_develop");
-    if (log == nullptr || develop == nullptr || g_day_end == nullptr) return finish(start);
+    if (log == nullptr || develop == nullptr || g_day_end == nullptr) co_return finish(start);
 
-    run("hello-script's mod uses both keys the plugin registers, and its event's block has the members it reads", [&] {
+    co_yield "hello-script's mod uses both keys the plugin registers, and its event's block has the members it reads";
+    anvil_test::guarded([&] {
         const std::vector<std::string> w = words(read_text(mod_dir / "events" / "hello_script.txt"));
         const auto follows = [&](std::initializer_list<const char*> sequence) {
             return std::search(w.begin(), w.end(), sequence.begin(), sequence.end(),
@@ -377,23 +385,25 @@ int main(int argc, char** argv) {
         CHECK(follows({"hello_script_log", "="}));
     });
 
-    run("hello_script_develop reads the scope's province, runs the mod's scripted effect on it and logs both values", [&] {
+    co_yield "hello_script_develop reads the scope's province, runs the mod's scripted effect on it and logs both values";
+    anvil_test::guarded([&] {
         reset_world();
         const Call call(*develop, "", 33, "", {{"amount", "2"}, {"note", "the capital"}});
         // The tooltip, before the option is chosen: what it would do.
         CHECK(describe(*develop, call) == "Base tax 32 -> 34 (hello-script)");
-        CHECK(g_runs.empty() && g_provinces[33].base_tax == 32);
+        CHECK((g_runs.empty() && g_provinces[33].base_tax == 32));
         execute(*develop, call);
-        CHECK(g_runs.size() == 1 && g_provinces[33].base_tax == 34);
+        CHECK((g_runs.size() == 1 && g_provinces[33].base_tax == 34));
         if (g_runs.size() != 1) return;
-        CHECK(g_runs[0].effect == "hello_script_add_base_tax" && g_runs[0].province == 33 && g_runs[0].country.empty());
-        CHECK((g_runs[0].arguments == std::vector<Statement>{{"AMOUNT", "2"}}) && g_runs[0].result == ANVIL_OK);
+        CHECK((g_runs[0].effect == "hello_script_add_base_tax" && g_runs[0].province == 33 && g_runs[0].country.empty()));
+        CHECK(((g_runs[0].arguments == std::vector<Statement>{{"AMOUNT", "2"}}) && g_runs[0].result == ANVIL_OK));
         CHECK(start.logged("hello-script: hello_script_develop: province 33: base tax 32 -> 34 (amount 2, result 0, "
                            "note: the capital)"));
         CHECK(describe(*develop, call) == "Base tax 34 -> 36 (hello-script)");
     });
 
-    run("hello_script_develop: the amount is 1 without the member and stays within 1 to 10", [&] {
+    co_yield "hello_script_develop: the amount is 1 without the member and stays within 1 to 10";
+    anvil_test::guarded([&] {
         reset_world();
         execute(*develop, Call(*develop, "", 33, "", {{"note", "no amount"}}));
         CHECK(g_provinces[33].base_tax == 33);
@@ -403,11 +413,12 @@ int main(int argc, char** argv) {
         CHECK(g_provinces[33].base_tax == 44);
         // `hello_script_develop = yes`, the same key with a plain value: no members.
         execute(*develop, Call(*develop, "yes", 33, ""));
-        CHECK(g_provinces[33].base_tax == 45 && g_runs.size() == 4);
+        CHECK((g_provinces[33].base_tax == 45 && g_runs.size() == 4));
         CHECK(start.logged("hello-script: hello_script_develop: province 33: base tax 44 -> 45 (amount 1, result 0)"));
     });
 
-    run("hello_script_develop outside a province, or on one the world does not have, changes nothing and says so", [&] {
+    co_yield "hello_script_develop outside a province, or on one the world does not have, changes nothing and says so";
+    anvil_test::guarded([&] {
         reset_world();
         const Call country(*develop, "", 0, "RUS", {{"amount", "2"}});
         execute(*develop, country);
@@ -419,7 +430,8 @@ int main(int argc, char** argv) {
         CHECK(describe(*develop, country) == "Base tax +2");
     });
 
-    run("hello_script_develop reads a call of an anvil-script without members as one without a block", [&] {
+    co_yield "hello_script_develop reads a call of an anvil-script without members as one without a block";
+    anvil_test::guarded([&] {
         reset_world();
         Call call(*develop, "", 33, "", {{"amount", "5"}});
         call.raw.size = offsetof(AnvilScriptCall, members);
@@ -427,7 +439,8 @@ int main(int argc, char** argv) {
         CHECK(g_provinces[33].base_tax == 33);
     });
 
-    run("hello_script_log logs its value and the scope, with a tooltip line", [&] {
+    co_yield "hello_script_log logs its value and the scope, with a tooltip line";
+    anvil_test::guarded([&] {
         reset_world();
         const Call call(*log, "from the option", 0, "RUS");
         CHECK(describe(*log, call) == "Writes \"from the option\" to anvil.log");
@@ -436,15 +449,16 @@ int main(int argc, char** argv) {
         CHECK(start.logged("hello-script: hello_script_log = from the option in province 0 of 'RUS'"));
     });
 
-    run("the Day end: on the first day of a year the owner of province 1 gets the mod's new year effect", [&] {
+    co_yield "the Day end: on the first day of a year the owner of province 1 gets the mod's new year effect";
+    anvil_test::guarded([&] {
         reset_world();
         day(1719, 3, 18, 0);
         day(1719, 4, 1, ANVIL_SCRIPT_DAY_NEW_MONTH);
-        CHECK(g_runs.empty() && g_flags.empty());
+        CHECK((g_runs.empty() && g_flags.empty()));
         day(1720, 1, 1, ANVIL_SCRIPT_DAY_NEW_MONTH | ANVIL_SCRIPT_DAY_NEW_YEAR);
-        CHECK(g_runs.size() == 1 && g_prestige["SWE"] == 51 && g_flags.count("SWE:hello_script_new_year") == 1);
+        CHECK((g_runs.size() == 1 && g_prestige["SWE"] == 51 && g_flags.count("SWE:hello_script_new_year") == 1));
         if (g_runs.size() != 1) return;
-        CHECK(g_runs[0].effect == "hello_script_new_year" && g_runs[0].province == 0 && g_runs[0].country == "SWE");
+        CHECK((g_runs[0].effect == "hello_script_new_year" && g_runs[0].province == 0 && g_runs[0].country == "SWE"));
         CHECK((g_runs[0].arguments == std::vector<Statement>{{"AMOUNT", "1"}}));
         CHECK(start.logged("hello-script: day end 1720-01-01: SWE owns province 1: prestige 50 -> 51 (result 0)"));
         // Province 1 without an owner: nothing to run on.
@@ -454,5 +468,27 @@ int main(int argc, char** argv) {
         CHECK(start.logged("hello-script: day end 1721-01-01: province 1 has no owner to read"));
     });
 
-    return finish(start);
+    co_return finish(start);
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "hello-script's mod defines the scripted effects, each with the game's effects the stand-in knows",
+    "hello-script: an early gameplay plugin that registers a plain effect, a block effect and a Day end handler",
+    "hello-script's mod uses both keys the plugin registers, and its event's block has the members it reads",
+    "hello_script_develop reads the scope's province, runs the mod's scripted effect on it and logs both values",
+    "hello_script_develop: the amount is 1 without the member and stays within 1 to 10",
+    "hello_script_develop outside a province, or on one the world does not have, changes nothing and says so",
+    "hello_script_develop reads a call of an anvil-script without members as one without a block",
+    "hello_script_log logs its value and the scope, with a tooltip line",
+    "the Day end: on the first day of a year the owner of province 1 gets the mod's new year effect");
+TEST_CASE("hello-script's mod defines the scripted effects, each with the game's effects the stand-in knows", "[hello_script_tests]") { main_steps.step("hello-script's mod defines the scripted effects, each with the game's effects the stand-in knows"); }
+TEST_CASE("hello-script: an early gameplay plugin that registers a plain effect, a block effect and a Day end handler", "[hello_script_tests]") { main_steps.step("hello-script: an early gameplay plugin that registers a plain effect, a block effect and a Day end handler"); }
+TEST_CASE("hello-script's mod uses both keys the plugin registers, and its event's block has the members it reads", "[hello_script_tests]") { main_steps.step("hello-script's mod uses both keys the plugin registers, and its event's block has the members it reads"); }
+TEST_CASE("hello_script_develop reads the scope's province, runs the mod's scripted effect on it and logs both values", "[hello_script_tests]") { main_steps.step("hello_script_develop reads the scope's province, runs the mod's scripted effect on it and logs both values"); }
+TEST_CASE("hello_script_develop: the amount is 1 without the member and stays within 1 to 10", "[hello_script_tests]") { main_steps.step("hello_script_develop: the amount is 1 without the member and stays within 1 to 10"); }
+TEST_CASE("hello_script_develop outside a province, or on one the world does not have, changes nothing and says so", "[hello_script_tests]") { main_steps.step("hello_script_develop outside a province, or on one the world does not have, changes nothing and says so"); }
+TEST_CASE("hello_script_develop reads a call of an anvil-script without members as one without a block", "[hello_script_tests]") { main_steps.step("hello_script_develop reads a call of an anvil-script without members as one without a block"); }
+TEST_CASE("hello_script_log logs its value and the scope, with a tooltip line", "[hello_script_tests]") { main_steps.step("hello_script_log logs its value and the scope, with a tooltip line"); }
+TEST_CASE("the Day end: on the first day of a year the owner of province 1 gets the mod's new year effect", "[hello_script_tests]") { main_steps.step("the Day end: on the first day of a year the owner of province 1 gets the mod's new year effect"); }
+

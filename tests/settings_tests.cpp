@@ -174,199 +174,200 @@ module = "flows"
 off = ["off", false, 0]
 )toml";
 
-void module_settings_tests() {
-    run("settings: module, advanced and affects_gameplay (ADR 0013)", [] {
-        const SettingsFileResult r = parse_settings_text(kModuleSettings);
-        CHECK(r.file.has_value());
-        if (!r.file) return;
-        const SettingsFile& f = *r.file;
-        CHECK(f.settings.size() == 5 && f.settings[0].module == "flows" && f.settings[0].module_line == 5);
-        CHECK(!f.settings[0].advanced && !f.settings[0].affects_gameplay && f.settings[1].advanced);
-        CHECK(f.settings[1].affects_gameplay == false && f.settings[2].module.empty());
-        CHECK(f.retired.size() == 1 && f.retired[0].name == "flows_mode" && f.retired[0].module == "flows" &&
-              f.retired[0].line == 31 && f.retired[0].module_line == 32 && f.retired[0].off.size() == 3);
-        CHECK(f.find_retired("flows_mode") == &f.retired[0] && f.find_retired("flip_ratio") == nullptr);
-        CHECK(fails("type = \"bool\"\ndefault = true\nlabel = \"X\"\nadvanced = 1\n", "advanced must be true or false", 5));
-        CHECK(fails("type = \"bool\"\ndefault = true\nlabel = \"X\"\nmodule = \"\"\n", "module must not be empty", 5));
-        CHECK(fails("type = \"bool\"\ndefault = true\nlabel = \"X\"\naffects_gameplay = \"no\"\n",
-                    "affects_gameplay must be true or false", 5));
+TEST_CASE("settings: module, advanced and affects_gameplay (ADR 0013)", "[settings_tests]") {
+    const SettingsFileResult r = parse_settings_text(kModuleSettings);
+    CHECK(r.file.has_value());
+    if (!r.file) return;
+    const SettingsFile& f = *r.file;
+    CHECK((f.settings.size() == 5 && f.settings[0].module == "flows" && f.settings[0].module_line == 5));
+    CHECK((!f.settings[0].advanced && !f.settings[0].affects_gameplay && f.settings[1].advanced));
+    CHECK((f.settings[1].affects_gameplay == false && f.settings[2].module.empty()));
+    CHECK((f.retired.size() == 1 && f.retired[0].name == "flows_mode" && f.retired[0].module == "flows" &&
+          f.retired[0].line == 31 && f.retired[0].module_line == 32 && f.retired[0].off.size() == 3));
+    CHECK((f.find_retired("flows_mode") == &f.retired[0] && f.find_retired("flip_ratio") == nullptr));
+    CHECK(fails("type = \"bool\"\ndefault = true\nlabel = \"X\"\nadvanced = 1\n", "advanced must be true or false", 5));
+    CHECK(fails("type = \"bool\"\ndefault = true\nlabel = \"X\"\nmodule = \"\"\n", "module must not be empty", 5));
+    CHECK(fails("type = \"bool\"\ndefault = true\nlabel = \"X\"\naffects_gameplay = \"no\"\n",
+                "affects_gameplay must be true or false", 5));
 
-        const Manifest m = manifest(kModular);
-        CHECK(m.modules[0].group == "Trade" && m.modules[1].group.empty());
-        uint32_t line = 0;
-        CHECK(settings_module_error(f, m, line).empty());
-        // Which settings count: the owner changes the game, and the setting does not say false.
-        CHECK(setting_counts(f.settings[0], m));    // flows, float
-        CHECK(!setting_counts(f.settings[1], m));   // affects_gameplay = false
-        CHECK(setting_counts(f.settings[2], m));    // the plugin's own, which affects gameplay
-        CHECK(!setting_counts(f.settings[3], m));   // a key defaults to false
-        CHECK(!setting_counts(f.settings[4], m));   // module log does not change the game
-        Setting key = f.settings[3];
-        key.affects_gameplay = true;
-        CHECK(setting_counts(key, m));
-        const Manifest calm = manifest(plugin_toml("calm"));
-        Setting own = f.settings[2];
-        own.affects_gameplay = true;
-        CHECK(!setting_counts(own, calm));  // nothing of calm changes the game
-    });
-
-    run("settings: module must name a [[modules]] id, retired names are checked", [] {
-        const Manifest m = manifest(kModular);
-        uint32_t line = 0;
-        auto r = parse_settings_text("[setting.a]\ntype = \"bool\"\ndefault = true\nlabel = \"A\"\nmodule = \"flow\"\n");
-        CHECK(r.file && settings_module_error(*r.file, m, line) ==
-                            "settings.toml: setting a: module 'flow' is not declared in plugin.toml [[modules]]" &&
-              line == 5);
-        r = parse_settings_text("[retired.old]\nmodule = \"gone\"\noff = [false]\n");
-        CHECK(r.file && settings_module_error(*r.file, m, line) ==
-                            "settings.toml: retired old: module 'gone' is not declared in plugin.toml [[modules]]" &&
-              line == 2);
-        CHECK(r.file && contains(settings_module_error(*r.file, manifest(plugin_toml("flat")), line), "which has no [[modules]]"));
-        // An opt-in the module does not offer (flows offers multiplayer only).
-        r = parse_settings_text("[retired.old]\nmodule = \"flows\"\nmultiplayer = [true]\n\n[retired.older]\nmodule = \"flows\"\nironman = [true]\n");
-        CHECK(r.file && settings_module_error(*r.file, m, line) ==
-                            "settings.toml: retired older: ironman needs module 'flows' to offer allow_ironman = \"opt-in\" in plugin.toml" &&
-              line == 5);
-
-        const auto error = [](const std::string& text, const std::string& part, uint32_t at) {
-            const SettingsFileResult bad = parse_settings_text(text);
-            const bool ok = !bad.file && contains(bad.error, part) && bad.line == at;
-            if (!ok) std::printf("  expected \"%s\" at %u, got \"%s\" at %u\n", part.c_str(), at, bad.error.c_str(), bad.line);
-            return ok;
-        };
-        CHECK(error("[retired.old]\noff = [false]\n", "retired old: missing 'module'", 1));
-        // Each list is optional: with none the values are only removed.
-        CHECK(parse_settings_text("[retired.old]\nmodule = \"m\"\n").file.has_value());
-        CHECK(error("[retired.old]\nmodule = \"m\"\noff = []\n", "off must be a non-empty array", 3));
-        CHECK(error("[retired.old]\nmodule = \"m\"\non = true\n", "on must be a non-empty array", 3));
-        CHECK(error("[retired.old]\nmodule = \"m\"\nironman = [{ a = 1 }]\n", "each of ironman must be a bool", 3));
-        CHECK(error("[retired.old]\nmodule = \"m\"\noff = [\"no\", 0]\non = [\"yes\", 0.0]\n",
-                    "retired old: a value cannot be in both off and on: 0", 1));
-        CHECK(error("[retired.old]\nmodule = \"m\"\noff = [[1]]\n", "each of off must be a bool", 3));
-        CHECK(error("[retired.old]\nmodule = \"m\"\noff = [1]\nlabel = \"x\"\n", "retired old: unknown key 'label'", 4));
-        CHECK(error("[retired.Old]\nmodule = \"m\"\noff = [1]\n", "the name must match", 1));
-        CHECK(error("[setting.old]\ntype = \"bool\"\ndefault = true\nlabel = \"O\"\n[retired.old]\nmodule = \"m\"\noff = [1]\n",
-                    "retired old: a setting of this name is declared", 5));
-        CHECK(error("retired = 1\n", "retired must be a table", 1));
-    });
-
-    run("settings: the retire move on the player's text (ADR 0013, point 4)", [] {
-        const SettingsFileResult r = parse_settings_text(kModuleSettings);
-        if (!r.file) {
-            CHECK(false);
-            return;
-        }
-        std::string error;
-        // A value in `off`, another setting kept, a comment kept.
-        auto move = plan_retired_move(*r.file, "# mine\nflows_mode = \"off\"\ncooldown_months = 12\n", error);
-        CHECK(move && move->items.size() == 1 && move->items[0].turns_off && move->items[0].module == "flows" &&
-              move->items[0].value == "\"off\"" && move->items[0].line == 2);
-        CHECK(move && move->text == "# mine\ncooldown_months = 12\n");
-        // false and 0 are in `off` too; 0.0 compares as a number.
-        for (const char* value : {"false", "0", "0.0"}) {
-            move = plan_retired_move(*r.file, std::string("flows_mode = ") + value + "\n", error);
-            CHECK(move && move->items.size() == 1 && move->items[0].turns_off && move->text.empty());
-        }
-        // A value not in `off` is removed as well, and turns nothing off.
-        move = plan_retired_move(*r.file, "flows_mode = \"verify\"\r\nverbose = true\r\n", error);
-        CHECK(move && move->items.size() == 1 && !move->items[0].turns_off && move->items[0].value == "\"verify\"");
-        CHECK(move && move->text == "verbose = true\r\n");
-        move = plan_retired_move(*r.file, "flows_mode = true\n", error);
-        CHECK(move && !move->items[0].turns_off);  // true is not false
-        // Nothing retired in the file: nothing to do.
-        move = plan_retired_move(*r.file, "verbose = true\n", error);
-        CHECK(move && move->items.empty());
-        // A multi-line value goes with all its lines; only comments left: no file.
-        move = plan_retired_move(*r.file, "flows_mode = \"\"\"\noff\"\"\"\n# end\n", error);
-        CHECK(move && move->items.size() == 1 && move->items[0].turns_off && move->text.empty());
-        // A file that does not parse waits.
-        CHECK(!plan_retired_move(*r.file, "flows_mode = \n", error) && contains(error, "line 1"));
-        CHECK(!plan_retired_move(*r.file, "[flows_mode]\na = 1\n", error) && contains(error, "is a table"));
-        // A schema without retired settings never reads the text.
-        const SettingsFile plain = schema();
-        move = plan_retired_move(plain, "not toml at all = = =", error);
-        CHECK(move && move->items.empty());
-    });
-
-    run("retired-moved.toml: read back as written; another format or a broken file is no record", [] {
-        const MovedRetiredRecord sample{{"lode", {{"flows_level", "1.5"}, {"flows_mode", "\"off\""}}}, {"tongs", {}}};
-        CHECK(parse_moved_retired(moved_retired_text(sample)) == (MovedRetiredRecord{{"lode", sample.at("lode")}}));
-        CHECK(moved_retired_text({{"tongs", {}}}).empty());
-        CHECK(!parse_moved_retired("format = 2\n") && !parse_moved_retired("format = \n"));
-        // On disk: a missing file is no record, a written one is read back, and an empty record removes the file.
-        const auto record = moved_retired_file(scratch("retire-record"));
-        std::string error;
-        CHECK(read_moved_retired(record).empty());
-        CHECK(write_moved_retired(record, sample, error) && std::filesystem::exists(record));
-        CHECK(read_moved_retired(record) == (MovedRetiredRecord{{"lode", sample.at("lode")}}));
-        CHECK(write_moved_retired(record, {}, error) && !std::filesystem::exists(record) && read_moved_retired(record).empty());
-    });
-
-    run("last-start.toml: written, read back, unknown keys and other formats (ADR 0013, point 8)", [] {
-        LastStart r;
-        r.anvil_version = "1.23.0";
-        r.written = "2026-11-14T18:05:11Z";
-        r.disabled_plugins = {"tongs"};
-        r.allow_multiplayer = {"lode", "lode.flows"};
-        r.disabled_modules = {"bellows.diagnostics"};
-        r.approvals = {{"trade-tweaks", "mod/ugc_123.mod", "1.0.2", "ab12"}};
-        r.settings["lode"] = {{"flip_ratio", "1.5"}, {"cooldown_months", "24"}, {"mode", "\"on\""}, {"on", "true"}};
-        r.settings["anvil-overlay"] = {{"panel_key", "\"Ctrl+Shift+F12\""}, {"scale", "1.0"}};
-        const std::string text = last_start_text(r);
-        CHECK(contains(text, "format = 1\nanvil = \"1.23.0\"\n"));
-        CHECK(contains(text, "allow_multiplayer = [\"lode\", \"lode.flows\"]\n"));
-        CHECK(contains(text, "[settings.\"anvil-overlay\"]\npanel_key = \"Ctrl+Shift+F12\"\nscale = 1.0\n"));
-        CHECK(contains(text, "[[approval]]\nid = \"trade-tweaks\"\nmod = \"mod/ugc_123.mod\"\n"));
-        std::string error;
-        const auto back = parse_last_start(text, error);
-        CHECK(back && *back == r);
-
-        // The values as the settings write them, so the Manager compares text with setting_toml.
-        const SettingsFile s = schema();
-        CHECK(back && back->settings.at("lode").at("flip_ratio") == "1.5");
-        CHECK(setting_toml(s.settings[2], {0, 1.0, {}}) == "1.0");  // scale: a float keeps its ".0"
-
-        // A newer Anvil may add keys; another format is not read.
-        CHECK(parse_last_start(text + "\n[future]\nx = 1\n", error) == r);
-        CHECK(!parse_last_start("format = 2\n", error) && error == "not format 1");
-        CHECK(!parse_last_start("format = \n", error) && contains(error, "line 1"));
-
-        const auto dir = scratch("last-start");
-        const auto file = dir / "data" / "anvil" / "last-start.toml";
-        CHECK(!read_last_start(file));  // missing: nothing is marked
-        CHECK(write_last_start(file, r, error) && read(file) == text && read_last_start(file) == r);
-        write(file, "not = = toml");
-        CHECK(!read_last_start(file));  // unreadable: nothing is marked
-    });
+    const Manifest m = manifest(kModular);
+    CHECK((m.modules[0].group == "Trade" && m.modules[1].group.empty()));
+    uint32_t line = 0;
+    CHECK(settings_module_error(f, m, line).empty());
+    // Which settings count: the owner changes the game, and the setting does not say false.
+    CHECK(setting_counts(f.settings[0], m));    // flows, float
+    CHECK(!setting_counts(f.settings[1], m));   // affects_gameplay = false
+    CHECK(setting_counts(f.settings[2], m));    // the plugin's own, which affects gameplay
+    CHECK(!setting_counts(f.settings[3], m));   // a key defaults to false
+    CHECK(!setting_counts(f.settings[4], m));   // module log does not change the game
+    Setting key = f.settings[3];
+    key.affects_gameplay = true;
+    CHECK(setting_counts(key, m));
+    const Manifest calm = manifest(plugin_toml("calm"));
+    Setting own = f.settings[2];
+    own.affects_gameplay = true;
+    CHECK(!setting_counts(own, calm));  // nothing of calm changes the game
 }
+
+TEST_CASE("settings: module must name a [[modules]] id, retired names are checked", "[settings_tests]") {
+    const Manifest m = manifest(kModular);
+    uint32_t line = 0;
+    auto r = parse_settings_text("[setting.a]\ntype = \"bool\"\ndefault = true\nlabel = \"A\"\nmodule = \"flow\"\n");
+    CHECK((r.file && settings_module_error(*r.file, m, line) ==
+                        "settings.toml: setting a: module 'flow' is not declared in plugin.toml [[modules]]" &&
+          line == 5));
+    r = parse_settings_text("[retired.old]\nmodule = \"gone\"\noff = [false]\n");
+    CHECK((r.file && settings_module_error(*r.file, m, line) ==
+                        "settings.toml: retired old: module 'gone' is not declared in plugin.toml [[modules]]" &&
+          line == 2));
+    CHECK((r.file && contains(settings_module_error(*r.file, manifest(plugin_toml("flat")), line), "which has no [[modules]]")));
+    // An opt-in the module does not offer (flows offers multiplayer only).
+    r = parse_settings_text("[retired.old]\nmodule = \"flows\"\nmultiplayer = [true]\n\n[retired.older]\nmodule = \"flows\"\nironman = [true]\n");
+    CHECK((r.file && settings_module_error(*r.file, m, line) ==
+                        "settings.toml: retired older: ironman needs module 'flows' to offer allow_ironman = \"opt-in\" in plugin.toml" &&
+          line == 5));
+
+    const auto error = [](const std::string& text, const std::string& part, uint32_t at) {
+        const SettingsFileResult bad = parse_settings_text(text);
+        const bool ok = !bad.file && contains(bad.error, part) && bad.line == at;
+        if (!ok) std::printf("  expected \"%s\" at %u, got \"%s\" at %u\n", part.c_str(), at, bad.error.c_str(), bad.line);
+        return ok;
+    };
+    CHECK(error("[retired.old]\noff = [false]\n", "retired old: missing 'module'", 1));
+    // Each list is optional: with none the values are only removed.
+    CHECK(parse_settings_text("[retired.old]\nmodule = \"m\"\n").file.has_value());
+    CHECK(error("[retired.old]\nmodule = \"m\"\noff = []\n", "off must be a non-empty array", 3));
+    CHECK(error("[retired.old]\nmodule = \"m\"\non = true\n", "on must be a non-empty array", 3));
+    CHECK(error("[retired.old]\nmodule = \"m\"\nironman = [{ a = 1 }]\n", "each of ironman must be a bool", 3));
+    CHECK(error("[retired.old]\nmodule = \"m\"\noff = [\"no\", 0]\non = [\"yes\", 0.0]\n",
+                "retired old: a value cannot be in both off and on: 0", 1));
+    CHECK(error("[retired.old]\nmodule = \"m\"\noff = [[1]]\n", "each of off must be a bool", 3));
+    CHECK(error("[retired.old]\nmodule = \"m\"\noff = [1]\nlabel = \"x\"\n", "retired old: unknown key 'label'", 4));
+    CHECK(error("[retired.Old]\nmodule = \"m\"\noff = [1]\n", "the name must match", 1));
+    CHECK(error("[setting.old]\ntype = \"bool\"\ndefault = true\nlabel = \"O\"\n[retired.old]\nmodule = \"m\"\noff = [1]\n",
+                "retired old: a setting of this name is declared", 5));
+    CHECK(error("retired = 1\n", "retired must be a table", 1));
+}
+
+TEST_CASE("settings: the retire move on the player's text (ADR 0013, point 4)", "[settings_tests]") {
+    const SettingsFileResult r = parse_settings_text(kModuleSettings);
+    if (!r.file) {
+        CHECK(false);
+        return;
+    }
+    std::string error;
+    // A value in `off`, another setting kept, a comment kept.
+    auto move = plan_retired_move(*r.file, "# mine\nflows_mode = \"off\"\ncooldown_months = 12\n", error);
+    CHECK((move && move->items.size() == 1 && move->items[0].turns_off && move->items[0].module == "flows" &&
+          move->items[0].value == "\"off\"" && move->items[0].line == 2));
+    CHECK((move && move->text == "# mine\ncooldown_months = 12\n"));
+    // false and 0 are in `off` too; 0.0 compares as a number.
+    for (const char* value : {"false", "0", "0.0"}) {
+        move = plan_retired_move(*r.file, std::string("flows_mode = ") + value + "\n", error);
+        CHECK((move && move->items.size() == 1 && move->items[0].turns_off && move->text.empty()));
+    }
+    // A value not in `off` is removed as well, and turns nothing off.
+    move = plan_retired_move(*r.file, "flows_mode = \"verify\"\r\nverbose = true\r\n", error);
+    CHECK((move && move->items.size() == 1 && !move->items[0].turns_off && move->items[0].value == "\"verify\""));
+    CHECK((move && move->text == "verbose = true\r\n"));
+    move = plan_retired_move(*r.file, "flows_mode = true\n", error);
+    CHECK((move && !move->items[0].turns_off));  // true is not false
+    // Nothing retired in the file: nothing to do.
+    move = plan_retired_move(*r.file, "verbose = true\n", error);
+    CHECK((move && move->items.empty()));
+    // A multi-line value goes with all its lines; only comments left: no file.
+    move = plan_retired_move(*r.file, "flows_mode = \"\"\"\noff\"\"\"\n# end\n", error);
+    CHECK((move && move->items.size() == 1 && move->items[0].turns_off && move->text.empty()));
+    // A file that does not parse waits.
+    CHECK((!plan_retired_move(*r.file, "flows_mode = \n", error) && contains(error, "line 1")));
+    CHECK((!plan_retired_move(*r.file, "[flows_mode]\na = 1\n", error) && contains(error, "is a table")));
+    // A schema without retired settings never reads the text.
+    const SettingsFile plain = schema();
+    move = plan_retired_move(plain, "not toml at all = = =", error);
+    CHECK((move && move->items.empty()));
+}
+
+TEST_CASE("retired-moved.toml: read back as written; another format or a broken file is no record", "[settings_tests]") {
+    const MovedRetiredRecord sample{{"lode", {{"flows_level", "1.5"}, {"flows_mode", "\"off\""}}}, {"tongs", {}}};
+    CHECK(parse_moved_retired(moved_retired_text(sample)) == (MovedRetiredRecord{{"lode", sample.at("lode")}}));
+    CHECK(moved_retired_text({{"tongs", {}}}).empty());
+    CHECK((!parse_moved_retired("format = 2\n") && !parse_moved_retired("format = \n")));
+    // On disk: a missing file is no record, a written one is read back, and an empty record removes the file.
+    const auto record = moved_retired_file(scratch("retire-record"));
+    std::string error;
+    CHECK(read_moved_retired(record).empty());
+    CHECK((write_moved_retired(record, sample, error) && std::filesystem::exists(record)));
+    CHECK(read_moved_retired(record) == (MovedRetiredRecord{{"lode", sample.at("lode")}}));
+    CHECK((write_moved_retired(record, {}, error) && !std::filesystem::exists(record) && read_moved_retired(record).empty()));
+}
+
+TEST_CASE("last-start.toml: written, read back, unknown keys and other formats (ADR 0013, point 8)", "[settings_tests]") {
+    LastStart r;
+    r.anvil_version = "1.23.0";
+    r.written = "2026-11-14T18:05:11Z";
+    r.disabled_plugins = {"tongs"};
+    r.allow_multiplayer = {"lode", "lode.flows"};
+    r.disabled_modules = {"bellows.diagnostics"};
+    r.approvals = {{"trade-tweaks", "mod/ugc_123.mod", "1.0.2", "ab12"}};
+    r.settings["lode"] = {{"flip_ratio", "1.5"}, {"cooldown_months", "24"}, {"mode", "\"on\""}, {"on", "true"}};
+    r.settings["anvil-overlay"] = {{"panel_key", "\"Ctrl+Shift+F12\""}, {"scale", "1.0"}};
+    const std::string text = last_start_text(r);
+    CHECK(contains(text, "format = 1\nanvil = \"1.23.0\"\n"));
+    CHECK(contains(text, "allow_multiplayer = [\"lode\", \"lode.flows\"]\n"));
+    CHECK(contains(text, "[settings.\"anvil-overlay\"]\npanel_key = \"Ctrl+Shift+F12\"\nscale = 1.0\n"));
+    CHECK(contains(text, "[[approval]]\nid = \"trade-tweaks\"\nmod = \"mod/ugc_123.mod\"\n"));
+    std::string error;
+    const auto back = parse_last_start(text, error);
+    CHECK((back && *back == r));
+
+    // The values as the settings write them, so the Manager compares text with setting_toml.
+    const SettingsFile s = schema();
+    CHECK((back && back->settings.at("lode").at("flip_ratio") == "1.5"));
+    CHECK(setting_toml(s.settings[2], {0, 1.0, {}}) == "1.0");  // scale: a float keeps its ".0"
+
+    // A newer Anvil may add keys; another format is not read.
+    CHECK(parse_last_start(text + "\n[future]\nx = 1\n", error) == r);
+    CHECK((!parse_last_start("format = 2\n", error) && error == "not format 1"));
+    CHECK((!parse_last_start("format = \n", error) && contains(error, "line 1")));
+
+    const auto dir = scratch("last-start");
+    const auto file = dir / "data" / "anvil" / "last-start.toml";
+    CHECK(!read_last_start(file));  // missing: nothing is marked
+    CHECK((write_last_start(file, r, error) && read(file) == text && read_last_start(file) == r));
+    write(file, "not = = toml");
+    CHECK(!read_last_start(file));  // unreadable: nothing is marked
+}
+
 
 }  // namespace
 
-void settings_tests() {
-    run("settings: every type, in declaration order", [] {
+anvil_test::Sequence settings_tests_sequence() {
+    co_yield "settings: every type, in declaration order";
+    anvil_test::guarded([] {
         const SettingsFile f = schema();
         CHECK(f.settings.size() == 6);
         if (f.settings.size() != 6) return;
         const Setting& enabled = f.settings[0];
-        CHECK(enabled.name == "enabled" && enabled.id == 0 && enabled.line == 2 && enabled.type == SettingType::Bool);
-        CHECK(enabled.default_value.integer == 1 && !enabled.restart && enabled.label == "Enabled");
+        CHECK((enabled.name == "enabled" && enabled.id == 0 && enabled.line == 2 && enabled.type == SettingType::Bool));
+        CHECK((enabled.default_value.integer == 1 && !enabled.restart && enabled.label == "Enabled"));
         const Setting& budget = *f.find("budget_mb");
-        CHECK(budget.id == 1 && budget.type == SettingType::Int && budget.default_value.integer == 1024);
-        CHECK(budget.min->integer == 64 && budget.max->integer == 8192 && budget.step->integer == 64);
-        CHECK(budget.restart && budget.group == "RAM prefetch" && budget.description == "RAM for unpacked archive members.");
+        CHECK((budget.id == 1 && budget.type == SettingType::Int && budget.default_value.integer == 1024));
+        CHECK((budget.min->integer == 64 && budget.max->integer == 8192 && budget.step->integer == 64));
+        CHECK((budget.restart && budget.group == "RAM prefetch" && budget.description == "RAM for unpacked archive members."));
         const Setting& scale = *f.find("scale");
-        CHECK(scale.type == SettingType::Float && scale.default_value.real == 1.0 && scale.min->real == 0.5);
+        CHECK((scale.type == SettingType::Float && scale.default_value.real == 1.0 && scale.min->real == 0.5));
         const Setting& mode = *f.find("mode");
-        CHECK(mode.type == SettingType::Enum && mode.options.size() == 3 && mode.default_value.integer == 1);
-        CHECK(mode.options[1].label == "Verify only" && mode.options[2].label == "on");  // label defaults to the name
+        CHECK((mode.type == SettingType::Enum && mode.options.size() == 3 && mode.default_value.integer == 1));
+        CHECK((mode.options[1].label == "Verify only" && mode.options[2].label == "on"));  // label defaults to the name
         CHECK(f.find("greeting")->default_value.text == "hello");
         const Setting& key = *f.find("panel_key");
-        CHECK(key.id == 5 && key.default_value.integer == (kKeyCtrl | kKeyShift | 0x7B));
-        CHECK(f.get(6) == nullptr && f.find("nope") == nullptr);
+        CHECK((key.id == 5 && key.default_value.integer == (kKeyCtrl | kKeyShift | 0x7B)));
+        CHECK((f.get(6) == nullptr && f.find("nope") == nullptr));
         CHECK(parse_settings_text("").file->settings.empty());  // a plugin may declare none
     });
 
-    run("settings: the overlay and the Manager show each group once", [] {
+    co_yield "settings: the overlay and the Manager show each group once";
+    anvil_test::guarded([] {
         using Order = std::vector<std::size_t>;
         using anvil::ui::settings_display_order;
         CHECK(settings_display_order({}).empty());
@@ -384,7 +385,8 @@ void settings_tests() {
         CHECK(settings_display_order(groups) == (Order{0, 2, 3, 4, 5, 1}));
     });
 
-    run("settings: the schema refuses what it does not know", [] {
+    co_yield "settings: the schema refuses what it does not know";
+    anvil_test::guarded([] {
         CHECK(fails("type = \"int\"\ndefault = 1\nlabel = \"X\"\ncolour = 1\n", "setting x: unknown key 'colour'", 5));
         CHECK(fails("default = 1\nlabel = \"X\"\n", "missing 'type'", 1));
         CHECK(fails("type = \"number\"\ndefault = 1\nlabel = \"X\"\n", "type must be bool, int, float, enum, string, key or profile", 2));
@@ -414,61 +416,64 @@ void settings_tests() {
         CHECK(fails("type = \"key\"\ndefault = \"Ctrl+Hyper+K\"\nlabel = \"X\"\n", "is not a key binding", 3));
         CHECK(fails("type = \"bool\"\ndefault = true\nlabel = \"X\"\nrestart = \"yes\"\n", "restart must be true or false", 5));
         const SettingsFileResult name = parse_settings_text("[setting.Bad-Name]\ntype = \"bool\"\n");
-        CHECK(!name.file && name.error.find("the name must match") != std::string::npos && name.line == 1);
+        CHECK((!name.file && name.error.find("the name must match") != std::string::npos && name.line == 1));
         const SettingsFileResult top = parse_settings_text("version = 1\n");
-        CHECK(!top.file && top.error == "settings.toml: unknown key 'version'" && top.line == 1);
+        CHECK((!top.file && top.error == "settings.toml: unknown key 'version'" && top.line == 1));
         const SettingsFileResult syntax = parse_settings_text("[setting.x\n");
-        CHECK(!syntax.file && syntax.error.starts_with("settings.toml: ") && syntax.line == 1);
+        CHECK((!syntax.file && syntax.error.starts_with("settings.toml: ") && syntax.line == 1));
     });
 
-    run("settings: key bindings", [] {
+    co_yield "settings: key bindings";
+    anvil_test::guarded([] {
         CHECK(parse_key("Ctrl+Shift+F12") == (kKeyCtrl | kKeyShift | 0x7B));
         CHECK(parse_key("shift+ctrl+f12") == parse_key("Ctrl+Shift+F12"));
         CHECK(parse_key("control+alt+delete") == (kKeyCtrl | kKeyAlt | 0x2E));
-        CHECK(parse_key("A") == 0x41 && parse_key("7") == 0x37 && parse_key("F24") == 0x87 && parse_key("Numpad5") == 0x65);
+        CHECK((parse_key("A") == 0x41 && parse_key("7") == 0x37 && parse_key("F24") == 0x87 && parse_key("Numpad5") == 0x65));
         CHECK(parse_key("") == 0);
-        CHECK(!parse_key("F25") && !parse_key("F0") && !parse_key("Ctrl") && !parse_key("Ctrl+") && !parse_key("Ctrl+Ctrl+A"));
-        CHECK(!parse_key("+") && !parse_key("A+B") && !parse_key("Hyper+A"));
-        CHECK(key_name(kKeyCtrl | kKeyShift | 0x7B) == "Ctrl+Shift+F12" && key_name(0x41 | kKeyAlt) == "Alt+A");
-        CHECK(key_name(0) == "" && key_name(0x07) == "" && key_name(0x10000) == "");
+        CHECK((!parse_key("F25") && !parse_key("F0") && !parse_key("Ctrl") && !parse_key("Ctrl+") && !parse_key("Ctrl+Ctrl+A")));
+        CHECK((!parse_key("+") && !parse_key("A+B") && !parse_key("Hyper+A")));
+        CHECK((key_name(kKeyCtrl | kKeyShift | 0x7B) == "Ctrl+Shift+F12" && key_name(0x41 | kKeyAlt) == "Alt+A"));
+        CHECK((key_name(0) == "" && key_name(0x07) == "" && key_name(0x10000) == ""));
         CHECK(key_name(*parse_key("backquote")) == "Backquote");
     });
 
-    run("settings: values from text and as TOML", [] {
+    co_yield "settings: values from text and as TOML";
+    anvil_test::guarded([] {
         const SettingsFile f = schema();
         if (f.settings.size() != 6) return;
         std::string error;
         CHECK(parse_setting_text(f.settings[0], "FALSE", error)->integer == 0);
         CHECK(parse_setting_text(f.settings[0], "1", error)->integer == 1);
-        CHECK(!parse_setting_text(f.settings[0], "yes", error) && error == "\"yes\" is not true or false");
+        CHECK((!parse_setting_text(f.settings[0], "yes", error) && error == "\"yes\" is not true or false"));
         error.clear();
         CHECK(parse_setting_text(f.settings[1], "2048", error)->integer == 2048);
-        CHECK(!parse_setting_text(f.settings[1], "99999", error) && error == "99999 is above the maximum 8192");
+        CHECK((!parse_setting_text(f.settings[1], "99999", error) && error == "99999 is above the maximum 8192"));
         error.clear();
-        CHECK(!parse_setting_text(f.settings[1], "12a", error) && error == "\"12a\" is not an integer");
+        CHECK((!parse_setting_text(f.settings[1], "12a", error) && error == "\"12a\" is not an integer"));
         error.clear();
         CHECK(parse_setting_text(f.settings[2], "2.25", error)->real == 2.25);
-        CHECK(!parse_setting_text(f.settings[2], "0.25", error) && error == "0.25 is below the minimum 0.5");
+        CHECK((!parse_setting_text(f.settings[2], "0.25", error) && error == "0.25 is below the minimum 0.5"));
         error.clear();
         CHECK(parse_setting_text(f.settings[3], "on", error)->integer == 2);
-        CHECK(!parse_setting_text(f.settings[3], "On", error) && error == "\"On\" is not one of off, verify, on");
+        CHECK((!parse_setting_text(f.settings[3], "On", error) && error == "\"On\" is not one of off, verify, on"));
         error.clear();
         CHECK(parse_setting_text(f.settings[4], "", error)->text.empty());
         CHECK(parse_setting_text(f.settings[5], "Alt+A", error)->integer == (kKeyAlt | 0x41));
-        CHECK(setting_toml(f.settings[0], {1, 0, {}}) == "true" && setting_toml(f.settings[2], {0, 2.0, {}}) == "2.0");
-        CHECK(setting_toml(f.settings[2], {0, 0.1, {}}) == "0.1" && setting_toml(f.settings[3], {2, 0, {}}) == "\"on\"");
+        CHECK((setting_toml(f.settings[0], {1, 0, {}}) == "true" && setting_toml(f.settings[2], {0, 2.0, {}}) == "2.0"));
+        CHECK((setting_toml(f.settings[2], {0, 0.1, {}}) == "0.1" && setting_toml(f.settings[3], {2, 0, {}}) == "\"on\""));
         CHECK(setting_toml(f.settings[4], {0, 0, "a \"b\"\n\\"}) == "\"a \\\"b\\\"\\n\\\\\"");
         CHECK(setting_toml(f.settings[5], {kKeyCtrl | 0x70, 0, {}}) == "\"Ctrl+F1\"");
         CHECK(setting_environment_name("ram-prefetch", "budget_mb") == "ANVIL_RAM_PREFETCH_BUDGET_MB");
     });
 
-    run("settings: the player's file gives the values that fit, and invalid values fall back", [] {
+    co_yield "settings: the player's file gives the values that fit, and invalid values fall back";
+    anvil_test::guarded([] {
         const SettingsFile f = schema();
         if (f.settings.size() != 6) return;
         const PlayerSettings p = parse_player_settings(f, "budget_mb = 99999\nscale = 2\nmode = \"on\"\ncolour = 3\n"
                                                           "enabled = \"no\"\ngreeting = \"hi\"\npanel_key = \"\"\n");
-        CHECK(!p.values[1] && p.values[2]->real == 2.0 && p.values[3]->integer == 2 && !p.values[0]);
-        CHECK(p.values[4]->text == "hi" && p.values[5]->integer == 0);
+        CHECK((!p.values[1] && p.values[2]->real == 2.0 && p.values[3]->integer == 2 && !p.values[0]));
+        CHECK((p.values[4]->text == "hi" && p.values[5]->integer == 0));
         CHECK(p.warnings.size() == 3);
         if (p.warnings.size() == 3) {
             CHECK(p.warnings[0] == "line 1: budget_mb: 99999 is above the maximum 8192; the default 1024 applies");
@@ -476,7 +481,7 @@ void settings_tests() {
             CHECK(p.warnings[2] == "line 5: enabled must be true or false; the default true applies");
         }
         const PlayerSettings broken = parse_player_settings(f, "budget_mb = \n");
-        CHECK(broken.warnings.size() == 1 && broken.warnings[0].starts_with("line 1: ") && !broken.values[1]);
+        CHECK((broken.warnings.size() == 1 && broken.warnings[0].starts_with("line 1: ") && !broken.values[1]));
 
         // A retired setting still in the file waits for the next start's move (ADR 0014): no warning.
         SettingsFile with_retired = f;
@@ -488,13 +493,14 @@ void settings_tests() {
         const auto dir = scratch("player");
         const auto file = dir / "data" / "x" / "settings.toml";
         const PlayerSettings none = load_player_settings(f, file);
-        CHECK(none.warnings.empty() && none.values.size() == 6 && !none.values[1]);
+        CHECK((none.warnings.empty() && none.values.size() == 6 && !none.values[1]));
         write(file, "# mine\nbudget_mb = 2048\nmode = \"off\"\n");
         const PlayerSettings loaded = load_player_settings(f, file);
-        CHECK(loaded.warnings.empty() && loaded.values[1]->integer == 2048 && loaded.values[3]->integer == 0 && !loaded.values[0]);
+        CHECK((loaded.warnings.empty() && loaded.values[1]->integer == 2048 && loaded.values[3]->integer == 0 && !loaded.values[0]));
     });
 
-    run("settings: an unreadable player's file is the defaults with a warning, and unknown names are warnings", [] {
+    co_yield "settings: an unreadable player's file is the defaults with a warning, and unknown names are warnings";
+    anvil_test::guarded([] {
         const SettingsFile f = schema();
         if (f.settings.size() != 6) return;
         const auto dir = scratch("player-unreadable");
@@ -506,10 +512,10 @@ void settings_tests() {
             const HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
             CHECK(lock != INVALID_HANDLE_VALUE);
             const PlayerSettings locked = load_player_settings(f, file);
-            CHECK(!locked.values[1] && locked.warnings == std::vector<std::string>{kUnreadablePlayerFile});
+            CHECK((!locked.values[1] && locked.warnings == std::vector<std::string>{kUnreadablePlayerFile}));
             CloseHandle(lock);
         }
-        CHECK(read(file) == "budget_mb = 2048\n" && load_player_settings(f, file).values[1]->integer == 2048);
+        CHECK((read(file) == "budget_mb = 2048\n" && load_player_settings(f, file).values[1]->integer == 2048));
         // A folder in its place cannot be read either.
         const auto folder = dir / "folder.toml";
         std::filesystem::create_directories(folder);
@@ -519,13 +525,14 @@ void settings_tests() {
         // each, and the values it knows are used.
         const PlayerSettings newer =
             parse_player_settings(f, "budget_mb = 4096\nnew_mode = \"fast\"\nlimits = [1, 2]\n\n[new_table]\nx = 1\n");
-        CHECK(newer.values[1]->integer == 4096 && newer.warnings.size() == 3);
+        CHECK((newer.values[1]->integer == 4096 && newer.warnings.size() == 3));
         // A missing file is still the defaults, with no warning.
         std::filesystem::remove(file);
         CHECK(load_player_settings(f, file).warnings.empty());
     });
 
-    run("settings: the store starts from defaults, the player's file and the environment", [] {
+    co_yield "settings: the store starts from defaults, the player's file and the environment";
+    anvil_test::guarded([] {
         const auto dir = scratch("store");
         const auto file = dir / "settings.toml";
         write(file, "budget_mb = 2048\nscale = 9\n");
@@ -534,27 +541,28 @@ void settings_tests() {
                                       environment({{"ANVIL_RAM_PREFETCH_MODE", "off"}, {"ANVIL_RAM_PREFETCH_ENABLED", "maybe"}}));
         CHECK(notes.size() == 3);
         if (notes.size() == 3) {
-            CHECK(notes[0].level == ANVIL_LOG_WARNING &&
+            CHECK((notes[0].level == ANVIL_LOG_WARNING &&
                   notes[0].message == "data/ram-prefetch/settings.toml, line 2: scale: 9.0 is above the maximum 2.5; "
-                                      "ignored and kept in the file");
-            CHECK(notes[1].level == ANVIL_LOG_WARNING &&
-                  notes[1].message == "ANVIL_RAM_PREFETCH_ENABLED: \"maybe\" is not true or false; ignored");
-            CHECK(notes[2].level == ANVIL_LOG_INFO &&
-                  notes[2].message == "setting mode = \"off\" from ANVIL_RAM_PREFETCH_MODE (environment)");
+                                      "ignored and kept in the file"));
+            CHECK((notes[1].level == ANVIL_LOG_WARNING &&
+                  notes[1].message == "ANVIL_RAM_PREFETCH_ENABLED: \"maybe\" is not true or false; ignored"));
+            CHECK((notes[2].level == ANVIL_LOG_INFO &&
+                  notes[2].message == "setting mode = \"off\" from ANVIL_RAM_PREFETCH_MODE (environment)"));
         }
         CHECK(store.warnings().size() == 2);
-        CHECK(store.get_bool(0) == 1 && store.get_int(0) == 1);
-        CHECK(store.get_int(1) == 2048 && store.get_float(1) == 2048.0 && std::string(store.get_string(1)).empty());
-        CHECK(store.get_float(2) == 1.0 && store.get_int(2) == 0);
-        CHECK(store.get_int(3) == 0 && std::string(store.get_string(3)) == "off");
-        CHECK(store.saved(3)->integer == 1 && store.current(3)->integer == 0);  // the override is not saved
-        CHECK(std::string(store.get_string(4)) == "hello" && store.get_int(4) == 0 && store.get_bool(4) == 0);
-        CHECK(store.get_int(5) == (kKeyCtrl | kKeyShift | 0x7B) && std::string(store.get_string(5)) == "Ctrl+Shift+F12");
-        CHECK(store.get_int(99) == 0 && store.get_float(99) == 0.0 && std::string(store.get_string(99)).empty());
-        CHECK(!store.current(99) && !store.saved(99));
+        CHECK((store.get_bool(0) == 1 && store.get_int(0) == 1));
+        CHECK((store.get_int(1) == 2048 && store.get_float(1) == 2048.0 && std::string(store.get_string(1)).empty()));
+        CHECK((store.get_float(2) == 1.0 && store.get_int(2) == 0));
+        CHECK((store.get_int(3) == 0 && std::string(store.get_string(3)) == "off"));
+        CHECK((store.saved(3)->integer == 1 && store.current(3)->integer == 0));  // the override is not saved
+        CHECK((std::string(store.get_string(4)) == "hello" && store.get_int(4) == 0 && store.get_bool(4) == 0));
+        CHECK((store.get_int(5) == (kKeyCtrl | kKeyShift | 0x7B) && std::string(store.get_string(5)) == "Ctrl+Shift+F12"));
+        CHECK((store.get_int(99) == 0 && store.get_float(99) == 0.0 && std::string(store.get_string(99)).empty()));
+        CHECK((!store.current(99) && !store.saved(99)));
     });
 
-    run("settings: a retired setting's environment variable is named and ignored", [] {
+    co_yield "settings: a retired setting's environment variable is named and ignored";
+    anvil_test::guarded([] {
         const SettingsFileResult r = parse_settings_text(kModuleSettings);
         if (!r.file) {
             CHECK(false);
@@ -564,14 +572,15 @@ void settings_tests() {
         PluginSettings store;
         const auto notes = store.init(*r.file, dir / "settings.toml", "lode", environment({{"LODE_FLOWS_MODE", "x"},
                                                                                            {"ANVIL_LODE_FLOWS_MODE", "off"}}));
-        CHECK(notes.size() == 1 && notes[0].level == ANVIL_LOG_WARNING &&
+        CHECK((notes.size() == 1 && notes[0].level == ANVIL_LOG_WARNING &&
               notes[0].message == "ANVIL_LODE_FLOWS_MODE: flows_mode is a retired setting, replaced by the switch of module "
-                                  "lode.flows; ignored");
+                                  "lode.flows; ignored"));
         CHECK(store.warnings().size() == 1);
         CHECK(store.init(*r.file, dir / "settings.toml", "lode", environment({})).empty());
     });
 
-    run("settings: a change saves, applies restart = false at once and calls the subscribers", [] {
+    co_yield "settings: a change saves, applies restart = false at once and calls the subscribers";
+    anvil_test::guarded([] {
         const auto dir = scratch("change");
         const auto file = dir / "data" / "p" / "settings.toml";
         PluginSettings store;
@@ -585,44 +594,46 @@ void settings_tests() {
 
         const char* before = store.get_string(4);
         auto c = store.set_text(4, "good day");
-        CHECK(c.result == ANVIL_OK && c.applied && c.saved && c.notified == 2 && c.error.empty());
-        CHECK(std::string(store.get_string(4)) == "good day" && std::string(before) == "hello");  // the old text stays valid
-        CHECK(a.calls == std::vector<AnvilSetting>{4} && b.calls == std::vector<AnvilSetting>{4});
+        CHECK((c.result == ANVIL_OK && c.applied && c.saved && c.notified == 2 && c.error.empty()));
+        CHECK((std::string(store.get_string(4)) == "good day" && std::string(before) == "hello"));  // the old text stays valid
+        CHECK((a.calls == std::vector<AnvilSetting>{4} && b.calls == std::vector<AnvilSetting>{4}));
         CHECK(read(file).ends_with("\ngreeting = \"good day\"\n"));
 
         c = store.set_text(1, "4096");  // restart = true: saved, applies at the next start
-        CHECK(c.result == ANVIL_OK && !c.applied && c.saved && c.notified == 0);
-        CHECK(store.get_int(1) == 1024 && store.saved(1)->integer == 4096 && store.current(1)->integer == 1024);
+        CHECK((c.result == ANVIL_OK && !c.applied && c.saved && c.notified == 0));
+        CHECK((store.get_int(1) == 1024 && store.saved(1)->integer == 4096 && store.current(1)->integer == 1024));
         CHECK(read(file).ends_with("\nbudget_mb = 4096\ngreeting = \"good day\"\n"));
 
         c = store.set_text(1, "1");
-        CHECK(c.result == ANVIL_ERROR_INVALID_ARGUMENT && c.error == "budget_mb: 1 is below the minimum 64" && !c.saved);
+        CHECK((c.result == ANVIL_ERROR_INVALID_ARGUMENT && c.error == "budget_mb: 1 is below the minimum 64" && !c.saved));
         CHECK(store.set(3, {7, 0, {}}).result == ANVIL_ERROR_INVALID_ARGUMENT);
         CHECK(store.set(42, {}).result == ANVIL_ERROR_NOT_DECLARED);
-        CHECK(store.set_text(5, "Alt+F4").applied == false && store.get_int(5) == (kKeyCtrl | kKeyShift | 0x7B));
+        CHECK((store.set_text(5, "Alt+F4").applied == false && store.get_int(5) == (kKeyCtrl | kKeyShift | 0x7B)));
 
         // Back to the defaults: the file stays, marked with its format (ADR 0023, point 7), and holds no value.
-        CHECK(store.reset(4).notified == 2 && store.reset(1).saved && store.reset(5).saved);
+        CHECK((store.reset(4).notified == 2 && store.reset(1).saved && store.reset(5).saved));
         CHECK(read(file) == "# p: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n");
-        CHECK(std::string(store.get_string(4)) == "hello" && !store.choices().has_own());
+        CHECK((std::string(store.get_string(4)) == "hello" && !store.choices().has_own()));
         store.drop_subscriptions();
-        CHECK(store.set_text(4, "bye").notified == 0 && a.calls.size() == 2);
+        CHECK((store.set_text(4, "bye").notified == 0 && a.calls.size() == 2));
 
         PluginSettings next;
         next.init(schema(), file, "p", environment({}));
         CHECK(std::string(next.get_string(4)) == "bye");
     });
 
-    run("settings: the process environment", [] {
+    co_yield "settings: the process environment";
+    anvil_test::guarded([] {
         SetEnvironmentVariableW(L"ANVIL_ENV_TEST_BUDGET_MB", L"512");
         PluginSettings store;
         const auto notes = store.init(schema(), scratch("env") / "none.toml", "env-test");
         SetEnvironmentVariableW(L"ANVIL_ENV_TEST_BUDGET_MB", nullptr);
-        CHECK(store.get_int(1) == 512 && notes.size() == 1 &&
-              notes[0].message == "setting budget_mb = 512 from ANVIL_ENV_TEST_BUDGET_MB (environment)");
+        CHECK((store.get_int(1) == 512 && notes.size() == 1 &&
+              notes[0].message == "setting budget_mb = 512 from ANVIL_ENV_TEST_BUDGET_MB (environment)"));
     });
 
-    run("settings: a variable two settings map to sets neither (K5, #545)", [] {
+    co_yield "settings: a variable two settings map to sets neither (K5, #545)";
+    anvil_test::guarded([] {
         // ram-prefetch's budget_mb and ram's prefetch_budget_mb are both ANVIL_RAM_PREFETCH_BUDGET_MB.
         const SettingsFile mine = schema();
         const SettingsFileResult other = parse_settings_text(
@@ -630,24 +641,51 @@ void settings_tests() {
         CHECK(other.file.has_value());
         if (!other.file) return;
         const SharedVariables shared = shared_environment_names({{"ram-prefetch", &mine}, {"ram", &*other.file}});
-        CHECK(shared.size() == 1 && shared.contains("ANVIL_RAM_PREFETCH_BUDGET_MB") &&
-              shared.at("ANVIL_RAM_PREFETCH_BUDGET_MB") == "ram-prefetch.budget_mb and ram.prefetch_budget_mb");
+        CHECK((shared.size() == 1 && shared.contains("ANVIL_RAM_PREFETCH_BUDGET_MB") &&
+              shared.at("ANVIL_RAM_PREFETCH_BUDGET_MB") == "ram-prefetch.budget_mb and ram.prefetch_budget_mb"));
         CHECK(shared_environment_names({{"ram-prefetch", &mine}, {"other", &*other.file}}).empty());
 
         const auto env = environment({{"ANVIL_RAM_PREFETCH_BUDGET_MB", "512"}, {"ANVIL_RAM_PREFETCH_MODE", "off"}});
         PluginSettings a;
         const auto notes = a.init(schema(), scratch("shared") / "none.toml", "ram-prefetch", env, shared);
-        CHECK(a.get_int(1) == 1024 && notes.size() == 2);
+        CHECK((a.get_int(1) == 1024 && notes.size() == 2));
         if (notes.size() == 2) {
-            CHECK(notes[0].level == ANVIL_LOG_WARNING &&
+            CHECK((notes[0].level == ANVIL_LOG_WARNING &&
                   notes[0].message == "ANVIL_RAM_PREFETCH_BUDGET_MB is the variable of ram-prefetch.budget_mb and "
-                                      "ram.prefetch_budget_mb, so it cannot say which one it sets; ignored");
+                                      "ram.prefetch_budget_mb, so it cannot say which one it sets; ignored"));
             CHECK(notes[1].message == "setting mode = \"off\" from ANVIL_RAM_PREFETCH_MODE (environment)");
         }
         PluginSettings b;
         b.init(*other.file, scratch("shared") / "none2.toml", "ram", env, shared);
-        CHECK(b.get_int(0) == 100 && b.warnings().size() == 1);
+        CHECK((b.get_int(0) == 100 && b.warnings().size() == 1));
     });
 
-    module_settings_tests();
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(settings_tests_steps, settings_tests_sequence(),
+    "settings: every type, in declaration order",
+    "settings: the overlay and the Manager show each group once",
+    "settings: the schema refuses what it does not know",
+    "settings: key bindings",
+    "settings: values from text and as TOML",
+    "settings: the player's file gives the values that fit, and invalid values fall back",
+    "settings: an unreadable player's file is the defaults with a warning, and unknown names are warnings",
+    "settings: the store starts from defaults, the player's file and the environment",
+    "settings: a retired setting's environment variable is named and ignored",
+    "settings: a change saves, applies restart = false at once and calls the subscribers",
+    "settings: the process environment",
+    "settings: a variable two settings map to sets neither (K5, #545)");
+TEST_CASE("settings: every type, in declaration order", "[settings_tests]") { settings_tests_steps.step("settings: every type, in declaration order"); }
+TEST_CASE("settings: the overlay and the Manager show each group once", "[settings_tests]") { settings_tests_steps.step("settings: the overlay and the Manager show each group once"); }
+TEST_CASE("settings: the schema refuses what it does not know", "[settings_tests]") { settings_tests_steps.step("settings: the schema refuses what it does not know"); }
+TEST_CASE("settings: key bindings", "[settings_tests]") { settings_tests_steps.step("settings: key bindings"); }
+TEST_CASE("settings: values from text and as TOML", "[settings_tests]") { settings_tests_steps.step("settings: values from text and as TOML"); }
+TEST_CASE("settings: the player's file gives the values that fit, and invalid values fall back", "[settings_tests]") { settings_tests_steps.step("settings: the player's file gives the values that fit, and invalid values fall back"); }
+TEST_CASE("settings: an unreadable player's file is the defaults with a warning, and unknown names are warnings", "[settings_tests]") { settings_tests_steps.step("settings: an unreadable player's file is the defaults with a warning, and unknown names are warnings"); }
+TEST_CASE("settings: the store starts from defaults, the player's file and the environment", "[settings_tests]") { settings_tests_steps.step("settings: the store starts from defaults, the player's file and the environment"); }
+TEST_CASE("settings: a retired setting's environment variable is named and ignored", "[settings_tests]") { settings_tests_steps.step("settings: a retired setting's environment variable is named and ignored"); }
+TEST_CASE("settings: a change saves, applies restart = false at once and calls the subscribers", "[settings_tests]") { settings_tests_steps.step("settings: a change saves, applies restart = false at once and calls the subscribers"); }
+TEST_CASE("settings: the process environment", "[settings_tests]") { settings_tests_steps.step("settings: the process environment"); }
+TEST_CASE("settings: a variable two settings map to sets neither (K5, #545)", "[settings_tests]") { settings_tests_steps.step("settings: a variable two settings map to sets neither (K5, #545)"); }
+

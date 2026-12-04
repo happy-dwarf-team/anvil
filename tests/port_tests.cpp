@@ -206,10 +206,11 @@ const ManualSymbol* manual(const PortReport& report, const std::string& name) {
 
 }  // namespace
 
-void port_tests() {
+anvil_test::Sequence port_tests_sequence() {
     const PortFixture fx;
 
-    run("port places moved code and writes a file that verifies on both builds", [&] {
+    co_yield "port places moved code and writes a file that verifies on both builds";
+    anvil_test::guarded([&] {
         const PortReport report = fx.port(placeable());
         CHECK(report.exit_code == kExitOk);
         CHECK(report.cannot_port.empty());
@@ -220,7 +221,7 @@ void port_tests() {
                                         std::pair{"caller_tail", kNew.caller + 0x12}, std::pair{"global", kNew.data},
                                         std::pair{"caller_slot", kNew.table + 8}}) {
             const PortedSymbol* symbol = ported(report, name);
-            CHECK(symbol != nullptr && symbol->rva == rva);
+            CHECK((symbol != nullptr && symbol->rva == rva));
         }
         if (report.ported.size() != 6) return;
         CHECK(ported(report, "caller_slot")->points_to == kNew.caller);
@@ -237,7 +238,8 @@ void port_tests() {
         CHECK(contains(text, "bytes = \"48 8B 82 08 04 00 00 48 85 C0\""));
     });
 
-    run("port keeps digests as digests and adds to a file with builds", [&] {
+    co_yield "port keeps digests as digests and adds to a file with builds";
+    anvil_test::guarded([&] {
         const auto first = fx.port(placeable());
         CHECK(first.exit_code == kExitOk);
         std::string text = read(fx.out);
@@ -267,7 +269,8 @@ void port_tests() {
         CHECK(contains(written, digest_of({0x48, 0x8B, 0x82, 0x08, 0x04, 0x00, 0x00, 0x48, 0x85, 0xC0})));
     });
 
-    run("port reads digest-only builds from the old eu4.exe and writes the new build as digests", [&] {
+    co_yield "port reads digest-only builds from the old eu4.exe and writes the new build as digests";
+    anvil_test::guarded([&] {
         // No `bytes` anywhere: port reads them from --from at each rva, checks them against the digest,
         // and the new build's tables state sha256, size and any.
         const std::string far_digest = digest_of(kFar);
@@ -282,9 +285,9 @@ void port_tests() {
         const PortReport report = fx.port(text);
         if (!report.cannot_port.empty()) std::printf("  cannot port: %s\n", report.cannot_port.c_str());
         for (const auto& m : report.manual) std::printf("  manual %s: %s\n", m.name.c_str(), m.reason.c_str());
-        CHECK(report.exit_code == kExitOk && report.ported.size() == 2);
-        CHECK(ported(report, "far_fn") != nullptr && ported(report, "far_fn")->rva == kNew.far_fn);
-        CHECK(ported(report, "speed") != nullptr && ported(report, "speed")->rva == kNew.speed);
+        CHECK((report.exit_code == kExitOk && report.ported.size() == 2));
+        CHECK((ported(report, "far_fn") != nullptr && ported(report, "far_fn")->rva == kNew.far_fn));
+        CHECK((ported(report, "speed") != nullptr && ported(report, "speed")->rva == kNew.speed));
         const std::string out = read(fx.out);
         CHECK(!contains(out, "bytes"));
         CHECK(contains(out, "build.\"new\" = { rva = 0x1010, sha256 = \"" + far_digest + "\", size = 20 }"));
@@ -296,17 +299,18 @@ void port_tests() {
         wrong.replace(wrong.find(far_digest), far_digest.size(), digest_of(kTwin));
         const PortReport mismatch = fx.port(wrong);
         const ManualSymbol* far_fn = manual(mismatch, "far_fn");
-        CHECK(mismatch.exit_code == kExitProblems && far_fn != nullptr && contains(far_fn->reason, "does not verify on old"));
+        CHECK((mismatch.exit_code == kExitProblems && far_fn != nullptr && contains(far_fn->reason, "does not verify on old")));
     });
 
-    run("port drops the is of a digest whose value moved, as a bytes file would allow it", [&] {
+    co_yield "port drops the is of a digest whose value moved, as a bytes file would allow it";
+    anvil_test::guarded([&] {
         const std::string digest = digest_of({0x48, 0x8B, 0x82, 0x18, 0x04, 0x00, 0x00, 0x48, 0x85, 0xC0});
         const std::string head = "build = \"old\"\n[symbol.speed]\nrva = 0x1020\nsha256 = \"" + digest + "\"\nsize = 10\nmemory = \"code\"\n";
         const auto port = [&](const std::string& values) {
             const PortReport report = fx.port(head + values);
             CHECK(report.exit_code == kExitOk);
             const PortedSymbol* speed = ported(report, "speed");
-            CHECK(speed != nullptr && speed->values_changed == std::vector<std::string>{"offset"});
+            CHECK((speed != nullptr && speed->values_changed == std::vector<std::string>{"offset"}));
             const std::string out = read(fx.out);
             CHECK(fx.verifies(out, "old", fx.old_exe));
             CHECK(fx.verifies(out, "new", fx.new_exe));
@@ -322,7 +326,8 @@ void port_tests() {
         CHECK(contains(port("[symbol.speed.values.offset]\nat = 3\nsize = 4\nis = 0x418\n").second, "[symbol.speed.values.offset]\nat = 3\nsize = 4\n"));
     });
 
-    run("port keeps per-build tables and their style", [&] {
+    co_yield "port keeps per-build tables and their style";
+    anvil_test::guarded([&] {
         const std::string text = "builds = [\"old\", \"other\"]\n\n[symbol.far_fn]\nbytes = \"" + hex_bytes(kFar) +
                                  "\"\nmemory = \"code\"\nbuild.\"old\" = { rva = 0x1000 }\nbuild.\"other\" = { rva = 0x1004 }\n\n"
                                  "[symbol.speed]\nmemory = \"code\"\nvalues.offset = { at = 3, size = 4 }\n\n[symbol.speed.build.\"old\"]\nrva = 0x1020\n"
@@ -337,7 +342,8 @@ void port_tests() {
         CHECK(parsed.file.has_value());
     });
 
-    run("port leaves by hand what has no certain place, and says why", [&] {
+    co_yield "port leaves by hand what has no certain place, and says why";
+    anvil_test::guarded([&] {
         const std::string extra =
             "\n[symbol.twin]\nrva = 0x1060\nbytes = \"" + hex_bytes(kTwin) + "\"\nmemory = \"code\"\n" +
             "\n[symbol.gone]\nrva = 0x1080\nbytes = \"" + hex_bytes(kGone) + "\"\nmemory = \"code\"\n"
@@ -348,13 +354,13 @@ void port_tests() {
         CHECK(report.ported.size() == 6);
         CHECK(report.manual.size() == 4);
         const ManualSymbol* twin = manual(report, "twin");
-        CHECK(twin != nullptr && contains(twin->reason, "more than once") && !twin->candidate);
+        CHECK((twin != nullptr && contains(twin->reason, "more than once") && !twin->candidate));
         const ManualSymbol* gone = manual(report, "gone");
-        CHECK(gone != nullptr && contains(gone->reason, "not in the new build"));
+        CHECK((gone != nullptr && contains(gone->reason, "not in the new build")));
         const ManualSymbol* block = manual(report, "block");
-        CHECK(block != nullptr && contains(block->reason, "operand differs") && block->candidate == kNew.speed);
+        CHECK((block != nullptr && contains(block->reason, "operand differs") && block->candidate == kNew.speed));
         const ManualSymbol* fixed = manual(report, "fixed");
-        CHECK(fixed != nullptr && contains(fixed->reason, "does not verify on the new build") && fixed->candidate == kNew.speed);
+        CHECK((fixed != nullptr && contains(fixed->reason, "does not verify on the new build") && fixed->candidate == kNew.speed));
         // The file names them, and does not parse until they are placed.
         const std::string text = read(fx.out);
         CHECK(contains(text, "# anvil port: not placed in new: "));
@@ -370,7 +376,8 @@ void port_tests() {
         CHECK(!contains(json, "48 8B"));           // no game bytes in a report
     });
 
-    run("port treats a large displacement as an operand unless it goes through __ImageBase", [&] {
+    co_yield "port treats a large displacement as an operand unless it goes through __ImageBase";
+    anvil_test::guarded([&] {
         const std::string text = "build = \"old\"\n[symbol.big]\nrva = 0x10A0\nbytes = \"48 8B 87 10 26 03 00\"\nmemory = \"code\"\n"
                                  "[symbol.switcher]\nrva = 0x10C0\nbytes = \"4C 8D 05 ?? ?? ?? ?? 41 8B 8C 80 ?? ?? ?? ??\"\nmemory = \"code\"\n"
                                  "signature = \"void ()\"\n";
@@ -379,10 +386,11 @@ void port_tests() {
         CHECK(big != nullptr);                  // 0x32610 became 0x32618: not the same code
         CHECK(ported(report, "big") == nullptr);
         const PortedSymbol* table = ported(report, "switcher");
-        CHECK(table != nullptr && table->rva == kNew.switcher && table->review.empty());
+        CHECK((table != nullptr && table->rva == kNew.switcher && table->review.empty()));
     });
 
-    run("port keeps the file valid at its edges", [&] {
+    co_yield "port keeps the file valid at its edges";
+    anvil_test::guarded([&] {
         // No newline at the end of the file: what follows the last line starts a line of its own.
         std::string text = placeable();
         text.pop_back();
@@ -390,7 +398,7 @@ void port_tests() {
         CHECK(fx.verifies(read(fx.out), "new", fx.new_exe));
         // The same with a symbol left by hand: the file stays TOML.
         const PortReport left = fx.port("build = \"old\"\n[symbol.gone]\nrva = 0x1080\nbytes = \"" + hex_bytes(kGone) + "\"\nmemory = \"code\"");
-        CHECK(left.exit_code == kExitProblems && left.written);
+        CHECK((left.exit_code == kExitProblems && left.written));
         CHECK(contains(parse_symbols_text(read(fx.out)).error, "gone"));
         // builds over several lines, with and without a last comma.
         for (const char* list : {"builds = [\n  \"old\",\n  \"other\",\n]\n", "builds = [\n  \"old\",\n  \"other\"  # a note\n]\n",
@@ -401,11 +409,12 @@ void port_tests() {
             const std::string out = read(fx.out);
             CHECK(fx.verifies(out, "new", fx.new_exe));
             const auto parsed = parse_symbols_text(out);
-            CHECK(parsed.file && parsed.file->builds.size() == 3);
+            CHECK((parsed.file && parsed.file->builds.size() == 3));
         }
     });
 
-    run("port checks what it is given", [&] {
+    co_yield "port checks what it is given";
+    anvil_test::guarded([&] {
         CHECK(fx.port("build = \"old\"\n[symbol.a]\nrva = 0x1000\nmemroy = \"code\"\n").exit_code == kExitCannotCheck);
         CHECK(contains(fx.port("build = \"new\"\n").cannot_port, "already declares new"));
         CHECK(contains(fx.port("build = \"third\"\n").cannot_port, "does not declare old"));
@@ -415,15 +424,15 @@ void port_tests() {
               "far_fn.rva = 0x1000\nfar_fn.bytes = \"" + hex_bytes(kFar) + "\"\nfar_fn.memory = \"code\"\n"}) {
             const PortReport refused = fx.port("build = \"old\"\n[symbol]\n" + written);
             CHECK(contains(refused.cannot_port, "not written as a [symbol.far_fn] table"));
-            CHECK(!refused.written && !fs::exists(fx.out));
+            CHECK((!refused.written && !fs::exists(fx.out)));
         }
         // Bytes that do not hold on the old build are not carried over.
         const PortReport wrong = fx.port("build = \"old\"\n[symbol.a]\nrva = 0x1000\nbytes = \"90 90 90\"\nmemory = \"code\"\n");
         CHECK(wrong.exit_code == kExitProblems);
-        CHECK(manual(wrong, "a") != nullptr && contains(manual(wrong, "a")->reason, "does not verify on old"));
+        CHECK((manual(wrong, "a") != nullptr && contains(manual(wrong, "a")->reason, "does not verify on old")));
         const PortReport absent = fx.port("builds = [\"old\", \"other\"]\n[symbol.a]\nrva = 0x1000\nbytes = \"48 89 5C\"\n"
                                           "memory = \"code\"\nabsent = [\"old\"]\n");
-        CHECK(manual(absent, "a") != nullptr && contains(manual(absent, "a")->reason, "absent on old"));
+        CHECK((manual(absent, "a") != nullptr && contains(manual(absent, "a")->reason, "absent on old")));
         PortOptions options;
         options.symbols = fx.symbols;
         options.from = fx.root / "nothing.exe";
@@ -437,7 +446,8 @@ void port_tests() {
         CHECK(contains(port_symbols(options).cannot_port, "--from-build"));
     });
 
-    run("port: --build comes from the table of builds, or says it does not", [&] {
+    co_yield "port: --build comes from the table of builds, or says it does not";
+    anvil_test::guarded([&] {
         PortOptions options;
         options.symbols = fx.symbols;
         options.from = fx.old_exe;
@@ -462,10 +472,11 @@ void port_tests() {
         CHECK(port_build_problem(options).empty());
     });
 
-    run("port: --unknown-build holds an id of the table to the hash of --to (anvil#545, CLI4)", [&] {
+    co_yield "port: --unknown-build holds an id of the table to the hash of --to (anvil#545, CLI4)";
+    anvil_test::guarded([&] {
         const KnownBuild* steam = find_known_build_by_id("eu4-1.37.5-steam-win64");
         const KnownBuild* gog = find_known_build_by_id("eu4-1.37.5.2-gog-win64");
-        CHECK(steam != nullptr && gog != nullptr && find_known_build_by_id("eu4-9.9.9-steam-win64") == nullptr);
+        CHECK((steam != nullptr && gog != nullptr && find_known_build_by_id("eu4-9.9.9-steam-win64") == nullptr));
         if (steam == nullptr || gog == nullptr) return;
         PortOptions options;
         options.symbols = fx.symbols;
@@ -506,7 +517,8 @@ void port_tests() {
         CHECK(contains(format_port_report(report, fx.symbols, Format::Text), "Next: anvil check <plugin-dir> --exe <the new eu4.exe>.\n"));
     });
 
-    run("port reads a malformed new build only within its bytes", [&] {
+    co_yield "port reads a malformed new build only within its bytes";
+    anvil_test::guarded([&] {
         const auto port_to = [&](const std::vector<uint8_t>& bytes, const char* name) {
             const fs::path exe = fx.root / name / "eu4.exe";
             write(exe, std::string(bytes.begin(), bytes.end()));
@@ -534,14 +546,16 @@ void port_tests() {
         CHECK(none.ported.empty());
     });
 
-    run("port without --out writes nothing", [&] {
+    co_yield "port without --out writes nothing";
+    anvil_test::guarded([&] {
         const PortReport report = fx.port(placeable(), false);
-        CHECK(report.exit_code == kExitOk && !report.written);
+        CHECK((report.exit_code == kExitOk && !report.written));
         CHECK(!fs::exists(fx.out));
         CHECK(contains(format_port_report(report, fx.symbols, Format::Text), "nothing written"));
     });
 
-    run("port: --out may be a bare file name in the current folder", [&] {
+    co_yield "port: --out may be a bare file name in the current folder";
+    anvil_test::guarded([&] {
         const fs::path before = fs::current_path();
         fs::current_path(fx.root);
         write(fx.symbols, placeable());
@@ -555,11 +569,12 @@ void port_tests() {
         const PortReport report = port_symbols(options);
         fs::current_path(before);
         if (!report.cannot_port.empty()) std::printf("  cannot: %s\n", report.cannot_port.c_str());
-        CHECK(report.exit_code == kExitOk && report.written);
+        CHECK((report.exit_code == kExitOk && report.written));
         CHECK(fx.verifies(read(fx.root / "bare.toml"), "new", fx.new_exe));
     });
 
-    run("port: a failed write says why", [&] {
+    co_yield "port: a failed write says why";
+    anvil_test::guarded([&] {
         write(fx.symbols, placeable());
         PortOptions options;
         options.symbols = fx.symbols;
@@ -569,15 +584,42 @@ void port_tests() {
         options.from_build = "old";
         options.out = fx.symbols / "inside-a-file.toml";  // its parent is a file
         const PortReport report = port_symbols(options);
-        CHECK(report.exit_code != kExitOk && !report.written);
+        CHECK((report.exit_code != kExitOk && !report.written));
         CHECK(contains(report.cannot_port, "cannot write"));
         CHECK(contains(report.cannot_port, "(error "));
     });
+    co_return 0;
 }
 
-int main() {
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
-    port_tests();
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
-}
+ANVIL_SEQUENCE(port_tests_steps, port_tests_sequence(),
+    "port places moved code and writes a file that verifies on both builds",
+    "port keeps digests as digests and adds to a file with builds",
+    "port reads digest-only builds from the old eu4.exe and writes the new build as digests",
+    "port drops the is of a digest whose value moved, as a bytes file would allow it",
+    "port keeps per-build tables and their style",
+    "port leaves by hand what has no certain place, and says why",
+    "port treats a large displacement as an operand unless it goes through __ImageBase",
+    "port keeps the file valid at its edges",
+    "port checks what it is given",
+    "port: --build comes from the table of builds, or says it does not",
+    "port: --unknown-build holds an id of the table to the hash of --to (anvil#545, CLI4)",
+    "port reads a malformed new build only within its bytes",
+    "port without --out writes nothing",
+    "port: --out may be a bare file name in the current folder",
+    "port: a failed write says why");
+TEST_CASE("port places moved code and writes a file that verifies on both builds", "[port_tests]") { port_tests_steps.step("port places moved code and writes a file that verifies on both builds"); }
+TEST_CASE("port keeps digests as digests and adds to a file with builds", "[port_tests]") { port_tests_steps.step("port keeps digests as digests and adds to a file with builds"); }
+TEST_CASE("port reads digest-only builds from the old eu4.exe and writes the new build as digests", "[port_tests]") { port_tests_steps.step("port reads digest-only builds from the old eu4.exe and writes the new build as digests"); }
+TEST_CASE("port drops the is of a digest whose value moved, as a bytes file would allow it", "[port_tests]") { port_tests_steps.step("port drops the is of a digest whose value moved, as a bytes file would allow it"); }
+TEST_CASE("port keeps per-build tables and their style", "[port_tests]") { port_tests_steps.step("port keeps per-build tables and their style"); }
+TEST_CASE("port leaves by hand what has no certain place, and says why", "[port_tests]") { port_tests_steps.step("port leaves by hand what has no certain place, and says why"); }
+TEST_CASE("port treats a large displacement as an operand unless it goes through __ImageBase", "[port_tests]") { port_tests_steps.step("port treats a large displacement as an operand unless it goes through __ImageBase"); }
+TEST_CASE("port keeps the file valid at its edges", "[port_tests]") { port_tests_steps.step("port keeps the file valid at its edges"); }
+TEST_CASE("port checks what it is given", "[port_tests]") { port_tests_steps.step("port checks what it is given"); }
+TEST_CASE("port: --build comes from the table of builds, or says it does not", "[port_tests]") { port_tests_steps.step("port: --build comes from the table of builds, or says it does not"); }
+TEST_CASE("port: --unknown-build holds an id of the table to the hash of --to (anvil#545, CLI4)", "[port_tests]") { port_tests_steps.step("port: --unknown-build holds an id of the table to the hash of --to (anvil#545, CLI4)"); }
+TEST_CASE("port reads a malformed new build only within its bytes", "[port_tests]") { port_tests_steps.step("port reads a malformed new build only within its bytes"); }
+TEST_CASE("port without --out writes nothing", "[port_tests]") { port_tests_steps.step("port without --out writes nothing"); }
+TEST_CASE("port: --out may be a bare file name in the current folder", "[port_tests]") { port_tests_steps.step("port: --out may be a bare file name in the current folder"); }
+TEST_CASE("port: a failed write says why", "[port_tests]") { port_tests_steps.step("port: a failed write says why"); }
+

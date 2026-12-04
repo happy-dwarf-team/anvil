@@ -1201,7 +1201,7 @@ void listen_campaign(const char* event, const void* payload, void* context) {
     if (name == ANVIL_GAME_EVENT_PEACE) {
         // "peace TUR O00 flags=1 terms=2 war=<id>"
         const auto* p = static_cast<const AnvilGamePeace*>(payload);
-        CHECK(p->size == sizeof(AnvilGamePeace) && p->reserved == 0 && p->session != 0);
+        CHECK((p->size == sizeof(AnvilGamePeace) && p->reserved == 0 && p->session != 0));
         heard->push_back(std::string("peace ") + p->giver.text + " " + p->taker.text + " flags=" +
                          std::to_string(p->flags) + " terms=" + std::to_string(p->terms) +
                          " war=" + std::to_string(p->war));
@@ -1217,7 +1217,7 @@ void listen_campaign(const char* event, const void* payload, void* context) {
 void listen_owner(const char*, const void* payload, void* context) {
     const auto* c = static_cast<const AnvilGameProvinceOwnerChange*>(payload);
     const auto text = [](const AnvilGameTag& t) { return t.text[0] != '\0' ? std::string(t.text) : std::string("-"); };
-    CHECK(c->size == sizeof(AnvilGameProvinceOwnerChange) && c->session != 0);
+    CHECK((c->size == sizeof(AnvilGameProvinceOwnerChange) && c->session != 0));
     static_cast<std::vector<std::string>*>(context)->push_back(std::to_string(c->province) + " " + text(c->owner) + " " +
                                                                text(c->previous));
 }
@@ -1297,7 +1297,7 @@ void listen(const char* event, const void* payload, void* context) {
     } else if (name == ANVIL_GAME_EVENT_SAVE) {
         // "save 0 Russia1720 flags=12 1719.4.1": the status, the name, the flags and the date.
         const auto* v = static_cast<const AnvilGameSave*>(payload);
-        CHECK(v->size == sizeof(AnvilGameSave) && v->reserved == 0 && v->name != nullptr);
+        CHECK((v->size == sizeof(AnvilGameSave) && v->reserved == 0 && v->name != nullptr));
         h->events.push_back("save " + std::to_string(v->status) + " " + v->name + " flags=" + std::to_string(v->flags) +
                             " " +
                             (v->date.size == 0 ? std::string("-")
@@ -1305,7 +1305,7 @@ void listen(const char* event, const void* payload, void* context) {
                                                      "." + std::to_string(v->date.day)));
     } else if (name == ANVIL_GAME_EVENT_LOAD) {
         const auto* l = static_cast<const AnvilGameLoad*>(payload);
-        CHECK(l->size == sizeof(AnvilGameLoad) && l->name != nullptr);
+        CHECK((l->size == sizeof(AnvilGameLoad) && l->name != nullptr));
         h->events.push_back("load " + std::to_string(l->loaded) + " " + l->name);
     }
 }
@@ -1657,56 +1657,58 @@ int fake_plugin_of(const AnvilPlugin* plugin, AnvilControlPlugin* out) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: anvil_game_tests <plugins folder>\n");
-        return 2;
+        co_return 2;
     }
     const std::filesystem::path plugins_dir = std::filesystem::absolute(argv[1]);
 
-    run("anvil-game: the session tracker", [] {
+    co_yield "anvil-game: the session tracker";
+    anvil_test::guarded([] {
         anvil_game::SessionTracker t;
         anvil_game::SessionView none;
-        CHECK(t.update(none).count == 0 && !t.active());
+        CHECK((t.update(none).count == 0 && !t.active()));
         anvil_game::SessionView a;
         a.running = true;
         a.session = 0x1000;
         auto c = t.update(a);
-        CHECK(c.count == 1 && c.items[0].change == ANVIL_GAME_SESSION_STARTED && c.items[0].number == 1 &&
-              c.items[0].size == sizeof(AnvilGameSession) && t.active());
+        CHECK((c.count == 1 && c.items[0].change == ANVIL_GAME_SESSION_STARTED && c.items[0].number == 1 &&
+              c.items[0].size == sizeof(AnvilGameSession) && t.active()));
         CHECK(t.update(a).count == 0);
         // A read that faulted says nothing: the session goes on.
         anvil_game::SessionView fault;
         fault.readable = false;
-        CHECK(t.update(fault).count == 0 && t.active());
+        CHECK((t.update(fault).count == 0 && t.active()));
         // Another save loaded from the game: the old session ends, the new one starts.
         anvil_game::SessionView b = a;
         b.session = 0x2000;
         b.ironman = true;
         c = t.update(b);
-        CHECK(c.count == 2 && c.items[0].change == ANVIL_GAME_SESSION_ENDED && c.items[0].number == 1 &&
+        CHECK((c.count == 2 && c.items[0].change == ANVIL_GAME_SESSION_ENDED && c.items[0].number == 1 &&
               c.items[0].ironman == 0 && c.items[1].change == ANVIL_GAME_SESSION_STARTED && c.items[1].number == 2 &&
-              c.items[1].ironman == 1);
+              c.items[1].ironman == 1));
         // A mode that changes within the same session object counts as a new session.
         anvil_game::SessionView b_mp = b;
         b_mp.multiplayer = true;
         c = t.update(b_mp);
-        CHECK(c.count == 2 && c.items[1].multiplayer == 1 && c.items[1].number == 3);
+        CHECK((c.count == 2 && c.items[1].multiplayer == 1 && c.items[1].number == 3));
         // A save loaded from the game menu: the game puts the same session object
         // back into the root, with the same flags; only the install count tells.
         anvil_game::SessionView reloaded = b_mp;
         reloaded.installs = b_mp.installs + 1;
         c = t.update(reloaded);
-        CHECK(c.count == 2 && c.items[0].change == ANVIL_GAME_SESSION_ENDED && c.items[0].number == 3 &&
+        CHECK((c.count == 2 && c.items[0].change == ANVIL_GAME_SESSION_ENDED && c.items[0].number == 3 &&
               c.items[1].change == ANVIL_GAME_SESSION_STARTED && c.items[1].number == 4 && c.items[1].ironman == 1 &&
-              c.items[1].multiplayer == 1);
+              c.items[1].multiplayer == 1));
         CHECK(t.update(reloaded).count == 0);
         c = t.update(none);
-        CHECK(c.count == 1 && c.items[0].change == ANVIL_GAME_SESSION_ENDED && c.items[0].ironman == 1 &&
-              c.items[0].multiplayer == 1 && !t.active());
+        CHECK((c.count == 1 && c.items[0].change == ANVIL_GAME_SESSION_ENDED && c.items[0].ironman == 1 &&
+              c.items[0].multiplayer == 1 && !t.active()));
     });
 
-    run("anvil-game: the pending tracker", [] {
+    co_yield "anvil-game: the pending tracker";
+    anvil_test::guarded([] {
         using anvil_game::PendingKey;
         anvil_game::PendingTracker t;
         const PendingKey a{1, 0x100, 0x200}, b{2, 0x100, 0x300}, ai{3, 0x400, 0x500};
@@ -1718,28 +1720,29 @@ int main(int argc, char** argv) {
         CHECK(t.player(1, rus, {a}).added.empty());
         // A new entry counts at the next frame; an AI's that leaves at once never.
         t.see(1, {a, b, ai});
-        CHECK(t.counts(a) && !t.counts(b) && !t.counts(ai));
+        CHECK((t.counts(a) && !t.counts(b) && !t.counts(ai)));
         CHECK(t.player(1, rus, {a}).added.empty());
         t.see(1, {a, b});
-        CHECK(t.counts(b) && !t.counts(ai));
+        CHECK((t.counts(b) && !t.counts(ai)));
         auto c = t.player(1, rus, {a, b});
-        CHECK(c.added.size() == 1 && c.added[0] == b && c.removed.empty());
+        CHECK((c.added.size() == 1 && c.added[0] == b && c.removed.empty()));
         // An id given again to another entry is a new entry.
         const PendingKey b2{2, 0x100, 0x600};
         t.see(1, {a, b2});
         CHECK(!t.counts(b2));
         c = t.player(1, rus, {a});
-        CHECK(c.removed.size() == 1 && c.removed[0] == b && c.added.empty());
+        CHECK((c.removed.size() == 1 && c.removed[0] == b && c.added.empty()));
         // Another country of the player, or another session: a new baseline.
         CHECK(t.player(1, tur, {}).removed.empty());
         t.see(2, {b2});
-        CHECK(t.counts(b2) && !t.counts(a));
+        CHECK((t.counts(b2) && !t.counts(a)));
         CHECK(t.player(2, tur, {b2}).added.empty());
         t.forget();
         CHECK(!t.counts(b2));
     });
 
-    run("anvil-game: dates decode as the game counts them", [] {
+    co_yield "anvil-game: dates decode as the game counts them";
+    anvil_test::guarded([] {
         const auto is = [](int32_t raw, int32_t year, uint32_t month, uint32_t day) {
             const AnvilGameDate d = anvil_game::decode_date(raw);
             return d.size == sizeof(AnvilGameDate) && d.year == year && d.month == month && d.day == day &&
@@ -1750,12 +1753,13 @@ int main(int argc, char** argv) {
         CHECK(is(k1444, 1444, 1, 1));
         CHECK(is(k1444 + 314 * kDay, 1444, 11, 11));
         CHECK(is(k1444 + 59 * kDay, 1444, 3, 1));  // no 29 February
-        CHECK(is(k1444 + 364 * kDay + 23, 1444, 12, 31) && is(k1444 + 365 * kDay, 1445, 1, 1));
+        CHECK((is(k1444 + 364 * kDay + 23, 1444, 12, 31) && is(k1444 + 365 * kDay, 1445, 1, 1)));
         CHECK(is(58'860'240, 1719, 3, 17));
-        CHECK(is(anvil_game::kUnsetDate, 1, 1, 1) && is(0, -5000, 1, 1) && is(-1, -5001, 12, 31));
+        CHECK((is(anvil_game::kUnsetDate, 1, 1, 1) && is(0, -5000, 1, 1) && is(-1, -5001, 12, 31)));
     });
 
-    run("anvil-game: the date's events", [] {
+    co_yield "anvil-game: the date's events";
+    anvil_test::guarded([] {
         constexpr int32_t kDay = 24;
         constexpr int32_t k31Jan = 43'800'000 + 1719 * 365 * kDay + 30 * kDay;
         const auto kinds = [](const anvil_game::DateEvents& e) {
@@ -1766,14 +1770,14 @@ int main(int argc, char** argv) {
         CHECK(kinds(t.update(true, 1, k31Jan)).empty());      // a frame without a new day
         CHECK(kinds(t.update(true, 1, k31Jan + 5)).empty());  // hours are not days
         const auto day = t.update(true, 1, k31Jan + kDay);    // 1 February
-        CHECK(kinds(day) == "dm" && day.change.days == 1 && day.change.size == sizeof(AnvilGameDateChange) &&
+        CHECK((kinds(day) == "dm" && day.change.days == 1 && day.change.size == sizeof(AnvilGameDateChange) &&
               day.change.date.month == 2 && day.change.date.day == 1 && day.change.date.session == 1 &&
-              day.change.previous.month == 1 && day.change.previous.day == 31 && day.change.previous.session == 1);
+              day.change.previous.month == 1 && day.change.previous.day == 31 && day.change.previous.session == 1));
         CHECK(kinds(t.update(true, 1, k31Jan + 2 * kDay)) == "d");
         // Three days in one frame, across a year.
         CHECK(kinds(t.update(true, 1, k31Jan + 334 * kDay)) == "dm");  // 31 December
         const auto year = t.update(true, 1, k31Jan + 337 * kDay);      // 3 January
-        CHECK(kinds(year) == "dmy" && year.change.days == 3 && year.change.date.year == 1720);
+        CHECK((kinds(year) == "dmy" && year.change.days == 3 && year.change.date.year == 1720));
         // A date that goes back, a new session, leaving: only a new baseline.
         CHECK(kinds(t.update(true, 1, k31Jan)).empty());
         CHECK(kinds(t.update(true, 1, k31Jan + kDay)) == "dm");
@@ -1782,7 +1786,8 @@ int main(int argc, char** argv) {
         CHECK(kinds(t.update(true, 2, k31Jan + 101 * kDay)).empty());
     });
 
-    run("anvil-game: text and tags of the world", [] {
+    co_yield "anvil-game: text and tags of the world";
+    anvil_test::guarded([] {
         using anvil_game::game_text_to_utf8;
         CHECK(game_text_to_utf8("Moskva") == "Moskva");
         CHECK(game_text_to_utf8("S\xE3o") == "S\xC3\xA3o");                       // Windows-1252
@@ -1790,14 +1795,15 @@ int main(int argc, char** argv) {
         CHECK(game_text_to_utf8("\xA7Ygold\xA7!") == "gold");                      // colour codes
         CHECK(game_text_to_utf8("\xE5\x8C\x97\xE4\xBA\xAC") == "\xE5\x8C\x97\xE4\xBA\xAC");  // UTF-8 stays
         CHECK(game_text_to_utf8("\xED\xA0\x80") != "\xED\xA0\x80");              // a surrogate is not UTF-8
-        CHECK(anvil_game::fit_utf8("abc", 4) == 3 && anvil_game::fit_utf8("abc", 3) == 2 &&
-              anvil_game::fit_utf8("abc", 1) == 0 && anvil_game::fit_utf8("abc", 0) == 0);
+        CHECK((anvil_game::fit_utf8("abc", 4) == 3 && anvil_game::fit_utf8("abc", 3) == 2 &&
+              anvil_game::fit_utf8("abc", 1) == 0 && anvil_game::fit_utf8("abc", 0) == 0));
         CHECK(anvil_game::fit_utf8("\xE5\x8C\x97\xE4\xBA\xAC", 5) == 3);  // never half a character
-        CHECK(anvil_game::tag_bucket("RUS", 0x3F) == (('R' + 'U' + 'S') & 0x3Fu) &&
-              anvil_game::tag_bucket("rus", 0x3F) == anvil_game::tag_bucket("RUS", 0x3F));
+        CHECK((anvil_game::tag_bucket("RUS", 0x3F) == (('R' + 'U' + 'S') & 0x3Fu) &&
+              anvil_game::tag_bucket("rus", 0x3F) == anvil_game::tag_bucket("RUS", 0x3F)));
     });
 
-    run("anvil-game: the wars' changes", [] {
+    co_yield "anvil-game: the wars' changes";
+    anvil_test::guarded([] {
         const auto war = [](uint64_t id, const char* name) {
             anvil_game::WarSeen w;
             w.id = id;
@@ -1805,40 +1811,41 @@ int main(int argc, char** argv) {
             return w;
         };
         anvil_game::OosTracker oos;
-        CHECK(!oos.update(false, 0, 3).changed && oos.flags() == 0);  // no session
+        CHECK((!oos.update(false, 0, 3).changed && oos.flags() == 0));  // no session
         CHECK(!oos.update(true, 1, 0).changed);
         const auto detected = oos.update(true, 1, ANVIL_GAME_OOS_DETECTED);
-        CHECK(detected.changed && detected.event.size == sizeof(AnvilGameOosChange) &&
-              detected.event.flags == ANVIL_GAME_OOS_DETECTED && detected.event.previous == 0 && detected.event.session == 1);
+        CHECK((detected.changed && detected.event.size == sizeof(AnvilGameOosChange) &&
+              detected.event.flags == ANVIL_GAME_OOS_DETECTED && detected.event.previous == 0 && detected.event.session == 1));
         CHECK(!oos.update(true, 1, ANVIL_GAME_OOS_DETECTED).changed);  // once per change
         const auto next = oos.update(true, 2, ANVIL_GAME_OOS_DETECTED);  // a new session starts from 0
-        CHECK(next.changed && next.event.previous == 0 && next.event.session == 2);
+        CHECK((next.changed && next.event.previous == 0 && next.event.session == 2));
         CHECK(!oos.update(true, 2, ANVIL_GAME_OOS_DETECTED).changed);
-        CHECK(!oos.update(false, 0, 0).changed && oos.flags() == 0);  // its end says nothing
+        CHECK((!oos.update(false, 0, 0).changed && oos.flags() == 0));  // its end says nothing
 
         anvil_game::WarTracker t;
         CHECK(t.find(1, 1) == nullptr);
         auto c = t.update(1, {war(1, "a")});  // the baseline
-        CHECK(c.started.empty() && c.ended.empty() && t.find(1, 1) != nullptr && t.find(2, 1) == nullptr);
+        CHECK((c.started.empty() && c.ended.empty() && t.find(1, 1) != nullptr && t.find(2, 1) == nullptr));
         c = t.update(1, {war(1, "a"), war(2, "b")});
-        CHECK(c.started.size() == 1 && c.started[0].name == "b" && c.ended.empty());
+        CHECK((c.started.size() == 1 && c.started[0].name == "b" && c.ended.empty()));
         c = t.update(1, {war(2, "b")});
-        CHECK(c.ended.size() == 1 && c.ended[0].name == "a" && c.started.empty());
+        CHECK((c.ended.size() == 1 && c.ended[0].name == "a" && c.started.empty()));
         c = t.update(2, {war(3, "c")});  // another session: a new baseline
-        CHECK(c.started.empty() && c.ended.empty());
+        CHECK((c.started.empty() && c.ended.empty()));
 
         anvil_game::OwnerTracker owners;
-        CHECK(!owners.known(1) && owners.update(1, {0, 10, 20, 30}).empty() && owners.known(1));  // the baseline
+        CHECK((!owners.known(1) && owners.update(1, {0, 10, 20, 30}).empty() && owners.known(1)));  // the baseline
         auto changed = owners.update(1, {0, 10, 21, 30});
-        CHECK(changed.size() == 1 && changed[0].province == 2 && changed[0].owner == 21 && changed[0].previous == 20);
+        CHECK((changed.size() == 1 && changed[0].province == 2 && changed[0].owner == 21 && changed[0].previous == 20));
         CHECK(owners.update(1, {0, 10, 21, 30}).empty());
         CHECK(owners.update(1, {0, 10, 21, 30, 40}).empty());  // another length: a new baseline
         changed = owners.update(1, {0, 11, 21, 30, 41});
-        CHECK(changed.size() == 2 && changed[0].province == 1 && changed[1].province == 4);
-        CHECK(owners.update(2, {0, 12, 22, 32, 42}).empty() && owners.known(2) && !owners.known(1));  // another session
+        CHECK((changed.size() == 2 && changed[0].province == 1 && changed[1].province == 4));
+        CHECK((owners.update(2, {0, 12, 22, 32, 42}).empty() && owners.known(2) && !owners.known(1)));  // another session
     });
 
-    run("anvil-game: a new war at a reused address (anvil#538)", [] {
+    co_yield "anvil-game: a new war at a reused address (anvil#538)";
+    anvil_test::guarded([] {
         const auto tag = [](const char* text) {
             AnvilGameTag t{};
             std::memcpy(t.text, text, 3);
@@ -1858,26 +1865,26 @@ int main(int argc, char** argv) {
         const std::int32_t start = anvil_game::kUnsetDate + 1718 * 365 * day;
         anvil_game::WarTracker t;
         auto c = t.update(1, {war(0x1000, start, "RUS", "SWE", "old")});  // the baseline
-        CHECK(c.started.empty() && c.ended.empty());
+        CHECK((c.started.empty() && c.ended.empty()));
         c = t.update(1, {war(0x1000, start, "RUS", "SWE", "old")});  // the same war the next day
-        CHECK(c.started.empty() && c.ended.empty());
+        CHECK((c.started.empty() && c.ended.empty()));
 
         // The same address and sides, another start date: the old war ended, a new one started.
         c = t.update(1, {war(0x1000, start + 30 * day, "RUS", "SWE", "new")});
-        CHECK(c.ended.size() == 1 && c.ended[0].name == "old" && c.ended[0].start == start);
-        CHECK(c.started.size() == 1 && c.started[0].name == "new" && c.started[0].id == 0x1000);
+        CHECK((c.ended.size() == 1 && c.ended[0].name == "old" && c.ended[0].start == start));
+        CHECK((c.started.size() == 1 && c.started[0].name == "new" && c.started[0].id == 0x1000));
 
         // The same address and start date, another attacker; then another defender.
         c = t.update(1, {war(0x1000, start + 30 * day, "POL", "SWE", "attacker")});
-        CHECK(c.ended.size() == 1 && c.ended[0].name == "new" && c.started.size() == 1 &&
-              c.started[0].name == "attacker");
+        CHECK((c.ended.size() == 1 && c.ended[0].name == "new" && c.started.size() == 1 &&
+              c.started[0].name == "attacker"));
         c = t.update(1, {war(0x1000, start + 30 * day, "POL", "DAN", "defender")});
-        CHECK(c.ended.size() == 1 && c.ended[0].name == "attacker" && c.started.size() == 1 &&
-              c.started[0].name == "defender");
+        CHECK((c.ended.size() == 1 && c.ended[0].name == "attacker" && c.started.size() == 1 &&
+              c.started[0].name == "defender"));
 
         // Only the name changed: the same war, nothing reported.
         c = t.update(1, {war(0x1000, start + 30 * day, "POL", "DAN", "renamed")});
-        CHECK(c.started.empty() && c.ended.empty());
+        CHECK((c.started.empty() && c.ended.empty()));
 
         const anvil_game::WarSeen a = war(0x1000, start, "RUS", "SWE", "a");
         CHECK(anvil_game::same_war(a, war(0x1000, start, "RUS", "SWE", "b")));
@@ -1887,7 +1894,8 @@ int main(int argc, char** argv) {
         CHECK(!anvil_game::same_war(a, war(0x1000, start, "RUS", "RUS", "a")));
     });
 
-    run("anvil-game: the crash note names a province ID past the map and an idea loop on the stack", [] {
+    co_yield "anvil-game: the crash note names a province ID past the map and an idea loop on the stack";
+    anvil_test::guarded([] {
         namespace ch = anvil_game::crash_hints;
         constexpr std::uint32_t kSize = 0x2E10;
         constexpr std::int64_t kCount = 4942;  // vanilla: provinces 1 to 4941
@@ -1916,7 +1924,7 @@ int main(int argc, char** argv) {
         std::string text = note(c);
         CHECK(text.find("The game read 0x46303912BB8, where the entry of province 5075 would be (0x468 into it), "
                         "but this map has provinces 1 to 4941.\n") == 0);
-        CHECK(text.find("(such as owns = 5075)") != std::string::npos && text.find("anvil#426") != std::string::npos);
+        CHECK((text.find("(such as owns = 5075)") != std::string::npos && text.find("anvil#426") != std::string::npos));
         CHECK(text.back() == '\n');
         c.write = true;
         CHECK(note(c).find("The game wrote to 0x") == 0);
@@ -1924,13 +1932,13 @@ int main(int argc, char** argv) {
         // The first entry past the map, and one before the array (a negative ID).
         CHECK(ch::province_entry(array, kCount, kSize, array + kCount * kSize).id == kCount);
         const ch::ProvinceEntry before = ch::province_entry(array, kCount, kSize, array - 8);
-        CHECK(before.found && before.id == -1 && before.offset == kSize - 8);
+        CHECK((before.found && before.id == -1 && before.offset == kSize - 8));
         CHECK(ch::province_entry(array, kCount, kSize, array - ch::kReach * kSize).id == -ch::kReach);
         // Inside the map, or farther than kReach entries: nothing.
         for (const std::uintptr_t a : {array + 100 * kSize + 8, array + 0x10, array + (kCount + ch::kReach) * kSize,
                                        array - ch::kReach * kSize - 1, std::uintptr_t{0x10}}) {
             c.address = a;
-            CHECK(!ch::province_entry(array, kCount, kSize, a).found && note(c).empty());
+            CHECK((!ch::province_entry(array, kCount, kSize, a).found && note(c).empty()));
         }
         // Not an access violation, or no game root yet: nothing.
         c.address = array + 5075 * kSize;
@@ -1969,7 +1977,7 @@ int main(int argc, char** argv) {
         s.rsp = reinterpret_cast<std::uintptr_t>(stack.data() + 1);
         CHECK(note(s, base, idea).empty());
         stack[1] = idea;
-        CHECK(note(s, base, 0).empty() && !note(s, base, idea).empty());
+        CHECK((note(s, base, 0).empty() && !note(s, base, idea).empty()));
 
         // anvil#603: with the core's unwound frames, a copy left on the stack
         // by an earlier call does not count; a frame does.
@@ -2010,27 +2018,28 @@ int main(int argc, char** argv) {
         std::uintptr_t unwound[] = {base + 0x100000, base + 0x200000};
         AnvilControlCrashScope scope{sizeof(AnvilControlCrashScope), &context, 0, s.stack_high, &record, unwound, 2};
         ch::Crash got;
-        CHECK(ch::crash_from_scope(&scope, got) && got.rip == context.Rip && got.rsp == context.Rsp &&
+        CHECK((ch::crash_from_scope(&scope, got) && got.rip == context.Rip && got.rsp == context.Rsp &&
               got.stack_high == s.stack_high && got.access_violation && got.execute && !got.write &&
-              got.address == 0x10 && got.frames_known && got.frames == unwound && got.frame_count == 2);
+              got.address == 0x10 && got.frames_known && got.frames == unwound && got.frame_count == 2));
         // stack[1] still holds a copy of the loop's return address: with the frames it does not count.
         CHECK(note(got, base, idea).empty());
         scope.size = offsetof(AnvilControlCrashScope, frames);  // 1.26
-        CHECK(ch::crash_from_scope(&scope, got) && got.access_violation && !got.frames_known);
+        CHECK((ch::crash_from_scope(&scope, got) && got.access_violation && !got.frames_known));
         CHECK(note(got, base, idea).find("maybe left over from an earlier call") != std::string::npos);
         scope.size = offsetof(AnvilControlCrashScope, exception);  // 1.25
-        CHECK(ch::crash_from_scope(&scope, got) && !got.access_violation && got.rsp == context.Rsp);
+        CHECK((ch::crash_from_scope(&scope, got) && !got.access_violation && got.rsp == context.Rsp));
         scope.size = offsetof(AnvilControlCrashScope, stack_high);  // too short
         CHECK(!ch::crash_from_scope(&scope, got));
         scope.size = sizeof(AnvilControlCrashScope);
         scope.context = nullptr;
-        CHECK(!ch::crash_from_scope(&scope, got) && !ch::crash_from_scope(nullptr, got));
+        CHECK((!ch::crash_from_scope(&scope, got) && !ch::crash_from_scope(nullptr, got)));
         scope.context = &context;
         scope.frames = nullptr;  // a core with no frames to give
-        CHECK(ch::crash_from_scope(&scope, got) && got.frames_known && got.frame_count == 0);
+        CHECK((ch::crash_from_scope(&scope, got) && got.frames_known && got.frame_count == 0));
     });
 
-    run("anvil-game: the work queue", [] {
+    co_yield "anvil-game: the work queue";
+    anvil_test::guarded([] {
         anvil_game::WorkQueue q;
         static std::vector<int> ran;
         ran.clear();
@@ -2041,8 +2050,8 @@ int main(int argc, char** argv) {
             ran.push_back(2);
             queue->push([](void*) { ran.push_back(3); }, nullptr);
         }, nullptr);
-        CHECK(q.pending() == 2 && q.run() == 2 && (ran == std::vector<int>{1, 2}) && q.pending() == 1);
-        CHECK(q.run() == 1 && (ran == std::vector<int>{1, 2, 3}) && q.run() == 0);
+        CHECK((q.pending() == 2 && q.run() == 2 && (ran == std::vector<int>{1, 2}) && q.pending() == 1));
+        CHECK((q.run() == 1 && (ran == std::vector<int>{1, 2, 3}) && q.run() == 0));
 
         // An item that throws: the others still run, each once, and none of
         // them runs again after the next push.
@@ -2051,13 +2060,14 @@ int main(int argc, char** argv) {
         q.push([](void*) { throw std::runtime_error("a plugin's work item"); }, nullptr);
         q.push([](void*) { ran.push_back(5); }, nullptr);
         std::size_t failed = 0;
-        CHECK(q.run(&failed) == 3 && failed == 1 && (ran == std::vector<int>{4, 5}));
+        CHECK((q.run(&failed) == 3 && failed == 1 && (ran == std::vector<int>{4, 5})));
         q.push([](void*) { ran.push_back(6); }, nullptr);
-        CHECK(q.pending() == 1 && q.run(&failed) == 1 && failed == 0 && (ran == std::vector<int>{4, 5, 6}));
+        CHECK((q.pending() == 1 && q.run(&failed) == 1 && failed == 0 && (ran == std::vector<int>{4, 5, 6})));
         CHECK(q.run() == 0);
     });
 
-    run("anvil-game: the restart's rules (ADR 0012)", [] {
+    co_yield "anvil-game: the restart's rules (ADR 0012)";
+    anvil_test::guarded([] {
         using anvil_game::RestartAction;
         using anvil_game::RestartState;
         constexpr uint32_t kClose = ANVIL_GAME_RESTART_CLOSE_CAMPAIGN;
@@ -2072,7 +2082,7 @@ int main(int argc, char** argv) {
         loading.ready = true;
 
         // At the call.
-        CHECK(anvil_game::check_restart(menu, 0) == ANVIL_OK && anvil_game::check_restart(menu, kClose) == ANVIL_OK);
+        CHECK((anvil_game::check_restart(menu, 0) == ANVIL_OK && anvil_game::check_restart(menu, kClose) == ANVIL_OK));
         CHECK(anvil_game::check_restart(RestartState{}, 0) == ANVIL_ERROR_WRONG_PHASE);
         CHECK(anvil_game::check_restart(campaign, 0) == ANVIL_ERROR_WRONG_PHASE);
         CHECK(anvil_game::check_restart(campaign, kClose) == ANVIL_OK);
@@ -2081,11 +2091,11 @@ int main(int argc, char** argv) {
 
         // The front end: the flags in the first frame.
         anvil_game::RestartRequests r;
-        CHECK(!r.busy() && r.step(menu, 0).action == RestartAction::None);
+        CHECK((!r.busy() && r.step(menu, 0).action == RestartAction::None));
         r.ask(0, "overlay");
         CHECK(r.busy());
         auto step = r.step(menu, 0);
-        CHECK(step.action == RestartAction::ApplicationFlags && step.caller == "overlay" && !r.busy());
+        CHECK((step.action == RestartAction::ApplicationFlags && step.caller == "overlay" && !r.busy()));
         RestartState setup = menu;  // the nation selection
         setup.main_menu = false;
         r.ask(0, "overlay");
@@ -2094,7 +2104,7 @@ int main(int argc, char** argv) {
         // Checked again in the frame it acts in: a campaign that started meanwhile is not closed.
         r.ask(0, "overlay");
         step = r.step(campaign, 0);
-        CHECK(step.action == RestartAction::Dropped && !r.busy());
+        CHECK((step.action == RestartAction::Dropped && !r.busy()));
         r.ask(kClose, "overlay");
         CHECK(r.step(multiplayer, 0).action == RestartAction::Dropped);
         r.ask(kClose, "overlay");
@@ -2102,7 +2112,7 @@ int main(int argc, char** argv) {
 
         // A campaign: the game's Exit to Menu, then nothing while it runs.
         r.ask(kClose, "overlay");
-        CHECK(r.step(campaign, 0).action == RestartAction::Resign && r.busy());
+        CHECK((r.step(campaign, 0).action == RestartAction::Resign && r.busy()));
         CHECK(r.step(campaign, 0).action == RestartAction::None);
         // A later call while it is under way changes nothing.
         r.ask(0, "other");
@@ -2110,7 +2120,7 @@ int main(int argc, char** argv) {
         CHECK(r.step(loading, 1000).action == RestartAction::None);
         for (uint32_t i = 1; i < anvil_game::kRestartMenuFrames; ++i) CHECK(r.step(menu, 1000).action == RestartAction::None);
         step = r.step(menu, 1000);
-        CHECK(step.action == RestartAction::ApplicationFlags && step.caller == "overlay" && !r.busy());
+        CHECK((step.action == RestartAction::ApplicationFlags && step.caller == "overlay" && !r.busy()));
 
         // A frame off the main menu starts the count again.
         r.ask(kClose, "overlay");
@@ -2125,7 +2135,7 @@ int main(int argc, char** argv) {
         r.ask(kClose, "overlay");
         CHECK(r.step(campaign, 0).action == RestartAction::Resign);
         for (uint32_t i = 0; i < anvil_game::kRestartResignFrames; ++i) CHECK(r.step(campaign, 0).action == RestartAction::None);
-        CHECK(r.step(campaign, 0).action == RestartAction::ClearResign && !r.busy());
+        CHECK((r.step(campaign, 0).action == RestartAction::ClearResign && !r.busy()));
 
         // Another session, a session before the menu, no menu in time: dropped.
         RestartState other = campaign;
@@ -2152,7 +2162,8 @@ int main(int argc, char** argv) {
         CHECK(!r.busy());
     });
 
-    run("anvil-game.commands: the rules, with a fake game", [] {
+    co_yield "anvil-game.commands: the rules, with a fake game";
+    anvil_test::guarded([] {
         FakeCommands game;
         anvil_game::CommandPoster poster;
         const auto* self = reinterpret_cast<const AnvilPlugin*>(&game);
@@ -2179,17 +2190,17 @@ int main(int argc, char** argv) {
         // Start over a mixed selection: only the idle army; stop: only the drilling one.
         std::vector<AnvilGameUnitRef> both = {army, army2};
         AnvilGameCommand c = command(ANVIL_GAME_COMMAND_DRILL, ANVIL_GAME_COMMAND_START, both);
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1 && out.refused == 0 &&
-              out.size == sizeof(out));
-        CHECK((game.made == std::vector<std::string>{"drill 1002"}) && (game.submitted == std::vector<int>{0}));
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1 && out.refused == 0 &&
+              out.size == sizeof(out)));
+        CHECK(((game.made == std::vector<std::string>{"drill 1002"}) && (game.submitted == std::vector<int>{0})));
         c.flags = 0;
-        CHECK(poster.post(game, self, &c, nullptr) == ANVIL_OK && game.made.back() == "drill 1001");
+        CHECK((poster.post(game, self, &c, nullptr) == ANVIL_OK && game.made.back() == "drill 1001"));
         // A caller built against a shorter result gets only that much.
         AnvilGameCommandResult shorter{};
         shorter.size = offsetof(AnvilGameCommandResult, skipped);
         shorter.skipped = 77;
-        CHECK(poster.post(game, self, &c, &shorter) == ANVIL_OK && shorter.posted == 1 && shorter.skipped == 77 &&
-              shorter.size == offsetof(AnvilGameCommandResult, skipped));
+        CHECK((poster.post(game, self, &c, &shorter) == ANVIL_OK && shorter.posted == 1 && shorter.skipped == 77 &&
+              shorter.size == offsetof(AnvilGameCommandResult, skipped)));
         // A caller built against a longer one: its size comes back as what was written.
         struct Newer {
             AnvilGameCommandResult known;
@@ -2197,16 +2208,16 @@ int main(int argc, char** argv) {
         } newer{};
         newer.known.size = sizeof(newer);
         newer.later = 77;
-        CHECK(poster.post(game, self, &c, &newer.known) == ANVIL_OK && newer.known.posted == 1 &&
-              newer.known.size == sizeof(AnvilGameCommandResult) && newer.later == 77);
+        CHECK((poster.post(game, self, &c, &newer.known) == ANVIL_OK && newer.known.posted == 1 &&
+              newer.known.size == sizeof(AnvilGameCommandResult) && newer.later == 77));
 
         // Split: half, rounded up; merge: the units in one province, into the first.
         std::vector<AnvilGameUnitRef> one = {army};
         c = command(ANVIL_GAME_COMMAND_SPLIT, 0, one);
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && game.made.back() == "split 1001 2");
-        CHECK(anvil_game::split_count(2) == 1 && anvil_game::split_count(3) == 2 && anvil_game::split_count(40) == 20);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && game.made.back() == "split 1001 2"));
+        CHECK((anvil_game::split_count(2) == 1 && anvil_game::split_count(3) == 2 && anvil_game::split_count(40) == 20));
         c = command(ANVIL_GAME_COMMAND_MERGE, 0, both);
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && game.made.back() == "merge 1001 1002");
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && game.made.back() == "merge 1001 1002"));
 
         // Nothing posted for a bad call.
         const size_t made = game.made.size();
@@ -2263,21 +2274,21 @@ int main(int argc, char** argv) {
         // A type this build lacks; the others still work.
         game.absent = ANVIL_GAME_COMMAND_SPLIT;
         CHECK(refused(command(ANVIL_GAME_COMMAND_SPLIT, 0, one), ANVIL_ERROR_NOT_DECLARED));
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1));
         game.absent = 0;
         CHECK(game.made.size() == made + 1);
 
         // A refused post is freed, once, and counted.
         game.take = false;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1 &&
-              game.destroyed.size() == 1 && game.destroyed[0] == static_cast<int>(game.made.size()) - 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1 &&
+              game.destroyed.size() == 1 && game.destroyed[0] == static_cast<int>(game.made.size()) - 1));
         game.take = true;
         // No memory: what was posted before stays posted, and is told.
         game.memory = 1;
         list = {army, {4, {"RUS"}, ANVIL_GAME_UNIT_ARMY}};
         game.units[4] = {0x1004, 4, ANVIL_GAME_UNIT_ARMY, 1, true, 2};
         AnvilGameCommand two = command(ANVIL_GAME_COMMAND_DRILL, 0, list);
-        CHECK(poster.post(game, self, &two, &out) == ANVIL_ERROR_OUT_OF_MEMORY && out.posted == 1);
+        CHECK((poster.post(game, self, &two, &out) == ANVIL_ERROR_OUT_OF_MEMORY && out.posted == 1));
         game.memory = -1;
 
         // 256 commands a frame for every caller together, then the next frame.
@@ -2288,14 +2299,15 @@ int main(int argc, char** argv) {
         }
         game.frame_number = 50;
         c = command(ANVIL_GAME_COMMAND_DRILL, 0, drilling);
-        for (int i = 0; i < 4; ++i) CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 64);
+        for (int i = 0; i < 4; ++i) CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 64));
         const size_t full = game.made.size();
-        CHECK(refused(command(ANVIL_GAME_COMMAND_SPLIT, 0, one), ANVIL_ERROR_LIMIT) && game.made.size() == full);
+        CHECK((refused(command(ANVIL_GAME_COMMAND_SPLIT, 0, one), ANVIL_ERROR_LIMIT) && game.made.size() == full));
         game.frame_number = 51;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 64);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 64));
     });
 
-    run("anvil-game.commands: the game speed, with a fake game (version 3)", [] {
+    co_yield "anvil-game.commands: the game speed, with a fake game (version 3)";
+    anvil_test::guarded([] {
         FakeCommands game;
         anvil_game::CommandPoster poster;
         const auto* self = reinterpret_cast<const AnvilPlugin*>(&game);
@@ -2306,23 +2318,23 @@ int main(int argc, char** argv) {
         AnvilGameCommandResult out{};
         out.size = sizeof(out);
         // From 3 to 5: two steps up, each its own command, as two clicks on +.
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 0 && out.refused == 0);
-        CHECK((game.made == std::vector<std::string>{"speed up", "speed up"}) && game.submitted.size() == 2);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 0 && out.refused == 0));
+        CHECK(((game.made == std::vector<std::string>{"speed up", "speed up"}) && game.submitted.size() == 2));
         // Down to 1: two steps down from 3 (the fake keeps its speed: the game changes it when it runs them).
         c.speed = 1;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2);
-        CHECK(game.made.size() == 4 && game.made[2] == "speed down" && game.made[3] == "speed down");
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2));
+        CHECK((game.made.size() == 4 && game.made[2] == "speed down" && game.made[3] == "speed down"));
         // At the speed already: skipped, nothing made.
         c.speed = 3;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.skipped == 1 && game.made.size() == 4);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.skipped == 1 && game.made.size() == 4));
         // The buttons would do nothing (the in-game menu, or a multiplayer client): refused, nothing made.
         game.buttons_act = false;
         c.speed = 4;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1 && game.made.size() == 4);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1 && game.made.size() == 4));
         game.buttons_act = true;
         // The session refuses a step: freed, counted.
         game.take = false;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1));
         CHECK(game.destroyed == std::vector<int>{4});
         game.take = true;
         // Arguments: a speed outside 1 .. 5, flags, units, a caller of version 2 (size without `speed`).
@@ -2368,7 +2380,8 @@ int main(int argc, char** argv) {
         CHECK(posted == 256);
     });
 
-    run("anvil-game.commands: exploring and moving, with a fake game (version 3)", [] {
+    co_yield "anvil-game.commands: exploring and moving, with a fake game (version 3)";
+    anvil_test::guarded([] {
         FakeCommands game;
         anvil_game::CommandPoster poster;
         const auto* self = reinterpret_cast<const AnvilPlugin*>(&game);
@@ -2391,25 +2404,25 @@ int main(int argc, char** argv) {
         // Land: the army that does not explore gets the button's command, aimed at its province.
         AnvilGameCommand c = command(ANVIL_GAME_COMMAND_EXPLORE, armies);
         c.explore = ANVIL_GAME_EXPLORE_LAND;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1));
         CHECK(game.made == std::vector<std::string>{"explore 1001 1 33"});
         // Circumnavigation: the fleet not on one.
         c = command(ANVIL_GAME_COMMAND_EXPLORE, navies);
         c.explore = ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1));
         CHECK(game.made.back() == "explore 1003 4 0");
         // Stop: only the units that explore, each with the game's stop-mission command (the
         // explore command's own check refuses mission 0, anvil#787), asked first as a move is.
         std::vector<AnvilGameUnitRef> all = {armies[0], armies[1], navies[0], navies[1]};
         c = command(ANVIL_GAME_COMMAND_EXPLORE, all);
         c.explore = ANVIL_GAME_EXPLORE_STOP;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 2 && out.refused == 0);
-        CHECK(game.made.size() == 4 && game.made[2] == "stop 1002" && game.made[3] == "stop 1004");
-        CHECK(game.submitted.size() == 4 && game.submitted[3] == 3);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 2 && out.refused == 0));
+        CHECK((game.made.size() == 4 && game.made[2] == "stop 1002" && game.made[3] == "stop 1004"));
+        CHECK((game.submitted.size() == 4 && game.submitted[3] == 3));
         // One the game's check refuses (a fleet whose exploration cannot be cancelled): freed, not posted.
         game.invalid = {"stop 1004"};
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.refused == 1 && out.skipped == 2);
-        CHECK(game.made.size() == 6 && game.destroyed == std::vector<int>{5} && game.submitted.back() == 4);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.refused == 1 && out.skipped == 2));
+        CHECK((game.made.size() == 6 && game.destroyed == std::vector<int>{5} && game.submitted.back() == 4));
         game.invalid.clear();
         // Wrong kinds and values: nothing made.
         const auto refused = [&](AnvilGameCommand bad, AnvilResult expected) {
@@ -2422,7 +2435,7 @@ int main(int argc, char** argv) {
         game.stop_present = true;
         // Running out of memory while building one: nothing more is built.
         game.memory = 0;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_ERROR_OUT_OF_MEMORY && out.posted == 0);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_ERROR_OUT_OF_MEMORY && out.posted == 0));
         game.memory = -1;
         c = command(ANVIL_GAME_COMMAND_EXPLORE, navies);
         c.explore = ANVIL_GAME_EXPLORE_LAND;
@@ -2445,20 +2458,20 @@ int main(int argc, char** argv) {
         const size_t before = game.made.size();
         c = command(ANVIL_GAME_COMMAND_MOVE, all);
         c.province = 50;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 4 && out.skipped == 0 && out.refused == 0);
-        CHECK(game.made.size() == before + 4 && game.made[before] == "move 1001 50" && game.made[before + 3] == "move 1004 50");
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 4 && out.skipped == 0 && out.refused == 0));
+        CHECK((game.made.size() == before + 4 && game.made[before] == "move 1001 50" && game.made[before + 3] == "move 1004 50"));
         c = command(ANVIL_GAME_COMMAND_MOVE, armies);
         c.province = 51;
         c.flags = ANVIL_GAME_COMMAND_QUEUE;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2));
         CHECK(game.made.back() == "move 1002 51 queue");
         // A move the command's IsValid refuses is freed and counted, not posted.
         game.illegal = {52};
         c.province = 52;
         const size_t submitted = game.submitted.size();
         const size_t destroyed = game.destroyed.size();
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 2);
-        CHECK(game.submitted.size() == submitted && game.destroyed.size() == destroyed + 2);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 2));
+        CHECK((game.submitted.size() == submitted && game.destroyed.size() == destroyed + 2));
         c.province = 0;
         CHECK(refused(c, ANVIL_ERROR_INVALID_ARGUMENT));
         // A province the map does not have (a mod's 5075 on a 4942-province map): the game
@@ -2468,7 +2481,7 @@ int main(int argc, char** argv) {
             CHECK(refused(c, ANVIL_ERROR_NOT_FOUND));
         }
         c.province = 4941;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2));
         c.province = 53;
         c.flags = ANVIL_GAME_COMMAND_START;
         CHECK(refused(c, ANVIL_ERROR_INVALID_ARGUMENT));
@@ -2485,7 +2498,8 @@ int main(int argc, char** argv) {
         CHECK(refused(c, ANVIL_ERROR_NOT_FOUND));
     });
 
-    run("anvil-game.commands: a fleet's sea and coast exploration of a listed region (1.29.0)", [] {
+    co_yield "anvil-game.commands: a fleet's sea and coast exploration of a listed region (1.29.0)";
+    anvil_test::guarded([] {
         FakeCommands game;
         anvil_game::CommandPoster poster;
         const auto* self = reinterpret_cast<const AnvilPlugin*>(&game);
@@ -2514,16 +2528,16 @@ int main(int argc, char** argv) {
         // A region both fleets list: one command each, the region as the target; the
         // fleet that explores already gets it too (the game replaces its mission).
         AnvilGameCommand c = command(navies, ANVIL_GAME_EXPLORE_COAST, 85);
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 0 && out.refused == 0);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.skipped == 0 && out.refused == 0));
         CHECK((game.made == std::vector<std::string>{"explore 1003 3 85", "explore 1004 3 85"}));
         CHECK((game.region_reads == std::vector<uint64_t>{3, 4}));
         // The sea list is its own.
         c = command(one, ANVIL_GAME_EXPLORE_SEA, 82);
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1));
         CHECK(game.made.back() == "explore 1003 2 82");
         // Refused by the session: freed, as for the other types.
         game.take = false;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1));
         CHECK(game.destroyed.size() == 1);
         game.take = true;
 
@@ -2558,7 +2572,7 @@ int main(int argc, char** argv) {
         std::vector<AnvilGameUnitRef> other = {navies[1]};
         bad = command(other, ANVIL_GAME_EXPLORE_STOP, 0);
         bad.size = offsetof(AnvilGameCommand, region);
-        CHECK(poster.post(game, self, &bad, &out) == ANVIL_OK && out.posted == 1);
+        CHECK((poster.post(game, self, &bad, &out) == ANVIL_OK && out.posted == 1));
         // A build without the region read, or without EXPLORE: not declared, nothing read.
         const size_t reads = game.region_reads.size();
         game.regions_present = false;
@@ -2569,7 +2583,8 @@ int main(int argc, char** argv) {
         CHECK(game.region_reads.size() == reads);
     });
 
-    run("anvil-game.commands: siege and rebel suppression by area, with a fake game (version 3)", [] {
+    co_yield "anvil-game.commands: siege and rebel suppression by area, with a fake game (version 3)";
+    anvil_test::guarded([] {
         FakeCommands game;
         anvil_game::CommandPoster poster;
         const auto* self = reinterpret_cast<const AnvilPlugin*>(&game);
@@ -2587,14 +2602,14 @@ int main(int argc, char** argv) {
         AnvilGameCommandResult out{};
         out.size = sizeof(out);
         // Each army's click on the area of province 34; the game posts.
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.refused == 0);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 2 && out.refused == 0));
         CHECK((game.toggled == std::vector<std::string>{"siege 1001 a34", "siege 1002 a34"}));
-        CHECK(game.made.empty() && game.submitted.empty());  // the game's function builds and posts them
+        CHECK((game.made.empty() && game.submitted.empty()));  // the game's function builds and posts them
         // The game says no for an area: refused.
         game.refused_areas = {0xA33};
         c.type = ANVIL_GAME_COMMAND_SUPPRESS_AREA;
         c.province = 33;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 2);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 2));
         CHECK(game.toggled.back() == "suppress 1002 a33");
         // No area, a navy, flags, a short struct, an absent type: nothing toggled.
         const auto refused = [&](AnvilGameCommand bad, AnvilResult expected) {
@@ -2623,34 +2638,35 @@ int main(int argc, char** argv) {
         CHECK(refused(bad, ANVIL_ERROR_NOT_DECLARED));
     });
 
-    run("anvil-game: supports answers for this build's symbols (ADR 0024)", [] {
+    co_yield "anvil-game: supports answers for this build's symbols (ADR 0024)";
+    anvil_test::guarded([] {
         // The commands: a type under its own number, while this build declares it.
         FakeCommands game;
         for (uint32_t type = ANVIL_GAME_COMMANDS_CAN_DRILL; type <= ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA; ++type) {
             CHECK(anvil_game::command_supported(game, type));
         }
         // The fake declares any number; supports only knows the types.
-        CHECK(!anvil_game::command_supported(game, 0) && !anvil_game::command_supported(game, 10) &&
-              !anvil_game::command_supported(game, 0xFF) && !anvil_game::command_supported(game, 0x102));
+        CHECK((!anvil_game::command_supported(game, 0) && !anvil_game::command_supported(game, 10) &&
+              !anvil_game::command_supported(game, 0xFF) && !anvil_game::command_supported(game, 0x102)));
         game.absent = ANVIL_GAME_COMMAND_SIEGE_AREA;
-        CHECK(!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA) &&
-              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA));
+        CHECK((!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA) &&
+              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA)));
         // Sea and coast: EXPLORE and the region read.
-        CHECK(anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
-              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST));
+        CHECK((anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST)));
         game.regions_present = false;
-        CHECK(!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+        CHECK((!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
               !anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST) &&
-              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE));
+              anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE)));
         game.regions_present = true;
         game.absent = ANVIL_GAME_COMMAND_EXPLORE;
-        CHECK(!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
-              !anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST));
+        CHECK((!anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+              !anvil_game::command_supported(game, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST)));
 
         // The province flags: the world has them all, or is not there.
-        CHECK(anvil_game::province_flag_supported(ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) &&
+        CHECK((anvil_game::province_flag_supported(ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) &&
               anvil_game::province_flag_supported(ANVIL_GAME_WORLD_CAN_PROVINCE_STATE) &&
-              !anvil_game::province_flag_supported(0) && !anvil_game::province_flag_supported(5));
+              !anvil_game::province_flag_supported(0) && !anvil_game::province_flag_supported(5)));
 
         // The events: the session's own always, the others with their symbols.
         using anvil_game::event_supported;
@@ -2660,20 +2676,20 @@ int main(int argc, char** argv) {
                                  ANVIL_GAME_CAN_EVENT_YEAR}) {
             CHECK(event_supported(none, e));
         }
-        CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_OOS) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PLAYER) &&
-              !event_supported(none, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PENDING));
+        CHECK((!event_supported(none, ANVIL_GAME_CAN_EVENT_OOS) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PLAYER) &&
+              !event_supported(none, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PENDING)));
         CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER));
-        CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_SAVE) && !event_supported(none, ANVIL_GAME_CAN_EVENT_LOAD));
+        CHECK((!event_supported(none, ANVIL_GAME_CAN_EVENT_SAVE) && !event_supported(none, ANVIL_GAME_CAN_EVENT_LOAD)));
         CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_PEACE));
-        CHECK(!event_supported(none, 0) && !event_supported(none, 16));
+        CHECK((!event_supported(none, 0) && !event_supported(none, 16)));
         // The save and load hooks, each on its own.
         anvil_game::EventSymbols hooks;
         hooks.saves = true;
-        CHECK(event_supported(hooks, ANVIL_GAME_CAN_EVENT_SAVE) && !event_supported(hooks, ANVIL_GAME_CAN_EVENT_LOAD));
+        CHECK((event_supported(hooks, ANVIL_GAME_CAN_EVENT_SAVE) && !event_supported(hooks, ANVIL_GAME_CAN_EVENT_LOAD)));
         hooks.saves = false;
         hooks.loads = true;
-        CHECK(!event_supported(hooks, ANVIL_GAME_CAN_EVENT_SAVE) && event_supported(hooks, ANVIL_GAME_CAN_EVENT_LOAD) &&
-              !event_supported(hooks, ANVIL_GAME_CAN_EVENT_PLAYER));
+        CHECK((!event_supported(hooks, ANVIL_GAME_CAN_EVENT_SAVE) && event_supported(hooks, ANVIL_GAME_CAN_EVENT_LOAD) &&
+              !event_supported(hooks, ANVIL_GAME_CAN_EVENT_PLAYER)));
         // The peace hook tells only with the world, whose tags and wars it reads.
         hooks.peace = true;
         CHECK(!event_supported(hooks, ANVIL_GAME_CAN_EVENT_PEACE));
@@ -2681,19 +2697,20 @@ int main(int argc, char** argv) {
         CHECK(event_supported(hooks, ANVIL_GAME_CAN_EVENT_PEACE));
         anvil_game::EventSymbols world;
         world.world = true;
-        CHECK(event_supported(world, ANVIL_GAME_CAN_EVENT_PLAYER) && event_supported(world, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER) &&
+        CHECK((event_supported(world, ANVIL_GAME_CAN_EVENT_PLAYER) && event_supported(world, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER) &&
               !event_supported(world, ANVIL_GAME_CAN_EVENT_WAR) &&
-              !event_supported(world, ANVIL_GAME_CAN_EVENT_PENDING) && !event_supported(world, ANVIL_GAME_CAN_EVENT_OOS));
+              !event_supported(world, ANVIL_GAME_CAN_EVENT_PENDING) && !event_supported(world, ANVIL_GAME_CAN_EVENT_OOS)));
         // A war list or a pending list without the world publishes nothing.
         anvil_game::EventSymbols lists;
         lists.wars = lists.pending = true;
-        CHECK(!event_supported(lists, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(lists, ANVIL_GAME_CAN_EVENT_PENDING));
+        CHECK((!event_supported(lists, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(lists, ANVIL_GAME_CAN_EVENT_PENDING)));
         lists.world = lists.oos = true;
-        CHECK(event_supported(lists, ANVIL_GAME_CAN_EVENT_WAR) && event_supported(lists, ANVIL_GAME_CAN_EVENT_PENDING) &&
-              event_supported(lists, ANVIL_GAME_CAN_EVENT_OOS));
+        CHECK((event_supported(lists, ANVIL_GAME_CAN_EVENT_WAR) && event_supported(lists, ANVIL_GAME_CAN_EVENT_PENDING) &&
+              event_supported(lists, ANVIL_GAME_CAN_EVENT_OOS)));
     });
 
-    run("anvil-game.commands: choosing an event option, with a fake game", [] {
+    co_yield "anvil-game.commands: choosing an event option, with a fake game";
+    anvil_test::guarded([] {
         FakeCommands game;
         anvil_game::CommandPoster poster;
         const auto* self = reinterpret_cast<const AnvilPlugin*>(&game);
@@ -2705,10 +2722,10 @@ int main(int argc, char** argv) {
         c.pending_event_id = 41;
         AnvilGameCommandResult out{};
         out.size = sizeof(out);
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 0 && out.refused == 0);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 0 && out.refused == 0));
         CHECK((game.chosen == std::vector<std::string>{"41 0"}));
         // The same frame again: the window is there, already chosen.
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.skipped == 1 && game.chosen.size() == 1);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.posted == 0 && out.skipped == 1 && game.chosen.size() == 1));
         game.windows[41] = true;
         c.option_index = 1;
         CHECK(poster.post(game, self, &c, &out) == ANVIL_ERROR_INVALID_ARGUMENT);  // no button
@@ -2722,8 +2739,8 @@ int main(int argc, char** argv) {
         c.pending_event_id = 41;
         // The post's conditions fail: refused, the window left alone.
         game.post_ok = false;
-        CHECK(poster.post(game, self, &c, &out) == ANVIL_OK && out.refused == 1 && out.posted == 0 && game.chosen.size() == 1 &&
-              game.windows[41]);
+        CHECK((poster.post(game, self, &c, &out) == ANVIL_OK && out.refused == 1 && out.posted == 0 && game.chosen.size() == 1 &&
+              game.windows[41]));
         game.post_ok = true;
         // Bad calls: units, flags, a version 1 size; the moment and the build.
         AnvilGameUnitRef unit = {1, {"RUS"}, ANVIL_GAME_UNIT_ARMY};
@@ -2754,7 +2771,7 @@ int main(int argc, char** argv) {
         v1.type = ANVIL_GAME_COMMAND_DRILL;
         v1.count = 1;
         v1.units = &unit;
-        CHECK(poster.post(game, self, &v1, &out) == ANVIL_OK && out.posted == 1);
+        CHECK((poster.post(game, self, &v1, &out) == ANVIL_OK && out.posted == 1));
     });
 
     // As in the game, the image, the host and the policy outlive the plugin
@@ -2794,10 +2811,11 @@ int main(int argc, char** argv) {
     AnvilPlugin* plugin = nullptr;
     const AnvilGameService* service = nullptr;
 
-    run("anvil-game: symbols verify and the plugin loads", [&] {
+    co_yield "anvil-game: symbols verify and the plugin loads";
+    anvil_test::guarded([&] {
         const auto dir = plugins_dir / ANVIL_GAME_ID;
         const auto parsed = load_manifest(dir);
-        CHECK(parsed.manifest && parsed.manifest->phase == Phase::Early && !parsed.manifest->affects_gameplay);
+        CHECK((parsed.manifest && parsed.manifest->phase == Phase::Early && !parsed.manifest->affects_gameplay));
         if (!parsed.manifest) return;
         // The map camera's constants, read at load: where camera_key_speed and
         // camera_frame_time_cap point on Steam, with the game's values.
@@ -2833,14 +2851,14 @@ int main(int argc, char** argv) {
         CHECK(changes.chain_at(image.address(0x976730)) == std::vector<OwnerId>{p->owner});
         plugin = p;
         service = static_cast<const AnvilGameService*>(bus.get_service(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION));
-        CHECK(service != nullptr && service->size == sizeof(AnvilGameService) && ANVIL_GAME_HAS(service, date) &&
-              ANVIL_GAME_HAS(service, main_menu));
+        CHECK((service != nullptr && service->size == sizeof(AnvilGameService) && ANVIL_GAME_HAS(service, date) &&
+              ANVIL_GAME_HAS(service, main_menu)));
         // This build has the symbols of every event (ADR 0024); numbers past the list are no.
         if (service != nullptr) {
             for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_PEACE; ++e) {
                 CHECK(ANVIL_GAME_SUPPORTS(service, e));
             }
-            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PEACE + 1));
+            CHECK((!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PEACE + 1)));
             // A caller built before the rule sees a table without it.
             AnvilGameService older = *service;
             older.size = static_cast<uint32_t>(offsetof(AnvilGameService, supports));
@@ -2857,35 +2875,37 @@ int main(int argc, char** argv) {
     });
     if (plugin == nullptr || service == nullptr) {
         for (const auto& l : log) std::printf("    log: %s\n", l.c_str());
-        std::printf("%d checks, %d failed\n", g_checks, g_failures);
-        return 1;
+        co_return 1;
     }
 
-    run("anvil-game: frames before readiness, nested frames, other threads", [&] {
-        CHECK(service->ready() == 0 && service->main_thread_id() == 0 && service->frame_number() == 0);
+    co_yield "anvil-game: frames before readiness, nested frames, other threads";
+    anvil_test::guarded([&] {
+        CHECK((service->ready() == 0 && service->main_thread_id() == 0 && service->frame_number() == 0));
         // A nested frame (outer = 0) runs the game's frame and nothing else.
-        CHECK(frame(game.app, 0) == 0 && game.frame_counter() == 1 && heard.events.empty() &&
-              service->main_thread_id() == 0);
+        CHECK((frame(game.app, 0) == 0 && game.frame_counter() == 1 && heard.events.empty() &&
+              service->main_thread_id() == 0));
         // The first outer frame names the main thread.
         frame(game.app, 1);
-        CHECK(game.frame_counter() == 2 && service->main_thread_id() == GetCurrentThreadId());
-        CHECK(heard.events == std::vector<std::string>{"frame 2"} && service->frame_number() == 2 && service->ready() == 0);
+        CHECK((game.frame_counter() == 2 && service->main_thread_id() == GetCurrentThreadId()));
+        CHECK((heard.events == std::vector<std::string>{"frame 2"} && service->frame_number() == 2 && service->ready() == 0));
         // An outer frame on another thread is passed on, unreported.
         std::thread([&] { frame(game.app, 1); }).join();
-        CHECK(game.frame_counter() == 3 && heard.events.size() == 1);
+        CHECK((game.frame_counter() == 3 && heard.events.size() == 1));
     });
 
-    run("anvil-game: readiness once, from the game's ready flag", [&] {
+    co_yield "anvil-game: readiness once, from the game's ready flag";
+    anvil_test::guarded([&] {
         *ready_flag = 1;
         frame(game.app, 1);
         frame(game.app, 1);
         CHECK((heard.events == std::vector<std::string>{"frame 2", "ready", "frame 4", "frame 5"}));
-        CHECK(service->ready() == 1 && contains(log, "anvil-game: game ready (frame 4)"));
+        CHECK((service->ready() == 1 && contains(log, "anvil-game: game ready (frame 4)")));
         CHECK(std::all_of(heard.threads.begin(), heard.threads.end(),
                           [](uint32_t t) { return t == GetCurrentThreadId(); }));
     });
 
-    run("anvil-game: work runs on the main thread after the next frame, before its event", [&] {
+    co_yield "anvil-game: work runs on the main thread after the next frame, before its event";
+    anvil_test::guarded([&] {
         static std::vector<std::string>* events = &heard.events;
         static std::atomic<uint32_t> ran_on{0};
         heard.events.clear();
@@ -2898,7 +2918,7 @@ int main(int argc, char** argv) {
         CHECK(service->run_on_main_thread(nullptr, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
         CHECK(heard.events.empty());
         frame(game.app, 1);
-        CHECK((heard.events == std::vector<std::string>{"work a", "frame 6"}) && ran_on == GetCurrentThreadId());
+        CHECK(((heard.events == std::vector<std::string>{"work a", "frame 6"}) && ran_on == GetCurrentThreadId()));
         // Quitting: no work, no events.
         service->run_on_main_thread([](void*) { events->push_back("late work"); }, nullptr);
         game.app[0x2F8] = 1;
@@ -2906,7 +2926,7 @@ int main(int argc, char** argv) {
         game.app[0x2F8] = 0;
         game.app[0x83] = 1;
         frame(game.app, 1);
-        CHECK(heard.events.size() == 2 && game.frame_counter() == 8);
+        CHECK((heard.events.size() == 2 && game.frame_counter() == 8));
         game.app[0x83] = 0;
         frame(game.app, 1);
         CHECK((heard.events == std::vector<std::string>{"work a", "frame 6", "late work", "frame 9"}));
@@ -2920,7 +2940,8 @@ int main(int argc, char** argv) {
         CHECK(changes.patch_bytes(gp, target, patch, 1) == ChangeStatus::Ok);
     }
 
-    run("anvil-game: sessions from the game root; the policy suspends in ironman and multiplayer", [&] {
+    co_yield "anvil-game: sessions from the game root; the policy suspends in ironman and multiplayer";
+    anvil_test::guarded([&] {
         heard.events.clear();
         // No root yet, then a root with a menu session (another class).
         frame(game.app, 1);
@@ -2931,8 +2952,8 @@ int main(int argc, char** argv) {
         game.set_session(menu_session);
         frame(game.app, 1);
         AnvilGameDate d{};
-        CHECK(service->session(nullptr) == 0 && heard.events.size() == 2);
-        CHECK(service->date(&d) == 0 && d.size == 0 && service->date(nullptr) == 0);  // the main menu
+        CHECK((service->session(nullptr) == 0 && heard.events.size() == 2));
+        CHECK((service->date(&d) == 0 && d.size == 0 && service->date(nullptr) == 0));  // the main menu
 
         // A game session: the class's vtable, a speed object, a date.
         const uintptr_t vtable = image.address(0x1CB8460);
@@ -2946,11 +2967,11 @@ int main(int argc, char** argv) {
         game.set_date(58'860'240);  // 17 March 1719
         frame(game.app, 1);
         AnvilGameSession s{};
-        CHECK(service->session(&s) == 1 && s.number == 1 && s.ironman == 0 && s.multiplayer == 0);
-        CHECK(service->date(&d) == 1 && d.size == sizeof(AnvilGameDate) && d.year == 1719 && d.month == 3 &&
-              d.day == 17 && d.session == 1 && service->date(nullptr) == 1);
-        CHECK(heard.events[3] == "session started 1 im=0 mp=0" && heard.events[4] == "frame 13");
-        CHECK(image.base[0x205000] == 0x90 && !changes.suspended(gp));
+        CHECK((service->session(&s) == 1 && s.number == 1 && s.ironman == 0 && s.multiplayer == 0));
+        CHECK((service->date(&d) == 1 && d.size == sizeof(AnvilGameDate) && d.year == 1719 && d.month == 3 &&
+              d.day == 17 && d.session == 1 && service->date(nullptr) == 1));
+        CHECK((heard.events[3] == "session started 1 im=0 mp=0" && heard.events[4] == "frame 13"));
+        CHECK((image.base[0x205000] == 0x90 && !changes.suspended(gp)));
 
         // The player loads an ironman save: the old session ends, the new one starts, gp goes.
         alignas(16) static uint8_t second[0x420] = {};
@@ -2961,28 +2982,29 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         CHECK((heard.events == std::vector<std::string>{"session ended 1 im=0 mp=0", "session started 2 im=1 mp=0",
                                                         "frame 14"}));
-        CHECK(changes.suspended(gp) && image.base[0x205000] != 0x90 && policy.suspended(gp));
+        CHECK((changes.suspended(gp) && image.base[0x205000] != 0x90 && policy.suspended(gp)));
         CHECK(contains(log, "anvil: game session started (ironman): 1 gameplay plugin(s) or module(s) suspended, "
                             "0 allowed by the player"));
-        CHECK(service->date(&d) == 1 && d.year == 1719 && d.day == 17 && d.session == 2);
+        CHECK((service->date(&d) == 1 && d.year == 1719 && d.day == 17 && d.session == 2));
 
         // Multiplayer as well (the game's own check through vtable slot 0x318).
         g_multiplayer = true;
         heard.events.clear();
         frame(game.app, 1);
-        CHECK(heard.events[1] == "session started 3 im=1 mp=1" && changes.suspended(gp));
+        CHECK((heard.events[1] == "session started 3 im=1 mp=1" && changes.suspended(gp)));
 
         // Back to the menu: the session ends and gp comes back.
         game.set_session(menu_session);
         heard.events.clear();
         frame(game.app, 1);
         CHECK((heard.events == std::vector<std::string>{"session ended 3 im=1 mp=1", "frame 16"}));
-        CHECK(!changes.suspended(gp) && image.base[0x205000] == 0x90 && service->session(&s) == 0);
+        CHECK((!changes.suspended(gp) && image.base[0x205000] == 0x90 && service->session(&s) == 0));
         CHECK(service->date(&d) == 0);
         CHECK(contains(log, "anvil-game: session 3 ended (ironman, multiplayer)"));
     });
 
-    run("anvil-game: a fault while reading the session changes nothing", [&] {
+    co_yield "anvil-game: a fault while reading the session changes nothing";
+    anvil_test::guarded([&] {
         game.set_session(game.session);
         g_multiplayer = false;
         game.root[0x24D0] = 0;
@@ -2992,13 +3014,14 @@ int main(int argc, char** argv) {
         // A session pointer into reserved, uncommitted memory of the image.
         game.set_session(image.base + 0x10000);
         frame(game.app, 1);
-        CHECK(service->session(nullptr) == 1 && (heard.events == std::vector<std::string>{"frame 18"}));
+        CHECK((service->session(nullptr) == 1 && (heard.events == std::vector<std::string>{"frame 18"})));
         AnvilGameDate d{};
-        CHECK(service->date(&d) == 1 && d.day == 17 && d.session == 4);  // the last date read
+        CHECK((service->date(&d) == 1 && d.day == 17 && d.session == 4));  // the last date read
         game.set_session(game.session);
     });
 
-    run("anvil-game: a save loaded from the game menu ends the session and starts the next", [&] {
+    co_yield "anvil-game: a save loaded from the game menu ends the session and starts the next";
+    anvil_test::guarded([&] {
         const auto set_session = reinterpret_cast<void (*)(void*, void*)>(image.address(0x756A30));
         // As in the game: inside one frame of the main loop the root's session is
         // taken out, the save is read and the same session object is put back
@@ -3013,61 +3036,62 @@ int main(int argc, char** argv) {
                 "session started " + std::to_string(ended + 1) + " im=" + std::to_string(ironman_after) + " mp=0"};
         };
         AnvilGameSession s{};
-        CHECK(service->session(&s) == 1 && s.ironman == 0 && !changes.suspended(gp));
+        CHECK((service->session(&s) == 1 && s.ironman == 0 && !changes.suspended(gp)));
 
         // A save of the same mode: the session events come, nothing to suspend.
         heard.events.clear();
         load_in_game();
         frame(game.app, 1);
-        CHECK(heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
-                                                     session_events(s.number, 0, 0).begin()));
-        CHECK(service->session(&s) == 1 && !changes.suspended(gp) && image.base[0x205000] == 0x90);
+        CHECK((heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
+                                                     session_events(s.number, 0, 0).begin())));
+        CHECK((service->session(&s) == 1 && !changes.suspended(gp) && image.base[0x205000] == 0x90));
         heard.events.clear();
         frame(game.app, 1);
         CHECK(heard.events.size() == 1);  // the next frame: no session event
 
         // Days pass inside game updates; the date shows each after the next frame.
         AnvilGameDate d{};
-        CHECK(service->date(&d) == 1 && d.session == s.number && d.day == 17);
+        CHECK((service->date(&d) == 1 && d.session == s.number && d.day == 17));
         for (int day = 1; day <= 3; ++day) {
             game.set_date(58'860'240 + day * 24);
             frame(game.app, 1);
         }
-        CHECK(service->date(&d) == 1 && d.year == 1719 && d.month == 3 && d.day == 20 && d.session == s.number);
+        CHECK((service->date(&d) == 1 && d.year == 1719 && d.month == 3 && d.day == 20 && d.session == s.number));
         game.set_date(58'860'240 + 15 * 24);  // 1 April, before the next frame: still 20 March
-        CHECK(service->date(&d) == 1 && d.month == 3 && d.day == 20);
+        CHECK((service->date(&d) == 1 && d.month == 3 && d.day == 20));
         frame(game.app, 1);
-        CHECK(service->date(&d) == 1 && d.month == 4 && d.day == 1);
+        CHECK((service->date(&d) == 1 && d.month == 4 && d.day == 1));
 
         // An ironman save: gp is suspended.
         heard.events.clear();
         load_in_game();
         game.root[0x24D0] = 1;
         frame(game.app, 1);
-        CHECK(heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
-                                                     session_events(s.number, 0, 1).begin()));
-        CHECK(service->session(&s) == 1 && changes.suspended(gp) && image.base[0x205000] != 0x90);
+        CHECK((heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
+                                                     session_events(s.number, 0, 1).begin())));
+        CHECK((service->session(&s) == 1 && changes.suspended(gp) && image.base[0x205000] != 0x90));
 
         // Another ironman save: gp stays suspended once both events are out.
         heard.events.clear();
         load_in_game();
         frame(game.app, 1);
-        CHECK(heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
-                                                     session_events(s.number, 1, 1).begin()));
-        CHECK(service->session(&s) == 1 && changes.suspended(gp) && policy.suspended(gp) &&
-              image.base[0x205000] != 0x90);
+        CHECK((heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
+                                                     session_events(s.number, 1, 1).begin())));
+        CHECK((service->session(&s) == 1 && changes.suspended(gp) && policy.suspended(gp) &&
+              image.base[0x205000] != 0x90));
 
         // Back to a normal save: gp comes back.
         heard.events.clear();
         load_in_game();
         game.root[0x24D0] = 0;
         frame(game.app, 1);
-        CHECK(heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
-                                                     session_events(s.number, 1, 0).begin()));
-        CHECK(service->session(&s) == 1 && !changes.suspended(gp) && image.base[0x205000] == 0x90);
+        CHECK((heard.events.size() == 3 && std::equal(heard.events.begin(), heard.events.begin() + 2,
+                                                     session_events(s.number, 1, 0).begin())));
+        CHECK((service->session(&s) == 1 && !changes.suspended(gp) && image.base[0x205000] == 0x90));
     });
 
-    run("anvil-game.save and .load: the game's own save and load, told after the outer frame", [&] {
+    co_yield "anvil-game.save and .load: the game's own save and load, told after the outer frame";
+    anvil_test::guarded([&] {
         const auto save = reinterpret_cast<int32_t (*)(const void*)>(image.address(0x5CBDE0));
         const auto load = reinterpret_cast<bool (*)(void*, void*)>(image.address(0x74B8A0));
         const auto set_session = reinterpret_cast<void (*)(void*, void*)>(image.address(0x756A30));
@@ -3093,8 +3117,8 @@ int main(int argc, char** argv) {
             for (const int at : on) params[0x20 + at] = 1;
         };
         AnvilGameSession s{};
-        CHECK(service->session(&s) == 1 && ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_SAVE) &&
-              ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_LOAD));
+        CHECK((service->session(&s) == 1 && ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_SAVE) &&
+              ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_LOAD)));
         const DWORD main_thread = GetCurrentThreadId();
 
         // An autosave: the game's function runs at once; the event comes after the outer
@@ -3104,10 +3128,10 @@ int main(int argc, char** argv) {
         flags({2, 5});  // compress, autosave
         g_fake_save_status = 0;
         const int saves = g_fake_saves;
-        CHECK(save(params) == 0 && g_fake_saves == saves + 1 && heard.events.empty());
+        CHECK((save(params) == 0 && g_fake_saves == saves + 1 && heard.events.empty()));
         frame(game.app, 1);
-        CHECK(heard.events.size() == 2 && heard.events[0] == "save 0 autosave flags=12 1719.4.1" &&
-              heard.events[1].rfind("frame ", 0) == 0);
+        CHECK((heard.events.size() == 2 && heard.events[0] == "save 0 autosave flags=12 1719.4.1" &&
+              heard.events[1].rfind("frame ", 0) == 0));
         heard.events.clear();
         frame(game.app, 1);
         CHECK(heard.events.size() == 1);  // told once
@@ -3125,8 +3149,8 @@ int main(int argc, char** argv) {
         g_fake_save_status = 0;
         CHECK(save(params) == 0);
         frame(game.app, 1);
-        CHECK(heard.events.size() == 3 && heard.events[0] == "save 2 Moskovskoe tsarstvo \xC3\xA9 1720 flags=19 1719.4.1" &&
-              heard.events[1] == "save 0 second flags=0 1719.4.1");
+        CHECK((heard.events.size() == 3 && heard.events[0] == "save 2 Moskovskoe tsarstvo \xC3\xA9 1720 flags=19 1719.4.1" &&
+              heard.events[1] == "save 0 second flags=0 1719.4.1"));
 
         // A name the hook cannot read (its pointer in the null page): the game still saves,
         // nobody is told.
@@ -3137,7 +3161,7 @@ int main(int argc, char** argv) {
         bad.text.pointer = reinterpret_cast<char*>(uintptr_t{0x10});
         std::memcpy(params, &bad, sizeof bad);
         const int before = g_fake_saves;
-        CHECK(save(params) == 0 && g_fake_saves == before + 1);
+        CHECK((save(params) == 0 && g_fake_saves == before + 1));
         frame(game.app, 1);
         CHECK(heard.events.size() == 1);
 
@@ -3147,8 +3171,8 @@ int main(int argc, char** argv) {
         put_name(params, "elsewhere");
         std::thread([&] { CHECK(save(params) == 0); }).join();
         frame(game.app, 1);
-        CHECK(heard.events.size() == 2 && heard.events[0] == "save 0 elsewhere flags=0 1719.4.1" &&
-              heard.threads[0] == main_thread);
+        CHECK((heard.events.size() == 2 && heard.events[0] == "save 0 elsewhere flags=0 1719.4.1" &&
+              heard.threads[0] == main_thread));
 
         // A load, as the game loads from the menu: inside it the session is taken out and
         // put back five times; after the frame the load comes first, then the session's end
@@ -3166,9 +3190,9 @@ int main(int argc, char** argv) {
         heard.events.clear();
         CHECK(load(game.root, loader));
         frame(game.app, 1);
-        CHECK(heard.events.size() == 4 && heard.events[0] == "load 1 save games/mp_Russia1719_03_17.eu4" &&
+        CHECK((heard.events.size() == 4 && heard.events[0] == "load 1 save games/mp_Russia1719_03_17.eu4" &&
               heard.events[1] == "session ended " + std::to_string(s.number) + " im=0 mp=0" &&
-              heard.events[2] == "session started " + std::to_string(s.number + 1) + " im=0 mp=0");
+              heard.events[2] == "session started " + std::to_string(s.number + 1) + " im=0 mp=0"));
 
         // A load the game refuses: told, and no session event.
         g_fake_load_body = nullptr;
@@ -3176,7 +3200,7 @@ int main(int argc, char** argv) {
         heard.events.clear();
         CHECK(!load(game.root, loader));
         frame(game.app, 1);
-        CHECK(heard.events.size() == 2 && heard.events[0] == "load 0 save games/mp_Russia1719_03_17.eu4");
+        CHECK((heard.events.size() == 2 && heard.events[0] == "load 0 save games/mp_Russia1719_03_17.eu4"));
 
         // A loader without a file: the game's answer still goes back, nobody is told.
         alignas(8) static uint8_t empty_loader[0x30] = {};
@@ -3201,12 +3225,13 @@ int main(int argc, char** argv) {
         CHECK(heard.events.size() == 1);  // the work ran after the frame's events
         heard.events.clear();
         frame(game.app, 1);
-        CHECK(heard.events.size() == 4 && heard.events[0] == "load 1 save games/mp_Russia1719_03_17.eu4" &&
-              heard.events[1].rfind("session ended ", 0) == 0 && heard.events[2].rfind("session started ", 0) == 0);
+        CHECK((heard.events.size() == 4 && heard.events[0] == "load 1 save games/mp_Russia1719_03_17.eu4" &&
+              heard.events[1].rfind("session ended ", 0) == 0 && heard.events[2].rfind("session started ", 0) == 0));
         g_fake_load_body = nullptr;
     });
 
-    run("anvil-game: the main menu from the front end's state, not over a loading screen", [&] {
+    co_yield "anvil-game: the main menu from the front end's state, not over a loading screen";
+    anvil_test::guarded([&] {
         static const AnvilGameService* svc = service;
         static std::vector<int>* inside = new std::vector<int>;
         const uintptr_t vtable = image.address(0x1D5A8C8);
@@ -3216,8 +3241,8 @@ int main(int argc, char** argv) {
         game.set_session(game.frontend);
         heard.events.clear();
         frame(game.app, 1);
-        CHECK(heard.events.size() == 3 && heard.events[0].starts_with("session ended") && heard.events[1] == "main menu 1");
-        CHECK(service->main_menu() == 1 && contains(log, "anvil-game: main menu shown"));
+        CHECK((heard.events.size() == 3 && heard.events[0].starts_with("session ended") && heard.events[1] == "main menu 1"));
+        CHECK((service->main_menu() == 1 && contains(log, "anvil-game: main menu shown")));
         heard.events.clear();
         frame(game.app, 1);
         CHECK(heard.events.size() == 1);  // no change, no event
@@ -3228,13 +3253,13 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         frame(game.app, 0);
         g_inside_frame = nullptr;
-        CHECK((*inside == std::vector<int>{1, 0}) && service->main_menu() == 1);
+        CHECK(((*inside == std::vector<int>{1, 0}) && service->main_menu() == 1));
 
         // The nation selection (state 3), and back.
         heard.events.clear();
         game.set_front_end_state(3);
         frame(game.app, 1);
-        CHECK(heard.events.size() == 2 && heard.events[0] == "main menu 0" && service->main_menu() == 0);
+        CHECK((heard.events.size() == 2 && heard.events[0] == "main menu 0" && service->main_menu() == 0));
         CHECK(contains(log, "anvil-game: main menu left (front end state 3)"));
         game.set_front_end_state(0);
         frame(game.app, 1);
@@ -3243,7 +3268,7 @@ int main(int argc, char** argv) {
         // A front end that cannot be read is not the menu.
         game.set_session(image.base + 0x10000);
         frame(game.app, 1);
-        CHECK(service->main_menu() == 0 && contains(log, "anvil-game: main menu left (no front end)"));
+        CHECK((service->main_menu() == 0 && contains(log, "anvil-game: main menu left (no front end)")));
 
         // A game: the front end is not read at all.
         game.set_session(game.frontend);
@@ -3252,11 +3277,12 @@ int main(int argc, char** argv) {
         heard.events.clear();
         game.set_session(game.session);
         frame(game.app, 1);
-        CHECK(heard.events.size() == 3 && heard.events[0].starts_with("session started") && heard.events[1] == "main menu 0");
+        CHECK((heard.events.size() == 3 && heard.events[0].starts_with("session started") && heard.events[1] == "main menu 0"));
         CHECK(service->main_menu() == 0);
     });
 
-    run("anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)", [&] {
+    co_yield "anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)";
+    anvil_test::guarded([&] {
         CHECK(ANVIL_GAME_HAS(service, restart));
         if (!ANVIL_GAME_HAS(service, restart)) return;
         constexpr uint32_t kClose = ANVIL_GAME_RESTART_CLOSE_CAMPAIGN;
@@ -3265,12 +3291,12 @@ int main(int argc, char** argv) {
         game.set_session(game.session);
         frame(game.app, 1);
         AnvilGameSession s{};
-        CHECK(service->session(&s) == 1 && !s.multiplayer);
+        CHECK((service->session(&s) == 1 && !s.multiplayer));
         CHECK(service->restart(nullptr, 0) == ANVIL_ERROR_WRONG_PHASE);
         CHECK(service->restart(nullptr, 0x2) == ANVIL_ERROR_INVALID_ARGUMENT);
         CHECK(contains(log, "anvil-game: restart asked by an unknown caller: refused, a campaign runs, and closing it was not asked for"));
         frame(game.app, 1);
-        CHECK(game.session[0x12E9] == 0 && flags(0));
+        CHECK((game.session[0x12E9] == 0 && flags(0)));
 
         // Multiplayer: refused, also with the flag.
         g_multiplayer = true;
@@ -3285,7 +3311,7 @@ int main(int argc, char** argv) {
         CHECK(service->restart(nullptr, kClose) == ANVIL_OK);
         CHECK(game.session[0x12E9] == 0);  // only queued
         frame(game.app, 1);
-        CHECK(game.session[0x12E9] == 1 && flags(0));
+        CHECK((game.session[0x12E9] == 1 && flags(0)));
         CHECK(contains(log, "anvil-game: restart asked by an unknown caller: the game's Exit to Menu (session " +
                                 std::to_string(closed.number) + ")"));
 
@@ -3305,7 +3331,7 @@ int main(int argc, char** argv) {
         const uint64_t frames = game.frame_counter();
         const uint64_t published = service->frame_number();
         frame(game.app, 1);
-        CHECK(game.frame_counter() == frames + 1 && service->frame_number() == published);  // quitting: nothing runs
+        CHECK((game.frame_counter() == frames + 1 && service->frame_number() == published));  // quitting: nothing runs
         game.app[0x83] = game.app[0x84] = 0;
 
         // The nation selection: the flags in the next frame.
@@ -3313,13 +3339,14 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         CHECK(service->restart(nullptr, 0) == ANVIL_OK);
         frame(game.app, 1);
-        CHECK(flags(1) && contains(log, "anvil-game: restart asked by an unknown caller: application flags set (no session); the game quits and starts again"));
+        CHECK((flags(1) && contains(log, "anvil-game: restart asked by an unknown caller: application flags set (no session); the game quits and starts again")));
         game.app[0x83] = game.app[0x84] = 0;
         game.set_front_end_state(0);
         frame(game.app, 1);
     });
 
-    run("anvil-game: out of sync from the handler and the game-speed object", [&] {
+    co_yield "anvil-game: out of sync from the handler and the game-speed object";
+    anvil_test::guarded([&] {
         CHECK(ANVIL_GAME_HAS(service, out_of_sync));
         const auto oos_events = [&] {
             return std::count_if(heard.events.begin(), heard.events.end(), [](const std::string& e) { return e.starts_with("oos"); });
@@ -3339,12 +3366,12 @@ int main(int argc, char** argv) {
         const uintptr_t handler = reinterpret_cast<uintptr_t>(game.oos_handler);
         std::memcpy(game.session + 0x4D8, &handler, sizeof(handler));
         frame(game.app, 1);
-        CHECK(service->out_of_sync() == 0 && oos_events() == 0);
+        CHECK((service->out_of_sync() == 0 && oos_events() == 0));
 
         game.oos_handler[8] = 1;
         frame(game.app, 1);
         CHECK(service->out_of_sync() == ANVIL_GAME_OOS_DETECTED);
-        CHECK(contains(heard.events, "oos 0 to 1 in " + number) && oos_events() == 1);
+        CHECK((contains(heard.events, "oos 0 to 1 in " + number) && oos_events() == 1));
         CHECK(contains(log, "anvil-game: out of sync: detected true, paused false (session " + number + ")"));
         frame(game.app, 1);
         CHECK(oos_events() == 1);
@@ -3359,17 +3386,18 @@ int main(int argc, char** argv) {
         alignas(16) static uint8_t other_session[0x4E0] = {};
         game.set_session(other_session);
         frame(game.app, 1);
-        CHECK(service->out_of_sync() == 0 && service->session(nullptr) == 0 && oos_events() == 0);
+        CHECK((service->out_of_sync() == 0 && service->session(nullptr) == 0 && oos_events() == 0));
 
         game.oos_handler[8] = 0;
         game.speed[0x19] = 0;
         std::memset(game.session + 0x4D8, 0, sizeof(handler));
         game.set_session(game.session);
         frame(game.app, 1);
-        CHECK(service->session(nullptr) == 1 && service->out_of_sync() == 0);
+        CHECK((service->session(nullptr) == 1 && service->out_of_sync() == 0));
     });
 
-    run("anvil-game: the game's write folder from PhysFS, once it is set", [&] {
+    co_yield "anvil-game: the game's write folder from PhysFS, once it is set";
+    anvil_test::guarded([&] {
         CHECK(ANVIL_GAME_HAS(service, user_dir));
         if (!ANVIL_GAME_HAS(service, user_dir)) return;
         // PhysFS' call takes its state lock: a fault inside it goes on to the crash handler,
@@ -3395,14 +3423,14 @@ int main(int argc, char** argv) {
         g_write_dir_later = written.c_str();
         g_write_dir_switch = 1;
         CHECK(service->user_dir() == nullptr);
-        CHECK(g_write_dir == written.c_str() && g_write_dir_switch == -1);
+        CHECK((g_write_dir == written.c_str() && g_write_dir_switch == -1));
         // It got shorter: given at its copied length, not padded to the measured one (no NULs
         // after it, the trailing slash removed).
         g_write_dir_later = shorter.c_str();
         g_write_dir_switch = 1;
         const wchar_t* dir = service->user_dir();
-        CHECK(g_write_dir == shorter.c_str() && g_write_dir_switch == -1);
-        CHECK(dir != nullptr && std::wstring(dir) == L"C:\\Users\\Zo\u00EB\\Documents\\Paradox Interactive\\" + std::wstring(1100, L'd'));
+        CHECK((g_write_dir == shorter.c_str() && g_write_dir_switch == -1));
+        CHECK((dir != nullptr && std::wstring(dir) == L"C:\\Users\\Zo\u00EB\\Documents\\Paradox Interactive\\" + std::wstring(1100, L'd')));
         // Given once, it stays: the same string, whatever PhysFS says later.
         g_write_dir = "D:/other/";
         CHECK(service->user_dir() == dir);
@@ -3413,7 +3441,8 @@ int main(int argc, char** argv) {
         CHECK(service->user_dir() == dir);
     });
 
-    run("anvil-game: the write folder's path", [&] {
+    co_yield "anvil-game: the write folder's path";
+    anvil_test::guarded([&] {
         using anvil_game::user_dir_path;
         CHECK(user_dir_path("").empty());
         CHECK(user_dir_path("C:\\Games\\EU4\\\\") == L"C:\\Games\\EU4");
@@ -3424,8 +3453,9 @@ int main(int argc, char** argv) {
         CHECK(user_dir_path("C:/Zo\xEB").size() == 6);
     });
 
-    run("anvil-game: the speed from the root and the pause from the game-speed object", [&] {
-        CHECK(ANVIL_GAME_HAS(service, speed) && ANVIL_GAME_HAS(service, paused));
+    co_yield "anvil-game: the speed from the root and the pause from the game-speed object";
+    anvil_test::guarded([&] {
+        CHECK((ANVIL_GAME_HAS(service, speed) && ANVIL_GAME_HAS(service, paused)));
         if (!ANVIL_GAME_HAS(service, paused)) return;
         const uintptr_t root = reinterpret_cast<uintptr_t>(game.root);
         std::memcpy(image.base + 0x233FE78, &root, sizeof(root));
@@ -3436,14 +3466,14 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         int32_t speed = 0;
         uint32_t flags = 0xFF;
-        CHECK(service->speed(&speed) == 1 && speed == 2 && service->speed(nullptr) == 1);
-        CHECK(service->paused(&flags) == 0 && flags == 0 && service->paused(nullptr) == 0);
+        CHECK((service->speed(&speed) == 1 && speed == 2 && service->speed(nullptr) == 1));
+        CHECK((service->paused(&flags) == 0 && flags == 0 && service->paused(nullptr) == 0));
 
         // The player's pause keeps the speed.
         game.speed[0x48] = 1;
         frame(game.app, 1);
-        CHECK(service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_PLAYER && service->paused(nullptr) == 1);
-        CHECK(service->speed(&speed) == 1 && speed == 2);
+        CHECK((service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_PLAYER && service->paused(nullptr) == 1));
+        CHECK((service->speed(&speed) == 1 && speed == 2));
         game.speed[0x48] = 0;
 
         // An entry in the game's pause list pauses a single-player game; multiplayer ignores the list.
@@ -3453,18 +3483,18 @@ int main(int argc, char** argv) {
         std::memcpy(game.speed + 8, &end, sizeof(end));
         set_speed(4);
         frame(game.app, 1);
-        CHECK(service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_GAME);
-        CHECK(service->speed(&speed) == 1 && speed == 5);
+        CHECK((service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_GAME));
+        CHECK((service->speed(&speed) == 1 && speed == 5));
         // Both pauses at once: one reason, the player's (the header's contract).
         game.speed[0x48] = 1;
         frame(game.app, 1);
-        CHECK(service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_PLAYER);
+        CHECK((service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_PLAYER));
         game.speed[0x48] = 0;
         frame(game.app, 1);
-        CHECK(service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_GAME);
+        CHECK((service->paused(&flags) == 1 && flags == ANVIL_GAME_PAUSE_GAME));
         g_multiplayer = true;
         frame(game.app, 1);
-        CHECK(service->paused(&flags) == 0 && flags == 0 && service->speed(&speed) == 1 && speed == 5);
+        CHECK((service->paused(&flags) == 0 && flags == 0 && service->speed(&speed) == 1 && speed == 5));
         g_multiplayer = false;
         std::memset(game.speed, 0, 16);
 
@@ -3472,7 +3502,7 @@ int main(int argc, char** argv) {
         set_speed(7);
         frame(game.app, 1);
         speed = -1;
-        CHECK(service->speed(&speed) == 0 && speed == -1);
+        CHECK((service->speed(&speed) == 0 && speed == -1));
 
         // Without a session both answer 0, whatever the memory says.
         alignas(16) static uint8_t menu[0x420] = {};
@@ -3481,14 +3511,15 @@ int main(int argc, char** argv) {
         game.speed[0x48] = 1;
         frame(game.app, 1);
         flags = 0xFF;
-        CHECK(service->speed(&speed) == 0 && speed == -1 && service->paused(&flags) == 0 && flags == 0);
+        CHECK((service->speed(&speed) == 0 && speed == -1 && service->paused(&flags) == 0 && flags == 0));
         game.speed[0x48] = 0;
         set_speed(0);
         game.set_session(game.session);
         frame(game.app, 1);
     });
 
-    run("anvil-game: the GUI's keyboard from its text receiver and the shortcut editor", [&] {
+    co_yield "anvil-game: the GUI's keyboard from its text receiver and the shortcut editor";
+    anvil_test::guarded([&] {
         CHECK(ANVIL_GAME_HAS(service, keyboard));
         if (!ANVIL_GAME_HAS(service, keyboard)) return;
         // The interface root's global, where gui_text_receiver points on Steam.
@@ -3496,33 +3527,34 @@ int main(int argc, char** argv) {
         image.commit(kGui & ~0xFFFu, PAGE_READWRITE);
         uint32_t flags = 0xFF;
         image.put_pointer(kGui, 0);
-        CHECK(service->keyboard(&flags) == 1 && flags == 0);
+        CHECK((service->keyboard(&flags) == 1 && flags == 0));
         alignas(16) static uint8_t gui[0x278] = {};
         image.put_pointer(kGui, reinterpret_cast<uintptr_t>(gui));
-        CHECK(service->keyboard(&flags) == 1 && flags == 0 && service->keyboard(nullptr) == 1);
+        CHECK((service->keyboard(&flags) == 1 && flags == 0 && service->keyboard(nullptr) == 1));
         const uintptr_t receiver = reinterpret_cast<uintptr_t>(gui + 0x100);
         std::memcpy(gui + 0x210, &receiver, sizeof(receiver));
-        CHECK(service->keyboard(&flags) == 1 && flags == ANVIL_GAME_KEYBOARD_TEXT);
+        CHECK((service->keyboard(&flags) == 1 && flags == ANVIL_GAME_KEYBOARD_TEXT));
         // The shortcut editor on, but with no listener yet, takes nothing.
         gui[0x230] = 1;
-        CHECK(service->keyboard(&flags) == 1 && flags == ANVIL_GAME_KEYBOARD_TEXT);
+        CHECK((service->keyboard(&flags) == 1 && flags == ANVIL_GAME_KEYBOARD_TEXT));
         const uint64_t listeners = 1;
         std::memcpy(gui + 0x248, &listeners, sizeof(listeners));
-        CHECK(service->keyboard(&flags) == 1 && flags == (ANVIL_GAME_KEYBOARD_TEXT | ANVIL_GAME_KEYBOARD_SHORTCUT));
+        CHECK((service->keyboard(&flags) == 1 && flags == (ANVIL_GAME_KEYBOARD_TEXT | ANVIL_GAME_KEYBOARD_SHORTCUT)));
         std::memset(gui + 0x210, 0, sizeof(receiver));
         gui[0x230] = 0;
-        CHECK(service->keyboard(&flags) == 1 && flags == 0);
+        CHECK((service->keyboard(&flags) == 1 && flags == 0));
         // A pointer to nowhere is caught.
         image.put_pointer(kGui, 0x10);
-        CHECK(service->keyboard(&flags) == 1 && flags == 0);
+        CHECK((service->keyboard(&flags) == 1 && flags == 0));
         image.put_pointer(kGui, 0);
     });
 
-    run("anvil-game.camera: the map camera, and a pan as the arrow keys make it", [&] {
+    co_yield "anvil-game.camera: the map camera, and a pan as the arrow keys make it";
+    anvil_test::guarded([&] {
         const auto* cam = static_cast<const AnvilGameCameraService*>(
             bus.get_service(ANVIL_GAME_CAMERA_SERVICE, ANVIL_GAME_CAMERA_SERVICE_VERSION));
-        CHECK(cam != nullptr && cam->size == sizeof(AnvilGameCameraService) && ANVIL_GAME_CAMERA_HAS(cam, view) &&
-              ANVIL_GAME_CAMERA_HAS(cam, pan));
+        CHECK((cam != nullptr && cam->size == sizeof(AnvilGameCameraService) && ANVIL_GAME_CAMERA_HAS(cam, view) &&
+              ANVIL_GAME_CAMERA_HAS(cam, pan)));
         if (cam == nullptr) return;
         CHECK(contains(log, "anvil-game: service anvil-game.camera v1: arrows' speed scroll * 2.5 * clamp(height / 150, "
                             "1, 10), frame time at most 0.7"));
@@ -3563,13 +3595,13 @@ int main(int argc, char** argv) {
         // Off the moment: between frames, and arguments that are wrong anywhere.
         AnvilGameCameraView view{};
         view.size = sizeof(view);
-        CHECK(cam->view(&view) == ANVIL_ERROR_WRONG_PHASE && cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE);
+        CHECK((cam->view(&view) == ANVIL_ERROR_WRONG_PHASE && cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE));
         CHECK(cam->view(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
         AnvilGameCameraView tiny{};
         tiny.size = 8;
         CHECK(cam->view(&tiny) == ANVIL_ERROR_INVALID_ARGUMENT);
-        CHECK(cam->pan(std::nanf(""), 0) == ANVIL_ERROR_INVALID_ARGUMENT &&
-              cam->pan(0, INFINITY) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK((cam->pan(std::nanf(""), 0) == ANVIL_ERROR_INVALID_ARGUMENT &&
+              cam->pan(0, INFINITY) == ANVIL_ERROR_INVALID_ARGUMENT));
         CHECK(Pan::calls == 0);
 
         bool ran = false;
@@ -3577,16 +3609,16 @@ int main(int argc, char** argv) {
             ran = true;
             AnvilGameCameraView now{};
             now.size = sizeof(now);
-            CHECK(cam->view(&now) == ANVIL_OK && now.size == sizeof(now) && now.flags == 0);
-            CHECK(now.position[0] == 10.0f && now.position[1] == 300.0f && now.position[2] == 20.0f);
-            CHECK(now.look_at[0] == 10.0f && now.look_at[1] == 0.0f && now.look_at[2] == 40.0f);
+            CHECK((cam->view(&now) == ANVIL_OK && now.size == sizeof(now) && now.flags == 0));
+            CHECK((now.position[0] == 10.0f && now.position[1] == 300.0f && now.position[2] == 20.0f));
+            CHECK((now.look_at[0] == 10.0f && now.look_at[1] == 0.0f && now.look_at[2] == 40.0f));
             // A struct of an older header gets what its size covers.
             AnvilGameCameraView old{};
             old.size = offsetof(AnvilGameCameraView, look_at);
             old.look_at[0] = -1;
             old.flags = 77;
-            CHECK(cam->view(&old) == ANVIL_OK && old.size == offsetof(AnvilGameCameraView, look_at));
-            CHECK(old.position[1] == 300.0f && old.look_at[0] == -1 && old.flags == 77);
+            CHECK((cam->view(&old) == ANVIL_OK && old.size == offsetof(AnvilGameCameraView, look_at)));
+            CHECK((old.position[1] == 300.0f && old.look_at[0] == -1 && old.flags == 77));
             // A struct of a newer header: its size comes back as what was written.
             struct Newer {
                 AnvilGameCameraView known;
@@ -3594,47 +3626,47 @@ int main(int argc, char** argv) {
             } newer{};
             newer.known.size = sizeof(newer);
             newer.later = 77;
-            CHECK(cam->view(&newer.known) == ANVIL_OK && newer.known.size == sizeof(AnvilGameCameraView) &&
-                  newer.known.position[1] == 300.0f && newer.later == 77);
+            CHECK((cam->view(&newer.known) == ANVIL_OK && newer.known.size == sizeof(AnvilGameCameraView) &&
+                  newer.known.position[1] == 300.0f && newer.later == 77));
             std::thread([&] { CHECK(cam->view(&now) == ANVIL_ERROR_WRONG_PHASE); }).join();
             std::thread([&] { CHECK(cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE); }).join();
 
             // (0, 0) does nothing; the right arrow at height 300 is scroll 2 * 2.5 * 300 / 150.
-            CHECK(cam->pan(0, 0) == ANVIL_OK && Pan::calls == 0);
-            CHECK(cam->pan(1, 0) == ANVIL_OK && Pan::calls == 1);
-            CHECK(Pan::camera == camera && Pan::keys && close_to(Pan::vector[0], 10) && Pan::vector[1] == 0 &&
-                  close_to(Pan::time, 0.016f));
-            CHECK(cam->pan(0.5f, -0.5f) == ANVIL_OK && close_to(Pan::vector[0], 5) && close_to(Pan::vector[1], -5));
+            CHECK((cam->pan(0, 0) == ANVIL_OK && Pan::calls == 0));
+            CHECK((cam->pan(1, 0) == ANVIL_OK && Pan::calls == 1));
+            CHECK((Pan::camera == camera && Pan::keys && close_to(Pan::vector[0], 10) && Pan::vector[1] == 0 &&
+                  close_to(Pan::time, 0.016f)));
+            CHECK((cam->pan(0.5f, -0.5f) == ANVIL_OK && close_to(Pan::vector[0], 5) && close_to(Pan::vector[1], -5)));
             // A longer vector is shortened to length 1.
-            CHECK(cam->pan(3, 4) == ANVIL_OK && close_to(Pan::vector[0], 6) && close_to(Pan::vector[1], 8));
-            CHECK(cam->pan(-1e30f, 0) == ANVIL_OK && close_to(Pan::vector[0], -10) && Pan::vector[1] == 0);
+            CHECK((cam->pan(3, 4) == ANVIL_OK && close_to(Pan::vector[0], 6) && close_to(Pan::vector[1], 8)));
+            CHECK((cam->pan(-1e30f, 0) == ANVIL_OK && close_to(Pan::vector[0], -10) && Pan::vector[1] == 0));
             // The height's factor stays within [1, 10].
             put_float(camera + 0x680, 30.0f);
-            CHECK(cam->pan(0, 1) == ANVIL_OK && Pan::vector[0] == 0 && close_to(Pan::vector[1], 5));
+            CHECK((cam->pan(0, 1) == ANVIL_OK && Pan::vector[0] == 0 && close_to(Pan::vector[1], 5)));
             put_float(camera + 0x680, 3000.0f);
-            CHECK(cam->pan(0, 1) == ANVIL_OK && close_to(Pan::vector[1], 50));
+            CHECK((cam->pan(0, 1) == ANVIL_OK && close_to(Pan::vector[1], 50)));
             put_float(camera + 0x680, 300.0f);
             // The frame time is capped as the game caps it.
             put_float(game.session + 0x1658, 2.0f);
-            CHECK(cam->pan(1, 0) == ANVIL_OK && close_to(Pan::time, 0.7f));
+            CHECK((cam->pan(1, 0) == ANVIL_OK && close_to(Pan::time, 0.7f)));
             put_float(game.session + 0x1658, 0.016f);
             CHECK(Pan::calls == 7);
 
             // A locked camera says so and does not pan.
             camera[0x758] = 1;
-            CHECK(cam->view(&now) == ANVIL_OK && now.flags == ANVIL_GAME_CAMERA_LOCKED);
-            CHECK(cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE && Pan::calls == 7);
+            CHECK((cam->view(&now) == ANVIL_OK && now.flags == ANVIL_GAME_CAMERA_LOCKED));
+            CHECK((cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE && Pan::calls == 7));
             camera[0x758] = 0;
             // No camera yet, a camera to nowhere, no settings.
             set_camera(0);
-            CHECK(cam->view(&now) == ANVIL_ERROR_WRONG_PHASE && cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE);
+            CHECK((cam->view(&now) == ANVIL_ERROR_WRONG_PHASE && cam->pan(1, 0) == ANVIL_ERROR_WRONG_PHASE));
             set_camera(0x10);
-            CHECK(cam->view(&now) == ANVIL_ERROR_INTERNAL && cam->pan(1, 0) == ANVIL_ERROR_INTERNAL);
+            CHECK((cam->view(&now) == ANVIL_ERROR_INTERNAL && cam->pan(1, 0) == ANVIL_ERROR_INTERNAL));
             set_camera(reinterpret_cast<uintptr_t>(camera));
             image.put_pointer(kSettings, 0);
             CHECK(cam->pan(1, 0) == ANVIL_ERROR_INTERNAL);
             // The view needs no settings.
-            CHECK(cam->view(&now) == ANVIL_OK && now.position[1] == 300.0f);
+            CHECK((cam->view(&now) == ANVIL_OK && now.position[1] == 300.0f));
             image.put_pointer(kSettings, reinterpret_cast<uintptr_t>(settings));
             CHECK(Pan::calls == 7);
             // A fault in the game's pan goes on to the crash handler: the pan writes the
@@ -3643,18 +3675,19 @@ int main(int argc, char** argv) {
             CHECK(faults_through([](void* c) { (void)static_cast<const AnvilGameCameraService*>(c)->pan(1, 0); },
                                  const_cast<AnvilGameCameraService*>(cam)));
             Pan::fault = false;
-            CHECK(Pan::calls == 7 && cam->pan(1, 0) == ANVIL_OK && Pan::calls == 8);
+            CHECK((Pan::calls == 7 && cam->pan(1, 0) == ANVIL_OK && Pan::calls == 8));
         };
         frame(game.app, 1);
         CHECK(ran);
         set_camera(0);
     });
 
-    run("anvil-game.primitives: the game's allocator, strings, root, live date and console", [&] {
+    co_yield "anvil-game.primitives: the game's allocator, strings, root, live date and console";
+    anvil_test::guarded([&] {
         const auto* prim = static_cast<const AnvilGamePrimitivesService*>(
             bus.get_service(ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION));
-        CHECK(prim != nullptr && prim->size == sizeof(AnvilGamePrimitivesService) &&
-              ANVIL_GAME_PRIMITIVES_HAS(prim, console));
+        CHECK((prim != nullptr && prim->size == sizeof(AnvilGamePrimitivesService) &&
+              ANVIL_GAME_PRIMITIVES_HAS(prim, console)));
         CHECK(contains(log, "anvil-game: service anvil-game.primitives v1"));
         CHECK(bus.get_service(ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION + 1) == nullptr);
         if (prim == nullptr) return;
@@ -3676,33 +3709,33 @@ int main(int argc, char** argv) {
 
         // Called straight, from any thread.
         void* block = prim->alloc(0x40);
-        CHECK(block != nullptr && FakePrimitives::news == 1);
+        CHECK((block != nullptr && FakePrimitives::news == 1));
         prim->free(block);
         prim->free(nullptr);
         CHECK(FakePrimitives::deletes == 1);
         AnvilGameString text{};
         text.capacity = 15;
-        CHECK(prim->string_assign(&text, "short", 5) == &text && text.length == 5 && text.capacity == 15 &&
-              std::string(text.text.buffer) == "short");
+        CHECK((prim->string_assign(&text, "short", 5) == &text && text.length == 5 && text.capacity == 15 &&
+              std::string(text.text.buffer) == "short"));
         const std::string long_text = "a text longer than the sixteen bytes of the buffer";
         prim->string_assign(&text, long_text.data(), long_text.size());
-        CHECK(text.length == long_text.size() && text.capacity >= 16 && fake_text(text) == long_text);
+        CHECK((text.length == long_text.size() && text.capacity >= 16 && fake_text(text) == long_text));
         prim->string_free(&text);
-        CHECK(text.length == 0 && text.capacity == 15 && FakePrimitives::clears == 1);
+        CHECK((text.length == 0 && text.capacity == 15 && FakePrimitives::clears == 1));
 
         // The root from its global, and the live date in it.
         uintptr_t root = 0;
         CHECK(prim->root(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
-        CHECK(prim->root(&root) == ANVIL_OK && root == reinterpret_cast<uintptr_t>(game.root));
+        CHECK((prim->root(&root) == ANVIL_OK && root == reinterpret_cast<uintptr_t>(game.root)));
         AnvilGameDate date{};
         int32_t hours = 0;
         game.set_date(58'860'240 + 48);  // two days past the last frame's date
-        CHECK(prim->date_now(&date, &hours) == ANVIL_OK && hours == 58'860'240 + 48);
+        CHECK((prim->date_now(&date, &hours) == ANVIL_OK && hours == 58'860'240 + 48));
         AnvilGameSession session{};
         CHECK(service->session(&session) == 1);
-        CHECK(date.year == 1719 && date.month == 3 && date.day == 19 && date.session == session.number);
+        CHECK((date.year == 1719 && date.month == 3 && date.day == 19 && date.session == session.number));
         AnvilGameDate as_of_frame{};
-        CHECK(service->date(&as_of_frame) == 1 && as_of_frame.day == 17);  // date() keeps the frame's
+        CHECK((service->date(&as_of_frame) == 1 && as_of_frame.day == 17));  // date() keeps the frame's
         CHECK(prim->date_now(nullptr, nullptr) == ANVIL_OK);
         game.set_date(43'800'000 + 365 * 24);  // the root's date with no game
         CHECK(prim->date_now(&date, &hours) == ANVIL_ERROR_WRONG_PHASE);
@@ -3710,10 +3743,10 @@ int main(int argc, char** argv) {
         std::thread([&] {
             uintptr_t r = 0;
             int32_t h = 0;
-            CHECK(prim->root(&r) == ANVIL_OK && prim->date_now(nullptr, &h) == ANVIL_OK && h == 58'860'240);
+            CHECK((prim->root(&r) == ANVIL_OK && prim->date_now(nullptr, &h) == ANVIL_OK && h == 58'860'240));
         }).join();
         image.put_pointer(0x233FE78, 0);
-        CHECK(prim->root(&root) == ANVIL_ERROR_WRONG_PHASE && prim->date_now(nullptr, &hours) == ANVIL_ERROR_WRONG_PHASE);
+        CHECK((prim->root(&root) == ANVIL_ERROR_WRONG_PHASE && prim->date_now(nullptr, &hours) == ANVIL_ERROR_WRONG_PHASE));
         image.put_pointer(0x233FE78, reinterpret_cast<uintptr_t>(game.root));
 
         // The console: wrong arguments anywhere, then only after an outer frame on the main thread.
@@ -3732,7 +3765,7 @@ int main(int argc, char** argv) {
         CHECK(prim->console(empty, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_INVALID_ARGUMENT);
         CHECK(prim->console(help, 1, nullptr, 8, &length, &success) == ANVIL_ERROR_INVALID_ARGUMENT);
         CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_WRONG_PHASE);
-        CHECK(FakePrimitives::line.empty() && success == -1);
+        CHECK((FakePrimitives::line.empty() && success == -1));
 
         constexpr uint32_t kManagerGlobal = 0x2357B58;
         image.commit(kManagerGlobal & ~0xFFFu, PAGE_READWRITE);
@@ -3747,22 +3780,22 @@ int main(int argc, char** argv) {
             FakePrimitives::assigns = FakePrimitives::clears = 0;
             // The game's answer as UTF-8, without its colour codes.
             CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
-            CHECK(success == 1 && std::string(answer) == "Commands: help, echo" && length == 20);
+            CHECK((success == 1 && std::string(answer) == "Commands: help, echo" && length == 20));
             CHECK(FakePrimitives::line == "help");
             // A long token and a long answer: the game's strings hold them outside their buffer.
             const char* echo[] = {"echo", "a token longer than sixteen bytes", "and", "more"};
             CHECK(prim->console(echo, 4, answer, sizeof answer, &length, &success) == ANVIL_OK);
-            CHECK(success == 1 && std::string(answer) == "a token longer than sixteen bytes and more");
+            CHECK((success == 1 && std::string(answer) == "a token longer than sixteen bytes and more"));
             CHECK(FakePrimitives::line == "echo a token longer than sixteen bytes and more");
             // Cut at the caller's buffer; the length is the whole answer's. NULLs are allowed.
             char small[8] = {};
             CHECK(prim->console(echo, 4, small, sizeof small, &length, nullptr) == ANVIL_OK);
-            CHECK(std::string(small) == "a token" && length == 42);
+            CHECK((std::string(small) == "a token" && length == 42));
             CHECK(prim->console(echo, 4, nullptr, 0, nullptr, nullptr) == ANVIL_OK);
             // A command the game does not know: its own verdict and answer.
             const char* unknown[] = {"no_such_command"};
             CHECK(prim->console(unknown, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
-            CHECK(success == 0 && std::string(answer) == "Unknown command: no_such_command");
+            CHECK((success == 0 && std::string(answer) == "Unknown command: no_such_command"));
             // Every string built for a line was cleared again: the tokens and the answers.
             CHECK(FakePrimitives::assigns == 1 + 4 + 4 + 4 + 1);
             CHECK(FakePrimitives::clears == FakePrimitives::assigns + 5);
@@ -3783,7 +3816,7 @@ int main(int argc, char** argv) {
             CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_INTERNAL);
             CHECK(FakePrimitives::clears == clears_before + 1);  // the token only
             FakePrimitives::bad_answer = false;
-            CHECK(prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK && success == 1);
+            CHECK((prim->console(help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK && success == 1));
             // Off the main thread, also during the frame.
             std::thread([&] {
                 char a[8];
@@ -3798,7 +3831,8 @@ int main(int argc, char** argv) {
         image.put_pointer(kManagerGlobal, 0);
     });
 
-    run("anvil-game: only anvil-game publishes its events", [&] {
+    co_yield "anvil-game: only anvil-game publishes its events";
+    anvil_test::guarded([&] {
         AnvilPlugin& other = *start.handle("other");
         AnvilGameSession forged{};
         forged.size = sizeof(forged);
@@ -3810,12 +3844,13 @@ int main(int argc, char** argv) {
         CHECK(contains(log, "other: publish anvil-game.session refused: plugins publish only events named other.<name>"));
     });
 
-    run("anvil-game.world: reads on the main thread after an outer frame, in a session", [&] {
+    co_yield "anvil-game.world: reads on the main thread after an outer frame, in a session";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && world->size == sizeof(AnvilGameWorldService) &&
+        CHECK((world != nullptr && world->size == sizeof(AnvilGameWorldService) &&
               ANVIL_GAME_WORLD_HAS(world, country_provinces) && ANVIL_GAME_WORLD_HAS(world, war_side) &&
-              ANVIL_GAME_WORLD_HAS(world, province_modifier));
+              ANVIL_GAME_WORLD_HAS(world, province_modifier)));
         if (world == nullptr) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -3834,15 +3869,15 @@ int main(int argc, char** argv) {
         p.size = sizeof(p);
         AnvilGameCountry c{};
         c.size = sizeof(c);
-        CHECK(world->player(&tag) == ANVIL_ERROR_WRONG_PHASE && world->province_limit() == 0);
+        CHECK((world->player(&tag) == ANVIL_ERROR_WRONG_PHASE && world->province_limit() == 0));
         AnvilGamePlayer tags_outside{};
         tags_outside.size = sizeof(tags_outside);
         CHECK(world->player_tags(&tags_outside) == ANVIL_ERROR_WRONG_PHASE);
         std::int32_t outside = 0;
-        CHECK(world->modifier_id("land_morale", &outside) == ANVIL_ERROR_WRONG_PHASE &&
+        CHECK((world->modifier_id("land_morale", &outside) == ANVIL_ERROR_WRONG_PHASE &&
               world->country_modifier("RUS", 0, &outside) == ANVIL_ERROR_WRONG_PHASE &&
-              world->province_modifier(1, 0, &outside) == ANVIL_ERROR_WRONG_PHASE);
-        CHECK(world->province(1, &p) == ANVIL_ERROR_WRONG_PHASE && world->country("RUS", &c) == ANVIL_ERROR_WRONG_PHASE);
+              world->province_modifier(1, 0, &outside) == ANVIL_ERROR_WRONG_PHASE));
+        CHECK((world->province(1, &p) == ANVIL_ERROR_WRONG_PHASE && world->country("RUS", &c) == ANVIL_ERROR_WRONG_PHASE));
         static AnvilResult inside = ANVIL_OK;
         static const AnvilGameWorldService* world_inside = nullptr;
         world_inside = world;
@@ -3863,54 +3898,54 @@ int main(int argc, char** argv) {
             CHECK(world->province_limit() == 4);
             std::thread([&] {
                 AnvilGameTag t{};
-                CHECK(world->player(&t) == ANVIL_ERROR_WRONG_PHASE && world->province_limit() == 0);
+                CHECK((world->player(&t) == ANVIL_ERROR_WRONG_PHASE && world->province_limit() == 0));
             }).join();
 
             AnvilGameTag me{};
-            CHECK(world->player(&me) == ANVIL_OK && std::strcmp(me.text, "RUS") == 0);
+            CHECK((world->player(&me) == ANVIL_OK && std::strcmp(me.text, "RUS") == 0));
             CHECK(world->player(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
 
             // The player's tags: a normal game, observe mode, an observer without a country, a short struct.
             CHECK(ANVIL_GAME_WORLD_HAS(world, player_tags));
             AnvilGamePlayer tags{};
             tags.size = sizeof(tags);
-            CHECK(world->player_tags(&tags) == ANVIL_OK && tags.size == sizeof(tags) && tags.flags == 0);
-            CHECK(std::strcmp(tags.tag.text, "RUS") == 0 && std::strcmp(tags.own.text, "RUS") == 0 &&
-                  tags.observed.text[0] == 0);
+            CHECK((world->player_tags(&tags) == ANVIL_OK && tags.size == sizeof(tags) && tags.flags == 0));
+            CHECK((std::strcmp(tags.tag.text, "RUS") == 0 && std::strcmp(tags.own.text, "RUS") == 0 &&
+                  tags.observed.text[0] == 0));
             FakeWorld::set(game.root, 0x1E60, game_tag("O00", 2, 7));
             FakeWorld::set(game.root, 0x1E68, game_tag("TUR", 1));
-            CHECK(world->player_tags(&tags) == ANVIL_OK && tags.flags == ANVIL_GAME_PLAYER_OBSERVER);
-            CHECK(std::strcmp(tags.tag.text, "TUR") == 0 && std::strcmp(tags.own.text, "O00") == 0 &&
-                  std::strcmp(tags.observed.text, "TUR") == 0);
-            CHECK(world->player(&me) == ANVIL_OK && std::strcmp(me.text, "TUR") == 0);
+            CHECK((world->player_tags(&tags) == ANVIL_OK && tags.flags == ANVIL_GAME_PLAYER_OBSERVER));
+            CHECK((std::strcmp(tags.tag.text, "TUR") == 0 && std::strcmp(tags.own.text, "O00") == 0 &&
+                  std::strcmp(tags.observed.text, "TUR") == 0));
+            CHECK((world->player(&me) == ANVIL_OK && std::strcmp(me.text, "TUR") == 0));
             FakeWorld::set(game.root, 0x1E68, game_tag("---", 0, 0, 0));
-            CHECK(world->player_tags(&tags) == ANVIL_OK && tags.flags == ANVIL_GAME_PLAYER_OBSERVER);
-            CHECK(std::strcmp(tags.tag.text, "O00") == 0 && tags.observed.text[0] == 0);
+            CHECK((world->player_tags(&tags) == ANVIL_OK && tags.flags == ANVIL_GAME_PLAYER_OBSERVER));
+            CHECK((std::strcmp(tags.tag.text, "O00") == 0 && tags.observed.text[0] == 0));
             // Another country of the player's own (the console's `tag`) with an observed tag left over: as stored.
             FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
             FakeWorld::set(game.root, 0x1E68, game_tag("RUS", 0));
-            CHECK(world->player_tags(&tags) == ANVIL_OK && tags.flags == 0 && std::strcmp(tags.tag.text, "TUR") == 0 &&
-                  std::strcmp(tags.observed.text, "RUS") == 0);
+            CHECK((world->player_tags(&tags) == ANVIL_OK && tags.flags == 0 && std::strcmp(tags.tag.text, "TUR") == 0 &&
+                  std::strcmp(tags.observed.text, "RUS") == 0));
             FakeWorld::set(game.root, 0x1E60, game_tag("RUS", 0));
             FakeWorld::set(game.root, 0x1E68, game_tag("---", 0, 0, 0));
             AnvilGamePlayer short_tags{};
             short_tags.size = offsetof(AnvilGamePlayer, own);
             std::memset(&short_tags.own, 0x5A, sizeof(short_tags.own));
-            CHECK(world->player_tags(&short_tags) == ANVIL_OK && short_tags.size == offsetof(AnvilGamePlayer, own) &&
-                  std::strcmp(short_tags.tag.text, "RUS") == 0 && short_tags.own.text[0] == 0x5A);
+            CHECK((world->player_tags(&short_tags) == ANVIL_OK && short_tags.size == offsetof(AnvilGamePlayer, own) &&
+                  std::strcmp(short_tags.tag.text, "RUS") == 0 && short_tags.own.text[0] == 0x5A));
             short_tags.size = 2;
             CHECK(world->player_tags(&short_tags) == ANVIL_ERROR_INVALID_ARGUMENT);
             CHECK(world->player_tags(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
 
             AnvilGameProvince moskva{};
             moskva.size = sizeof(moskva);
-            CHECK(world->province(1, &moskva) == ANVIL_OK && moskva.id == 1 && moskva.size == sizeof(moskva));
-            CHECK(std::strcmp(moskva.owner.text, "RUS") == 0 && std::strcmp(moskva.controller.text, "TUR") == 0);
-            CHECK(moskva.base_tax == 15000 && moskva.base_production == 8000 && moskva.base_manpower == 9500);
+            CHECK((world->province(1, &moskva) == ANVIL_OK && moskva.id == 1 && moskva.size == sizeof(moskva)));
+            CHECK((std::strcmp(moskva.owner.text, "RUS") == 0 && std::strcmp(moskva.controller.text, "TUR") == 0));
+            CHECK((moskva.base_tax == 15000 && moskva.base_production == 8000 && moskva.base_manpower == 9500));
             CHECK(moskva.flags == (ANVIL_GAME_PROVINCE_LAND | ANVIL_GAME_PROVINCE_CITY | ANVIL_GAME_PROVINCE_STATE));
             CHECK(moskva.values == (ANVIL_GAME_PROVINCE_VALUE_LOCAL_AUTONOMY | ANVIL_GAME_PROVINCE_VALUE_DEVASTATION |
                                     ANVIL_GAME_PROVINCE_VALUE_TRADE_POWER));
-            CHECK(moskva.local_autonomy == 25000 && moskva.devastation == 12500 && moskva.trade_power == 34567);
+            CHECK((moskva.local_autonomy == 25000 && moskva.devastation == 12500 && moskva.trade_power == 34567));
             // Every province row of values.toml (values.inc): its symbol mapped and its offset read, with its
             // bit, which follows the row's place. Each gets a value of its own (within Moskva's autonomy
             // bounds), then the old one back.
@@ -3924,9 +3959,9 @@ int main(int argc, char** argv) {
         FakeWorld::set(fake.province(1), (offset), mine);                                             \
         AnvilGameProvince row{};                                                                      \
         row.size = sizeof(row);                                                                       \
-        CHECK(world->province(1, &row) == ANVIL_OK && (row.values & (bit)) != 0 && row.field == mine); \
+        CHECK((world->province(1, &row) == ANVIL_OK && (row.values & (bit)) != 0 && row.field == mine)); \
         FakeWorld::set(fake.province(1), (offset), was);                                              \
-        CHECK((bit) == (1u << n) && (all & (bit)) == 0);                                              \
+        CHECK(((bit) == (1u << n) && (all & (bit)) == 0));                                              \
         all |= (bit), ++n;                                                                            \
     }
 #include "../plugins/anvil-game/src/values.inc"
@@ -3935,12 +3970,12 @@ int main(int argc, char** argv) {
             }
             AnvilGameProvince waste{};
             waste.size = sizeof(waste);
-            CHECK(world->province(2, &waste) == ANVIL_OK && waste.owner.text[0] == 0 &&
+            CHECK((world->province(2, &waste) == ANVIL_OK && waste.owner.text[0] == 0 &&
                   waste.flags == (ANVIL_GAME_PROVINCE_LAND | ANVIL_GAME_PROVINCE_WASTELAND | ANVIL_GAME_PROVINCE_HRE |
-                                  ANVIL_GAME_PROVINCE_COASTAL));
-            CHECK(waste.local_autonomy == 75000 && waste.devastation == 0 && waste.trade_power == 0);
-            CHECK(world->province(3, &waste) == ANVIL_OK && waste.flags == 0);
-            CHECK(world->province(0, &waste) == ANVIL_ERROR_NOT_FOUND && world->province(4, &waste) == ANVIL_ERROR_NOT_FOUND);
+                                  ANVIL_GAME_PROVINCE_COASTAL)));
+            CHECK((waste.local_autonomy == 75000 && waste.devastation == 0 && waste.trade_power == 0));
+            CHECK((world->province(3, &waste) == ANVIL_OK && waste.flags == 0));
+            CHECK((world->province(0, &waste) == ANVIL_ERROR_NOT_FOUND && world->province(4, &waste) == ANVIL_ERROR_NOT_FOUND));
             CHECK(world->province(1, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
             // A struct as an older header knows it: nothing behind its size is written.
             struct Older {
@@ -3948,9 +3983,9 @@ int main(int argc, char** argv) {
             } older{};
             std::memset(&older, 0xCC, sizeof(older));
             older.known.size = offsetof(AnvilGameProvince, owner);
-            CHECK(world->province(1, &older.known) == ANVIL_OK && older.known.id == 1 &&
+            CHECK((world->province(1, &older.known) == ANVIL_OK && older.known.id == 1 &&
                   static_cast<uint8_t>(older.known.owner.text[0]) == 0xCC &&
-                  older.known.size == offsetof(AnvilGameProvince, owner));
+                  older.known.size == offsetof(AnvilGameProvince, owner)));
             // A struct as a newer header knows it: its size comes back as what was written, so the caller
             // can tell its newer fields were not filled.
             struct Newer {
@@ -3959,39 +3994,39 @@ int main(int argc, char** argv) {
             } newer{};
             newer.known.size = sizeof(newer);
             newer.later = 77;
-            CHECK(world->province(1, &newer.known) == ANVIL_OK && newer.known.id == 1 &&
-                  newer.known.size == sizeof(AnvilGameProvince) && newer.later == 77);
+            CHECK((world->province(1, &newer.known) == ANVIL_OK && newer.known.id == 1 &&
+                  newer.known.size == sizeof(AnvilGameProvince) && newer.later == 77));
             AnvilGameCountry newer_country[2] = {};
             newer_country[0].size = sizeof(newer_country);
-            CHECK(world->country("RUS", &newer_country[0]) == ANVIL_OK &&
-                  newer_country[0].size == sizeof(AnvilGameCountry) && newer_country[1].size == 0);
+            CHECK((world->country("RUS", &newer_country[0]) == ANVIL_OK &&
+                  newer_country[0].size == sizeof(AnvilGameCountry) && newer_country[1].size == 0));
 
             char name[64] = {};
             uint32_t length = 0;
-            CHECK(world->province_name(1, name, sizeof(name), &length) == ANVIL_OK && std::strcmp(name, "Moskva") == 0 &&
-                  length == 6);
-            CHECK(world->province_name(2, name, sizeof(name), &length) == ANVIL_OK &&
-                  std::string(name) == "S\xC3\xA3o Tom\xC3\xA9 and a name long enough for the heap");
-            CHECK(world->province_name(3, name, 5, &length) == ANVIL_OK && length == 6 &&
-                  std::strcmp(name, "\xE5\x8C\x97") == 0);
-            CHECK(world->province_name(3, nullptr, 0, &length) == ANVIL_OK && length == 6);
+            CHECK((world->province_name(1, name, sizeof(name), &length) == ANVIL_OK && std::strcmp(name, "Moskva") == 0 &&
+                  length == 6));
+            CHECK((world->province_name(2, name, sizeof(name), &length) == ANVIL_OK &&
+                  std::string(name) == "S\xC3\xA3o Tom\xC3\xA9 and a name long enough for the heap"));
+            CHECK((world->province_name(3, name, 5, &length) == ANVIL_OK && length == 6 &&
+                  std::strcmp(name, "\xE5\x8C\x97") == 0));
+            CHECK((world->province_name(3, nullptr, 0, &length) == ANVIL_OK && length == 6));
             CHECK(world->province_name(3, nullptr, 8, &length) == ANVIL_ERROR_INVALID_ARGUMENT);
 
             AnvilGameTag cores[4] = {};
             uint32_t count = 0;
-            CHECK(world->province_cores(1, cores, 4, &count) == ANVIL_OK && count == 2 &&
-                  std::strcmp(cores[1].text, "TUR") == 0);
-            CHECK(world->province_cores(1, cores, 1, &count) == ANVIL_OK && count == 2);
-            CHECK(world->province_cores(2, nullptr, 0, &count) == ANVIL_OK && count == 0);
+            CHECK((world->province_cores(1, cores, 4, &count) == ANVIL_OK && count == 2 &&
+                  std::strcmp(cores[1].text, "TUR") == 0));
+            CHECK((world->province_cores(1, cores, 1, &count) == ANVIL_OK && count == 2));
+            CHECK((world->province_cores(2, nullptr, 0, &count) == ANVIL_OK && count == 0));
 
             AnvilGameCountry rus{};
             rus.size = sizeof(rus);
-            CHECK(world->country("rus", &rus) == ANVIL_OK && std::strcmp(rus.tag.text, "RUS") == 0 && rus.capital == 1 &&
-                  rus.province_count == 2 && rus.flags == 0);
+            CHECK((world->country("rus", &rus) == ANVIL_OK && std::strcmp(rus.tag.text, "RUS") == 0 && rus.capital == 1 &&
+                  rus.province_count == 2 && rus.flags == 0));
             CHECK(rus.values == (ANVIL_GAME_VALUE_TREASURY | ANVIL_GAME_VALUE_STABILITY | ANVIL_GAME_VALUE_PRESTIGE |
                                  ANVIL_GAME_VALUE_MANPOWER | ANVIL_GAME_VALUE_MONTHLY_INCOME));
-            CHECK(rus.treasury == 123456 && rus.stability == 2000 && rus.prestige == -5500 && rus.manpower == 25000 &&
-                  rus.monthly_income == 9750);
+            CHECK((rus.treasury == 123456 && rus.stability == 2000 && rus.prestige == -5500 && rus.manpower == 25000 &&
+                  rus.monthly_income == 9750));
             // Every country row of values.toml, as the provinces' above.
             {
                 std::uint32_t all = 0, n = 0;
@@ -4003,9 +4038,9 @@ int main(int argc, char** argv) {
         FakeWorld::set(fake.rus, (offset), mine);                                                  \
         AnvilGameCountry row{};                                                                    \
         row.size = sizeof(row);                                                                    \
-        CHECK(world->country("RUS", &row) == ANVIL_OK && (row.values & (bit)) != 0 && row.field == mine); \
+        CHECK((world->country("RUS", &row) == ANVIL_OK && (row.values & (bit)) != 0 && row.field == mine)); \
         FakeWorld::set(fake.rus, (offset), was);                                                   \
-        CHECK((bit) == (1u << n) && (all & (bit)) == 0);                                           \
+        CHECK(((bit) == (1u << n) && (all & (bit)) == 0));                                           \
         all |= (bit), ++n;                                                                         \
     }
 #include "../plugins/anvil-game/src/values.inc"
@@ -4014,25 +4049,25 @@ int main(int argc, char** argv) {
             }
             AnvilGameCountry other{};
             other.size = sizeof(other);
-            CHECK(world->country("TUR", &other) == ANVIL_OK && other.capital == 0 && other.province_count == 0);
-            CHECK(world->country("O00", &other) == ANVIL_OK && other.flags == ANVIL_GAME_COUNTRY_OBSERVER);
+            CHECK((world->country("TUR", &other) == ANVIL_OK && other.capital == 0 && other.province_count == 0));
+            CHECK((world->country("O00", &other) == ANVIL_OK && other.flags == ANVIL_GAME_COUNTRY_OBSERVER));
             CHECK(world->country("XXX", &other) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->country("RU", &other) == ANVIL_ERROR_INVALID_ARGUMENT &&
+            CHECK((world->country("RU", &other) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->country("R-S", &other) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->country(nullptr, &other) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->country(nullptr, &other) == ANVIL_ERROR_INVALID_ARGUMENT));
             int32_t ids[4] = {};
-            CHECK(world->country_provinces("RUS", ids, 4, &count) == ANVIL_OK && count == 2 && ids[0] == 1 && ids[1] == 3);
-            CHECK(world->country_provinces("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0);
+            CHECK((world->country_provinces("RUS", ids, 4, &count) == ANVIL_OK && count == 2 && ids[0] == 1 && ids[1] == 3));
+            CHECK((world->country_provinces("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0));
             // The game's list: RUS, TUR and the observer, which is never listed.
             AnvilGameTag listed[4] = {};
-            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 2 &&
-                  std::strcmp(listed[0].text, "RUS") == 0 && std::strcmp(listed[1].text, "TUR") == 0);
-            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ON_MAP, listed, 4, &count) == ANVIL_OK && count == 1 &&
-                  std::strcmp(listed[0].text, "RUS") == 0);
+            CHECK((world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 2 &&
+                  std::strcmp(listed[0].text, "RUS") == 0 && std::strcmp(listed[1].text, "TUR") == 0));
+            CHECK((world->countries(ANVIL_GAME_COUNTRIES_ON_MAP, listed, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(listed[0].text, "RUS") == 0));
             listed[1] = AnvilGameTag{};
-            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 1, &count) == ANVIL_OK && count == 2 &&
-                  std::strcmp(listed[0].text, "RUS") == 0 && listed[1].text[0] == '\0');
-            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, nullptr, 0, &count) == ANVIL_OK && count == 2);
+            CHECK((world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 1, &count) == ANVIL_OK && count == 2 &&
+                  std::strcmp(listed[0].text, "RUS") == 0 && listed[1].text[0] == '\0'));
+            CHECK((world->countries(ANVIL_GAME_COUNTRIES_ALL, nullptr, 0, &count) == ANVIL_OK && count == 2));
             CHECK(world->countries(2, listed, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
             CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, nullptr, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
             // An entry whose own tag carries another index, or none, is not what it should be.
@@ -4040,81 +4075,81 @@ int main(int argc, char** argv) {
             CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_ERROR_INTERNAL);
             // An entry whose tag says no country (the game's first one) is not listed.
             FakeWorld::set(fake.tur, 0x20, game_tag("", 1, 0, 0));
-            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 1 &&
-                  std::strcmp(listed[0].text, "RUS") == 0);
+            CHECK((world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(listed[0].text, "RUS") == 0));
             FakeWorld::set(fake.tur, 0x20, game_tag("TUR", 1));
             fake.countries[1] = 0;
             CHECK(world->countries(ANVIL_GAME_COUNTRIES_ON_MAP, listed, 4, &count) == ANVIL_ERROR_INTERNAL);
             fake.countries[1] = reinterpret_cast<uintptr_t>(fake.tur);
-            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 2);
+            CHECK((world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 2));
             // Names and localised text, from the game's getters, in UTF-8 without the colour codes.
             char game_text[64] = {};
             uint32_t text_length = 0;
             g_name_flags = 0xFFFFFFFF;
-            CHECK(world->country_name("rus", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
-                  std::string(game_text) == "Russia" && text_length == 6 && g_name_flags == 0);
-            CHECK(world->country_name("TUR", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
-                  std::string(game_text) == "Devlet-i \xC3\x82liyye-i Osm\xC3\xA2niyye" && text_length == 29);
-            CHECK(world->country_name("TUR", game_text, 11, &text_length) == ANVIL_OK && text_length == 29 &&
-                  std::string(game_text) == "Devlet-i ");  // cut before the two bytes of the tenth character
-            CHECK(world->country_adjective("RUS", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
-                  std::string(game_text) == "Russian");
-            CHECK(world->country_adjective("TUR", nullptr, 0, &text_length) == ANVIL_OK && text_length == 7);
+            CHECK((world->country_name("rus", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Russia" && text_length == 6 && g_name_flags == 0));
+            CHECK((world->country_name("TUR", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Devlet-i \xC3\x82liyye-i Osm\xC3\xA2niyye" && text_length == 29));
+            CHECK((world->country_name("TUR", game_text, 11, &text_length) == ANVIL_OK && text_length == 29 &&
+                  std::string(game_text) == "Devlet-i "));  // cut before the two bytes of the tenth character
+            CHECK((world->country_adjective("RUS", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Russian"));
+            CHECK((world->country_adjective("TUR", nullptr, 0, &text_length) == ANVIL_OK && text_length == 7));
             CHECK(world->country_name("XXX", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->country_name("RU", game_text, sizeof(game_text), &text_length) ==
+            CHECK((world->country_name("RU", game_text, sizeof(game_text), &text_length) ==
                       ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->country_name(nullptr, game_text, sizeof(game_text), &text_length) ==
                       ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->country_adjective("RUS", nullptr, 8, &text_length) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
-                  std::string(game_text) == "Prestige");
-            CHECK(world->localised("SUMMER_WAR", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
-                  std::string(game_text) == "Guerre d'\xC3\xA9t\xC3\xA9 $NAME$");
+                  world->country_adjective("RUS", nullptr, 8, &text_length) == ANVIL_ERROR_INVALID_ARGUMENT));
+            CHECK((world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Prestige"));
+            CHECK((world->localised("SUMMER_WAR", game_text, sizeof(game_text), &text_length) == ANVIL_OK &&
+                  std::string(game_text) == "Guerre d'\xC3\xA9t\xC3\xA9 $NAME$"));
             CHECK(world->localised("NO_SUCH_KEY", game_text, sizeof(game_text), &text_length) ==
                   ANVIL_ERROR_NOT_FOUND);
             const std::string long_text_key(1025, 'K');
-            CHECK(world->localised("", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INVALID_ARGUMENT &&
+            CHECK((world->localised("", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->localised(nullptr, game_text, sizeof(game_text), &text_length) ==
                       ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->localised(long_text_key.c_str(), game_text, sizeof(game_text), &text_length) ==
-                      ANVIL_ERROR_INVALID_ARGUMENT);
+                      ANVIL_ERROR_INVALID_ARGUMENT));
             // A getter that faults costs that answer, not the game.
             g_game_text_faults = true;
-            CHECK(world->country_name("RUS", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL &&
+            CHECK((world->country_name("RUS", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL &&
                   world->country_adjective("RUS", game_text, sizeof(game_text), &text_length) ==
                       ANVIL_ERROR_INTERNAL &&
-                  world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL);
+                  world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_ERROR_INTERNAL));
             g_game_text_faults = false;
             CHECK(world->localised("prestige", game_text, sizeof(game_text), &text_length) == ANVIL_OK);
 
             uint64_t war_ids[4] = {};
-            CHECK(world->war_ids(war_ids, 4, &count) == ANVIL_OK && count == 1 &&
-                  war_ids[0] == reinterpret_cast<uintptr_t>(fake.war_a));
+            CHECK((world->war_ids(war_ids, 4, &count) == ANVIL_OK && count == 1 &&
+                  war_ids[0] == reinterpret_cast<uintptr_t>(fake.war_a)));
             AnvilGameWar war{};
             war.size = sizeof(war);
-            CHECK(world->war(war_ids[0], &war) == ANVIL_OK && war.id == war_ids[0] &&
-                  std::strcmp(war.attacker.text, "RUS") == 0 && std::strcmp(war.defender.text, "TUR") == 0);
-            CHECK(world->war(0x1000, &war) == ANVIL_ERROR_NOT_FOUND && world->war(war_ids[0], nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->war_name(war_ids[0], name, sizeof(name), &length) == ANVIL_OK && std::strcmp(name, "Great War") == 0);
+            CHECK((world->war(war_ids[0], &war) == ANVIL_OK && war.id == war_ids[0] &&
+                  std::strcmp(war.attacker.text, "RUS") == 0 && std::strcmp(war.defender.text, "TUR") == 0));
+            CHECK((world->war(0x1000, &war) == ANVIL_ERROR_NOT_FOUND && world->war(war_ids[0], nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
+            CHECK((world->war_name(war_ids[0], name, sizeof(name), &length) == ANVIL_OK && std::strcmp(name, "Great War") == 0));
             CHECK(world->war_name(0x1000, name, sizeof(name), &length) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->war_side(war_ids[0], ANVIL_GAME_WAR_ATTACKERS, cores, 4, &count) == ANVIL_OK && count == 2 &&
-                  std::strcmp(cores[1].text, "O00") == 0);
-            CHECK(world->war_side(war_ids[0], ANVIL_GAME_WAR_DEFENDERS, cores, 4, &count) == ANVIL_OK && count == 1 &&
-                  std::strcmp(cores[0].text, "TUR") == 0);
+            CHECK((world->war_side(war_ids[0], ANVIL_GAME_WAR_ATTACKERS, cores, 4, &count) == ANVIL_OK && count == 2 &&
+                  std::strcmp(cores[1].text, "O00") == 0));
+            CHECK((world->war_side(war_ids[0], ANVIL_GAME_WAR_DEFENDERS, cores, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(cores[0].text, "TUR") == 0));
             CHECK(world->war_side(war_ids[0], 2, cores, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
 
             std::int32_t morale = -1, local = -1, key_id = -1, value = 0;
-            CHECK(world->modifier_id("land_morale", &morale) == ANVIL_OK && morale == 0);
-            CHECK(world->modifier_id("local_tax_modifier", &local) == ANVIL_OK && local == 1);
-            CHECK(world->modifier_id(fake.long_key.c_str(), &key_id) == ANVIL_OK && key_id == 2);
+            CHECK((world->modifier_id("land_morale", &morale) == ANVIL_OK && morale == 0));
+            CHECK((world->modifier_id("local_tax_modifier", &local) == ANVIL_OK && local == 1));
+            CHECK((world->modifier_id(fake.long_key.c_str(), &key_id) == ANVIL_OK && key_id == 2));
             CHECK(world->modifier_id("Land_Morale", &key_id) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->modifier_id("", &key_id) == ANVIL_ERROR_INVALID_ARGUMENT);
             CHECK(world->modifier_id(nullptr, &key_id) == ANVIL_ERROR_INVALID_ARGUMENT);
             CHECK(world->modifier_id("land_morale", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->country_modifier("rus", morale, &value) == ANVIL_OK && value == 750);
-            CHECK(world->country_modifier("RUS", local, &value) == ANVIL_OK && value == -250);
-            CHECK(world->province_modifier(1, local, &value) == ANVIL_OK && value == 100);
-            CHECK(world->province_modifier(1, morale, &value) == ANVIL_OK && value == 0);
+            CHECK((world->country_modifier("rus", morale, &value) == ANVIL_OK && value == 750));
+            CHECK((world->country_modifier("RUS", local, &value) == ANVIL_OK && value == -250));
+            CHECK((world->province_modifier(1, local, &value) == ANVIL_OK && value == 100));
+            CHECK((world->province_modifier(1, morale, &value) == ANVIL_OK && value == 0));
             CHECK(world->country_modifier("ZZZ", morale, &value) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->country_modifier("RUS", 3, &value) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->country_modifier("RUS", -1, &value) == ANVIL_ERROR_NOT_FOUND);
@@ -4129,7 +4164,7 @@ int main(int argc, char** argv) {
             FakeWorld::set(fake.rus, 0x28C8, int32_t{1});
             CHECK(world->country_modifier("RUS", morale, &value) == ANVIL_ERROR_INTERNAL);
             FakeWorld::set(fake.rus, 0x28C8, int32_t{2});
-            CHECK(world->country_modifier("RUS", morale, &value) == ANVIL_OK && value == 750);
+            CHECK((world->country_modifier("RUS", morale, &value) == ANVIL_OK && value == 750));
         };
         frame(game.app, 1);
         CHECK(ran);
@@ -4149,10 +4184,10 @@ int main(int argc, char** argv) {
             r.size = sizeof(r);
             uint32_t count = 0;
             char name[8] = {};
-            CHECK(world->province(1, &q) == ANVIL_ERROR_INTERNAL && world->country("TUR", &r) == ANVIL_ERROR_INTERNAL);
+            CHECK((world->province(1, &q) == ANVIL_ERROR_INTERNAL && world->country("TUR", &r) == ANVIL_ERROR_INTERNAL));
             CHECK(world->province_cores(2, nullptr, 0, &count) == ANVIL_ERROR_INTERNAL);
-            CHECK(world->province(3, &q) == ANVIL_ERROR_INTERNAL && world->province_name(3, name, 8, &count) == ANVIL_ERROR_INTERNAL);
-            CHECK(world->province(2, &q) == ANVIL_OK && world->country("RUS", &r) == ANVIL_OK);
+            CHECK((world->province(3, &q) == ANVIL_ERROR_INTERNAL && world->province_name(3, name, 8, &count) == ANVIL_ERROR_INTERNAL));
+            CHECK((world->province(2, &q) == ANVIL_OK && world->country("RUS", &r) == ANVIL_OK));
         };
         frame(game.app, 1);
         CHECK(ran);
@@ -4175,30 +4210,31 @@ int main(int argc, char** argv) {
         CHECK(anvil_game::read_country_modifier(l, "RUS", 0, no_modifier) == ANVIL_ERROR_NOT_DECLARED);
         CHECK(anvil_game::read_province_modifier(l, 1, 0, no_modifier) == ANVIL_ERROR_NOT_DECLARED);
         AnvilGameCountry partial{};
-        CHECK(anvil_game::read_country(l, "RUS", partial) == ANVIL_OK && partial.values == ANVIL_GAME_VALUE_TREASURY &&
-              partial.treasury == 123456 && partial.stability == 0);
+        CHECK((anvil_game::read_country(l, "RUS", partial) == ANVIL_OK && partial.values == ANVIL_GAME_VALUE_TREASURY &&
+              partial.treasury == 123456 && partial.stability == 0));
         // The country list is absent on a build: the list alone answers so.
         std::vector<AnvilGameTag> list;
         CHECK(anvil_game::read_countries(l, ANVIL_GAME_COUNTRIES_ALL, list) == ANVIL_ERROR_NOT_DECLARED);
         CHECK(anvil_game::read_countries(l, 2, list) == ANVIL_ERROR_INVALID_ARGUMENT);
         l.country_count = 0x100;
-        CHECK(anvil_game::read_countries(l, ANVIL_GAME_COUNTRIES_ALL, list) == ANVIL_OK && list.size() == 2);
+        CHECK((anvil_game::read_countries(l, ANVIL_GAME_COUNTRIES_ALL, list) == ANVIL_OK && list.size() == 2));
         // So are the text getters: their reads answer so, after the arguments.
         std::string absent_text;
-        CHECK(anvil_game::read_country_text(l, "RUS", false, absent_text) == ANVIL_ERROR_NOT_DECLARED &&
+        CHECK((anvil_game::read_country_text(l, "RUS", false, absent_text) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_country_text(l, "RUS", true, absent_text) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_localised(l, "prestige", absent_text) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_localised(l, "", absent_text) == ANVIL_ERROR_INVALID_ARGUMENT);
+              anvil_game::read_localised(l, "", absent_text) == ANVIL_ERROR_INVALID_ARGUMENT));
         l.localise = &fake_localise;
-        CHECK(anvil_game::read_localised(l, "prestige", absent_text) == ANVIL_OK && absent_text == "Prestige");
+        CHECK((anvil_game::read_localised(l, "prestige", absent_text) == ANVIL_OK && absent_text == "Prestige"));
         CHECK(anvil_game::read_localised(l, std::string_view("PRE\0STIGE", 9), absent_text) ==
               ANVIL_ERROR_INVALID_ARGUMENT);
     });
 
-    run("anvil-game.world: units and the selection", [&] {
+    co_yield "anvil-game.world: units and the selection";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, selected_units));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, selected_units)));
         if (world == nullptr) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -4212,54 +4248,54 @@ int main(int argc, char** argv) {
         bool ran = false;
         g_in_frame_handler = [&] {
             ran = true;
-            CHECK(world->country_units("RUS", ids, 4, &count) == ANVIL_OK && count == 2 && ids[0] == FakeWorld::kArmyId &&
-                  ids[1] == FakeWorld::kNavyId);
-            CHECK(world->country_units("rus", nullptr, 0, &count) == ANVIL_OK && count == 2);
-            CHECK(world->country_units("TUR", ids, 4, &count) == ANVIL_OK && count == 0);
+            CHECK((world->country_units("RUS", ids, 4, &count) == ANVIL_OK && count == 2 && ids[0] == FakeWorld::kArmyId &&
+                  ids[1] == FakeWorld::kNavyId));
+            CHECK((world->country_units("rus", nullptr, 0, &count) == ANVIL_OK && count == 2));
+            CHECK((world->country_units("TUR", ids, 4, &count) == ANVIL_OK && count == 0));
             CHECK(world->country_units("XXX", ids, 4, &count) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->country_units(nullptr, ids, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
 
             AnvilGameUnit army{};
             army.size = sizeof(army);
-            CHECK(world->unit("RUS", FakeWorld::kArmyId, &army) == ANVIL_OK && army.size == sizeof(army) &&
+            CHECK((world->unit("RUS", FakeWorld::kArmyId, &army) == ANVIL_OK && army.size == sizeof(army) &&
                   army.kind == ANVIL_GAME_UNIT_ARMY && army.id == FakeWorld::kArmyId &&
                   std::strcmp(army.country.text, "RUS") == 0 && army.location == 1 &&
                   army.mission == ANVIL_GAME_MISSION_DRILL && army.subunits == 3 && army.strength == 2500 &&
-                  army.leader == FakeWorld::kLeaderId);
+                  army.leader == FakeWorld::kLeaderId));
             // A struct whose size does not cover its own size field is refused,
             // as the other reads refuse it, instead of an ANVIL_OK with nothing in it.
             AnvilGameUnit unsized{};
-            CHECK(world->unit("RUS", FakeWorld::kArmyId, &unsized) == ANVIL_ERROR_INVALID_ARGUMENT && unsized.id == 0);
+            CHECK((world->unit("RUS", FakeWorld::kArmyId, &unsized) == ANVIL_ERROR_INVALID_ARGUMENT && unsized.id == 0));
             AnvilGameUnit navy{};
             navy.size = sizeof(navy);
-            CHECK(world->unit("RUS", FakeWorld::kNavyId, &navy) == ANVIL_OK && navy.kind == ANVIL_GAME_UNIT_NAVY &&
+            CHECK((world->unit("RUS", FakeWorld::kNavyId, &navy) == ANVIL_OK && navy.kind == ANVIL_GAME_UNIT_NAVY &&
                   navy.location == 3 && navy.mission == ANVIL_GAME_MISSION_NONE && navy.subunits == 0 &&
-                  navy.strength == 0 && navy.leader == 0);
+                  navy.strength == 0 && navy.leader == 0));
             // A caller built against a shorter struct gets only that much.
             AnvilGameUnit shorter{};
             shorter.size = offsetof(AnvilGameUnit, location);
             shorter.location = 77;
-            CHECK(world->unit("RUS", FakeWorld::kArmyId, &shorter) == ANVIL_OK && shorter.kind == ANVIL_GAME_UNIT_ARMY &&
-                  shorter.location == 77);
-            CHECK(world->unit("TUR", FakeWorld::kArmyId, &army) == ANVIL_ERROR_NOT_FOUND &&
+            CHECK((world->unit("RUS", FakeWorld::kArmyId, &shorter) == ANVIL_OK && shorter.kind == ANVIL_GAME_UNIT_ARMY &&
+                  shorter.location == 77));
+            CHECK((world->unit("TUR", FakeWorld::kArmyId, &army) == ANVIL_ERROR_NOT_FOUND &&
                   world->unit("RUS", 777, &army) == ANVIL_ERROR_NOT_FOUND &&
-                  world->unit("RUS", FakeWorld::kArmyId, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->unit("RUS", FakeWorld::kArmyId, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
 
             char name[32] = {};
             uint32_t length = 0;
-            CHECK(world->unit_name("RUS", FakeWorld::kArmyId, name, sizeof(name), &length) == ANVIL_OK &&
-                  std::strcmp(name, "1st Army") == 0 && length == 8);
-            CHECK(world->unit_name("RUS", FakeWorld::kNavyId, name, 4, &length) == ANVIL_OK &&
-                  std::strcmp(name, "1st") == 0 && length == 9);
-            CHECK(world->unit_leader_name("RUS", FakeWorld::kArmyId, name, sizeof(name), &length) == ANVIL_OK &&
-                  std::strcmp(name, "Sheremetev") == 0);
+            CHECK((world->unit_name("RUS", FakeWorld::kArmyId, name, sizeof(name), &length) == ANVIL_OK &&
+                  std::strcmp(name, "1st Army") == 0 && length == 8));
+            CHECK((world->unit_name("RUS", FakeWorld::kNavyId, name, 4, &length) == ANVIL_OK &&
+                  std::strcmp(name, "1st") == 0 && length == 9));
+            CHECK((world->unit_leader_name("RUS", FakeWorld::kArmyId, name, sizeof(name), &length) == ANVIL_OK &&
+                  std::strcmp(name, "Sheremetev") == 0));
             CHECK(world->unit_leader_name("RUS", FakeWorld::kNavyId, name, sizeof(name), &length) == ANVIL_ERROR_NOT_FOUND);
 
             AnvilGameUnitRef selected[4] = {};
-            CHECK(world->selected_units(selected, 4, &count) == ANVIL_OK && count == 2 &&
+            CHECK((world->selected_units(selected, 4, &count) == ANVIL_OK && count == 2 &&
                   selected[0].id == FakeWorld::kNavyId && selected[0].kind == ANVIL_GAME_UNIT_NAVY &&
-                  selected[1].id == FakeWorld::kArmyId && std::strcmp(selected[1].country.text, "RUS") == 0);
-            CHECK(world->selected_units(nullptr, 0, &count) == ANVIL_OK && count == 2);
+                  selected[1].id == FakeWorld::kArmyId && std::strcmp(selected[1].country.text, "RUS") == 0));
+            CHECK((world->selected_units(nullptr, 0, &count) == ANVIL_OK && count == 2));
         };
         frame(game.app, 1);
         CHECK(ran);
@@ -4274,10 +4310,10 @@ int main(int argc, char** argv) {
             ran = true;
             AnvilGameUnit u{};
             u.size = sizeof(u);
-            CHECK(world->unit("RUS", FakeWorld::kArmyId, &u) == ANVIL_OK && u.mission == ANVIL_GAME_MISSION_UNKNOWN);
+            CHECK((world->unit("RUS", FakeWorld::kArmyId, &u) == ANVIL_OK && u.mission == ANVIL_GAME_MISSION_UNKNOWN));
             CHECK(world->unit("RUS", FakeWorld::kNavyId, &u) == ANVIL_ERROR_INTERNAL);
             AnvilGameUnitRef selected[4] = {};
-            CHECK(world->selected_units(selected, 4, &count) == ANVIL_OK && count == 0);
+            CHECK((world->selected_units(selected, 4, &count) == ANVIL_OK && count == 0));
         };
         frame(game.app, 1);
         CHECK(ran);
@@ -4287,20 +4323,21 @@ int main(int argc, char** argv) {
         anvil_game::WorldLayout l;
         std::vector<uint64_t> none;
         std::vector<AnvilGameUnitRef> no_selection;
-        CHECK(anvil_game::read_country_units(l, "RUS", none) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_selected_units(l, no_selection) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK((anvil_game::read_country_units(l, "RUS", none) == ANVIL_ERROR_NOT_DECLARED &&
+              anvil_game::read_selected_units(l, no_selection) == ANVIL_ERROR_NOT_DECLARED));
 
         const uint8_t zero[] = {0x33, 0xC0, 0xC3}, five[] = {0xB8, 0x05, 0x00, 0x00, 0x00, 0xC3},
                       other[] = {0x8B, 0x41, 0x08, 0xC3, 0x00, 0x00}, no_ret[] = {0xB8, 0x05, 0x00, 0x00, 0x00, 0x90};
         int64_t value = -1;
-        CHECK(anvil_game::decode_constant_getter(zero, sizeof zero, value) && value == 0);
-        CHECK(anvil_game::decode_constant_getter(five, sizeof five, value) && value == 5);
-        CHECK(!anvil_game::decode_constant_getter(other, sizeof other, value) &&
+        CHECK((anvil_game::decode_constant_getter(zero, sizeof zero, value) && value == 0));
+        CHECK((anvil_game::decode_constant_getter(five, sizeof five, value) && value == 5));
+        CHECK((!anvil_game::decode_constant_getter(other, sizeof other, value) &&
               !anvil_game::decode_constant_getter(no_ret, sizeof no_ret, value) &&
-              !anvil_game::decode_constant_getter(five, 3, value));
+              !anvil_game::decode_constant_getter(five, 3, value)));
     });
 
-    run("anvil-game.world: a lookup by id reads up to its unit or war, not the whole list", [&] {
+    co_yield "anvil-game.world: a lookup by id reads up to its unit or war, not the whole list";
+    anvil_test::guarded([&] {
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
         fake.install_units(game.session, image);
@@ -4337,7 +4374,7 @@ int main(int argc, char** argv) {
         std::vector<uint64_t> ids;
         const auto reads = [] { return anvil_game::guarded_reads().reads; };
         uint64_t at = reads();
-        CHECK(anvil_game::read_country_units(l, "RUS", ids) == ANVIL_OK && ids.size() == kUnits);
+        CHECK((anvil_game::read_country_units(l, "RUS", ids) == ANVIL_OK && ids.size() == kUnits));
         const uint64_t listing = reads() - at;
         // One read per node (its object and next node together) and one per unit's id.
         CHECK(listing <= 2 * kUnits + 16);
@@ -4351,7 +4388,7 @@ int main(int argc, char** argv) {
             CHECK(anvil_game::read_unit_name(l, "RUS", id, name) == ANVIL_OK);
             cost.push_back(reads() - at);
         }
-        CHECK(cost.size() == kUnits && cost.front() <= 16 && cost.back() - cost.front() == 2 * (kUnits - 1));
+        CHECK((cost.size() == kUnits && cost.front() <= 16 && cost.back() - cost.front() == 2 * (kUnits - 1)));
         // Every unit of the country, one by one: n * n reads, where reading the whole list each time made it
         // 2.5 * n * n (the list, then the ids up to the unit).
         uint64_t all = 0;
@@ -4360,11 +4397,11 @@ int main(int argc, char** argv) {
         // A unit that is not there reads the whole list once, and a broken list after the unit does not matter.
         at = reads();
         CHECK(anvil_game::read_unit_name(l, "RUS", 777, name) == ANVIL_ERROR_NOT_FOUND);
-        CHECK(reads() - at >= 2 * kUnits && reads() - at <= cost.back());
+        CHECK((reads() - at >= 2 * kUnits && reads() - at <= cost.back()));
         FakeWorld::set(nodes[kUnits - 1].bytes, 0x10, uintptr_t{0x10});  // an unreadable next node
-        CHECK(anvil_game::read_unit_name(l, "RUS", ids.front(), name) == ANVIL_OK &&
+        CHECK((anvil_game::read_unit_name(l, "RUS", ids.front(), name) == ANVIL_OK &&
               anvil_game::read_unit_name(l, "RUS", 777, name) == ANVIL_ERROR_INTERNAL &&
-              anvil_game::read_country_units(l, "RUS", ids) == ANVIL_ERROR_INTERNAL);
+              anvil_game::read_country_units(l, "RUS", ids) == ANVIL_ERROR_INTERNAL));
         FakeWorld::set(nodes[kUnits - 1].bytes, 0x10, uintptr_t{0});
         // A loop ends at the list's limit as garbage.
         FakeWorld::set(nodes[kUnits - 1].bytes, 0x10, reinterpret_cast<uintptr_t>(nodes[0].bytes));
@@ -4383,24 +4420,25 @@ int main(int argc, char** argv) {
         const auto bytes = [] { return anvil_game::guarded_reads().bytes; };
         AnvilGameWar war{};
         uint64_t from = bytes();
-        CHECK(anvil_game::read_war(l, wars[0], war) == ANVIL_OK && std::strcmp(war.attacker.text, "RUS") == 0);
+        CHECK((anvil_game::read_war(l, wars[0], war) == ANVIL_OK && std::strcmp(war.attacker.text, "RUS") == 0));
         const uint64_t first = bytes() - from;
         from = bytes();
-        CHECK(anvil_game::read_war(l, wars[kWars - 1], war) == ANVIL_OK && std::strcmp(war.attacker.text, "TUR") == 0);
+        CHECK((anvil_game::read_war(l, wars[kWars - 1], war) == ANVIL_OK && std::strcmp(war.attacker.text, "TUR") == 0));
         const uint64_t last = bytes() - from;
         CHECK(last - first == (kWars - 64) * 8);
         CHECK(anvil_game::read_war(l, 0x1000, war) == ANVIL_ERROR_NOT_FOUND);
         // What anvil-game's daily pass reads of a war it has just listed: the war alone, no lookup.
         from = bytes();
-        CHECK(anvil_game::read_listed_war(l, wars[kWars - 1], war) == ANVIL_OK && bytes() - from == 16);
+        CHECK((anvil_game::read_listed_war(l, wars[kWars - 1], war) == ANVIL_OK && bytes() - from == 16));
         FakeWorld::set(game.root, 0x1E3C, int32_t{1});
         FakeWorld::set(game.root, 0x1E30, reinterpret_cast<uintptr_t>(fake.wars));
     });
 
-    run("anvil-game.world: rulers, flags and variables", [&] {
+    co_yield "anvil-game.world: rulers, flags and variables";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_variable_names));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_variable_names)));
         if (world == nullptr) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -4416,110 +4454,110 @@ int main(int argc, char** argv) {
         bool ran = false;
         g_in_frame_handler = [&] {
             ran = true;
-            CHECK(world->monarch("rus", ANVIL_GAME_MONARCH_RULER, &m) == ANVIL_OK && m.size == sizeof(m) &&
+            CHECK((world->monarch("rus", ANVIL_GAME_MONARCH_RULER, &m) == ANVIL_OK && m.size == sizeof(m) &&
                   m.kind == ANVIL_GAME_MONARCH_RULER && m.id == FakeWorld::kRulerId &&
                   std::strcmp(m.country.text, "RUS") == 0 && m.flags == 0 && m.adm == 6 && m.dip == 4 && m.mil == 5 &&
-                  m.claim == 0 && m.leader == FakeWorld::kLeaderId);
-            CHECK(m.birth.year == 1672 && m.birth.month == 6 && m.birth.day == 9 && m.birth.session == session.number &&
-                  m.birth.size == sizeof(AnvilGameDate));
+                  m.claim == 0 && m.leader == FakeWorld::kLeaderId));
+            CHECK((m.birth.year == 1672 && m.birth.month == 6 && m.birth.day == 9 && m.birth.session == session.number &&
+                  m.birth.size == sizeof(AnvilGameDate)));
             AnvilGameMonarch c{};
             c.size = sizeof(c);
-            CHECK(world->monarch("RUS", ANVIL_GAME_MONARCH_CONSORT, &c) == ANVIL_OK &&
-                  c.flags == ANVIL_GAME_MONARCH_FEMALE && c.leader == 0);
+            CHECK((world->monarch("RUS", ANVIL_GAME_MONARCH_CONSORT, &c) == ANVIL_OK &&
+                  c.flags == ANVIL_GAME_MONARCH_FEMALE && c.leader == 0));
             // The game's placeholder heir is "none", and so is a null pointer.
             CHECK(world->monarch("RUS", ANVIL_GAME_MONARCH_HEIR, &c) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->monarch("TUR", ANVIL_GAME_MONARCH_CONSORT, &c) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->monarch("XXX", ANVIL_GAME_MONARCH_RULER, &c) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->monarch("RUS", 3, &c) == ANVIL_ERROR_INVALID_ARGUMENT &&
+            CHECK((world->monarch("RUS", 3, &c) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->monarch(nullptr, 0, &c) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->monarch("RUS", 0, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->monarch("TUR", ANVIL_GAME_MONARCH_RULER, &c) == ANVIL_OK && c.flags == ANVIL_GAME_MONARCH_REGENCY);
-            CHECK(world->monarch("TUR", ANVIL_GAME_MONARCH_HEIR, &c) == ANVIL_OK && c.claim == 75000);
+                  world->monarch("RUS", 0, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
+            CHECK((world->monarch("TUR", ANVIL_GAME_MONARCH_RULER, &c) == ANVIL_OK && c.flags == ANVIL_GAME_MONARCH_REGENCY));
+            CHECK((world->monarch("TUR", ANVIL_GAME_MONARCH_HEIR, &c) == ANVIL_OK && c.claim == 75000));
             // A caller built against a shorter struct gets only that much.
             AnvilGameMonarch shorter{};
             shorter.size = offsetof(AnvilGameMonarch, birth);
             shorter.leader = 77;
-            CHECK(world->monarch("RUS", 0, &shorter) == ANVIL_OK && shorter.mil == 5 && shorter.leader == 77);
+            CHECK((world->monarch("RUS", 0, &shorter) == ANVIL_OK && shorter.mil == 5 && shorter.leader == 77));
 
             char text[32] = {};
             uint32_t length = 0;
-            CHECK(world->monarch_name("RUS", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "Pyotr I") == 0 && length == 7);
+            CHECK((world->monarch_name("RUS", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "Pyotr I") == 0 && length == 7));
             CHECK(world->monarch_name("RUS", ANVIL_GAME_MONARCH_HEIR, text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->monarch_dynasty("RUS", ANVIL_GAME_MONARCH_CONSORT, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "Romanov") == 0);
+            CHECK((world->monarch_dynasty("RUS", ANVIL_GAME_MONARCH_CONSORT, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "Romanov") == 0));
             // A regency council shows its heir's dynasty, a queen regent her own.
-            CHECK(world->monarch_dynasty("TUR", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "Osmanoglu") == 0);
+            CHECK((world->monarch_dynasty("TUR", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "Osmanoglu") == 0));
             fake.monarch_vtable[0x60 / 8] = image.address(FakeWorld::kQueenRegent);
-            CHECK(world->monarch_dynasty("TUR", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "Romanov") == 0);
+            CHECK((world->monarch_dynasty("TUR", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "Romanov") == 0));
             fake.monarch_vtable[0x60 / 8] = reinterpret_cast<uintptr_t>(&fake_frame_body);  // not a getter of the game
-            CHECK(world->monarch_dynasty("TUR", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "Romanov") == 0);
+            CHECK((world->monarch_dynasty("TUR", ANVIL_GAME_MONARCH_RULER, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "Romanov") == 0));
             fake.monarch_vtable[0x60 / 8] = image.address(FakeWorld::kNotQueenRegent);
 
             std::int32_t id = -1;
-            CHECK(world->flag_id("great_northern_war", &id) == ANVIL_OK && id == 2);
-            CHECK(world->flag_id("Great_Northern_War", &id) == ANVIL_ERROR_NOT_FOUND &&
+            CHECK((world->flag_id("great_northern_war", &id) == ANVIL_OK && id == 2));
+            CHECK((world->flag_id("Great_Northern_War", &id) == ANVIL_ERROR_NOT_FOUND &&
                   world->flag_id("", &id) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->flag_id("x", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->flag_name(3, text, sizeof text, &length) == ANVIL_OK && std::strcmp(text, "met_the_tsar") == 0);
-            CHECK(world->flag_name(4, text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND &&
-                  world->flag_name(-1, text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND);
+                  world->flag_id("x", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
+            CHECK((world->flag_name(3, text, sizeof text, &length) == ANVIL_OK && std::strcmp(text, "met_the_tsar") == 0));
+            CHECK((world->flag_name(4, text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND &&
+                  world->flag_name(-1, text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND));
             AnvilGameFlag flags[4] = {};
             uint32_t count = 0;
-            CHECK(world->country_flags("RUS", flags, 4, &count) == ANVIL_OK && count == 2 && flags[0].id == 0 &&
+            CHECK((world->country_flags("RUS", flags, 4, &count) == ANVIL_OK && count == 2 && flags[0].id == 0 &&
                   flags[1].id == 2 && flags[1].date.year == 1700 && flags[1].date.month == 8 && flags[1].date.day == 19 &&
-                  flags[1].date.session == session.number);
-            CHECK(world->country_flags("RUS", flags, 1, &count) == ANVIL_OK && count == 2);
-            CHECK(world->country_flags("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0);
+                  flags[1].date.session == session.number));
+            CHECK((world->country_flags("RUS", flags, 1, &count) == ANVIL_OK && count == 2));
+            CHECK((world->country_flags("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0));
             CHECK(world->country_flags("XXX", flags, 4, &count) == ANVIL_ERROR_NOT_FOUND);
             // A province's own flags and its permanent ones, each once.
-            CHECK(world->province_flags(1, flags, 4, &count) == ANVIL_OK && count == 2 && flags[0].id == 1 &&
-                  flags[0].date.year == 1701 && flags[1].id == 3 && flags[1].date.year == 1651);
+            CHECK((world->province_flags(1, flags, 4, &count) == ANVIL_OK && count == 2 && flags[0].id == 1 &&
+                  flags[0].date.year == 1701 && flags[1].id == 3 && flags[1].date.year == 1651));
             CHECK(world->province_flags(4, flags, 4, &count) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->monarch_flags("RUS", ANVIL_GAME_MONARCH_RULER, flags, 4, &count) == ANVIL_OK && count == 1 &&
-                  flags[0].id == 3 && flags[0].date.year == 1697);
+            CHECK((world->monarch_flags("RUS", ANVIL_GAME_MONARCH_RULER, flags, 4, &count) == ANVIL_OK && count == 1 &&
+                  flags[0].id == 3 && flags[0].date.year == 1697));
             CHECK(world->monarch_flags("RUS", ANVIL_GAME_MONARCH_HEIR, flags, 4, &count) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->monarch_flags("RUS", 7, flags, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->global_flags(flags, 4, &count) == ANVIL_OK && count == 1 && flags[0].id == 2);
+            CHECK((world->global_flags(flags, 4, &count) == ANVIL_OK && count == 1 && flags[0].id == 2));
 
             std::int32_t value = 0;
-            CHECK(world->country_variable("RUS", "treasury_plan", &value) == ANVIL_OK && value == 2500);
-            CHECK(world->country_variable("RUS", fake.long_variable.c_str(), &value) == ANVIL_OK && value == -1000);
-            CHECK(world->country_variable("RUS", "Treasury_Plan", &value) == ANVIL_ERROR_NOT_FOUND &&
+            CHECK((world->country_variable("RUS", "treasury_plan", &value) == ANVIL_OK && value == 2500));
+            CHECK((world->country_variable("RUS", fake.long_variable.c_str(), &value) == ANVIL_OK && value == -1000));
+            CHECK((world->country_variable("RUS", "Treasury_Plan", &value) == ANVIL_ERROR_NOT_FOUND &&
                   world->country_variable("RUS", "", &value) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->country_variable("RUS", "x", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->country_variable("RUS", "x", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
             CHECK(world->province_variable(1, "treasury_plan", &value) == ANVIL_ERROR_NOT_FOUND);
             char names[64] = {};
             const std::string all = std::string("treasury_plan") + '\0' + fake.long_variable + '\0';
-            CHECK(world->country_variable_names("RUS", names, sizeof names, &length) == ANVIL_OK &&
-                  length == all.size() && std::memcmp(names, all.data(), all.size()) == 0);
+            CHECK((world->country_variable_names("RUS", names, sizeof names, &length) == ANVIL_OK &&
+                  length == all.size() && std::memcmp(names, all.data(), all.size()) == 0));
             std::memset(names, 0x7F, sizeof names);
-            CHECK(world->country_variable_names("RUS", names, 20, &length) == ANVIL_OK && length == all.size() &&
-                  std::strcmp(names, "treasury_plan") == 0 && names[14] == 0x7F);  // whole names only
-            CHECK(world->country_variable_names("RUS", nullptr, 0, &length) == ANVIL_OK && length == all.size());
-            CHECK(world->province_variable_names(1, names, sizeof names, &length) == ANVIL_OK && length == 0);
+            CHECK((world->country_variable_names("RUS", names, 20, &length) == ANVIL_OK && length == all.size() &&
+                  std::strcmp(names, "treasury_plan") == 0 && names[14] == 0x7F));  // whole names only
+            CHECK((world->country_variable_names("RUS", nullptr, 0, &length) == ANVIL_OK && length == all.size()));
+            CHECK((world->province_variable_names(1, names, sizeof names, &length) == ANVIL_OK && length == 0));
             CHECK(world->country_variable_names("RUS", nullptr, 4, &length) == ANVIL_ERROR_INVALID_ARGUMENT);
             // Names in Windows-1252, as the game's files write them: the UTF-8 the names' calls
             // give finds them again, and so do the game's own bytes.
             FakeWorld::set_key(fake.flag_names[3], "\xE9tat_\x80");
-            CHECK(world->flag_name(3, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "\xC3\xA9tat_\xE2\x82\xAC") == 0);
+            CHECK((world->flag_name(3, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "\xC3\xA9tat_\xE2\x82\xAC") == 0));
             id = -1;
-            CHECK(world->flag_id(text, &id) == ANVIL_OK && id == 3);
+            CHECK((world->flag_id(text, &id) == ANVIL_OK && id == 3));
             id = -1;
-            CHECK(world->flag_id("\xE9tat_\x80", &id) == ANVIL_OK && id == 3);
+            CHECK((world->flag_id("\xE9tat_\x80", &id) == ANVIL_OK && id == 3));
             CHECK(world->flag_id("\xC3\xA9tat", &id) == ANVIL_ERROR_NOT_FOUND);
             FakeWorld::set_key(fake.flag_names[3], fake.flag_texts[3]);
             FakeWorld::set_key(fake.variable_nodes[0] + 0x10, "pr\xEAt_plan");
-            CHECK(world->country_variable_names("RUS", names, sizeof names, &length) == ANVIL_OK &&
-                  std::strcmp(names, "pr\xC3\xAAt_plan") == 0);
+            CHECK((world->country_variable_names("RUS", names, sizeof names, &length) == ANVIL_OK &&
+                  std::strcmp(names, "pr\xC3\xAAt_plan") == 0));
             value = 0;
-            CHECK(world->country_variable("RUS", names, &value) == ANVIL_OK && value == 2500);
+            CHECK((world->country_variable("RUS", names, &value) == ANVIL_OK && value == 2500));
             value = 0;
-            CHECK(world->country_variable("RUS", "pr\xEAt_plan", &value) == ANVIL_OK && value == 2500);
+            CHECK((world->country_variable("RUS", "pr\xEAt_plan", &value) == ANVIL_OK && value == 2500));
             FakeWorld::set_key(fake.variable_nodes[0] + 0x10, "treasury_plan");
             // A variable list cut short costs that answer.
             FakeWorld::set(fake.rus, 0x330 + 0x20, uint64_t{3});
@@ -4536,28 +4574,29 @@ int main(int argc, char** argv) {
         std::vector<anvil_game::FlagEntry> no_flags;
         std::vector<anvil_game::VariableEntry> no_variables;
         std::int32_t no_id = 0;
-        CHECK(anvil_game::read_monarch(l, "RUS", 0, none) == ANVIL_ERROR_NOT_DECLARED &&
+        CHECK((anvil_game::read_monarch(l, "RUS", 0, none) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_flag_id(l, "x", no_id) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_global_flags(l, no_flags) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_country_variables(l, "RUS", no_variables) == ANVIL_ERROR_NOT_DECLARED);
+              anvil_game::read_country_variables(l, "RUS", no_variables) == ANVIL_ERROR_NOT_DECLARED));
 
         const uint8_t no[] = {0x32, 0xC0, 0xC3}, yes[] = {0xB0, 0x01, 0xC3}, other[] = {0x8A, 0x41, 0x08};
         bool flag = true;
-        CHECK(anvil_game::decode_bool_getter(no, sizeof no, flag) && !flag);
-        CHECK(anvil_game::decode_bool_getter(yes, sizeof yes, flag) && flag);
-        CHECK(!anvil_game::decode_bool_getter(other, sizeof other, flag) && !anvil_game::decode_bool_getter(no, 2, flag));
+        CHECK((anvil_game::decode_bool_getter(no, sizeof no, flag) && !flag));
+        CHECK((anvil_game::decode_bool_getter(yes, sizeof yes, flag) && flag));
+        CHECK((!anvil_game::decode_bool_getter(other, sizeof other, flag) && !anvil_game::decode_bool_getter(no, 2, flag)));
     });
 
-    run("anvil-game.world: a variable by its name, from its bucket", [&] {
+    co_yield "anvil-game.world: a variable by its name, from its bucket";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_variable_names));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_variable_names)));
         if (world == nullptr) return;
         // The game's hash: 32-bit FNV-1, the bytes sign-extended (values from an independent computation).
-        CHECK(anvil_game::variable_name_hash("") == 0x811C9DC5u &&
+        CHECK((anvil_game::variable_name_hash("") == 0x811C9DC5u &&
               anvil_game::variable_name_hash("treasury_plan") == 0x802BEA24u &&
               anvil_game::variable_name_hash("pr\xEAt_plan") == 0xC3A55CCDu &&
-              anvil_game::variable_name_hash(std::string_view("treasury_plan\0x", 15)) == 0x802BEA24u);
+              anvil_game::variable_name_hash(std::string_view("treasury_plan\0x", 15)) == 0x802BEA24u));
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
         fake.install_rulers(game.root, image);
@@ -4589,29 +4628,29 @@ int main(int argc, char** argv) {
             // Every variable gives the value the names' call and the game hold.
             std::vector<char> names(16384);
             uint32_t length = 0;
-            CHECK(world->province_variable_names(2, names.data(), static_cast<uint32_t>(names.size()), &length) ==
+            CHECK((world->province_variable_names(2, names.data(), static_cast<uint32_t>(names.size()), &length) ==
                       ANVIL_OK &&
-                  length < names.size());
+                  length < names.size()));
             size_t listed = 0;
             for (size_t at = 0; at < length; ++listed) {
                 const std::string name(names.data() + at);
                 at += name.size() + 1;
                 const size_t i = map.order[listed];
                 int32_t value = 0;
-                CHECK(world->province_variable(2, name.c_str(), &value) == ANVIL_OK && value == map.values[i]);
+                CHECK((world->province_variable(2, name.c_str(), &value) == ANVIL_OK && value == map.values[i]));
             }
             CHECK(listed == 300);
             for (size_t i = 0; i < map.names.size(); ++i) {
                 int32_t value = 0;
-                CHECK(world->province_variable(2, map.names[i].c_str(), &value) == ANVIL_OK && value == map.values[i]);
+                CHECK((world->province_variable(2, map.names[i].c_str(), &value) == ANVIL_OK && value == map.values[i]));
             }
             int32_t value = 0;
-            CHECK(world->province_variable(2, "variable_number_300", &value) == ANVIL_ERROR_NOT_FOUND &&
-                  world->province_variable(2, "variable_number_00", &value) == ANVIL_ERROR_NOT_FOUND);
+            CHECK((world->province_variable(2, "variable_number_300", &value) == ANVIL_ERROR_NOT_FOUND &&
+                  world->province_variable(2, "variable_number_00", &value) == ANVIL_ERROR_NOT_FOUND));
             // The UTF-8 of the Windows-1252 name, which no bucket holds, from the list.
             value = 0;
-            CHECK(world->province_variable(2, "pr\xC3\xAAt_variable_number_007", &value) == ANVIL_OK &&
-                  value == map.values[7]);
+            CHECK((world->province_variable(2, "pr\xC3\xAAt_variable_number_007", &value) == ANVIL_OK &&
+                  value == map.values[7]));
 
             // The lookup reads its bucket, not the map: with every other name unreadable it still
             // answers, while a read of the whole list (the names' call) fails.
@@ -4621,8 +4660,8 @@ int main(int argc, char** argv) {
                     if (FakeVariableMap::bucket_of(map.names[i]) != bucket) map.poison(i);
                 }
                 value = 0;
-                CHECK(world->province_variable(2, map.names[target].c_str(), &value) == ANVIL_OK &&
-                      value == map.values[target]);
+                CHECK((world->province_variable(2, map.names[target].c_str(), &value) == ANVIL_OK &&
+                      value == map.values[target]));
                 CHECK(world->province_variable_names(2, names.data(), static_cast<uint32_t>(names.size()), &length) ==
                       ANVIL_ERROR_INTERNAL);
                 for (size_t i = 0; i < map.names.size(); ++i) map.heal(i);
@@ -4630,21 +4669,21 @@ int main(int argc, char** argv) {
 
             // A value changed in place is the one read, as the game's getter reads it.
             FakeWorld::set(map.nodes[42].bytes, 0x30, int32_t{123456});
-            CHECK(world->province_variable(2, map.names[42].c_str(), &value) == ANVIL_OK && value == 123456);
+            CHECK((world->province_variable(2, map.names[42].c_str(), &value) == ANVIL_OK && value == 123456));
             FakeWorld::set(map.nodes[42].bytes, 0x30, map.values[42]);
 
             // A bucket array that does not read as one: the list answers alone.
             FakeWorld::set(fake.province(2), 0x238 + 0x40, uint64_t{62});  // not a power of two less one
             const size_t last = map.order.back(), first = map.order.front();
             value = 0;
-            CHECK(world->province_variable(2, map.names[last].c_str(), &value) == ANVIL_OK && value == map.values[last]);
+            CHECK((world->province_variable(2, map.names[last].c_str(), &value) == ANVIL_OK && value == map.values[last]));
             map.poison(first);  // and the list is read then
             CHECK(world->province_variable(2, map.names[last].c_str(), &value) == ANVIL_ERROR_INTERNAL);
             map.heal(first);
             FakeWorld::set(fake.province(2), 0x238 + 0x40, uint64_t{FakeVariableMap::kBuckets - 1});
             FakeWorld::set(fake.province(2), 0x238 + 0x28, uintptr_t{0x10});  // an unreadable array
             FakeWorld::set(fake.province(2), 0x238 + 0x30, uintptr_t{0x10 + FakeVariableMap::kBuckets * 16});
-            CHECK(world->province_variable(2, map.names[150].c_str(), &value) == ANVIL_OK && value == map.values[150]);
+            CHECK((world->province_variable(2, map.names[150].c_str(), &value) == ANVIL_OK && value == map.values[150]));
             FakeWorld::set(fake.province(2), 0x238 + 0x28, reinterpret_cast<uintptr_t>(map.buckets.data()));
             FakeWorld::set(fake.province(2), 0x238 + 0x30,
                            reinterpret_cast<uintptr_t>(map.buckets.data()) + FakeVariableMap::kBuckets * 16);
@@ -4655,10 +4694,11 @@ int main(int argc, char** argv) {
         FakeWorld::set(fake.province(2), 0x238 + 0x18, uintptr_t{0});
     });
 
-    run("anvil-game.world: pending events and statistics", [&] {
+    co_yield "anvil-game.world: pending events and statistics";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, country_statistics));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, country_statistics)));
         if (world == nullptr) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -4673,68 +4713,68 @@ int main(int argc, char** argv) {
         int32_t ids[8] = {};
         uint32_t count = 99;
         g_in_frame_handler = [&] {
-            CHECK(world->pending_events(nullptr, ids, 8, &count) == ANVIL_OK && count == 0);
+            CHECK((world->pending_events(nullptr, ids, 8, &count) == ANVIL_OK && count == 0));
         };
         frame(game.app, 1);
-        CHECK(pending_heard.empty() && g_in_frame_handler == nullptr);
+        CHECK((pending_heard.empty() && g_in_frame_handler == nullptr));
         CHECK(world->pending_events(nullptr, ids, 8, &count) == ANVIL_ERROR_WRONG_PHASE);  // between frames
 
         // The next frame: the player's three are told, TUR's is not.
         bool ran = false;
         g_in_frame_handler = [&] {
             ran = true;
-            CHECK(world->pending_events(nullptr, ids, 8, &count) == ANVIL_OK && count == 3 && ids[0] == 5 &&
-                  ids[1] == 6 && ids[2] == 8);
-            CHECK(world->pending_events("rus", ids, 1, &count) == ANVIL_OK && count == 3 && ids[0] == 5);
-            CHECK(world->pending_events("TUR", ids, 8, &count) == ANVIL_OK && count == 1 && ids[0] == 7);
-            CHECK(world->pending_events("O00", nullptr, 0, &count) == ANVIL_OK && count == 0);
-            CHECK(world->pending_events("SWE", ids, 8, &count) == ANVIL_ERROR_NOT_FOUND &&
+            CHECK((world->pending_events(nullptr, ids, 8, &count) == ANVIL_OK && count == 3 && ids[0] == 5 &&
+                  ids[1] == 6 && ids[2] == 8));
+            CHECK((world->pending_events("rus", ids, 1, &count) == ANVIL_OK && count == 3 && ids[0] == 5));
+            CHECK((world->pending_events("TUR", ids, 8, &count) == ANVIL_OK && count == 1 && ids[0] == 7));
+            CHECK((world->pending_events("O00", nullptr, 0, &count) == ANVIL_OK && count == 0));
+            CHECK((world->pending_events("SWE", ids, 8, &count) == ANVIL_ERROR_NOT_FOUND &&
                   world->pending_events("RU", ids, 8, &count) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->pending_events(nullptr, nullptr, 8, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->pending_events(nullptr, nullptr, 8, &count) == ANVIL_ERROR_INVALID_ARGUMENT));
 
             AnvilGamePendingEvent e{};
             e.size = sizeof(e);
-            CHECK(world->pending_event(5, &e) == ANVIL_OK && e.size == sizeof(e) && e.pending_id == 5 &&
+            CHECK((world->pending_event(5, &e) == ANVIL_OK && e.size == sizeof(e) && e.pending_id == 5 &&
                   std::strcmp(e.country.text, "RUS") == 0 && e.province == 0 && e.options == 3 && e.flags == 0 &&
                   e.auto_select.year == 1719 && e.auto_select.month == 7 && e.auto_select.day == 17 &&
-                  e.auto_select.session == session.number);
-            CHECK(world->pending_event(6, &e) == ANVIL_OK && std::strcmp(e.country.text, "RUS") == 0 && e.province == 1);
-            CHECK(world->pending_event(7, &e) == ANVIL_OK && std::strcmp(e.country.text, "TUR") == 0 &&
-                  e.flags == ANVIL_GAME_PENDING_HIDDEN && e.options == 1);
-            CHECK(world->pending_event(8, &e) == ANVIL_OK && std::strcmp(e.country.text, "RUS") == 0);
-            CHECK(world->pending_event(9, &e) == ANVIL_ERROR_NOT_FOUND &&
-                  world->pending_event(5, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  e.auto_select.session == session.number));
+            CHECK((world->pending_event(6, &e) == ANVIL_OK && std::strcmp(e.country.text, "RUS") == 0 && e.province == 1));
+            CHECK((world->pending_event(7, &e) == ANVIL_OK && std::strcmp(e.country.text, "TUR") == 0 &&
+                  e.flags == ANVIL_GAME_PENDING_HIDDEN && e.options == 1));
+            CHECK((world->pending_event(8, &e) == ANVIL_OK && std::strcmp(e.country.text, "RUS") == 0));
+            CHECK((world->pending_event(9, &e) == ANVIL_ERROR_NOT_FOUND &&
+                  world->pending_event(5, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
             // A struct as an older header knows it: nothing behind its size is written.
             struct Older {
                 uint32_t size;
                 int32_t pending_id;
                 uint32_t guard;
             } older{offsetof(AnvilGamePendingEvent, country), 0, 0xA5A5A5A5u};
-            CHECK(world->pending_event(5, reinterpret_cast<AnvilGamePendingEvent*>(&older)) == ANVIL_OK &&
-                  older.pending_id == 5 && older.guard == 0xA5A5A5A5u);
+            CHECK((world->pending_event(5, reinterpret_cast<AnvilGamePendingEvent*>(&older)) == ANVIL_OK &&
+                  older.pending_id == 5 && older.guard == 0xA5A5A5A5u));
 
             char text[64] = {};
             uint32_t length = 0;
-            CHECK(world->pending_event_key(5, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "flavor_rus.1") == 0 && length == 12);
-            CHECK(world->pending_event_title(5, text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "flavor_rus.1.t") == 0);
-            CHECK(world->pending_event_key(7, text, 8, &length) == ANVIL_OK && std::strcmp(text, "an_even") == 0 &&
-                  length == fake.long_event_key.size());
+            CHECK((world->pending_event_key(5, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "flavor_rus.1") == 0 && length == 12));
+            CHECK((world->pending_event_title(5, text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "flavor_rus.1.t") == 0));
+            CHECK((world->pending_event_key(7, text, 8, &length) == ANVIL_OK && std::strcmp(text, "an_even") == 0 &&
+                  length == fake.long_event_key.size()));
             CHECK(world->pending_event_title(9, text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND);
 
             AnvilGameStatisticPoint points[4] = {};
-            CHECK(world->country_statistics("rus", ANVIL_GAME_STATISTIC_INCOME, points, 4, &count) == ANVIL_OK &&
+            CHECK((world->country_statistics("rus", ANVIL_GAME_STATISTIC_INCOME, points, 4, &count) == ANVIL_OK &&
                   count == 2 && points[0].year == 1717 && points[0].value == 0 && points[1].year == 1718 &&
-                  points[1].value == 1584);
-            CHECK(world->country_statistics("TUR", ANVIL_GAME_STATISTIC_INCOME, points, 1, &count) == ANVIL_OK &&
-                  count == 1 && points[0].value == 2210);
-            CHECK(world->country_statistics("RUS", ANVIL_GAME_STATISTIC_INCOME, nullptr, 0, &count) == ANVIL_OK &&
-                  count == 2);
-            CHECK(world->country_statistics("RUS", ANVIL_GAME_STATISTIC_SCORE, points, 4, &count) == ANVIL_ERROR_NOT_FOUND &&
+                  points[1].value == 1584));
+            CHECK((world->country_statistics("TUR", ANVIL_GAME_STATISTIC_INCOME, points, 1, &count) == ANVIL_OK &&
+                  count == 1 && points[0].value == 2210));
+            CHECK((world->country_statistics("RUS", ANVIL_GAME_STATISTIC_INCOME, nullptr, 0, &count) == ANVIL_OK &&
+                  count == 2));
+            CHECK((world->country_statistics("RUS", ANVIL_GAME_STATISTIC_SCORE, points, 4, &count) == ANVIL_ERROR_NOT_FOUND &&
                   world->country_statistics("SWE", ANVIL_GAME_STATISTIC_INCOME, points, 4, &count) == ANVIL_ERROR_NOT_FOUND &&
                   world->country_statistics("RUS", 4, points, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->country_statistics("RU", 0, points, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->country_statistics("RU", 0, points, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT));
             // Years and values that disagree cost that answer.
             FakeWorld::set(fake.series_nodes[1], 0x80, reinterpret_cast<uintptr_t>(fake.rus_years + 1));
             CHECK(world->country_statistics("RUS", ANVIL_GAME_STATISTIC_INCOME, points, 4, &count) == ANVIL_ERROR_INTERNAL);
@@ -4756,20 +4796,20 @@ int main(int argc, char** argv) {
         fake.set_entry(4, 10, fake.event_a, fake.scopes[0], 0);
         FakeWorld::set(game.root, 0x1EAC, int32_t{5});
         g_in_frame_handler = [&] {
-            CHECK(world->pending_events("TUR", ids, 8, &count) == ANVIL_OK && count == 1 && ids[0] == 7);
+            CHECK((world->pending_events("TUR", ids, 8, &count) == ANVIL_OK && count == 1 && ids[0] == 7));
             CHECK(world->pending_event_key(9, nullptr, 0, nullptr) == ANVIL_ERROR_NOT_FOUND);
         };
         frame(game.app, 1);
         FakeWorld::set(game.root, 0x1EAC, int32_t{3});
         frame(game.app, 1);
-        CHECK(pending_heard.size() == 1 && g_in_frame_handler == nullptr);
+        CHECK((pending_heard.size() == 1 && g_in_frame_handler == nullptr));
 
         // Observe mode: no own country, so NULL is NOT_FOUND, and a new baseline.
         FakeWorld::set(game.root, 0x1E60, game_tag("O00", 2, 7));
         FakeWorld::set(game.root, 0x1E68, game_tag("RUS", 0));
         g_in_frame_handler = [&] {
             CHECK(world->pending_events(nullptr, ids, 8, &count) == ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->pending_events("RUS", ids, 8, &count) == ANVIL_OK && count == 2);
+            CHECK((world->pending_events("RUS", ids, 8, &count) == ANVIL_OK && count == 2));
         };
         frame(game.app, 1);
         FakeWorld::set(game.root, 0x1E60, game_tag("RUS", 0));
@@ -4782,10 +4822,10 @@ int main(int argc, char** argv) {
         fake.set_entry(2, 11, fake.event_a, fake.scopes[0], 0);
         set_session(game.root, game.session);
         g_in_frame_handler = [&] {
-            CHECK(world->pending_events(nullptr, ids, 8, &count) == ANVIL_OK && count == 3 && ids[2] == 11);
+            CHECK((world->pending_events(nullptr, ids, 8, &count) == ANVIL_OK && count == 3 && ids[2] == 11));
         };
         frame(game.app, 1);
-        CHECK(pending_heard.size() == 1 && g_in_frame_handler == nullptr);
+        CHECK((pending_heard.size() == 1 && g_in_frame_handler == nullptr));
         frame(game.app, 1);
         CHECK(pending_heard.size() == 1);
 
@@ -4799,16 +4839,17 @@ int main(int argc, char** argv) {
         std::vector<AnvilGameStatisticPoint> points;
         AnvilGamePendingEvent none{};
         std::string text;
-        CHECK(anvil_game::read_pending_keys(l, keys) == ANVIL_ERROR_NOT_DECLARED &&
+        CHECK((anvil_game::read_pending_keys(l, keys) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_pending(l, {}, none) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_pending_text(l, {}, true, text) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_statistics(l, "RUS", 0, points) == ANVIL_ERROR_NOT_DECLARED);
+              anvil_game::read_statistics(l, "RUS", 0, points) == ANVIL_ERROR_NOT_DECLARED));
     });
 
-    run("anvil-game.world: timed modifiers and the province view", [&] {
+    co_yield "anvil-game.world: timed modifiers and the province view";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_view));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_view)));
         if (world == nullptr) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -4821,49 +4862,49 @@ int main(int argc, char** argv) {
         AnvilGameTimedModifier list[4] = {};
         uint32_t count = 0;
         std::int32_t province = 0;
-        CHECK(world->country_timed_modifiers("RUS", list, 4, &count) == ANVIL_ERROR_WRONG_PHASE &&
-              world->province_view(&province) == ANVIL_ERROR_WRONG_PHASE);  // between frames
+        CHECK((world->country_timed_modifiers("RUS", list, 4, &count) == ANVIL_ERROR_WRONG_PHASE &&
+              world->province_view(&province) == ANVIL_ERROR_WRONG_PHASE));  // between frames
         bool ran = false;
         g_in_frame_handler = [&] {
             ran = true;
-            CHECK(world->country_timed_modifiers("rus", list, 4, &count) == ANVIL_OK && count == 3);
-            CHECK(list[0].flags == ANVIL_GAME_TIMED_HIDDEN && list[0].start.year == 1715 && list[0].start.month == 1 &&
+            CHECK((world->country_timed_modifiers("rus", list, 4, &count) == ANVIL_OK && count == 3));
+            CHECK((list[0].flags == ANVIL_GAME_TIMED_HIDDEN && list[0].start.year == 1715 && list[0].start.month == 1 &&
                   list[0].start.day == 1 && list[0].end.year == 1725 && list[0].end.session == session.number &&
-                  list[0].end.size == sizeof(AnvilGameDate));
-            CHECK(list[1].flags == (ANVIL_GAME_TIMED_RULER | ANVIL_GAME_TIMED_NO_END | ANVIL_GAME_TIMED_NO_START) &&
-                  list[1].start.year == 0 && list[1].end.year == 0 && list[1].end.size == 0);
-            CHECK(list[2].flags == ANVIL_GAME_TIMED_NO_END && list[2].start.year == 1719 && list[2].end.year == 0);
-            CHECK(world->country_timed_modifiers("RUS", list, 1, &count) == ANVIL_OK && count == 3);
-            CHECK(world->country_timed_modifiers("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0);
-            CHECK(world->country_timed_modifiers("XXX", list, 4, &count) == ANVIL_ERROR_NOT_FOUND &&
+                  list[0].end.size == sizeof(AnvilGameDate)));
+            CHECK((list[1].flags == (ANVIL_GAME_TIMED_RULER | ANVIL_GAME_TIMED_NO_END | ANVIL_GAME_TIMED_NO_START) &&
+                  list[1].start.year == 0 && list[1].end.year == 0 && list[1].end.size == 0));
+            CHECK((list[2].flags == ANVIL_GAME_TIMED_NO_END && list[2].start.year == 1719 && list[2].end.year == 0));
+            CHECK((world->country_timed_modifiers("RUS", list, 1, &count) == ANVIL_OK && count == 3));
+            CHECK((world->country_timed_modifiers("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0));
+            CHECK((world->country_timed_modifiers("XXX", list, 4, &count) == ANVIL_ERROR_NOT_FOUND &&
                   world->country_timed_modifiers(nullptr, list, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->country_timed_modifiers("RUS", nullptr, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->country_timed_modifiers("RUS", nullptr, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT));
             char keys[96] = {};
             uint32_t length = 0;
             const std::string all = fake.timed_texts[0] + '\0' + fake.timed_texts[1] + '\0' + fake.timed_texts[0] + '\0';
-            CHECK(world->country_timed_modifier_keys("RUS", keys, sizeof keys, &length) == ANVIL_OK &&
-                  length == all.size() && std::memcmp(keys, all.data(), all.size()) == 0);
+            CHECK((world->country_timed_modifier_keys("RUS", keys, sizeof keys, &length) == ANVIL_OK &&
+                  length == all.size() && std::memcmp(keys, all.data(), all.size()) == 0));
             std::memset(keys, 0x7F, sizeof keys);
-            CHECK(world->country_timed_modifier_keys("RUS", keys, 35, &length) == ANVIL_OK && length == all.size() &&
-                  std::strcmp(keys, fake.timed_texts[0].c_str()) == 0 && keys[31] == 0x7F);  // whole keys only
-            CHECK(world->country_timed_modifier_keys("RUS", nullptr, 0, &length) == ANVIL_OK && length == all.size());
-            CHECK(world->province_timed_modifiers(1, list, 4, &count) == ANVIL_OK && count == 1 &&
-                  list[0].flags == ANVIL_GAME_TIMED_HIDDEN && list[0].end.year == 1725);
-            CHECK(world->province_timed_modifier_keys(1, keys, sizeof keys, &length) == ANVIL_OK &&
-                  length == fake.timed_texts[0].size() + 1 && keys == fake.timed_texts[0]);
-            CHECK(world->province_timed_modifiers(2, list, 4, &count) == ANVIL_OK && count == 0);
+            CHECK((world->country_timed_modifier_keys("RUS", keys, 35, &length) == ANVIL_OK && length == all.size() &&
+                  std::strcmp(keys, fake.timed_texts[0].c_str()) == 0 && keys[31] == 0x7F));  // whole keys only
+            CHECK((world->country_timed_modifier_keys("RUS", nullptr, 0, &length) == ANVIL_OK && length == all.size()));
+            CHECK((world->province_timed_modifiers(1, list, 4, &count) == ANVIL_OK && count == 1 &&
+                  list[0].flags == ANVIL_GAME_TIMED_HIDDEN && list[0].end.year == 1725));
+            CHECK((world->province_timed_modifier_keys(1, keys, sizeof keys, &length) == ANVIL_OK &&
+                  length == fake.timed_texts[0].size() + 1 && keys == fake.timed_texts[0]));
+            CHECK((world->province_timed_modifiers(2, list, 4, &count) == ANVIL_OK && count == 0));
             CHECK(world->province_timed_modifiers(4, list, 4, &count) == ANVIL_ERROR_NOT_FOUND);
             // The province's triggered modifiers: their keys, in the array's order.
             CHECK(ANVIL_GAME_WORLD_HAS(world, province_triggered_modifier_keys));
             const std::string triggered = fake.triggered_texts[0] + '\0' + fake.triggered_texts[1] + '\0';
-            CHECK(world->province_triggered_modifier_keys(1, keys, sizeof keys, &length) == ANVIL_OK &&
-                  length == triggered.size() && std::memcmp(keys, triggered.data(), triggered.size()) == 0);
+            CHECK((world->province_triggered_modifier_keys(1, keys, sizeof keys, &length) == ANVIL_OK &&
+                  length == triggered.size() && std::memcmp(keys, triggered.data(), triggered.size()) == 0));
             std::memset(keys, 0x7F, sizeof keys);
-            CHECK(world->province_triggered_modifier_keys(1, keys, 20, &length) == ANVIL_OK &&
-                  length == triggered.size() && keys == fake.triggered_texts[0] && keys[15] == 0x7F);
-            CHECK(world->province_triggered_modifier_keys(1, nullptr, 0, &length) == ANVIL_OK &&
-                  length == triggered.size());
-            CHECK(world->province_triggered_modifier_keys(2, keys, sizeof keys, &length) == ANVIL_OK && length == 0);
+            CHECK((world->province_triggered_modifier_keys(1, keys, 20, &length) == ANVIL_OK &&
+                  length == triggered.size() && keys == fake.triggered_texts[0] && keys[15] == 0x7F));
+            CHECK((world->province_triggered_modifier_keys(1, nullptr, 0, &length) == ANVIL_OK &&
+                  length == triggered.size()));
+            CHECK((world->province_triggered_modifier_keys(2, keys, sizeof keys, &length) == ANVIL_OK && length == 0));
             CHECK(world->province_triggered_modifier_keys(4, keys, sizeof keys, &length) == ANVIL_ERROR_NOT_FOUND);
             CHECK(world->province_triggered_modifier_keys(1, nullptr, 4, &length) == ANVIL_ERROR_INVALID_ARGUMENT);
             FakeWorld::set(fake.province(1), 0x31C, int32_t{-1});
@@ -4873,39 +4914,39 @@ int main(int argc, char** argv) {
             CHECK(world->province_triggered_modifier_keys(1, keys, sizeof keys, &length) == ANVIL_ERROR_INTERNAL);
             fake.moskva_triggered[1] = reinterpret_cast<uintptr_t>(fake.triggered_modifiers[1]);
             // Religion, culture and trade goods: the script keys.
-            CHECK(ANVIL_GAME_WORLD_HAS(world, province_key) && ANVIL_GAME_WORLD_HAS(world, country_key));
+            CHECK((ANVIL_GAME_WORLD_HAS(world, province_key) && ANVIL_GAME_WORLD_HAS(world, country_key)));
             char key_text[16] = {};
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) == ANVIL_OK &&
-                  length == 8 && std::string(key_text) == "orthodox");
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_CULTURE, key_text, sizeof key_text, &length) == ANVIL_OK &&
-                  length == 7 && std::string(key_text) == "russian");
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_TRADE_GOODS, key_text, sizeof key_text, &length) ==
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) == ANVIL_OK &&
+                  length == 8 && std::string(key_text) == "orthodox"));
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_CULTURE, key_text, sizeof key_text, &length) == ANVIL_OK &&
+                  length == 7 && std::string(key_text) == "russian"));
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_TRADE_GOODS, key_text, sizeof key_text, &length) ==
                       ANVIL_OK &&
-                  length == 5 && std::string(key_text) == "grain");
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_RELIGION, nullptr, 0, &length) == ANVIL_OK && length == 8);
+                  length == 5 && std::string(key_text) == "grain"));
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_RELIGION, nullptr, 0, &length) == ANVIL_OK && length == 8));
             std::memset(key_text, 0x7F, sizeof key_text);
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_RELIGION, key_text, 5, &length) == ANVIL_OK && length == 8 &&
-                  std::string(key_text) == "orth" && key_text[5] == 0x7F);
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_RELIGION, key_text, 5, &length) == ANVIL_OK && length == 8 &&
+                  std::string(key_text) == "orth" && key_text[5] == 0x7F));
             CHECK(world->province_key(2, ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) ==
                   ANVIL_ERROR_NOT_FOUND);
             CHECK(world->province_key(2, ANVIL_GAME_KEY_TRADE_GOODS, key_text, sizeof key_text, &length) ==
                   ANVIL_ERROR_NOT_FOUND);
             CHECK(world->province_key(4, ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) ==
                   ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_RELIGION_GROUP, key_text, sizeof key_text, &length) ==
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_RELIGION_GROUP, key_text, sizeof key_text, &length) ==
                       ANVIL_OK &&
-                  length == 9 && std::string(key_text) == "christian");
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_CULTURE_GROUP, key_text, sizeof key_text, &length) ==
+                  length == 9 && std::string(key_text) == "christian"));
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_CULTURE_GROUP, key_text, sizeof key_text, &length) ==
                       ANVIL_OK &&
-                  length == 11 && std::string(key_text) == "east_slavic");
+                  length == 11 && std::string(key_text) == "east_slavic"));
             CHECK(world->province_key(2, ANVIL_GAME_KEY_CULTURE_GROUP, key_text, sizeof key_text, &length) ==
                   ANVIL_ERROR_NOT_FOUND);
-            CHECK(world->country_key("RUS", ANVIL_GAME_KEY_RELIGION_GROUP, key_text, sizeof key_text, &length) ==
+            CHECK((world->country_key("RUS", ANVIL_GAME_KEY_RELIGION_GROUP, key_text, sizeof key_text, &length) ==
                       ANVIL_OK &&
-                  std::string(key_text) == "christian");
-            CHECK(world->country_key("RUS", ANVIL_GAME_KEY_CULTURE_GROUP, key_text, sizeof key_text, &length) ==
+                  std::string(key_text) == "christian"));
+            CHECK((world->country_key("RUS", ANVIL_GAME_KEY_CULTURE_GROUP, key_text, sizeof key_text, &length) ==
                       ANVIL_OK &&
-                  std::string(key_text) == "east_slavic");
+                  std::string(key_text) == "east_slavic"));
             // A religion without a group: NOT_FOUND.
             FakeWorld::set(fake.orthodox, 0xD8, uintptr_t{0});
             CHECK(world->country_key("RUS", ANVIL_GAME_KEY_RELIGION_GROUP, key_text, sizeof key_text, &length) ==
@@ -4913,30 +4954,30 @@ int main(int argc, char** argv) {
             FakeWorld::set(fake.orthodox, 0xD8, reinterpret_cast<uintptr_t>(fake.christian));
             // Places: area, region, superregion and continent, the province's only.
             char place[32] = {};
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_AREA, place, sizeof place, &length) == ANVIL_OK &&
-                  length == 11 && std::string(place) == "moskva_area");
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_REGION, place, sizeof place, &length) == ANVIL_OK &&
-                  std::string(place) == "russia_region");
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_SUPERREGION, place, sizeof place, &length) == ANVIL_OK &&
-                  std::string(place) == "eu_superregion");
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_CONTINENT, place, sizeof place, &length) == ANVIL_OK &&
-                  length == 6 && std::string(place) == "europe");
-            CHECK(world->province_key(2, ANVIL_GAME_KEY_AREA, place, sizeof place, &length) == ANVIL_ERROR_NOT_FOUND &&
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_AREA, place, sizeof place, &length) == ANVIL_OK &&
+                  length == 11 && std::string(place) == "moskva_area"));
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_REGION, place, sizeof place, &length) == ANVIL_OK &&
+                  std::string(place) == "russia_region"));
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_SUPERREGION, place, sizeof place, &length) == ANVIL_OK &&
+                  std::string(place) == "eu_superregion"));
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_CONTINENT, place, sizeof place, &length) == ANVIL_OK &&
+                  length == 6 && std::string(place) == "europe"));
+            CHECK((world->province_key(2, ANVIL_GAME_KEY_AREA, place, sizeof place, &length) == ANVIL_ERROR_NOT_FOUND &&
                   world->province_key(2, ANVIL_GAME_KEY_REGION, place, sizeof place, &length) ==
                       ANVIL_ERROR_NOT_FOUND &&
                   world->province_key(2, ANVIL_GAME_KEY_CONTINENT, place, sizeof place, &length) ==
-                      ANVIL_ERROR_NOT_FOUND);
+                      ANVIL_ERROR_NOT_FOUND));
             // An area without a region: NOT_FOUND for the region, the area still answers.
             FakeWorld::set(fake.moskva_area, 0x18, uintptr_t{0});
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_REGION, place, sizeof place, &length) ==
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_REGION, place, sizeof place, &length) ==
                       ANVIL_ERROR_NOT_FOUND &&
-                  world->province_key(1, ANVIL_GAME_KEY_AREA, place, sizeof place, &length) == ANVIL_OK);
+                  world->province_key(1, ANVIL_GAME_KEY_AREA, place, sizeof place, &length) == ANVIL_OK));
             FakeWorld::set(fake.moskva_area, 0x18, reinterpret_cast<uintptr_t>(fake.russia_region));
             CHECK(world->country_key("RUS", ANVIL_GAME_KEY_CONTINENT, place, sizeof place, &length) ==
                   ANVIL_ERROR_INVALID_ARGUMENT);
             // The trade node, the province's only.
-            CHECK(world->province_key(1, ANVIL_GAME_KEY_TRADE_NODE, place, sizeof place, &length) == ANVIL_OK &&
-                  length == 8 && std::string(place) == "novgorod");
+            CHECK((world->province_key(1, ANVIL_GAME_KEY_TRADE_NODE, place, sizeof place, &length) == ANVIL_OK &&
+                  length == 8 && std::string(place) == "novgorod"));
             CHECK(world->province_key(2, ANVIL_GAME_KEY_TRADE_NODE, place, sizeof place, &length) ==
                   ANVIL_ERROR_NOT_FOUND);
             FakeWorld::set(fake.novgorod_node, 0xA8, uintptr_t{0});
@@ -4948,11 +4989,11 @@ int main(int argc, char** argv) {
             CHECK(world->province_key(1, 10, key_text, sizeof key_text, &length) == ANVIL_ERROR_INVALID_ARGUMENT);
             CHECK(world->province_key(1, ANVIL_GAME_KEY_RELIGION, nullptr, 4, &length) ==
                   ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->country_key("RUS", ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) ==
+            CHECK((world->country_key("RUS", ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) ==
                       ANVIL_OK &&
-                  std::string(key_text) == "orthodox");
-            CHECK(world->country_key("rus", ANVIL_GAME_KEY_CULTURE, key_text, sizeof key_text, &length) == ANVIL_OK &&
-                  std::string(key_text) == "russian");
+                  std::string(key_text) == "orthodox"));
+            CHECK((world->country_key("rus", ANVIL_GAME_KEY_CULTURE, key_text, sizeof key_text, &length) == ANVIL_OK &&
+                  std::string(key_text) == "russian"));
             CHECK(world->country_key("TUR", ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) ==
                   ANVIL_ERROR_NOT_FOUND);
             CHECK(world->country_key("RUS", ANVIL_GAME_KEY_TRADE_GOODS, key_text, sizeof key_text, &length) ==
@@ -4962,8 +5003,8 @@ int main(int argc, char** argv) {
             CHECK(world->country_key(nullptr, ANVIL_GAME_KEY_RELIGION, key_text, sizeof key_text, &length) ==
                   ANVIL_ERROR_INVALID_ARGUMENT);
             FakeWorld::set_key(fake.russian + 0x48, "russian_\x80");
-            CHECK(world->country_key("RUS", ANVIL_GAME_KEY_CULTURE, key_text, sizeof key_text, &length) == ANVIL_OK &&
-                  std::string(key_text) == "russian_\xE2\x82\xAC");
+            CHECK((world->country_key("RUS", ANVIL_GAME_KEY_CULTURE, key_text, sizeof key_text, &length) == ANVIL_OK &&
+                  std::string(key_text) == "russian_\xE2\x82\xAC"));
             FakeWorld::set_key(fake.russian + 0x48, "russian");
             // A broken key string costs that answer.
             FakeWorld::set(fake.grain, 0x18 + 0x10, uint64_t{0x10});
@@ -4976,7 +5017,7 @@ int main(int argc, char** argv) {
             CHECK(world->country_timed_modifiers("RUS", list, 4, &count) == ANVIL_ERROR_INTERNAL);
             FakeWorld::set(fake.timed[1], 0x30, reinterpret_cast<uintptr_t>(fake.static_modifiers[1]));
 
-            CHECK(world->province_view(&province) == ANVIL_OK && province == 1);
+            CHECK((world->province_view(&province) == ANVIL_OK && province == 1));
             CHECK(world->province_view(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
             fake.view_window[0x30 + 0xC5] = 0;  // the player closed it
             CHECK(world->province_view(&province) == ANVIL_ERROR_NOT_FOUND);
@@ -4984,7 +5025,7 @@ int main(int argc, char** argv) {
             FakeWorld::set(fake.province_view, 0x958, reinterpret_cast<uintptr_t>(fake.province(1) + 8));
             CHECK(world->province_view(&province) == ANVIL_ERROR_INTERNAL);  // not a province of the array
             FakeWorld::set(fake.province_view, 0x958, reinterpret_cast<uintptr_t>(fake.province(3)));
-            CHECK(world->province_view(&province) == ANVIL_OK && province == 3);
+            CHECK((world->province_view(&province) == ANVIL_OK && province == 3));
             FakeWorld::set(fake.selection_object, 0x10, uintptr_t{0});
             CHECK(world->province_view(&province) == ANVIL_ERROR_NOT_FOUND);
             FakeWorld::set(game.session, 0x1220, uintptr_t{0});
@@ -4998,25 +5039,26 @@ int main(int argc, char** argv) {
         std::vector<anvil_game::TimedEntry> none;
         std::int32_t id = 0;
         std::string text;
-        CHECK(anvil_game::read_country_timed(l, "RUS", none) == ANVIL_ERROR_NOT_DECLARED &&
+        CHECK((anvil_game::read_country_timed(l, "RUS", none) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_province_timed(l, 1, none) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_province_triggered(l, 1, none) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_province_key(l, 1, ANVIL_GAME_KEY_RELIGION, text) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_country_key(l, "RUS", ANVIL_GAME_KEY_CULTURE, text) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_province_view(l, id) == ANVIL_ERROR_NOT_DECLARED);
-        CHECK(anvil_game::read_province_key(l, 1, ANVIL_GAME_KEY_AREA, text) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_province_key(l, 1, ANVIL_GAME_KEY_TRADE_NODE, text) == ANVIL_ERROR_NOT_DECLARED);
+              anvil_game::read_province_view(l, id) == ANVIL_ERROR_NOT_DECLARED));
+        CHECK((anvil_game::read_province_key(l, 1, ANVIL_GAME_KEY_AREA, text) == ANVIL_ERROR_NOT_DECLARED &&
+              anvil_game::read_province_key(l, 1, ANVIL_GAME_KEY_TRADE_NODE, text) == ANVIL_ERROR_NOT_DECLARED));
         // A port with the keys but not their groups: only the groups are NOT_DECLARED.
         l.religion_key = 0x90;
-        CHECK(anvil_game::read_province_key(l, 1, ANVIL_GAME_KEY_RELIGION_GROUP, text) == ANVIL_ERROR_NOT_DECLARED &&
+        CHECK((anvil_game::read_province_key(l, 1, ANVIL_GAME_KEY_RELIGION_GROUP, text) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_country_key(l, "RUS", ANVIL_GAME_KEY_CULTURE_GROUP, text) ==
-                  ANVIL_ERROR_NOT_DECLARED);
+                  ANVIL_ERROR_NOT_DECLARED));
     });
 
-    run("anvil-game.world: the selected province, the province and the unit under a point", [&] {
+    co_yield "anvil-game.world: the selected province, the province and the unit under a point";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_at));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, province_at)));
         if (world == nullptr || !ANVIL_GAME_WORLD_HAS(world, province_at)) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -5040,23 +5082,23 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
 
         std::int32_t province = -1;
-        CHECK(world->selected_province(&province) == ANVIL_ERROR_WRONG_PHASE &&
-              world->province_at(3, 700, &province) == ANVIL_ERROR_WRONG_PHASE && province == -1);  // between frames
+        CHECK((world->selected_province(&province) == ANVIL_ERROR_WRONG_PHASE &&
+              world->province_at(3, 700, &province) == ANVIL_ERROR_WRONG_PHASE && province == -1));  // between frames
         AnvilGameUnitRef between{};
         CHECK(world->unit_at(3, 700, &between) == ANVIL_ERROR_WRONG_PHASE);
         bool ran = false;
         g_in_frame_handler = [&] {
             ran = true;
-            CHECK(world->selected_province(&province) == ANVIL_OK && province == 0);  // none selected yet
+            CHECK((world->selected_province(&province) == ANVIL_OK && province == 0));  // none selected yet
             FakeWorld::set(fake.selection_object, 0, reinterpret_cast<uintptr_t>(fake.province(3)));
-            CHECK(world->selected_province(&province) == ANVIL_OK && province == 3);
+            CHECK((world->selected_province(&province) == ANVIL_OK && province == 3));
             FakeWorld::set(fake.selection_object, 0, reinterpret_cast<uintptr_t>(fake.province(3) + 8));
             CHECK(world->selected_province(&province) == ANVIL_ERROR_INTERNAL);  // not a province of the array
             FakeWorld::set(fake.selection_object, 0, uintptr_t{0});
             CHECK(world->selected_province(nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
 
-            CHECK(world->province_at(3, 700, &province) == ANVIL_OK && province == 3);
-            CHECK(world->province_at(-4, 700, &province) == ANVIL_OK && province == 0);  // off the map
+            CHECK((world->province_at(3, 700, &province) == ANVIL_OK && province == 3));
+            CHECK((world->province_at(-4, 700, &province) == ANVIL_OK && province == 0));  // off the map
             CHECK(world->province_at(900000, 0, &province) == ANVIL_ERROR_INTERNAL);    // no such province
             graphical_map[0] = 0;
             CHECK(world->province_at(3, 700, &province) == ANVIL_ERROR_INTERNAL);  // not the game's map
@@ -5070,11 +5112,11 @@ int main(int argc, char** argv) {
             g_picked = nullptr;
             CHECK(world->unit_at(3, 700, &unit) == ANVIL_ERROR_NOT_FOUND);  // nothing there
             g_picked = fake.navy;
-            CHECK(world->unit_at(3, 700, &unit) == ANVIL_OK && unit.id == FakeWorld::kNavyId &&
-                  std::string(unit.country.text) == "RUS" && unit.kind == ANVIL_GAME_UNIT_NAVY);
+            CHECK((world->unit_at(3, 700, &unit) == ANVIL_OK && unit.id == FakeWorld::kNavyId &&
+                  std::string(unit.country.text) == "RUS" && unit.kind == ANVIL_GAME_UNIT_NAVY));
             g_picked = fake.army;
-            CHECK(world->unit_at(3, 700, &unit) == ANVIL_OK && unit.id == FakeWorld::kArmyId &&
-                  unit.kind == ANVIL_GAME_UNIT_ARMY);
+            CHECK((world->unit_at(3, 700, &unit) == ANVIL_OK && unit.id == FakeWorld::kArmyId &&
+                  unit.kind == ANVIL_GAME_UNIT_ARMY));
             alignas(8) static uintptr_t place[2] = {};
             place[0] = reinterpret_cast<uintptr_t>(fake.place_vtable);
             g_picked = place;
@@ -5107,10 +5149,10 @@ int main(int argc, char** argv) {
         g_in_frame_handler = [&] {
             ran = true;
             province = -1;
-            CHECK(world->province_at(3, 700, &province) == ANVIL_ERROR_INTERNAL && province == -1);
+            CHECK((world->province_at(3, 700, &province) == ANVIL_ERROR_INTERNAL && province == -1));
             AnvilGameUnitRef unit{};
             g_picked = fake.army;
-            CHECK(world->unit_at(3, 700, &unit) == ANVIL_ERROR_INTERNAL && unit.id == 0);
+            CHECK((world->unit_at(3, 700, &unit) == ANVIL_ERROR_INTERNAL && unit.id == 0));
             g_picked = nullptr;
         };
         frame(game.app, 1);
@@ -5132,7 +5174,7 @@ int main(int argc, char** argv) {
         std::memcpy(image.base + kPick, pick_bytes, sizeof(pick_bytes));
         std::memcpy(image.base + kSelectable, selectable_bytes, sizeof(selectable_bytes));
         g_in_frame_handler = [&] {  // the restored picks answer again
-            CHECK(world->province_at(3, 700, &province) == ANVIL_OK && province == 3);
+            CHECK((world->province_at(3, 700, &province) == ANVIL_OK && province == 3));
         };
         frame(game.app, 1);
         g_in_frame_handler = nullptr;
@@ -5140,16 +5182,17 @@ int main(int argc, char** argv) {
 
         anvil_game::WorldLayout l;
         std::int32_t id = 0;
-        CHECK(anvil_game::read_selected_province(l, id) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::pick_province(l, 1, 1, id) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK((anvil_game::read_selected_province(l, id) == ANVIL_ERROR_NOT_DECLARED &&
+              anvil_game::pick_province(l, 1, 1, id) == ANVIL_ERROR_NOT_DECLARED));
         AnvilGameUnitRef none{};
         CHECK(anvil_game::pick_unit(l, 1, 1, none) == ANVIL_ERROR_NOT_DECLARED);
     });
 
-    run("anvil-game.world: regions and the regions a fleet may explore", [&] {
+    co_yield "anvil-game.world: regions and the regions a fleet may explore";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, region_key));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, region_key)));
         if (world == nullptr || !ANVIL_GAME_WORLD_HAS(world, region_key)) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -5197,8 +5240,8 @@ int main(int argc, char** argv) {
         std::uint32_t count = 99;
         char text[32] = {};
         std::uint32_t length = 0;
-        CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) == ANVIL_ERROR_WRONG_PHASE &&
-              count == 99);  // between frames
+        CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) == ANVIL_ERROR_WRONG_PHASE &&
+              count == 99));  // between frames
         CHECK(world->region_name(0, text, sizeof(text), &length) == ANVIL_ERROR_WRONG_PHASE);
         bool ran = false;
         g_in_frame_handler = [&] {
@@ -5207,34 +5250,34 @@ int main(int argc, char** argv) {
             g_sea_list = {1};
             g_sea_capacity = 0;
             g_freed = 0;
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 8, &count) == ANVIL_OK &&
-                  count == 2 && list[0] == 2 && list[1] == 0);
-            CHECK(g_explore_country == fake.rus && g_explore_navy == fake.navy);  // the owner and the fleet
-            CHECK(g_freed == 2 && g_blocks.empty());                               // both lists freed
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) == ANVIL_OK &&
-                  count == 1 && list[0] == 1);
+            CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 8, &count) == ANVIL_OK &&
+                  count == 2 && list[0] == 2 && list[1] == 0));
+            CHECK((g_explore_country == fake.rus && g_explore_navy == fake.navy));  // the owner and the fleet
+            CHECK((g_freed == 2 && g_blocks.empty()));                               // both lists freed
+            CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) == ANVIL_OK &&
+                  count == 1 && list[0] == 1));
             // A short buffer gets what fits and the whole count; none, the count alone.
             list[1] = -7;
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 1, &count) == ANVIL_OK &&
-                  count == 2 && list[0] == 2 && list[1] == -7);
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, nullptr, 0, &count) == ANVIL_OK &&
-                  count == 2);
+            CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 1, &count) == ANVIL_OK &&
+                  count == 2 && list[0] == 2 && list[1] == -7));
+            CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, nullptr, 0, &count) == ANVIL_OK &&
+                  count == 2));
             // A large block (4 KiB or more) is freed from the start the game stored before it.
             g_sea_capacity = 1100;
             g_freed = 0;
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) == ANVIL_OK &&
-                  count == 1 && g_freed == 2 && g_blocks.empty());
+            CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) == ANVIL_OK &&
+                  count == 1 && g_freed == 2 && g_blocks.empty()));
             g_sea_capacity = 0;
             // An index past the map's regions is garbage, and the lists are freed all the same.
             g_coast_list = {1, 3};
             g_freed = 0;
             count = 99;
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 8, &count) ==
+            CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 8, &count) ==
                       ANVIL_ERROR_INTERNAL &&
-                  count == 99 && g_freed == 2);
+                  count == 99 && g_freed == 2));
             g_coast_list = {};
-            CHECK(world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 8, &count) == ANVIL_OK &&
-                  count == 0);
+            CHECK((world->exploration_regions(&fleet, ANVIL_GAME_EXPLORE_COAST, list, 8, &count) == ANVIL_OK &&
+                  count == 0));
             // The arguments.
             CHECK(world->exploration_regions(nullptr, ANVIL_GAME_EXPLORE_SEA, list, 8, &count) ==
                   ANVIL_ERROR_INVALID_ARGUMENT);
@@ -5259,15 +5302,15 @@ int main(int argc, char** argv) {
                   ANVIL_ERROR_INVALID_ARGUMENT);
 
             // Names and keys.
-            CHECK(world->region_name(0, text, sizeof(text), &length) == ANVIL_OK &&
-                  std::string(text) == "\xC3\x96stersj\xC3\xB6n" && length == 11);
-            CHECK(world->region_key(0, text, sizeof(text), &length) == ANVIL_OK &&
-                  std::string(text) == "baltic_region" && length == 13);
-            CHECK(world->region_name(2, text, 5, &length) == ANVIL_OK && std::string(text) == "Katt" &&
-                  length == 8);
-            CHECK(world->region_key(1, nullptr, 0, &length) == ANVIL_OK && length == 9);
-            CHECK(world->region_name(3, text, sizeof(text), &length) == ANVIL_ERROR_NOT_FOUND &&
-                  world->region_name(-1, text, sizeof(text), &length) == ANVIL_ERROR_NOT_FOUND);
+            CHECK((world->region_name(0, text, sizeof(text), &length) == ANVIL_OK &&
+                  std::string(text) == "\xC3\x96stersj\xC3\xB6n" && length == 11));
+            CHECK((world->region_key(0, text, sizeof(text), &length) == ANVIL_OK &&
+                  std::string(text) == "baltic_region" && length == 13));
+            CHECK((world->region_name(2, text, 5, &length) == ANVIL_OK && std::string(text) == "Katt" &&
+                  length == 8));
+            CHECK((world->region_key(1, nullptr, 0, &length) == ANVIL_OK && length == 9));
+            CHECK((world->region_name(3, text, sizeof(text), &length) == ANVIL_ERROR_NOT_FOUND &&
+                  world->region_name(-1, text, sizeof(text), &length) == ANVIL_ERROR_NOT_FOUND));
             CHECK(world->region_key(0, nullptr, 4, &length) == ANVIL_ERROR_INVALID_ARGUMENT);
             FakeWorld::set(regions[1], 0x7C, int32_t{5});  // listed at 1, holding another index
             CHECK(world->region_name(1, text, sizeof(text), &length) == ANVIL_ERROR_INTERNAL);
@@ -5321,16 +5364,17 @@ int main(int argc, char** argv) {
         anvil_game::WorldLayout l;
         std::vector<std::int32_t> none;
         std::string name;
-        CHECK(anvil_game::read_exploration_regions(l, "RUS", 1, ANVIL_GAME_EXPLORE_SEA, none) ==
+        CHECK((anvil_game::read_exploration_regions(l, "RUS", 1, ANVIL_GAME_EXPLORE_SEA, none) ==
                   ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_region_text(l, 0, false, name) == ANVIL_ERROR_NOT_DECLARED);
+              anvil_game::read_region_text(l, 0, false, name) == ANVIL_ERROR_NOT_DECLARED));
     });
 
-    run("anvil-game.world: diplomacy", [&] {
+    co_yield "anvil-game.world: diplomacy";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
-        CHECK(world != nullptr && ANVIL_GAME_WORLD_HAS(world, country_subjects) &&
-              world->size == sizeof(AnvilGameWorldService));
+        CHECK((world != nullptr && ANVIL_GAME_WORLD_HAS(world, country_subjects) &&
+              world->size == sizeof(AnvilGameWorldService)));
         if (world == nullptr) return;
         FakeWorld& fake = *new FakeWorld;
         fake.install(game.root, image);
@@ -5344,43 +5388,43 @@ int main(int argc, char** argv) {
         uint32_t count = 99;
         AnvilGameDiplomacyStatus status{};
         status.size = sizeof(status);
-        CHECK(world->country_relations("RUS", ANVIL_GAME_RELATION_ALLIANCE, relations, 4, &count) ==
+        CHECK((world->country_relations("RUS", ANVIL_GAME_RELATION_ALLIANCE, relations, 4, &count) ==
                   ANVIL_ERROR_WRONG_PHASE &&
-              world->diplomacy_status("RUS", "TUR", &status) == ANVIL_ERROR_WRONG_PHASE);  // between frames
+              world->diplomacy_status("RUS", "TUR", &status) == ANVIL_ERROR_WRONG_PHASE));  // between frames
         bool ran = false;
         g_in_frame_handler = [&] {
             ran = true;
             // One alliance, the same object from either side.
-            CHECK(world->country_relations("rus", ANVIL_GAME_RELATION_ALLIANCE, relations, 4, &count) == ANVIL_OK &&
+            CHECK((world->country_relations("rus", ANVIL_GAME_RELATION_ALLIANCE, relations, 4, &count) == ANVIL_OK &&
                   count == 1 && std::strcmp(relations[0].first.text, "RUS") == 0 &&
                   std::strcmp(relations[0].second.text, "TUR") == 0 && relations[0].start.year == 1700 &&
                   relations[0].start.month == 1 && relations[0].start.day == 1 &&
                   relations[0].start.session == session.number && relations[0].start.size == sizeof(AnvilGameDate) &&
-                  relations[0].end.size == 0 && relations[0].end.year == 0);
-            CHECK(world->country_relations("TUR", ANVIL_GAME_RELATION_ALLIANCE, relations, 4, &count) == ANVIL_OK &&
-                  count == 1 && std::strcmp(relations[0].first.text, "RUS") == 0);
+                  relations[0].end.size == 0 && relations[0].end.year == 0));
+            CHECK((world->country_relations("TUR", ANVIL_GAME_RELATION_ALLIANCE, relations, 4, &count) == ANVIL_OK &&
+                  count == 1 && std::strcmp(relations[0].first.text, "RUS") == 0));
             // Military access has a list per side.
-            CHECK(world->country_relations("RUS", ANVIL_GAME_RELATION_MILITARY_ACCESS, relations, 4, &count) ==
+            CHECK((world->country_relations("RUS", ANVIL_GAME_RELATION_MILITARY_ACCESS, relations, 4, &count) ==
                       ANVIL_OK &&
-                  count == 1 && std::strcmp(relations[0].first.text, "RUS") == 0);
-            CHECK(world->country_relations("RUS", ANVIL_GAME_RELATION_GIVING_MILITARY_ACCESS, relations, 4, &count) ==
+                  count == 1 && std::strcmp(relations[0].first.text, "RUS") == 0));
+            CHECK((world->country_relations("RUS", ANVIL_GAME_RELATION_GIVING_MILITARY_ACCESS, relations, 4, &count) ==
                       ANVIL_OK &&
-                  count == 0);
-            CHECK(world->country_relations("TUR", ANVIL_GAME_RELATION_GIVING_MILITARY_ACCESS, relations, 4, &count) ==
+                  count == 0));
+            CHECK((world->country_relations("TUR", ANVIL_GAME_RELATION_GIVING_MILITARY_ACCESS, relations, 4, &count) ==
                       ANVIL_OK &&
-                  count == 1 && std::strcmp(relations[0].second.text, "TUR") == 0);
-            CHECK(world->country_relations("RUS", ANVIL_GAME_RELATION_WARNING, relations, 4, &count) == ANVIL_OK &&
+                  count == 1 && std::strcmp(relations[0].second.text, "TUR") == 0));
+            CHECK((world->country_relations("RUS", ANVIL_GAME_RELATION_WARNING, relations, 4, &count) == ANVIL_OK &&
                   count == 1 && std::strcmp(relations[0].first.text, "TUR") == 0 && relations[0].start.size == 0 &&
-                  relations[0].end.year == 1720 && relations[0].end.session == session.number);
-            CHECK(world->country_relations("RUS", ANVIL_GAME_RELATION_ROYAL_MARRIAGE, relations, 4, &count) ==
+                  relations[0].end.year == 1720 && relations[0].end.session == session.number));
+            CHECK((world->country_relations("RUS", ANVIL_GAME_RELATION_ROYAL_MARRIAGE, relations, 4, &count) ==
                       ANVIL_OK &&
-                  count == 0);
-            CHECK(world->country_relations("RUS", ANVIL_GAME_RELATION_GUARANTEE, nullptr, 0, &count) == ANVIL_OK &&
-                  count == 1);
-            CHECK(world->country_relations("RUS", 8, relations, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT &&
+                  count == 0));
+            CHECK((world->country_relations("RUS", ANVIL_GAME_RELATION_GUARANTEE, nullptr, 0, &count) == ANVIL_OK &&
+                  count == 1));
+            CHECK((world->country_relations("RUS", 8, relations, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->country_relations(nullptr, 0, relations, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->country_relations("RUS", 0, nullptr, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT &&
-                  world->country_relations("XXX", 0, relations, 4, &count) == ANVIL_ERROR_NOT_FOUND);
+                  world->country_relations("XXX", 0, relations, 4, &count) == ANVIL_ERROR_NOT_FOUND));
             // A relation that names neither country is not one of its own.
             FakeWorld::set(fake.relation[0], 0x18, game_tag("O00", 2, 7));
             CHECK(world->country_relations("TUR", ANVIL_GAME_RELATION_ALLIANCE, relations, 4, &count) ==
@@ -5389,33 +5433,33 @@ int main(int argc, char** argv) {
 
             char text[16] = {};
             uint32_t length = 0;
-            CHECK(world->subject_type("RUS", "tur", text, sizeof text, &length) == ANVIL_OK &&
-                  std::strcmp(text, "vassal") == 0 && length == 6);
-            CHECK(world->subject_type("RUS", "TUR", text, 4, &length) == ANVIL_OK && std::strcmp(text, "vas") == 0 &&
-                  length == 6);
-            CHECK(world->subject_type("TUR", "RUS", text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND &&
+            CHECK((world->subject_type("RUS", "tur", text, sizeof text, &length) == ANVIL_OK &&
+                  std::strcmp(text, "vassal") == 0 && length == 6));
+            CHECK((world->subject_type("RUS", "TUR", text, 4, &length) == ANVIL_OK && std::strcmp(text, "vas") == 0 &&
+                  length == 6));
+            CHECK((world->subject_type("TUR", "RUS", text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND &&
                   world->subject_type("RUS", "XXX", text, sizeof text, &length) == ANVIL_ERROR_NOT_FOUND &&
-                  world->subject_type("RUS", nullptr, text, sizeof text, &length) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->subject_type("RUS", nullptr, text, sizeof text, &length) == ANVIL_ERROR_INVALID_ARGUMENT));
 
-            CHECK(world->diplomacy_status("RUS", "tur", &status) == ANVIL_OK && status.size == sizeof(status) &&
+            CHECK((world->diplomacy_status("RUS", "tur", &status) == ANVIL_OK && status.size == sizeof(status) &&
                   status.opinion == -108 && status.timed_sum == -399 && status.trust == 99 && status.favors == 37590 &&
-                  status.flags == ANVIL_GAME_DIPLOMACY_TRUCE);
-            CHECK(world->diplomacy_status("TUR", "RUS", &status) == ANVIL_OK && status.opinion == -200 &&
-                  status.timed_sum == 0 && status.trust == 50 && status.favors == 0 && status.flags == 0);
-            CHECK(world->diplomacy_status("RUS", "RUS", &status) == ANVIL_ERROR_INVALID_ARGUMENT &&
+                  status.flags == ANVIL_GAME_DIPLOMACY_TRUCE));
+            CHECK((world->diplomacy_status("TUR", "RUS", &status) == ANVIL_OK && status.opinion == -200 &&
+                  status.timed_sum == 0 && status.trust == 50 && status.favors == 0 && status.flags == 0));
+            CHECK((world->diplomacy_status("RUS", "RUS", &status) == ANVIL_ERROR_INVALID_ARGUMENT &&
                   world->diplomacy_status("RUS", "O00", &status) == ANVIL_ERROR_NOT_FOUND &&  // owns no province
                   world->diplomacy_status("O00", "RUS", &status) == ANVIL_ERROR_NOT_FOUND &&
                   world->diplomacy_status("RUS", "XXX", &status) == ANVIL_ERROR_NOT_FOUND &&
-                  world->diplomacy_status("RUS", "TUR", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  world->diplomacy_status("RUS", "TUR", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
             // A struct as an older header knows it: nothing behind its size is written.
             struct Older {
                 uint32_t size;
                 int32_t opinion;
                 uint32_t guard;
             } older{offsetof(AnvilGameDiplomacyStatus, timed_sum), 0, 0xA5A5A5A5u};
-            CHECK(world->diplomacy_status("RUS", "TUR", reinterpret_cast<AnvilGameDiplomacyStatus*>(&older)) ==
+            CHECK((world->diplomacy_status("RUS", "TUR", reinterpret_cast<AnvilGameDiplomacyStatus*>(&older)) ==
                       ANVIL_OK &&
-                  older.opinion == -108 && older.guard == 0xA5A5A5A5u);
+                  older.opinion == -108 && older.guard == 0xA5A5A5A5u));
             // The cache does not reach TUR yet: no fallback, no read past its end.
             FakeWorld::set(fake.rus, 0x2388, reinterpret_cast<uintptr_t>(fake.rus_opinions + 1));
             CHECK(world->diplomacy_status("RUS", "TUR", &status) == ANVIL_ERROR_NOT_FOUND);
@@ -5429,19 +5473,19 @@ int main(int argc, char** argv) {
             FakeWorld::set(fake.rus_statuses[1], 0x10, game_tag("TUR", 1));
 
             AnvilGameTag tags[4] = {};
-            CHECK(world->country_rivals("RUS", tags, 4, &count) == ANVIL_OK && count == 1 &&
-                  std::strcmp(tags[0].text, "TUR") == 0);
-            CHECK(world->country_rivals("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0);
+            CHECK((world->country_rivals("RUS", tags, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(tags[0].text, "TUR") == 0));
+            CHECK((world->country_rivals("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0));
             FakeWorld::set(fake.rival_node, 0x28, reinterpret_cast<uintptr_t>(fake.rival_node));  // a loop
             CHECK(world->country_rivals("RUS", tags, 4, &count) == ANVIL_ERROR_INTERNAL);
             FakeWorld::set(fake.rival_node, 0x28, uintptr_t{0});
             AnvilGameTag overlord{};
-            CHECK(world->country_overlord("TUR", &overlord) == ANVIL_OK && std::strcmp(overlord.text, "RUS") == 0);
-            CHECK(world->country_overlord("RUS", &overlord) == ANVIL_ERROR_NOT_FOUND &&
-                  world->country_overlord("RUS", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
-            CHECK(world->country_subjects("RUS", tags, 4, &count) == ANVIL_OK && count == 1 &&
-                  std::strcmp(tags[0].text, "TUR") == 0);
-            CHECK(world->country_subjects("TUR", tags, 4, &count) == ANVIL_OK && count == 0);
+            CHECK((world->country_overlord("TUR", &overlord) == ANVIL_OK && std::strcmp(overlord.text, "RUS") == 0));
+            CHECK((world->country_overlord("RUS", &overlord) == ANVIL_ERROR_NOT_FOUND &&
+                  world->country_overlord("RUS", nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
+            CHECK((world->country_subjects("RUS", tags, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(tags[0].text, "TUR") == 0));
+            CHECK((world->country_subjects("TUR", tags, 4, &count) == ANVIL_OK && count == 0));
         };
         frame(game.app, 1);
         CHECK(ran);
@@ -5453,15 +5497,16 @@ int main(int argc, char** argv) {
         AnvilGameTag tag{};
         std::string text;
         AnvilGameDiplomacyStatus nothing{};
-        CHECK(anvil_game::read_relations(l, "RUS", 0, none) == ANVIL_ERROR_NOT_DECLARED &&
+        CHECK((anvil_game::read_relations(l, "RUS", 0, none) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_subject_type(l, "RUS", "TUR", text) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_diplomacy_status(l, "RUS", "TUR", nothing) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_rivals(l, "RUS", no_tags) == ANVIL_ERROR_NOT_DECLARED &&
               anvil_game::read_overlord(l, "RUS", tag) == ANVIL_ERROR_NOT_DECLARED &&
-              anvil_game::read_subjects(l, "RUS", no_tags) == ANVIL_ERROR_NOT_DECLARED);
+              anvil_game::read_subjects(l, "RUS", no_tags) == ANVIL_ERROR_NOT_DECLARED));
     });
 
-    run("anvil-game: the campaign's events after outer frames", [&] {
+    co_yield "anvil-game: the campaign's events after outer frames";
+    anvil_test::guarded([&] {
         constexpr int32_t kDay = 24;
         constexpr int32_t k31Dec = 43'800'000 + 1719 * 365 * kDay + 364 * kDay;
         game.set_date(k31Dec - 2 * kDay);
@@ -5475,7 +5520,7 @@ int main(int argc, char** argv) {
         frame(game.app, 0);
         CHECK(campaign.size() == 1);
         frame(game.app, 1);
-        CHECK(campaign.size() == 2 && campaign[1] == "day 1 1719.12.31");
+        CHECK((campaign.size() == 2 && campaign[1] == "day 1 1719.12.31"));
         campaign.clear();
         game.set_date(k31Dec + kDay);
         frame(game.app, 1);
@@ -5496,7 +5541,7 @@ int main(int argc, char** argv) {
         fake_wars = 1;
         game.set_date(k31Dec + 4 * kDay);
         frame(game.app, 1);
-        CHECK(campaign.size() == 5 && campaign[4] == "war ended Small TUR RUS");
+        CHECK((campaign.size() == 5 && campaign[4] == "war ended Small TUR RUS"));
 
         // A new war at the Great War's address (anvil#538): its history now
         // dates it, so the next day ends the old war and starts the new one.
@@ -5520,8 +5565,8 @@ int main(int argc, char** argv) {
         std::memcpy(great + 0x28, "Great War", 9);
         game.set_date(k31Dec + 7 * kDay);
         frame(game.app, 1);
-        CHECK(campaign.size() == 7 && campaign[5] == "war ended Third War RUS TUR" &&
-              campaign[6] == "war started Great War RUS TUR");
+        CHECK((campaign.size() == 7 && campaign[5] == "war ended Third War RUS TUR" &&
+              campaign[6] == "war started Great War RUS TUR"));
         FakeWorld::set(great, 0x128, uintptr_t{0});
         game.set_date(k31Dec + 8 * kDay);
         frame(game.app, 1);
@@ -5552,11 +5597,11 @@ int main(int argc, char** argv) {
         FakeWorld::set(province(3), 0x20, 3);
         game.set_date(k31Dec + 12 * kDay);
         frame(game.app, 1);
-        CHECK(owners_heard.size() == 3 && owners_heard[2] == "1 RUS TUR");
+        CHECK((owners_heard.size() == 3 && owners_heard[2] == "1 RUS TUR"));
         FakeWorld::set(province(2), 0x468, wasteland_owner);
         game.set_date(k31Dec + 13 * kDay);
         frame(game.app, 1);
-        CHECK(owners_heard.size() == 4 && owners_heard[3] == "2 - RUS");
+        CHECK((owners_heard.size() == 4 && owners_heard[3] == "2 - RUS"));
         owners_heard.clear();
 
         // The player's country: formed, observed, then a new session starts a new baseline.
@@ -5567,7 +5612,7 @@ int main(int argc, char** argv) {
         FakeWorld::set(game.root, 0x1E60, game_tag("O00", 2, 7));
         FakeWorld::set(game.root, 0x1E68, game_tag("RUS", 0));
         frame(game.app, 1);
-        CHECK(campaign.size() == 2 && campaign[1] == "player TUR RUS");
+        CHECK((campaign.size() == 2 && campaign[1] == "player TUR RUS"));
         frame(game.app, 1);
         CHECK(campaign.size() == 2);
         campaign.clear();
@@ -5577,11 +5622,12 @@ int main(int argc, char** argv) {
         fake_wars = 2;
         set_session(game.root, game.session);
         frame(game.app, 1);
-        CHECK(campaign.empty() && owners_heard.empty());
+        CHECK((campaign.empty() && owners_heard.empty()));
         fake_wars = 1;
     });
 
-    run("anvil-game.peace: the game's peace treaty, told after the outer frame before the wars", [&] {
+    co_yield "anvil-game.peace: the game's peace treaty, told after the outer frame before the wars";
+    anvil_test::guarded([&] {
         constexpr int32_t kDay = 24;
         const auto execute = reinterpret_cast<void (*)(void*)>(image.address(0x976730));
         auto& fake_wars = *reinterpret_cast<int32_t*>(game.root + 0x1E3C);
@@ -5610,7 +5656,7 @@ int main(int argc, char** argv) {
         campaign.clear();
         const int runs = g_fake_peaces;
         execute(offer);
-        CHECK(g_fake_peaces == runs + 1 && campaign.empty());
+        CHECK((g_fake_peaces == runs + 1 && campaign.empty()));
         frame(game.app, 1);
         CHECK((campaign == std::vector<std::string>{"peace TUR O00 flags=1 terms=2 war=" + std::to_string(great)}));
         frame(game.app, 1);
@@ -5652,7 +5698,7 @@ int main(int argc, char** argv) {
         const int before = g_fake_peaces;
         execute(offer);
         frame(game.app, 1);
-        CHECK(g_fake_peaces == before + 1 && campaign.empty());
+        CHECK((g_fake_peaces == before + 1 && campaign.empty()));
 
         // Signed on another thread: told on the main thread, after the frame.
         set_offer(game_tag("TUR", 1), game_tag("O00", 2, 7), true, 1);
@@ -5672,10 +5718,11 @@ int main(int argc, char** argv) {
         game.set_date(date);
     });
 
-    run("anvil-game.commands: the unit panel's commands, posted to the session", [&] {
+    co_yield "anvil-game.commands: the unit panel's commands, posted to the session";
+    anvil_test::guarded([&] {
         const auto* commands = static_cast<const AnvilGameCommandsService*>(
             bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION));
-        CHECK(commands != nullptr && ANVIL_GAME_COMMANDS_HAS(commands, post));
+        CHECK((commands != nullptr && ANVIL_GAME_COMMANDS_HAS(commands, post)));
         CHECK(contains(log, "anvil-game: service anvil-game.commands v1 to v3: drill yes, merge yes, split yes, "
                             "event option yes, speed yes, explore yes (sea and coast yes, stop yes), move yes, areas yes"));
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, 1) == commands);
@@ -5685,9 +5732,9 @@ int main(int argc, char** argv) {
         for (uint32_t type = ANVIL_GAME_COMMANDS_CAN_DRILL; type <= ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA; ++type) {
             CHECK(ANVIL_GAME_COMMANDS_SUPPORTS(commands, type));
         }
-        CHECK(!ANVIL_GAME_COMMANDS_SUPPORTS(commands, 0) && !ANVIL_GAME_COMMANDS_SUPPORTS(commands, 10));
-        CHECK(ANVIL_GAME_COMMANDS_SUPPORTS(commands, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
-              ANVIL_GAME_COMMANDS_SUPPORTS(commands, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST));
+        CHECK((!ANVIL_GAME_COMMANDS_SUPPORTS(commands, 0) && !ANVIL_GAME_COMMANDS_SUPPORTS(commands, 10)));
+        CHECK((ANVIL_GAME_COMMANDS_SUPPORTS(commands, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) &&
+              ANVIL_GAME_COMMANDS_SUPPORTS(commands, ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST)));
         CHECK(bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION + 1) == nullptr);
         // The game's functions, verified at load, now jump to the stand-ins.
         const auto jump = [&](uint32_t rva, const void* target) {
@@ -5753,35 +5800,35 @@ int main(int argc, char** argv) {
             ran = true;
             CHECK(commands->post(plugin, &c, &out) == ANVIL_ERROR_UNSUPPORTED);  // anvil-game is no gameplay plugin
             // Start over both: the drilling one is skipped, the other gets the button's command.
-            CHECK(commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1 && out.refused == 0);
+            CHECK((commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1 && out.refused == 0));
             CHECK((g_game_commands.calls ==
                    std::vector<std::string>{"new 68", "drill " + pointer_text(army2) + " 36", "post " + session_text}));
             g_game_commands.calls.clear();
             // Stop: the drilling one.
             c.flags = 0;
-            CHECK(commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1);
-            CHECK(g_game_commands.calls.size() == 3 &&
-                  g_game_commands.calls[1] == "drill " + pointer_text(fake.army) + " 36");
+            CHECK((commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 1));
+            CHECK((g_game_commands.calls.size() == 3 &&
+                  g_game_commands.calls[1] == "drill " + pointer_text(fake.army) + " 36"));
             g_game_commands.calls.clear();
             // Split the three regiments: two go.
             c.type = ANVIL_GAME_COMMAND_SPLIT;
             c.count = 1;
-            CHECK(commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 0);
+            CHECK((commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 0));
             CHECK((g_game_commands.calls ==
                    std::vector<std::string>{"new 78", "split " + pointer_text(fake.army) + " 2", "post " + session_text}));
             g_game_commands.calls.clear();
             // Merge the two armies in Moskva, into the first.
             c.type = ANVIL_GAME_COMMAND_MERGE;
             c.count = 2;
-            CHECK(commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1);
+            CHECK((commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 1));
             CHECK((g_game_commands.calls ==
                    std::vector<std::string>{"new 68", "merge " + pointer_text(fake.army) + " " + pointer_text(army2) + " (2)",
                                             "post " + session_text}));
             g_game_commands.calls.clear();
             // Refused by the session: freed through slot 0.
             g_game_commands.allowed = false;
-            CHECK(commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1);
-            CHECK(g_game_commands.calls.size() == 4 && g_game_commands.calls[3] == "free 1");
+            CHECK((commands->post(caller, &c, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1));
+            CHECK((g_game_commands.calls.size() == 4 && g_game_commands.calls[3] == "free 1"));
             g_game_commands.allowed = true;
             g_game_commands.calls.clear();
 
@@ -5800,8 +5847,8 @@ int main(int argc, char** argv) {
             stop.explore = ANVIL_GAME_EXPLORE_STOP;
             stop.count = 1;
             stop.units = fleet;
-            CHECK(commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 0 &&
-                  out.refused == 0);
+            CHECK((commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 1 && out.skipped == 0 &&
+                  out.refused == 0));
             CHECK((g_game_commands.calls == std::vector<std::string>{"new 70", "stop", "valid", "post " + session_text}));
             if (!g_game_commands.posted.empty()) {
                 const void* made = g_game_commands.posted.back();
@@ -5812,13 +5859,13 @@ int main(int argc, char** argv) {
             g_game_commands.calls.clear();
             // Its IsValid says no: freed through slot 0, not posted.
             g_command_valid = false;
-            CHECK(commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1);
+            CHECK((commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 0 && out.refused == 1));
             CHECK((g_game_commands.calls == std::vector<std::string>{"new 70", "stop", "valid", "free 1"}));
             g_command_valid = true;
             g_game_commands.calls.clear();
             // An idle navy is skipped, nothing built.
             FakeWorld::set(fake.navy, 0x1F8, reinterpret_cast<uintptr_t>(fake.idle));
-            CHECK(commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 0 && out.skipped == 1);
+            CHECK((commands->post(caller, &stop, &out) == ANVIL_OK && out.posted == 0 && out.skipped == 1));
             CHECK(g_game_commands.calls.empty());
 
             // Nothing reaches the game: a navy with an army, a foreign or gone unit, a hot-join, a suspended caller.
@@ -5869,9 +5916,9 @@ int main(int argc, char** argv) {
             e.size = sizeof(e);
             e.type = ANVIL_GAME_COMMAND_EVENT_OPTION;
             e.pending_event_id = 7;
-            CHECK(commands->post(caller, &e, &out) == ANVIL_OK && out.posted == 1);
+            CHECK((commands->post(caller, &e, &out) == ANVIL_OK && out.posted == 1));
             CHECK((g_game_commands.calls == std::vector<std::string>{"option " + pointer_text(window) + " 0"}));
-            CHECK(commands->post(caller, &e, &out) == ANVIL_OK && out.skipped == 1);  // the keep-alive flag is clear now
+            CHECK((commands->post(caller, &e, &out) == ANVIL_OK && out.skipped == 1));  // the keep-alive flag is clear now
             window[0x124] = 1;
             e.option_index = 2;
             CHECK(commands->post(caller, &e, &out) == ANVIL_ERROR_WRONG_PHASE);
@@ -5884,9 +5931,9 @@ int main(int argc, char** argv) {
             // Neither a dummy session nor posting allowed: refused, the window untouched.
             session[0x55] = 0;
             session[0x80D] = 0;
-            CHECK(commands->post(caller, &e, &out) == ANVIL_OK && out.refused == 1 && window[0x124] == 1);
+            CHECK((commands->post(caller, &e, &out) == ANVIL_OK && out.refused == 1 && window[0x124] == 1));
             session[0x80D] = 1;
-            CHECK(commands->post(caller, &e, &out) == ANVIL_OK && out.posted == 1);
+            CHECK((commands->post(caller, &e, &out) == ANVIL_OK && out.posted == 1));
             CHECK(g_game_commands.calls.size() == 2);
             FakeWorld::set(game.session, 0x78, uintptr_t{0});
         };
@@ -5898,13 +5945,13 @@ int main(int argc, char** argv) {
         FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
     });
 
-    run("anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game",
-        [&] {
+    co_yield "anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game";
+    anvil_test::guarded([&] {
         const auto* world = static_cast<const AnvilGameWorldService*>(
             bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION));
         const auto* commands = static_cast<const AnvilGameCommandsService*>(
             bus.get_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION));
-        CHECK(world != nullptr && commands != nullptr && g_command_caller != nullptr);
+        CHECK((world != nullptr && commands != nullptr && g_command_caller != nullptr));
         if (world == nullptr || commands == nullptr || g_command_caller == nullptr) return;
         FakeWorld::set(game.root, 0x1E60, game_tag("RUS", 0));
         game.set_session(game.session);
@@ -5940,7 +5987,7 @@ int main(int argc, char** argv) {
         // An exit to the menu, then the save again: closed on ENDED, open on STARTED.
         game.set_session(nullptr);
         frame(game.app, 1);
-        CHECK((answers == std::vector<std::string>{closed("ended")}) && g_game_commands.calls.empty());
+        CHECK(((answers == std::vector<std::string>{closed("ended")}) && g_game_commands.calls.empty()));
         game.set_session(game.session);
         frame(game.app, 1);
         CHECK((answers == std::vector<std::string>{closed("ended"), open}));
@@ -5955,7 +6002,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 5; ++i) set_session(game.root, game.session);
         frame(game.app, 1);
         CHECK((answers == std::vector<std::string>{closed("ended"), open}));
-        CHECK(g_game_commands.calls.size() == 3 && g_game_commands.calls[0] == "new 68");  // STARTED's post only
+        CHECK((g_game_commands.calls.size() == 3 && g_game_commands.calls[0] == "new 68"));  // STARTED's post only
 
         g_in_session_handler = nullptr;
         g_game_commands.calls.clear();
@@ -5964,7 +6011,8 @@ int main(int argc, char** argv) {
         FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
     });
 
-    run("anvil-game: anvil-script's world window opens the simulation's reads inside the game's update", [&] {
+    co_yield "anvil-game: anvil-script's world window opens the simulation's reads inside the game's update";
+    anvil_test::guarded([&] {
         static const AnvilGameWorldService* world = nullptr;
         static const AnvilGameCommandsService* commands = nullptr;
         static const AnvilGameCameraService* camera = nullptr;
@@ -5976,17 +6024,17 @@ int main(int argc, char** argv) {
             bus.get_service(ANVIL_GAME_CAMERA_SERVICE, ANVIL_GAME_CAMERA_SERVICE_VERSION));
         const auto* windows = static_cast<const AnvilGameWorldWindowService*>(
             bus.get_service(ANVIL_GAME_WORLD_WINDOW_SERVICE, ANVIL_GAME_WORLD_WINDOW_SERVICE_VERSION));
-        CHECK(world != nullptr && commands != nullptr && camera != nullptr && g_command_caller != nullptr &&
-              windows != nullptr && windows->size == sizeof(AnvilGameWorldWindowService));
+        CHECK((world != nullptr && commands != nullptr && camera != nullptr && g_command_caller != nullptr &&
+              windows != nullptr && windows->size == sizeof(AnvilGameWorldWindowService)));
         // Version 2, which a plugin asks for to read here, is the same table.
         CHECK(bus.get_service(ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION_2) == world);
         // Its later province flags (ADR 0024).
         if (world != nullptr) {
-            CHECK(ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) &&
+            CHECK((ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) &&
                   ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_CITY) &&
                   ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL) &&
                   ANVIL_GAME_WORLD_SUPPORTS(world, ANVIL_GAME_WORLD_CAN_PROVINCE_STATE) &&
-                  !ANVIL_GAME_WORLD_SUPPORTS(world, 0) && !ANVIL_GAME_WORLD_SUPPORTS(world, 5));
+                  !ANVIL_GAME_WORLD_SUPPORTS(world, 0) && !ANVIL_GAME_WORLD_SUPPORTS(world, 5)));
         }
         if (world == nullptr || commands == nullptr || camera == nullptr || g_command_caller == nullptr ||
             windows == nullptr) {
@@ -5998,9 +6046,9 @@ int main(int argc, char** argv) {
         g_script_plugin = new AnvilPlugin;
         CHECK(windows->claim(nullptr, &window) == ANVIL_ERROR_INVALID_ARGUMENT);
         CHECK(windows->claim(g_script_plugin, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
-        CHECK(windows->claim(g_command_caller, &window) == ANVIL_ERROR_WRONG_KIND && window == nullptr);
-        CHECK(windows->claim(g_script_plugin, &window) == ANVIL_OK && window != nullptr &&
-              window->size == sizeof(AnvilGameWorldWindow));
+        CHECK((windows->claim(g_command_caller, &window) == ANVIL_ERROR_WRONG_KIND && window == nullptr));
+        CHECK((windows->claim(g_script_plugin, &window) == ANVIL_OK && window != nullptr &&
+              window->size == sizeof(AnvilGameWorldWindow)));
         if (window == nullptr) return;
 
         FakeWorld::set(game.root, 0x1E60, game_tag("RUS", 0));
@@ -6054,7 +6102,7 @@ int main(int argc, char** argv) {
             seen.push_back(look());
         };
         frame(game.app, 1);
-        CHECK(entered == 1 && nested == 1);
+        CHECK((entered == 1 && nested == 1));
         CHECK((seen == std::vector<std::string>{closed, open, open, closed}));
         CHECK(g_game_commands.calls.empty());  // nothing was posted from inside the update
 
@@ -6071,7 +6119,7 @@ int main(int argc, char** argv) {
             window->leave();
         };
         frame(game.app, 1);
-        CHECK(entered == 1 && nested == 0 && (seen == std::vector<std::string>{closed, open}));
+        CHECK((entered == 1 && nested == 0 && (seen == std::vector<std::string>{closed, open})));
 
         // A save that loads inside the update (the game puts a session into its root) keeps the
         // world closed in the window too, until the next frame reports the new session.
@@ -6109,7 +6157,7 @@ int main(int argc, char** argv) {
             ran = true;
             AnvilGameTag tag{};
             std::int32_t province = 0;
-            CHECK(world->player(&tag) == ANVIL_OK && world->selected_province(&province) != ANVIL_ERROR_WRONG_PHASE);
+            CHECK((world->player(&tag) == ANVIL_OK && world->selected_province(&province) != ANVIL_ERROR_WRONG_PHASE));
         };
         game.set_session(game.session);
         frame(game.app, 1);
@@ -6121,7 +6169,8 @@ int main(int argc, char** argv) {
         FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
     });
 
-    run("anvil-game: a benchmark start quits on the core's event, on the main thread", [&] {
+    co_yield "anvil-game: a benchmark start quits on the core's event, on the main thread";
+    anvil_test::guarded([&] {
         CHECK(contains(log, "anvil-game: benchmark start: the game quits after ready once every participant is done"));
         g_pushed.clear();
         // From another thread, as the core publishes it.
@@ -6145,6 +6194,110 @@ int main(int argc, char** argv) {
     if (g_failures != 0) {
         for (const auto& l : log) std::printf("    log: %s\n", l.c_str());
     }
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "anvil-game: the session tracker",
+    "anvil-game: the pending tracker",
+    "anvil-game: dates decode as the game counts them",
+    "anvil-game: the date's events",
+    "anvil-game: text and tags of the world",
+    "anvil-game: the wars' changes",
+    "anvil-game: a new war at a reused address (anvil#538)",
+    "anvil-game: the crash note names a province ID past the map and an idea loop on the stack",
+    "anvil-game: the work queue",
+    "anvil-game: the restart's rules (ADR 0012)",
+    "anvil-game.commands: the rules, with a fake game",
+    "anvil-game.commands: the game speed, with a fake game (version 3)",
+    "anvil-game.commands: exploring and moving, with a fake game (version 3)",
+    "anvil-game.commands: a fleet's sea and coast exploration of a listed region (1.29.0)",
+    "anvil-game.commands: siege and rebel suppression by area, with a fake game (version 3)",
+    "anvil-game: supports answers for this build's symbols (ADR 0024)",
+    "anvil-game.commands: choosing an event option, with a fake game",
+    "anvil-game: symbols verify and the plugin loads",
+    "anvil-game: frames before readiness, nested frames, other threads",
+    "anvil-game: readiness once, from the game's ready flag",
+    "anvil-game: work runs on the main thread after the next frame, before its event",
+    "anvil-game: sessions from the game root; the policy suspends in ironman and multiplayer",
+    "anvil-game: a fault while reading the session changes nothing",
+    "anvil-game: a save loaded from the game menu ends the session and starts the next",
+    "anvil-game.save and .load: the game's own save and load, told after the outer frame",
+    "anvil-game: the main menu from the front end's state, not over a loading screen",
+    "anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)",
+    "anvil-game: out of sync from the handler and the game-speed object",
+    "anvil-game: the game's write folder from PhysFS, once it is set",
+    "anvil-game: the write folder's path",
+    "anvil-game: the speed from the root and the pause from the game-speed object",
+    "anvil-game: the GUI's keyboard from its text receiver and the shortcut editor",
+    "anvil-game.camera: the map camera, and a pan as the arrow keys make it",
+    "anvil-game.primitives: the game's allocator, strings, root, live date and console",
+    "anvil-game: only anvil-game publishes its events",
+    "anvil-game.world: reads on the main thread after an outer frame, in a session",
+    "anvil-game.world: units and the selection",
+    "anvil-game.world: a lookup by id reads up to its unit or war, not the whole list",
+    "anvil-game.world: rulers, flags and variables",
+    "anvil-game.world: a variable by its name, from its bucket",
+    "anvil-game.world: pending events and statistics",
+    "anvil-game.world: timed modifiers and the province view",
+    "anvil-game.world: the selected province, the province and the unit under a point",
+    "anvil-game.world: regions and the regions a fleet may explore",
+    "anvil-game.world: diplomacy",
+    "anvil-game: the campaign's events after outer frames",
+    "anvil-game.peace: the game's peace treaty, told after the outer frame before the wars",
+    "anvil-game.commands: the unit panel's commands, posted to the session",
+    "anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game",
+    "anvil-game: anvil-script's world window opens the simulation's reads inside the game's update",
+    "anvil-game: a benchmark start quits on the core's event, on the main thread");
+TEST_CASE("anvil-game: the session tracker", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the session tracker"); }
+TEST_CASE("anvil-game: the pending tracker", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the pending tracker"); }
+TEST_CASE("anvil-game: dates decode as the game counts them", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: dates decode as the game counts them"); }
+TEST_CASE("anvil-game: the date's events", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the date's events"); }
+TEST_CASE("anvil-game: text and tags of the world", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: text and tags of the world"); }
+TEST_CASE("anvil-game: the wars' changes", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the wars' changes"); }
+TEST_CASE("anvil-game: a new war at a reused address (anvil#538)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: a new war at a reused address (anvil#538)"); }
+TEST_CASE("anvil-game: the crash note names a province ID past the map and an idea loop on the stack", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the crash note names a province ID past the map and an idea loop on the stack"); }
+TEST_CASE("anvil-game: the work queue", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the work queue"); }
+TEST_CASE("anvil-game: the restart's rules (ADR 0012)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the restart's rules (ADR 0012)"); }
+TEST_CASE("anvil-game.commands: the rules, with a fake game", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.commands: the rules, with a fake game"); }
+TEST_CASE("anvil-game.commands: the game speed, with a fake game (version 3)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.commands: the game speed, with a fake game (version 3)"); }
+TEST_CASE("anvil-game.commands: exploring and moving, with a fake game (version 3)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.commands: exploring and moving, with a fake game (version 3)"); }
+TEST_CASE("anvil-game.commands: a fleet's sea and coast exploration of a listed region (1.29.0)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.commands: a fleet's sea and coast exploration of a listed region (1.29.0)"); }
+TEST_CASE("anvil-game.commands: siege and rebel suppression by area, with a fake game (version 3)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.commands: siege and rebel suppression by area, with a fake game (version 3)"); }
+TEST_CASE("anvil-game: supports answers for this build's symbols (ADR 0024)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: supports answers for this build's symbols (ADR 0024)"); }
+TEST_CASE("anvil-game.commands: choosing an event option, with a fake game", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.commands: choosing an event option, with a fake game"); }
+TEST_CASE("anvil-game: symbols verify and the plugin loads", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: symbols verify and the plugin loads"); }
+TEST_CASE("anvil-game: frames before readiness, nested frames, other threads", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: frames before readiness, nested frames, other threads"); }
+TEST_CASE("anvil-game: readiness once, from the game's ready flag", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: readiness once, from the game's ready flag"); }
+TEST_CASE("anvil-game: work runs on the main thread after the next frame, before its event", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: work runs on the main thread after the next frame, before its event"); }
+TEST_CASE("anvil-game: sessions from the game root; the policy suspends in ironman and multiplayer", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: sessions from the game root; the policy suspends in ironman and multiplayer"); }
+TEST_CASE("anvil-game: a fault while reading the session changes nothing", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: a fault while reading the session changes nothing"); }
+TEST_CASE("anvil-game: a save loaded from the game menu ends the session and starts the next", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: a save loaded from the game menu ends the session and starts the next"); }
+TEST_CASE("anvil-game.save and .load: the game's own save and load, told after the outer frame", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.save and .load: the game's own save and load, told after the outer frame"); }
+TEST_CASE("anvil-game: the main menu from the front end's state, not over a loading screen", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the main menu from the front end's state, not over a loading screen"); }
+TEST_CASE("anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)"); }
+TEST_CASE("anvil-game: out of sync from the handler and the game-speed object", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: out of sync from the handler and the game-speed object"); }
+TEST_CASE("anvil-game: the game's write folder from PhysFS, once it is set", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the game's write folder from PhysFS, once it is set"); }
+TEST_CASE("anvil-game: the write folder's path", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the write folder's path"); }
+TEST_CASE("anvil-game: the speed from the root and the pause from the game-speed object", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the speed from the root and the pause from the game-speed object"); }
+TEST_CASE("anvil-game: the GUI's keyboard from its text receiver and the shortcut editor", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the GUI's keyboard from its text receiver and the shortcut editor"); }
+TEST_CASE("anvil-game.camera: the map camera, and a pan as the arrow keys make it", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.camera: the map camera, and a pan as the arrow keys make it"); }
+TEST_CASE("anvil-game.primitives: the game's allocator, strings, root, live date and console", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.primitives: the game's allocator, strings, root, live date and console"); }
+TEST_CASE("anvil-game: only anvil-game publishes its events", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: only anvil-game publishes its events"); }
+TEST_CASE("anvil-game.world: reads on the main thread after an outer frame, in a session", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: reads on the main thread after an outer frame, in a session"); }
+TEST_CASE("anvil-game.world: units and the selection", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: units and the selection"); }
+TEST_CASE("anvil-game.world: a lookup by id reads up to its unit or war, not the whole list", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: a lookup by id reads up to its unit or war, not the whole list"); }
+TEST_CASE("anvil-game.world: rulers, flags and variables", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: rulers, flags and variables"); }
+TEST_CASE("anvil-game.world: a variable by its name, from its bucket", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: a variable by its name, from its bucket"); }
+TEST_CASE("anvil-game.world: pending events and statistics", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: pending events and statistics"); }
+TEST_CASE("anvil-game.world: timed modifiers and the province view", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: timed modifiers and the province view"); }
+TEST_CASE("anvil-game.world: the selected province, the province and the unit under a point", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: the selected province, the province and the unit under a point"); }
+TEST_CASE("anvil-game.world: regions and the regions a fleet may explore", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: regions and the regions a fleet may explore"); }
+TEST_CASE("anvil-game.world: diplomacy", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.world: diplomacy"); }
+TEST_CASE("anvil-game: the campaign's events after outer frames", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the campaign's events after outer frames"); }
+TEST_CASE("anvil-game.peace: the game's peace treaty, told after the outer frame before the wars", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.peace: the game's peace treaty, told after the outer frame before the wars"); }
+TEST_CASE("anvil-game.commands: the unit panel's commands, posted to the session", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game.commands: the unit panel's commands, posted to the session"); }
+TEST_CASE("anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game"); }
+TEST_CASE("anvil-game: anvil-script's world window opens the simulation's reads inside the game's update", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: anvil-script's world window opens the simulation's reads inside the game's update"); }
+TEST_CASE("anvil-game: a benchmark start quits on the core's event, on the main thread", "[anvil_game_plugin_tests]") { main_steps.step("anvil-game: a benchmark start quits on the core's event, on the main thread"); }
+

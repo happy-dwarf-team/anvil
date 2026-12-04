@@ -1,5 +1,6 @@
 // Unit tests for symbols.toml: parsing, and verification against a small
 // synthetic PE image, both as a file and mapped in memory. Usage: anvil_symbols_tests
+#include "harness.hpp"
 #include "core/changes.hpp"
 #include "core/game_build.hpp"
 #include "core/plugin_symbols.hpp"
@@ -23,23 +24,6 @@
 
 namespace {
 
-int g_failures = 0;
-int g_checks = 0;
-
-#define CHECK(cond)                                                                    \
-    do {                                                                               \
-        ++g_checks;                                                                    \
-        if (!(cond)) {                                                                 \
-            ++g_failures;                                                              \
-            std::printf("  FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);            \
-        }                                                                              \
-    } while (0)
-
-void run(const char* name, const std::function<void()>& body) {
-    const int before = g_failures;
-    body();
-    std::printf("%s %s\n", g_failures == before ? "ok  " : "FAIL", name);
-}
 
 using namespace anvil;
 
@@ -142,50 +126,54 @@ uint64_t value_of(const VerifiedSymbol& s, const std::string& name) {
 
 }  // namespace
 
-int main() {
+anvil_test::Sequence main_sequence() {
     const TestImage test_image;
     std::string error;
     const auto file_reader = FileImageReader::from_bytes(test_image.file(), error);
     if (!file_reader) {
         std::printf("cannot build the test image: %s\n", error.c_str());
-        return 1;
+        co_return 1;
     }
 
-    run("symbols: sha256 verifies the bytes it covers and gives them to what runs later", [&] {
+    co_yield "symbols: sha256 verifies the bytes it covers and gives them to what runs later";
+    anvil_test::guarded([&] {
         const std::string digest = digest_at(*file_reader, 0x1000, 8, {2});
         const std::string text = "build = \"test-build\"\n[symbol.speed_object]\nrva = 0x1000\nsha256 = \"" + digest +
                                  "\"\nsize = 8\nany = [2]\nmemory = \"code\"\nsignature = \"void* (void* session)\"\n";
         CHECK(verify(text, *file_reader).empty());
         SymbolFile file = symbols(text);
-        CHECK((file.symbols[0].bytes == std::vector<uint8_t>(8, 0)) && file.symbols[0].mask[2] == 0 && file.symbols[0].mask[3] == 0xFF);
+        CHECK(((file.symbols[0].bytes == std::vector<uint8_t>(8, 0)) && file.symbols[0].mask[2] == 0 && file.symbols[0].mask[3] == 0xFF));
         std::string image_error;
         const auto image = PeImage::parse(*file_reader, image_error);
         const SymbolVerification v = verify_symbols(file, *image);
         adopt_verified_bytes(file, v);
-        CHECK(file.symbols[0].bytes[0] == 0x4A && file.symbols[0].bytes[7] == 0xC3);
+        CHECK((file.symbols[0].bytes[0] == 0x4A && file.symbols[0].bytes[7] == 0xC3));
     });
 
-    run("symbols: a wrong sha256 skips the symbol and names both digests", [&] {
+    co_yield "symbols: a wrong sha256 skips the symbol and names both digests";
+    anvil_test::guarded([&] {
         const std::string wrong(64, 'A');
         const auto problems = verify("build = \"test-build\"\n[symbol.s]\nrva = 0x1000\nsha256 = \"" + wrong +
                                          "\"\nsize = 8\nmemory = \"code\"\n",
                                      *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "SHA-256") && contains(problems[0], wrong));
+        CHECK((problems.size() == 1 && contains(problems[0], "SHA-256") && contains(problems[0], wrong)));
     });
 
-    run("symbols: a value of a sha256 symbol comes from the image and checks `is`", [&] {
+    co_yield "symbols: a value of a sha256 symbol comes from the image and checks `is`";
+    anvil_test::guarded([&] {
         const std::string digest = digest_at(*file_reader, 0x1010, 13);
         const std::string head = "build = \"test-build\"\n[symbol.s]\nrva = 0x1010\nsha256 = \"" + digest +
                                  "\"\nsize = 13\nmemory = \"code\"\n";
         std::string image_error;
         const auto image = PeImage::parse(*file_reader, image_error);
         const SymbolVerification v = verify_symbols(symbols(head + "values.date = { at = 9, size = 4, is = 0x1DD0 }\n"), *image);
-        CHECK(v.ok() && value_of(v.symbols[0], "date") == 0x1DD0);
+        CHECK((v.ok() && value_of(v.symbols[0], "date") == 0x1DD0));
         const auto wrong = verify(head + "values.date = { at = 9, size = 4, is = 0x1DD4 }\n", *file_reader);
-        CHECK(wrong.size() == 1 && contains(wrong[0], "declared 0x1DD4"));
+        CHECK((wrong.size() == 1 && contains(wrong[0], "declared 0x1DD4")));
     });
 
-    run("symbols: sha256 schema errors", [] {
+    co_yield "symbols: sha256 schema errors";
+    anvil_test::guarded([] {
         const std::string hash(64, 'a');
         CHECK(contains(parse_error(with_symbol("rva = 1\nmemory = \"code\"\nsha256 = \"" + hash + "\"\n")), "needs 'size'"));
         CHECK(contains(parse_error(with_symbol("rva = 1\nmemory = \"code\"\nsha256 = \"ab\"\nsize = 2\n")), "64 hex digits"));
@@ -195,15 +183,17 @@ int main() {
         CHECK(contains(parse_error(with_symbol("rva = 1\nmemory = \"code\"\nsha256 = \"" + hash + "\"\nsize = 1\nany = [0]\n")), "at least one byte"));
     });
 
-    run("symbols: sha256, size and any may differ per build", [&] {
+    co_yield "symbols: sha256, size and any may differ per build";
+    anvil_test::guarded([&] {
         const std::string a(64, 'a'), b(64, 'b');
         SymbolFile f = symbols("builds = [\"one\", \"two\"]\n[symbol.s]\nmemory = \"code\"\n[symbol.s.build.\"one\"]\nrva = 0x10\nsha256 = \"" + a +
                                "\"\nsize = 4\n[symbol.s.build.\"two\"]\nrva = 0x20\nsha256 = \"" + b + "\"\nsize = 6\n");
         CHECK(f.symbols[0].bytes.size() == 4);
-        CHECK(select_build(f, "two") && f.symbols[0].bytes.size() == 6 && f.symbols[0].sha256 == std::string(64, 'B'));
+        CHECK((select_build(f, "two") && f.symbols[0].bytes.size() == 6 && f.symbols[0].sha256 == std::string(64, 'B')));
     });
 
-    run("symbols: the design example parses, ids follow declaration order", [] {
+    co_yield "symbols: the design example parses, ids follow declaration order";
+    anvil_test::guarded([] {
         const SymbolFile f = symbols(R"toml(
 build = "eu4-1.37.5-steam-win64"
 
@@ -257,32 +247,34 @@ signature = "const char* ()"
         CHECK(f.symbols[0].note == "session vtable slot 0x100: returns the game-speed object");
         CHECK(f.symbols[1].kind == SymbolKind::Site);
         CHECK(f.symbols[0].sha256 == "AE4C23FB37CE181F11EF2E3EAF4BAC498572CD06FA1783BB0BBCFE0FE93A1407");
-        CHECK(f.symbols[1].bytes.size() == 26 && !f.symbols[1].sha256.empty());
+        CHECK((f.symbols[1].bytes.size() == 26 && !f.symbols[1].sha256.empty()));
         CHECK(f.symbols[2].kind == SymbolKind::Slot);
         CHECK(f.symbols[2].points_to == 0x10D2E80u);
         CHECK(f.symbols[2].memory == MemoryKind::Read);
         CHECK(f.symbols[3].values.size() == 2);
-        CHECK(f.symbols[3].values[0].name == "root" && f.symbols[3].values[0].rip_relative == 7);
+        CHECK((f.symbols[3].values[0].name == "root" && f.symbols[3].values[0].rip_relative == 7));
         CHECK(f.symbols[3].values[0].type == "Root");
-        CHECK(f.symbols[3].values[1].name == "date_offset" && f.symbols[3].values[1].size == 4);
-        CHECK(f.symbols[3].values[0].is == 0x233FE78u && f.symbols[3].values[1].is == 0x1DD0u);
-        CHECK(f.symbols[4].sha256.empty() && f.symbols[4].bytes.size() == 7 && f.symbols[4].mask[5] == 0);
-        CHECK(f.symbols[5].export_name == "PHYSFS_getWriteDir" && !f.symbols[5].rva);
+        CHECK((f.symbols[3].values[1].name == "date_offset" && f.symbols[3].values[1].size == 4));
+        CHECK((f.symbols[3].values[0].is == 0x233FE78u && f.symbols[3].values[1].is == 0x1DD0u));
+        CHECK((f.symbols[4].sha256.empty() && f.symbols[4].bytes.size() == 7 && f.symbols[4].mask[5] == 0));
+        CHECK((f.symbols[5].export_name == "PHYSFS_getWriteDir" && !f.symbols[5].rva));
         CHECK(f.find("root_and_date") == &f.symbols[3]);
         CHECK(f.find("nope") == nullptr);
     });
 
-    run("symbols: declaration order, not key order, gives ids", [] {
+    co_yield "symbols: declaration order, not key order, gives ids";
+    anvil_test::guarded([] {
         const SymbolFile f = symbols("build = \"b\"\n"
                                      "[symbol.zeta]\nrva = 1\nbytes = \"C3\"\nmemory = \"code\"\n"
                                      "[symbol.alpha]\nrva = 2\nbytes = \"C3\"\nmemory = \"code\"\n"
                                      "[symbol.mid]\nrva = 3\nbytes = \"C3\"\nmemory = \"code\"\n");
         CHECK(f.symbols.size() == 3);
         if (f.symbols.size() != 3) return;
-        CHECK(f.symbols[0].name == "zeta" && f.symbols[1].name == "alpha" && f.symbols[2].name == "mid");
+        CHECK((f.symbols[0].name == "zeta" && f.symbols[1].name == "alpha" && f.symbols[2].name == "mid"));
     });
 
-    run("symbols: bytes with ?? build a mask", [] {
+    co_yield "symbols: bytes with ?? build a mask";
+    anvil_test::guarded([] {
         const SymbolFile f = symbols(with_symbol("rva = 0x10\nbytes = \"48??8B\"\nmemory = \"code\"\n"));
         CHECK(f.symbols.size() == 1);
         if (f.symbols.empty()) return;
@@ -290,14 +282,16 @@ signature = "const char* ()"
         CHECK((f.symbols[0].mask == std::vector<uint8_t>{0xFF, 0x00, 0xFF}));
     });
 
-    run("symbols: resume names another symbol", [] {
+    co_yield "symbols: resume names another symbol";
+    anvil_test::guarded([] {
         const SymbolFile f = symbols("build = \"b\"\n"
                                      "[symbol.block]\nrva = 0x10\nbytes = \"90 90\"\nmemory = \"code\"\nresume = \"after\"\n"
                                      "[symbol.after]\nrva = 0x20\nbytes = \"C3\"\nmemory = \"code\"\n");
-        CHECK(f.symbols.size() == 2 && f.symbols[0].resume == "after");
+        CHECK((f.symbols.size() == 2 && f.symbols[0].resume == "after"));
     });
 
-    run("symbols: schema errors", [] {
+    co_yield "symbols: schema errors";
+    anvil_test::guarded([] {
         const std::string site = "rva = 0x1000\nbytes = \"C3\"\nmemory = \"code\"\n";
         CHECK(contains(parse_error("build = \"b\"\nextra = 1\n"), "unknown key 'extra'"));
         CHECK(contains(parse_error(with_symbol(site + "offset = 4\n")), "symbol s: unknown key 'offset'"));
@@ -337,22 +331,24 @@ signature = "const char* ()"
         CHECK(contains(parse_error("build = \"b\"\n[symbol.s\n"), "symbols.toml:"));
     });
 
-    run("symbols: a size-8 value's is can be 2^63 or more as a hex string (anvil#545 Y4)", [] {
+    co_yield "symbols: a size-8 value's is can be 2^63 or more as a hex string (anvil#545 Y4)";
+    anvil_test::guarded([] {
         const std::string mov = "rva = 0x1010\nmemory = \"code\"\nbytes = \"48 B8 00 00 00 00 00 00 00 80\"\n";
         const SymbolFile big = symbols(with_symbol(mov + "values.imm = { at = 2, size = 8, is = \"0x8000000000000000\" }\n"));
-        CHECK(big.symbols.size() == 1 && big.symbols[0].values.size() == 1 &&
-              big.symbols[0].values[0].is == std::optional<uint64_t>(0x8000000000000000ull));
+        CHECK((big.symbols.size() == 1 && big.symbols[0].values.size() == 1 &&
+              big.symbols[0].values[0].is == std::optional<uint64_t>(0x8000000000000000ull)));
         const SymbolFile max = symbols(with_symbol(mov + "values.imm = { at = 2, size = 8, is = \"0XFFFFFFFFFFFFFFFF\" }\n"));
-        CHECK(max.symbols.size() == 1 && max.symbols[0].values[0].is == std::optional<uint64_t>(~0ull));
+        CHECK((max.symbols.size() == 1 && max.symbols[0].values[0].is == std::optional<uint64_t>(~0ull)));
         const SymbolFile small = symbols(with_symbol(mov + "values.imm = { at = 2, size = 8, is = 0x80 }\n"));
-        CHECK(small.symbols.size() == 1 && small.symbols[0].values[0].is == std::optional<uint64_t>(0x80));
+        CHECK((small.symbols.size() == 1 && small.symbols[0].values[0].is == std::optional<uint64_t>(0x80)));
         for (const char* wrong : {"-1", "\"0x\"", "\"12\"", "\"0x10000000000000000\"", "\"0x12g4\"", "1.5"}) {
             CHECK(contains(parse_error(with_symbol(mov + "values.imm = { at = 2, size = 8, is = " + wrong + " }\n")),
                            "values.imm.is must be a non-negative integer"));
         }
     });
 
-    run("symbols: values must lie on fixed bytes", [] {
+    co_yield "symbols: values must lie on fixed bytes";
+    anvil_test::guarded([] {
         const std::string load = "rva = 0x1010\nmemory = \"code\"\nbytes = \"48 8B 05 ?? ?? ?? ?? 8B 98 D0 2E 00 00\"\n";
         CHECK(contains(parse_error(with_symbol(load + "values.root = { at = 3, rip_relative = 7 }\n")),
                        "byte +0x3 is \"??\"; values must lie on fixed bytes"));
@@ -375,7 +371,8 @@ signature = "const char* ()"
         CHECK(contains(parse_error(with_symbol(load + "values.x = 4\n")), "values.x must be a table"));
     });
 
-    run("symbols: several builds share a declaration, rva, bytes and points_to per build", [] {
+    co_yield "symbols: several builds share a declaration, rva, bytes and points_to per build";
+    anvil_test::guarded([] {
         const std::string text = "builds = [\"build-a\", \"build-b\"]\n"
                                  "[symbol.s]\n"
                                  "memory = \"code\"\n"
@@ -393,19 +390,19 @@ signature = "const char* ()"
                                  "rva = 0x1010\n"
                                  "bytes = \"48 8B 05\"\n";
         auto file = symbols(text);
-        CHECK(file.builds_listed && file.builds.size() == 2 && file.build == "build-a" && file.build_line == 1);
+        CHECK((file.builds_listed && file.builds.size() == 2 && file.build == "build-a" && file.build_line == 1));
         CHECK(file.build_words() == "builds build-a, build-b");
-        CHECK(file.symbols.size() == 2 && file.symbols[0].placements.size() == 2);
-        CHECK(file.symbols[0].rva == 0x1000u && file.symbols[0].bytes.size() == 2 && file.symbols[0].placement_line == 6);
-        CHECK(file.symbols[1].bytes[2] == 0x81 && file.symbols[1].placement_line == 11 && file.symbols[1].line == 8);
-        CHECK(select_build(file, "build-b") && file.build == "build-b");
-        CHECK(file.symbols[0].rva == 0x1010u && file.symbols[0].placement_line == 7);
-        CHECK(file.symbols[1].rva == 0x1010u && file.symbols[1].bytes[2] == 0x05 && file.symbols[1].placement_line == 14);
-        CHECK(!select_build(file, "build-c") && file.build == "build-b");
+        CHECK((file.symbols.size() == 2 && file.symbols[0].placements.size() == 2));
+        CHECK((file.symbols[0].rva == 0x1000u && file.symbols[0].bytes.size() == 2 && file.symbols[0].placement_line == 6));
+        CHECK((file.symbols[1].bytes[2] == 0x81 && file.symbols[1].placement_line == 11 && file.symbols[1].line == 8));
+        CHECK((select_build(file, "build-b") && file.build == "build-b"));
+        CHECK((file.symbols[0].rva == 0x1010u && file.symbols[0].placement_line == 7));
+        CHECK((file.symbols[1].rva == 0x1010u && file.symbols[1].bytes[2] == 0x05 && file.symbols[1].placement_line == 14));
+        CHECK((!select_build(file, "build-c") && file.build == "build-b"));
         // A file with `build` has one placement, without a table of its own.
         const SymbolFile one = symbols(kGoodSymbols);
-        CHECK(!one.builds_listed && one.builds.size() == 1 && one.symbols[0].placements.size() == 1 &&
-              one.symbols[0].placement_line == 0);
+        CHECK((!one.builds_listed && one.builds.size() == 1 && one.symbols[0].placements.size() == 1 &&
+              one.symbols[0].placement_line == 0));
         // Everything shared: an export with the same bytes in every build needs no tables.
         CHECK(parse_error("builds = [\"a\", \"b\"]\n[symbol.f]\nexport = \"F\"\nbytes = \"40 53\"\nmemory = \"code\"\n").empty());
         // A slot whose pointer differs.
@@ -414,7 +411,8 @@ signature = "const char* ()"
                   .empty());
     });
 
-    run("symbols: several builds, schema errors", [] {
+    co_yield "symbols: several builds, schema errors";
+    anvil_test::guarded([] {
         const std::string head = "builds = [\"a\", \"b\"]\n[symbol.s]\nmemory = \"code\"\n";
         CHECK(contains(parse_error("build = \"a\"\nbuilds = [\"a\"]\n"), "either 'build' or 'builds'"));
         CHECK(contains(parse_error("builds = []\n"), "builds must be a list of build ids"));
@@ -448,7 +446,8 @@ signature = "const char* ()"
         CHECK(line_of(head + "\n[symbol.s.build.\"a\"]\nrva = 0x10\nbytes = \"C3\"\n[symbol.s.build.\"b\"]\nbytes = \"C3\"\n") == 8);
     });
 
-    run("symbols: a symbol absent on a build (#193)", [] {
+    co_yield "symbols: a symbol absent on a build (#193)";
+    anvil_test::guarded([] {
         const std::string text = "builds = [\"build-a\", \"build-b\"]\n"
                                  "[symbol.lobby]\n"
                                  "memory = \"code\"\n"
@@ -463,14 +462,14 @@ signature = "const char* ()"
                                  "build.\"build-a\" = { rva = 0x1000 }\n"
                                  "build.\"build-b\" = { rva = 0x1010 }\n";
         auto file = symbols(text);
-        CHECK(file.symbols.size() == 2 && file.symbols[0].placements.size() == 2);
+        CHECK((file.symbols.size() == 2 && file.symbols[0].placements.size() == 2));
         const Symbol& lobby = file.symbols[0];
-        CHECK(lobby.absent && !lobby.rva && lobby.bytes.empty() && lobby.kind == SymbolKind::Function);
-        CHECK(lobby.placements[0].absent && !lobby.placements[1].absent && lobby.values.size() == 1);
-        CHECK(!file.symbols[1].absent && file.symbols[1].rva == 0x1000u);
-        CHECK(select_build(file, "build-b") && !file.symbols[0].absent && file.symbols[0].rva == 0x1000u &&
-              file.symbols[0].bytes.size() == 2);
-        CHECK(select_build(file, "build-a") && file.symbols[0].absent && !file.symbols[0].rva);
+        CHECK((lobby.absent && !lobby.rva && lobby.bytes.empty() && lobby.kind == SymbolKind::Function));
+        CHECK((lobby.placements[0].absent && !lobby.placements[1].absent && lobby.values.size() == 1));
+        CHECK((!file.symbols[1].absent && file.symbols[1].rva == 0x1000u));
+        CHECK((select_build(file, "build-b") && !file.symbols[0].absent && file.symbols[0].rva == 0x1000u &&
+              file.symbols[0].bytes.size() == 2));
+        CHECK((select_build(file, "build-a") && file.symbols[0].absent && !file.symbols[0].rva));
 
         const std::string head = "builds = [\"a\", \"b\"]\n[symbol.s]\nmemory = \"code\"\nrva = 0x10\nbytes = \"C3\"\n";
         CHECK(contains(parse_error("build = \"a\"\n[symbol.s]\nmemory = \"code\"\nrva = 0x10\nbytes = \"C3\"\nabsent = [\"a\"]\n"),
@@ -500,39 +499,42 @@ signature = "const char* ()"
                   .empty());
     });
 
-    run("image: the file reader maps sections and zero-fills past raw data", [&] {
+    co_yield "image: the file reader maps sections and zero-fills past raw data";
+    anvil_test::guarded([&] {
         uint8_t bytes[4] = {1, 1, 1, 1};
         CHECK(file_reader->read(0x3500, bytes, 4));
-        CHECK(bytes[0] == 0 && bytes[3] == 0);
+        CHECK((bytes[0] == 0 && bytes[3] == 0));
         uint8_t code[8] = {};
-        CHECK(file_reader->read(0x1000, code, 8) && code[0] == 0x4A && code[7] == 0xC3);
+        CHECK((file_reader->read(0x1000, code, 8) && code[0] == 0x4A && code[7] == 0xC3));
         CHECK(!file_reader->read(TestImage::kSize - 1, bytes, 2));
         CHECK(file_reader->base() == TestImage::kPreferredBase);
         std::string e;
-        CHECK(!FileImageReader::from_bytes(std::vector<uint8_t>(64), e) && !e.empty());
+        CHECK((!FileImageReader::from_bytes(std::vector<uint8_t>(64), e) && !e.empty()));
         auto truncated = test_image.file();
         truncated.resize(0x500);  // .data's raw bytes are gone
-        CHECK(!FileImageReader::from_bytes(truncated, e) && contains(e, "past the end of the file"));
+        CHECK((!FileImageReader::from_bytes(truncated, e) && contains(e, "past the end of the file")));
     });
 
-    run("image: sections, kinds and exports", [&] {
+    co_yield "image: sections, kinds and exports";
+    anvil_test::guarded([&] {
         std::string e;
         const auto image = PeImage::parse(*file_reader, e);
         CHECK(image.has_value());
         if (!image) return;
         CHECK(image->sections().size() == 3);
-        CHECK(image->section_of(0x1000, 8) != nullptr && image->section_of(0x1000, 8)->kind == MemoryKind::Code);
+        CHECK((image->section_of(0x1000, 8) != nullptr && image->section_of(0x1000, 8)->kind == MemoryKind::Code));
         CHECK(image->section_of(0x2000, 8)->kind == MemoryKind::Read);
         CHECK(image->section_of(0x3FF8, 8)->kind == MemoryKind::Write);
         CHECK(image->section_of(0x10FC, 8) == nullptr);  // crosses the end of .text
         CHECK(image->section_of(0x100, 1) == nullptr);   // headers
-        CHECK(image->find_export("Exported_fn", e) == 0x1040u && e.empty());
-        CHECK(!image->find_export("Exported", e) && e.empty());
-        CHECK(!image->find_export("Exported_fn2", e) && e.empty());
-        CHECK(!image->find_export("Forwarded_fn", e) && contains(e, "forwarded"));
+        CHECK((image->find_export("Exported_fn", e) == 0x1040u && e.empty()));
+        CHECK((!image->find_export("Exported", e) && e.empty()));
+        CHECK((!image->find_export("Exported_fn2", e) && e.empty()));
+        CHECK((!image->find_export("Forwarded_fn", e) && contains(e, "forwarded")));
     });
 
-    run("verify: every kind passes on the file image, values computed", [&] {
+    co_yield "verify: every kind passes on the file image, values computed";
+    anvil_test::guarded([&] {
         std::string e;
         const auto image = PeImage::parse(*file_reader, e);
         const SymbolVerification v = verify_symbols(symbols(kGoodSymbols), *image);
@@ -549,7 +551,8 @@ signature = "const char* ()"
         CHECK(v.symbols[3].rva == 0x1040);  // resolved export
     });
 
-    run("verify: mismatches name the symbol, the rva and the first differing byte", [&] {
+    co_yield "verify: mismatches name the symbol, the rva and the first differing byte";
+    anvil_test::guarded([&] {
         auto problems = verify(with_symbol("rva = 0x1000\nbytes = \"4A 8B 80 18 04 00 00 C4\"\nmemory = \"code\"\n"),
                                *file_reader);
         CHECK(problems.size() == 1);
@@ -560,46 +563,51 @@ signature = "const char* ()"
         CHECK(verify(with_symbol("rva = 0x1000\nbytes = \"4A 8B ?? ?? 04\"\nmemory = \"code\"\n"), *file_reader).empty());
     });
 
-    run("verify: memory kind against the section flags", [&] {
+    co_yield "verify: memory kind against the section flags";
+    anvil_test::guarded([&] {
         auto problems = verify(with_symbol("rva = 0x1000\nbytes = \"4A\"\nmemory = \"read\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "declared read memory, section .text is code"));
+        CHECK((problems.size() == 1 && contains(problems[0], "declared read memory, section .text is code")));
         problems = verify(with_symbol("rva = 0x2000\nmemory = \"write\"\npoints_to = 0x1000\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "declared write memory, section .rdata is read"));
+        CHECK((problems.size() == 1 && contains(problems[0], "declared write memory, section .rdata is read")));
         problems = verify(with_symbol("rva = 0x3008\nmemory = \"code\"\ntype = \"Root\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "declared code memory, section .data is write"));
+        CHECK((problems.size() == 1 && contains(problems[0], "declared code memory, section .data is write")));
         problems = verify(with_symbol("rva = 0x10FC\nbytes = \"00 00 00 00 00 00 00 00\"\nmemory = \"code\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "do not lie inside one section"));
+        CHECK((problems.size() == 1 && contains(problems[0], "do not lie inside one section")));
         problems = verify(with_symbol("rva = 0x5000\nbytes = \"00\"\nmemory = \"code\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "do not lie inside one section"));
+        CHECK((problems.size() == 1 && contains(problems[0], "do not lie inside one section")));
     });
 
-    run("verify: points_to compares the stored pointer minus the image base", [&] {
+    co_yield "verify: points_to compares the stored pointer minus the image base";
+    anvil_test::guarded([&] {
         auto problems = verify(with_symbol("rva = 0x2000\nmemory = \"read\"\npoints_to = 0x1008\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "points to rva 0x1000, expected rva 0x1008"));
+        CHECK((problems.size() == 1 && contains(problems[0], "points to rva 0x1000, expected rva 0x1008")));
         problems = verify(with_symbol("rva = 0x2100\nmemory = \"read\"\npoints_to = 0x1000\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "(outside the image)"));
+        CHECK((problems.size() == 1 && contains(problems[0], "(outside the image)")));
     });
 
-    run("verify: exports", [&] {
+    co_yield "verify: exports";
+    anvil_test::guarded([&] {
         CHECK(verify(with_symbol("export = \"Exported_fn\"\nsignature = \"void ()\"\n"), *file_reader).empty());
         auto problems = verify(with_symbol("export = \"Exported_fn\"\nbytes = \"41 54\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "symbol s (export Exported_fn, rva 0x1040): byte +0x1"));
+        CHECK((problems.size() == 1 && contains(problems[0], "symbol s (export Exported_fn, rva 0x1040): byte +0x1")));
         problems = verify(with_symbol("export = \"Exported_fn\"\nmemory = \"read\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "declared read memory"));
+        CHECK((problems.size() == 1 && contains(problems[0], "declared read memory")));
         problems = verify(with_symbol("export = \"Missing_fn\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "export Missing_fn not found"));
+        CHECK((problems.size() == 1 && contains(problems[0], "export Missing_fn not found")));
         problems = verify(with_symbol("export = \"Forwarded_fn\"\n"), *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "forwarded"));
+        CHECK((problems.size() == 1 && contains(problems[0], "forwarded")));
     });
 
-    run("verify: a RIP-relative value outside the image fails", [&] {
+    co_yield "verify: a RIP-relative value outside the image fails";
+    anvil_test::guarded([&] {
         auto problems = verify(with_symbol("rva = 0x1020\nbytes = \"48 8B 05 00 00 00 10\"\nmemory = \"code\"\n"
                                            "values.far = { at = 3, rip_relative = 7 }\n"),
                                *file_reader);
-        CHECK(problems.size() == 1 && contains(problems[0], "value far points outside the image"));
+        CHECK((problems.size() == 1 && contains(problems[0], "value far points outside the image")));
     });
 
-    run("verify: every failing symbol is reported, ids stay aligned", [&] {
+    co_yield "verify: every failing symbol is reported, ids stay aligned";
+    anvil_test::guarded([&] {
         std::string e;
         const auto image = PeImage::parse(*file_reader, e);
         const SymbolVerification v = verify_symbols(
@@ -609,10 +617,11 @@ signature = "const char* ()"
                     "[symbol.c]\nexport = \"Exported_fn\"\n"),
             *image);
         CHECK(v.problems.size() == 2);
-        CHECK(v.symbols.size() == 3 && v.symbols[2].rva == 0x1040);
+        CHECK((v.symbols.size() == 3 && v.symbols[2].rva == 0x1040));
     });
 
-    run("verify: the same rules on the image mapped in memory", [&] {
+    co_yield "verify: the same rules on the image mapped in memory";
+    anvil_test::guarded([&] {
         const MappedImage mapped(test_image);
         const MemoryImageReader reader(mapped.address(), TestImage::kSize);
         CHECK(reader.base() == mapped.address());
@@ -622,7 +631,8 @@ signature = "const char* ()"
         CHECK(!reader.read(0xFFFFFFFFu, &byte, 2));
     });
 
-    run("loader: bytes another plugin changed are compared in their original form", [&] {
+    co_yield "loader: bytes another plugin changed are compared in their original form";
+    anvil_test::guarded([&] {
         const MappedImage mapped(test_image);
         ChangeRegistry patches(mapped.address(), TestImage::kSize);
         const uint8_t original[] = {0x4A, 0x8B, 0x81, 0x18, 0x04, 0x00, 0x00, 0xC3};
@@ -633,16 +643,17 @@ signature = "const char* ()"
 
         const MemoryImageReader live(mapped.address(), TestImage::kSize);
         const auto live_problems = verify(kGoodSymbols, live);
-        CHECK(live_problems.size() == 1 && contains(live_problems[0], "symbol speed_object"));
+        CHECK((live_problems.size() == 1 && contains(live_problems[0], "symbol speed_object")));
         const OriginalImageReader shipped(patches, mapped.address());
         CHECK(verify(kGoodSymbols, shipped).empty());
         uint8_t copy[10] = {};
         CHECK(patches.read_original(mapped.address() + 0xFFF, copy, sizeof(copy)));
-        CHECK(copy[1] == 0x4A && copy[8] == 0xC3);
+        CHECK((copy[1] == 0x4A && copy[8] == 0xC3));
         CHECK(!patches.read_original(mapped.address() + TestImage::kSize - 4, copy, 8));
     });
 
-    run("loader: the plugin check applies the build of symbols.toml", [&] {
+    co_yield "loader: the plugin check applies the build of symbols.toml";
+    anvil_test::guarded([&] {
         const MappedImage mapped(test_image);
         ChangeRegistry patches(mapped.address(), TestImage::kSize);
         const auto folder = std::filesystem::temp_directory_path() /
@@ -674,14 +685,14 @@ signature = "const char* ()"
         };
         SymbolVerification verified;
         CHECK(checked("test-build", &verified).empty());
-        CHECK(verified.symbols.size() == 6 && value_of(verified.symbols[1], "root") == 0x3008);
+        CHECK((verified.symbols.size() == 6 && value_of(verified.symbols[1], "root") == 0x3008));
         CHECK(contains(english(checked(nullptr)), "game build unknown"));
         CHECK(contains(english(checked(nullptr, nullptr, nullptr, i18n::Message("build_unknown_gog", {known_gog_version()}))),
                        "Anvil runs on 1.37.5.2. If yours is older, update it in GOG Galaxy"));
         // Both GOG builds of 1.37.5 are known, by header and by hash; the advice names the newer one.
         const KnownBuild* gog0 = find_known_build_by_sha256(
             "5F4145CE5FF9A4140CC4D14440920382B698DD91E1CDAE1D1DC053357D9388EE");
-        CHECK(gog0 != nullptr && std::string_view(gog0->id) == "eu4-1.37.5.0-gog-win64");
+        CHECK((gog0 != nullptr && std::string_view(gog0->id) == "eu4-1.37.5.0-gog-win64"));
         PeIdentity gog0_header;
         gog0_header.pe_timestamp = 0x66FE67E2u;
         gog0_header.size_of_image = 0x25C3000u;
@@ -700,7 +711,7 @@ signature = "const char* ()"
                    "[symbol.t]\nrva = 0x1000\nbytes = \"01\"\nmemory = \"code\"\n";
         }
         const std::string reason = english(checked("test-build"));
-        CHECK(contains(reason, "symbol s (rva 0x1000): byte +0x0") && contains(reason, "and 1 more"));
+        CHECK((contains(reason, "symbol s (rva 0x1000): byte +0x0") && contains(reason, "and 1 more")));
         // Several builds: the game's build is selected and verified.
         {
             std::ofstream out(file, std::ios::binary);
@@ -710,9 +721,9 @@ signature = "const char* ()"
         }
         SymbolFile declared;
         CHECK(checked("build-b", &verified, &declared).empty());
-        CHECK(declared.build == "build-b" && verified.symbols[0].rva == 0x1010 && value_of(verified.symbols[0], "reg") == 0x05);
+        CHECK((declared.build == "build-b" && verified.symbols[0].rva == 0x1010 && value_of(verified.symbols[0], "reg") == 0x05));
         CHECK(checked("build-a", &verified).empty());
-        CHECK(verified.symbols[0].rva == 0x1000 && value_of(verified.symbols[0], "reg") == 0x81);
+        CHECK((verified.symbols[0].rva == 0x1000 && value_of(verified.symbols[0], "reg") == 0x81));
         CHECK(contains(english(checked("build-c")),
                        "symbols.toml is for builds build-a, build-b, the game is build-c"));
         // A digest: after verification the declaration holds the image's bytes, for the
@@ -723,13 +734,14 @@ signature = "const char* ()"
                 << "\"\nsize = 13\nmemory = \"code\"\nvalues.date = { at = 9, size = 4, is = 0x1DD0 }\n";
         }
         CHECK(checked("test-build", &verified, &declared).empty());
-        CHECK(value_of(verified.symbols[0], "date") == 0x1DD0 && declared.symbols[0].bytes[0] == 0x48 &&
-              declared.symbols[0].bytes[9] == 0xD0);
+        CHECK((value_of(verified.symbols[0], "date") == 0x1DD0 && declared.symbols[0].bytes[0] == 0x48 &&
+              declared.symbols[0].bytes[9] == 0xD0));
         std::error_code ignored;
         std::filesystem::remove_all(folder, ignored);
     });
 
-    run("loader: verified symbols per plugin and changes on symbols", [&] {
+    co_yield "loader: verified symbols per plugin and changes on symbols";
+    anvil_test::guarded([&] {
         MappedImage mapped(test_image);
         DWORD old = 0;
         CHECK(VirtualProtect(mapped.base + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &old));
@@ -744,12 +756,12 @@ signature = "const char* ()"
         const SymbolVerification verified = verify_symbols(file, *image);
         CHECK(verified.ok());
         const PluginSymbols syms(file, verified, mapped.address());
-        CHECK(syms.size() == 6 && syms.get(6) == nullptr);
-        CHECK(syms.get(0)->declaration.name == "speed_object" && syms.get(0)->address == mapped.address() + 0x1000);
+        CHECK((syms.size() == 6 && syms.get(6) == nullptr));
+        CHECK((syms.get(0)->declaration.name == "speed_object" && syms.get(0)->address == mapped.address() + 0x1000));
         CHECK(syms.address_of(3) == mapped.base + 0x1040);  // resolved export
         CHECK(syms.address_of(99) == nullptr);
-        CHECK(syms.value(1, "root") == 0x3008u && syms.value(1, "date_offset") == 0x1DD0u);
-        CHECK(!syms.value(1, "missing") && !syms.value(42, "root"));
+        CHECK((syms.value(1, "root") == 0x3008u && syms.value(1, "date_offset") == 0x1DD0u));
+        CHECK((!syms.value(1, "missing") && !syms.value(42, "root")));
 
         void* next = nullptr;
         auto* detour = reinterpret_cast<void*>(+[](void*) -> void* { return nullptr; });
@@ -767,7 +779,7 @@ signature = "const char* ()"
         CHECK(swap_pointer(changes, owner, syms, 0, &replacement, &previous) == ChangeStatus::WrongKind);
         ChangeId swapped = 0;
         CHECK(swap_pointer(changes, owner, syms, 2, &replacement, &previous, &swapped) == ChangeStatus::Ok);
-        CHECK(previous == mapped.base + 0x1000 && swapped != 0);
+        CHECK((previous == mapped.base + 0x1000 && swapped != 0));
         CHECK(*reinterpret_cast<void**>(mapped.base + 0x2000) == &replacement);
         CHECK(changes.remove(owner, swapped) == ChangeStatus::Ok);
         CHECK(*reinterpret_cast<void**>(mapped.base + 0x2000) == mapped.base + 0x1000);
@@ -781,10 +793,10 @@ signature = "const char* ()"
         CHECK(patch_bytes(changes, owner, syms, 1, nops, 14) == ChangeStatus::InvalidArgument);  // past the bytes
         ChangeId patched = 0;
         CHECK(patch_bytes(changes, owner, syms, 1, nops, 2, &patched) == ChangeStatus::Ok);
-        CHECK(mapped.base[0x1010] == 0x90 && patched != 0);
+        CHECK((mapped.base[0x1010] == 0x90 && patched != 0));
         // A function symbol: mov rax, [rcx+0x418]; ret.
         CHECK(hook_function(changes, owner, syms, 0, detour, &next) == ChangeStatus::Ok);
-        CHECK(next != nullptr && mapped.base[0x1000] != 0x4A);
+        CHECK((next != nullptr && mapped.base[0x1000] != 0x4A));
         using Speed = void* (*)(void*);
         struct Session {
             uint8_t pad[0x418];
@@ -792,10 +804,11 @@ signature = "const char* ()"
         } session{{}, &session};
         CHECK(reinterpret_cast<Speed>(next)(&session) == &session);  // the original through the chain
         CHECK(reinterpret_cast<Speed>(mapped.base + 0x1000)(&session) == nullptr);
-        CHECK(changes.rollback(owner) == 2 && mapped.base[0x1000] == 0x4A && mapped.base[0x1010] == 0x48);
+        CHECK((changes.rollback(owner) == 2 && mapped.base[0x1000] == 0x4A && mapped.base[0x1010] == 0x48));
     });
 
-    run("loader: a hook needs code even when an export declares no memory", [&] {
+    co_yield "loader: a hook needs code even when an export declares no memory";
+    anvil_test::guarded([&] {
         MappedImage mapped(test_image);
         ChangeRegistry changes(mapped.address(), TestImage::kSize);
         const OwnerId owner = changes.add_owner("p");
@@ -815,7 +828,7 @@ signature = "const char* ()"
         for (const auto& p : verified.problems) std::printf("  (problem) %s\n", p.c_str());
         CHECK(verified.ok());
         if (!verified.ok()) return;
-        CHECK(verified.symbols[0].rva == 0x3500u && verified.symbols[0].memory == MemoryKind::Write);
+        CHECK((verified.symbols[0].rva == 0x3500u && verified.symbols[0].memory == MemoryKind::Write));
         CHECK(verified.symbols[2].memory == MemoryKind::Code);
         const PluginSymbols syms(file, verified, mapped.address());
         void* next = nullptr;
@@ -827,7 +840,8 @@ signature = "const char* ()"
         CHECK(changes.rollback(owner) == 0);
     });
 
-    run("loader: a symbol absent on the running build is not verified and has no address", [&] {
+    co_yield "loader: a symbol absent on the running build is not verified and has no address";
+    anvil_test::guarded([&] {
         MappedImage mapped(test_image);
         DWORD old = 0;
         CHECK(VirtualProtect(mapped.base + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &old));
@@ -846,13 +860,13 @@ signature = "const char* ()"
         if (!image) return;
         // Declared for steam: it must verify there, and does not.
         const SymbolVerification steam = verify_symbols(file, *image);
-        CHECK(steam.problems.size() == 1 && steam.failed == std::vector<uint32_t>{1});
+        CHECK((steam.problems.size() == 1 && steam.failed == std::vector<uint32_t>{1}));
         CHECK(select_build(file, "gog"));
         const SymbolVerification gog = verify_symbols(file, *image);
-        CHECK(gog.ok() && gog.symbols.size() == 2 && gog.symbols[1].absent && !gog.symbols[0].absent);
+        CHECK((gog.ok() && gog.symbols.size() == 2 && gog.symbols[1].absent && !gog.symbols[0].absent));
         const PluginSymbols syms(file, gog, mapped.address());
-        CHECK(syms.get(1) != nullptr && syms.get(1)->absent && syms.present(1) == nullptr && syms.present(0) != nullptr);
-        CHECK(syms.address_of(1) == nullptr && syms.address_of(0) == mapped.base + 0x1000);
+        CHECK((syms.get(1) != nullptr && syms.get(1)->absent && syms.present(1) == nullptr && syms.present(0) != nullptr));
+        CHECK((syms.address_of(1) == nullptr && syms.address_of(0) == mapped.base + 0x1000));
         CHECK(!syms.value(1, "op"));
         void* next = nullptr;
         auto* detour = reinterpret_cast<void*>(+[](void*) {});
@@ -863,7 +877,8 @@ signature = "const char* ()"
         CHECK(mapped.base[0x1000] == 0x4A);
     });
 
-    run("loader: mid hooks and block replacements on symbols", [&] {
+    co_yield "loader: mid hooks and block replacements on symbols";
+    anvil_test::guarded([&] {
         MappedImage mapped(test_image);
         DWORD old = 0;
         CHECK(VirtualProtect(mapped.base + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &old));
@@ -908,7 +923,7 @@ memory = "write"
         const SymbolVerification verified = verify_symbols(file, *image);
         CHECK(verified.ok());
         const PluginSymbols syms(file, verified, mapped.address());
-        CHECK(syms.find("speed_object") == syms.get(1) && syms.find("nothing") == nullptr);
+        CHECK((syms.find("speed_object") == syms.get(1) && syms.find("nothing") == nullptr));
 
         const AnvilCpuCallback callback = [](AnvilCpuContext* cpu, void*) { cpu->rcx = cpu->rdx; };
         void* next = nullptr;
@@ -939,14 +954,77 @@ memory = "write"
         // The block is the declared bytes; it resumes at its `resume` symbol.
         ChangeId block = 0;
         CHECK(replace_block(changes, owner, syms, 0, callback, nullptr, &block) == ChangeStatus::Ok);
-        CHECK(block != 0 && mapped.base[0x1010] == 0xE9);
+        CHECK((block != 0 && mapped.base[0x1010] == 0xE9));
         CHECK(mid_hook(changes, owner, syms, 1, callback, nullptr) == ChangeStatus::Ok);  // outside the block
         CHECK(changes.describe(owner) ==
               (std::vector<std::string>{"block replacement rva 0x1010 (13 B)", "mid hook rva 0x1000"}));
         CHECK(target_of(*syms.get(0)).symbol == std::string("block"));  // named in the call counters
-        CHECK(changes.rollback(owner) == 2 && mapped.base[0x1010] == 0x48 && mapped.base[0x1000] == 0x4A);
+        CHECK((changes.rollback(owner) == 2 && mapped.base[0x1010] == 0x48 && mapped.base[0x1000] == 0x4A));
     });
-
-    std::printf("\n%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(),
+    "symbols: sha256 verifies the bytes it covers and gives them to what runs later",
+    "symbols: a wrong sha256 skips the symbol and names both digests",
+    "symbols: a value of a sha256 symbol comes from the image and checks `is`",
+    "symbols: sha256 schema errors",
+    "symbols: sha256, size and any may differ per build",
+    "symbols: the design example parses, ids follow declaration order",
+    "symbols: declaration order, not key order, gives ids",
+    "symbols: bytes with ?? build a mask",
+    "symbols: resume names another symbol",
+    "symbols: schema errors",
+    "symbols: a size-8 value's is can be 2^63 or more as a hex string (anvil#545 Y4)",
+    "symbols: values must lie on fixed bytes",
+    "symbols: several builds share a declaration, rva, bytes and points_to per build",
+    "symbols: several builds, schema errors",
+    "symbols: a symbol absent on a build (#193)",
+    "image: the file reader maps sections and zero-fills past raw data",
+    "image: sections, kinds and exports",
+    "verify: every kind passes on the file image, values computed",
+    "verify: mismatches name the symbol, the rva and the first differing byte",
+    "verify: memory kind against the section flags",
+    "verify: points_to compares the stored pointer minus the image base",
+    "verify: exports",
+    "verify: a RIP-relative value outside the image fails",
+    "verify: every failing symbol is reported, ids stay aligned",
+    "verify: the same rules on the image mapped in memory",
+    "loader: bytes another plugin changed are compared in their original form",
+    "loader: the plugin check applies the build of symbols.toml",
+    "loader: verified symbols per plugin and changes on symbols",
+    "loader: a hook needs code even when an export declares no memory",
+    "loader: a symbol absent on the running build is not verified and has no address",
+    "loader: mid hooks and block replacements on symbols");
+TEST_CASE("symbols: sha256 verifies the bytes it covers and gives them to what runs later", "[test_symbols]") { main_steps.step("symbols: sha256 verifies the bytes it covers and gives them to what runs later"); }
+TEST_CASE("symbols: a wrong sha256 skips the symbol and names both digests", "[test_symbols]") { main_steps.step("symbols: a wrong sha256 skips the symbol and names both digests"); }
+TEST_CASE("symbols: a value of a sha256 symbol comes from the image and checks `is`", "[test_symbols]") { main_steps.step("symbols: a value of a sha256 symbol comes from the image and checks `is`"); }
+TEST_CASE("symbols: sha256 schema errors", "[test_symbols]") { main_steps.step("symbols: sha256 schema errors"); }
+TEST_CASE("symbols: sha256, size and any may differ per build", "[test_symbols]") { main_steps.step("symbols: sha256, size and any may differ per build"); }
+TEST_CASE("symbols: the design example parses, ids follow declaration order", "[test_symbols]") { main_steps.step("symbols: the design example parses, ids follow declaration order"); }
+TEST_CASE("symbols: declaration order, not key order, gives ids", "[test_symbols]") { main_steps.step("symbols: declaration order, not key order, gives ids"); }
+TEST_CASE("symbols: bytes with ?? build a mask", "[test_symbols]") { main_steps.step("symbols: bytes with ?? build a mask"); }
+TEST_CASE("symbols: resume names another symbol", "[test_symbols]") { main_steps.step("symbols: resume names another symbol"); }
+TEST_CASE("symbols: schema errors", "[test_symbols]") { main_steps.step("symbols: schema errors"); }
+TEST_CASE("symbols: a size-8 value's is can be 2^63 or more as a hex string (anvil#545 Y4)", "[test_symbols]") { main_steps.step("symbols: a size-8 value's is can be 2^63 or more as a hex string (anvil#545 Y4)"); }
+TEST_CASE("symbols: values must lie on fixed bytes", "[test_symbols]") { main_steps.step("symbols: values must lie on fixed bytes"); }
+TEST_CASE("symbols: several builds share a declaration, rva, bytes and points_to per build", "[test_symbols]") { main_steps.step("symbols: several builds share a declaration, rva, bytes and points_to per build"); }
+TEST_CASE("symbols: several builds, schema errors", "[test_symbols]") { main_steps.step("symbols: several builds, schema errors"); }
+TEST_CASE("symbols: a symbol absent on a build (#193)", "[test_symbols]") { main_steps.step("symbols: a symbol absent on a build (#193)"); }
+TEST_CASE("image: the file reader maps sections and zero-fills past raw data", "[test_symbols]") { main_steps.step("image: the file reader maps sections and zero-fills past raw data"); }
+TEST_CASE("image: sections, kinds and exports", "[test_symbols]") { main_steps.step("image: sections, kinds and exports"); }
+TEST_CASE("verify: every kind passes on the file image, values computed", "[test_symbols]") { main_steps.step("verify: every kind passes on the file image, values computed"); }
+TEST_CASE("verify: mismatches name the symbol, the rva and the first differing byte", "[test_symbols]") { main_steps.step("verify: mismatches name the symbol, the rva and the first differing byte"); }
+TEST_CASE("verify: memory kind against the section flags", "[test_symbols]") { main_steps.step("verify: memory kind against the section flags"); }
+TEST_CASE("verify: points_to compares the stored pointer minus the image base", "[test_symbols]") { main_steps.step("verify: points_to compares the stored pointer minus the image base"); }
+TEST_CASE("verify: exports", "[test_symbols]") { main_steps.step("verify: exports"); }
+TEST_CASE("verify: a RIP-relative value outside the image fails", "[test_symbols]") { main_steps.step("verify: a RIP-relative value outside the image fails"); }
+TEST_CASE("verify: every failing symbol is reported, ids stay aligned", "[test_symbols]") { main_steps.step("verify: every failing symbol is reported, ids stay aligned"); }
+TEST_CASE("verify: the same rules on the image mapped in memory", "[test_symbols]") { main_steps.step("verify: the same rules on the image mapped in memory"); }
+TEST_CASE("loader: bytes another plugin changed are compared in their original form", "[test_symbols]") { main_steps.step("loader: bytes another plugin changed are compared in their original form"); }
+TEST_CASE("loader: the plugin check applies the build of symbols.toml", "[test_symbols]") { main_steps.step("loader: the plugin check applies the build of symbols.toml"); }
+TEST_CASE("loader: verified symbols per plugin and changes on symbols", "[test_symbols]") { main_steps.step("loader: verified symbols per plugin and changes on symbols"); }
+TEST_CASE("loader: a hook needs code even when an export declares no memory", "[test_symbols]") { main_steps.step("loader: a hook needs code even when an export declares no memory"); }
+TEST_CASE("loader: a symbol absent on the running build is not verified and has no address", "[test_symbols]") { main_steps.step("loader: a symbol absent on the running build is not verified and has no address"); }
+TEST_CASE("loader: mid hooks and block replacements on symbols", "[test_symbols]") { main_steps.step("loader: mid hooks and block replacements on symbols"); }
+

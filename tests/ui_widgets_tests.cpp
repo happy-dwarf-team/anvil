@@ -247,7 +247,7 @@ anvil::ui::Snapshot header_snapshot() {
 
 }  // namespace
 
-int main() {
+anvil_test::Sequence main_sequence() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -256,7 +256,8 @@ int main() {
     io.Fonts->AddFontDefault();
     ImGui::GetCurrentContext()->TestEngineHookItems = true;
 
-    run("toggle: the refusal shows over the track and the word, also disabled", [] {
+    co_yield "toggle: the refusal shows over the track and the word, also disabled";
+    anvil_test::guarded([] {
         const char* tip = "The overlay needs it, so it stays on here.";
         ImVec2 cell, word_min, word_max;
         float frame_h = 0;
@@ -286,7 +287,8 @@ int main() {
         CHECK(!at(ImVec2(cell.x + track_w * 0.5f, cell.y + frame_h * 0.5f)));
     });
 
-    run("toggle: without a word the tip shows over the track", [] {
+    co_yield "toggle: without a word the tip shows over the track";
+    anvil_test::guarded([] {
         ImVec2 cell;
         float frame_h = 0;
         const auto body = [&] {
@@ -302,7 +304,8 @@ int main() {
         CHECK(!shown_tooltip().empty());
     });
 
-    run("strong_wrapped: a notice's title wraps short of its close button", [] {
+    co_yield "strong_wrapped: a notice's title wraps short of its close button";
+    anvil_test::guarded([] {
         // Latin, German and Japanese titles: each line ends before the "x" at 150.
         const char* titles[] = {
             "A plugin is kept out of this ironman game because you did not allow it there",
@@ -324,7 +327,8 @@ int main() {
         }
     });
 
-    run("plugin header: the switch never lies over Reset or Remove, at any pane width", [] {
+    co_yield "plugin header: the switch never lies over Reset or Remove, at any pane width";
+    anvil_test::guarded([] {
         Host host;
         const anvil::ui::Snapshot snapshot = header_snapshot();
         for (const anvil::i18n::Language language : {anvil::i18n::Language::English, anvil::i18n::Language::German}) {
@@ -339,7 +343,7 @@ int main() {
                 frame(ImVec2(-100, -100), body, ImVec2(width, 400));
                 frame(ImVec2(-100, -100), body, ImVec2(width, 400));
                 const std::vector<ImRect> toggle = items("##on"), reset = items(reset_label), remove = items("Remove...");
-                CHECK(toggle.size() == 1 && reset.size() == 1 && remove.size() == 1);
+                CHECK((toggle.size() == 1 && reset.size() == 1 && remove.size() == 1));
                 if (toggle.size() != 1 || reset.size() != 1 || remove.size() != 1) {
                     std::printf("  at %g: %zu switches, %zu resets, %zu removes\n", width, toggle.size(), reset.size(), remove.size());
                     continue;
@@ -357,41 +361,42 @@ int main() {
                 frame(at, body, ImVec2(width, 400));
                 frame(ImVec2(-100, -100), body, ImVec2(width, 400));
                 if (host.applied.size() != 1) std::printf("  at %g: %zu applies\n", width, host.applied.size());
-                CHECK(host.applied.size() == 1 && host.applied[0].size() == 1 && host.applied[0][0].key() == "tuning" &&
-                      !host.applied[0][0].on);
+                CHECK((host.applied.size() == 1 && host.applied[0].size() == 1 && host.applied[0][0].key() == "tuning" &&
+                      !host.applied[0][0].on));
                 CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
             }
         }
         anvil::i18n::set_language(anvil::i18n::Language::English);
     });
 
-    run("origin card: each case's title, line, links and checkbox", [] {
+    co_yield "origin card: each case's title, line, links and checkbox";
+    anvil_test::guarded([] {
         using anvil::ui::OriginCase;
         using anvil::ui::OriginPlace;
         using anvil::ui::origin_card;
         using anvil::ui::WithdrawalKind;
         const auto reviewed = origin_card(listed(), OriginPlace::Detail);
-        CHECK(reviewed.which == OriginCase::Listed && reviewed.title == "On the Anvil team's list");
+        CHECK((reviewed.which == OriginCase::Listed && reviewed.title == "On the Anvil team's list"));
         CHECK(line_text(reviewed) == "The team read the code of this exact version. Code: example/fixture-plugin @3f9c2a7");
-        CHECK(link_count(reviewed) == 2 && reviewed.line[1].url == kRepository &&
-              reviewed.line[3].url == std::string(kRepository) + "/tree/" + kCommit);
+        CHECK((link_count(reviewed) == 2 && reviewed.line[1].url == kRepository &&
+              reviewed.line[3].url == std::string(kRepository) + "/tree/" + kCommit));
         const auto baseline = origin_card(listed(anvil::ui::ListBasis::Baseline), OriginPlace::Prompt);
         CHECK(line_text(baseline) == "One of the team's own plugins. Code: example/fixture-plugin @3f9c2a7");
         const auto declared = origin_card(anvil::ui::declared_origin(kRepository), OriginPlace::Prompt);
-        CHECK(declared.which == OriginCase::Declared && declared.title == "Not on the team's list");
+        CHECK((declared.which == OriginCase::Declared && declared.title == "Not on the team's list"));
         CHECK(line_text(declared) == "The author links to github.com/example/fixture-plugin, but nobody has checked it.");
-        CHECK(link_count(declared) == 1 && declared.checkbox.empty());
+        CHECK((link_count(declared) == 1 && declared.checkbox.empty()));
         const auto none_prompt = origin_card(anvil::ui::declared_origin(""), OriginPlace::Prompt);
         const auto none_install = origin_card(anvil::ui::declared_origin(""), OriginPlace::Install);
         const auto none_detail = origin_card(anvil::ui::declared_origin(""), OriginPlace::Detail);
-        CHECK(none_prompt.title == "No source code" && link_count(none_prompt) == 0);
+        CHECK((none_prompt.title == "No source code" && link_count(none_prompt) == 0));
         CHECK(line_text(none_prompt) == "Nobody can check what this plugin does. Only approve it if you trust where you got it.");
         CHECK(line_text(none_install) == "Nobody can check what this plugin does. Only install it if you trust where you got it.");
         CHECK(line_text(none_detail) == "Nobody can check what this plugin does.");
         const auto security = origin_card(withdrawn(WithdrawalKind::Security), OriginPlace::Prompt);
-        CHECK(security.which == OriginCase::Withdrawn && security.title == "Withdrawn from the team's list · security problem");
+        CHECK((security.which == OriginCase::Withdrawn && security.title == "Withdrawn from the team's list · security problem"));
         CHECK(line_text(security) == "The Anvil team pulled this version on 2026-12-05. We don't recommend approving it.");
-        CHECK(security.reason == "Crashes on load." && security.checkbox.empty());
+        CHECK((security.reason == "Crashes on load." && security.checkbox.empty()));
         CHECK(origin_card(withdrawn(WithdrawalKind::Crash), OriginPlace::Install).title == "Withdrawn from the team's list · crashes the game");
         CHECK(line_text(origin_card(withdrawn(WithdrawalKind::Crash), OriginPlace::Install)) ==
               "The Anvil team pulled this version on 2026-12-05. We don't recommend installing it.");
@@ -399,12 +404,12 @@ int main() {
         CHECK(origin_card(withdrawn(WithdrawalKind::Other), OriginPlace::Detail).title == "Withdrawn from the team's list");
         CHECK(line_text(origin_card(withdrawn(WithdrawalKind::Other), OriginPlace::Detail)) == "The Anvil team pulled this version on 2026-12-05.");
         const auto kept = origin_card(withdrawn(WithdrawalKind::Crash, true), OriginPlace::Detail);
-        CHECK(kept.which == OriginCase::WithdrawnKept && kept.title == "Withdrawn · crashes the game · you kept it");
+        CHECK((kept.which == OriginCase::WithdrawnKept && kept.title == "Withdrawn · crashes the game · you kept it"));
         CHECK(line_text(kept) == "No more reminders at start.");
         CHECK(origin_card(withdrawn(WithdrawalKind::Other, true), OriginPlace::Detail).title == "Withdrawn · you kept it");
         const auto harmful = origin_card(blocked(), OriginPlace::Prompt);
-        CHECK(harmful.which == OriginCase::Blocked && harmful.title == "Known to be harmful");
-        CHECK(line_text(harmful) == "Never on the Anvil team's list. Flagged on 2026-12-07." && harmful.reason == "Sends files away.");
+        CHECK((harmful.which == OriginCase::Blocked && harmful.title == "Known to be harmful"));
+        CHECK((line_text(harmful) == "Never on the Anvil team's list. Flagged on 2026-12-07." && harmful.reason == "Sends files away."));
         CHECK(harmful.checkbox == "I know it's harmful and want to approve it anyway");
         CHECK(origin_card(blocked(), OriginPlace::Install).checkbox == "I know it's harmful and want to install it anyway");
         CHECK(origin_card(blocked(), OriginPlace::Detail).checkbox.empty());
@@ -415,21 +420,23 @@ int main() {
         CHECK(waiting.title == "Not on the team's list yet");
         CHECK(line_text(waiting) == "2.1.0 keeps running until the team lists 2.2.0, or until you approve it yourself.");
         const auto standard = origin_card(anvil::ui::declared_origin("", true), OriginPlace::Detail);
-        CHECK(standard.title == "Part of Anvil" && line_text(standard) == "Comes with Anvil itself.");
+        CHECK((standard.title == "Part of Anvil" && line_text(standard) == "Comes with Anvil itself."));
     });
 
-    run("runs_of: the placeholders become the links, in the translation's order", [] {
+    co_yield "runs_of: the placeholders become the links, in the translation's order";
+    anvil_test::guarded([] {
         const std::vector<anvil::ui::Run> links{{"repo", "https://a"}, {"@abc", "https://b"}};
         const std::vector<anvil::ui::Run> runs = anvil::ui::runs_of("{1} at {0}.", links);
-        CHECK(runs.size() == 4 && runs[0].url == "https://b" && runs[1].text == " at " && runs[2].url == "https://a" &&
-              runs[3].text == "." && runs[3].url.empty());
+        CHECK((runs.size() == 4 && runs[0].url == "https://b" && runs[1].text == " at " && runs[2].url == "https://a" &&
+              runs[3].text == "." && runs[3].url.empty()));
         // A link without text (no commit) leaves nothing; an unknown placeholder stays text.
         const std::vector<anvil::ui::Run> none = anvil::ui::runs_of("Code: {0} {1} {2}", {{"repo", "https://a"}, {}});
-        CHECK(none.size() == 3 && none[1].url == "https://a" && none[2].text == "  {2}");
+        CHECK((none.size() == 3 && none[1].url == "https://a" && none[2].text == "  {2}"));
         CHECK(anvil::ui::shown_url("https://github.com/example/x/") == "github.com/example/x");
     });
 
-    run("dialog row: Cancel first, the action last, both at the right edge", [] {
+    co_yield "dialog row: Cancel first, the action last, both at the right edge";
+    anvil_test::guarded([] {
         for (const anvil::ui::ActStyle style : {anvil::ui::ActStyle::Primary, anvil::ui::ActStyle::Danger}) {
             anvil::ui::DialogAnswer answer = anvil::ui::DialogAnswer::None;
             float right = 0;
@@ -440,7 +447,7 @@ int main() {
             };
             frame(ImVec2(-100, -100), body);
             const std::vector<ImRect> cancel = items("Cancel"), act = items("Approve anyway");
-            CHECK(cancel.size() == 1 && act.size() == 1);
+            CHECK((cancel.size() == 1 && act.size() == 1));
             if (cancel.size() != 1 || act.size() != 1) continue;
             CHECK(cancel[0].Max.x <= act[0].Min.x);
             CHECK(std::fabs(act[0].Max.x - right) < 1.5f);
@@ -453,7 +460,8 @@ int main() {
         }
     });
 
-    run("prompt buttons: Approve, a danger Approve anyway, and a blocked hash waits for its checkbox", [] {
+    co_yield "prompt buttons: Approve, a danger Approve anyway, and a blocked hash waits for its checkbox";
+    anvil_test::guarded([] {
         anvil::ui::PluginPrompt prompt;
         prompt.origin = anvil::ui::declared_origin(kRepository);
         bool ack = false;
@@ -463,7 +471,7 @@ int main() {
             if (a != anvil::ui::DialogAnswer::None) answer = a;
         };
         frame(ImVec2(-100, -100), body);
-        CHECK(items("Approve").size() == 1 && items("Approve anyway").empty());
+        CHECK((items("Approve").size() == 1 && items("Approve anyway").empty()));
         prompt.place = anvil::ui::OriginPlace::Install;
         frame(ImVec2(-100, -100), body);
         CHECK(items("Install").size() == 1);
@@ -483,20 +491,21 @@ int main() {
         CHECK(answer == anvil::ui::DialogAnswer::Act);
     });
 
-    run("prompt chips: changes the game, modules and hooks, counted", [] {
+    co_yield "prompt chips: changes the game, modules and hooks, counted";
+    anvil_test::guarded([] {
         anvil::ui::PluginPrompt prompt;
         prompt.origin.level = anvil::ui::SourceLevel::Verified;  // on the team's list
         prompt.changes_game = true;
         prompt.modules = 3;
         prompt.hooks = 1;
         const std::vector<anvil::ui::FactChip> chips = anvil::ui::prompt_chips(prompt);
-        CHECK(chips.size() == 3 && chips[0].text == "Changes the game" && chips[0].warn);
-        CHECK(chips.size() == 3 && chips[1].text == "3 modules" && chips[2].text == "1 game hook");
+        CHECK((chips.size() == 3 && chips[0].text == "Changes the game" && chips[0].warn));
+        CHECK((chips.size() == 3 && chips[1].text == "3 modules" && chips[2].text == "1 game hook"));
         prompt.changes_game = false;
         prompt.modules = 0;
         prompt.hooks = 0;
         const std::vector<anvil::ui::FactChip> calm = anvil::ui::prompt_chips(prompt);
-        CHECK(calm.size() == 1 && calm[0].text == "Doesn't change the game" && !calm[0].warn);
+        CHECK((calm.size() == 1 && calm[0].text == "Doesn't change the game" && !calm[0].warn));
         CHECK(anvil::ui::prompt_byline("Fixture", "Hello") == "by Fixture · from the mod Hello");
         CHECK(anvil::ui::prompt_byline("Fixture", "") == "by Fixture · from a zip");
         CHECK(anvil::ui::prompt_byline("", "Hello") == "from the mod Hello");
@@ -504,7 +513,8 @@ int main() {
         CHECK(anvil::ui::mod_detail("Hello", "") == "Hello (local mod)");
     });
 
-    run("prompt chips: a declaration is the team's statement only on its list or from Anvil", [] {
+    co_yield "prompt chips: a declaration is the team's statement only on its list or from Anvil";
+    anvil_test::guarded([] {
         using anvil::ui::OriginFacts;
         const auto chip = [](const OriginFacts& origin, bool changes_game) {
             anvil::ui::PluginPrompt prompt;
@@ -520,8 +530,8 @@ int main() {
         standard.standard = true;
         for (const OriginFacts& backed : {listed, baseline, standard}) {
             CHECK(anvil::ui::team_backs_claims(backed));
-            CHECK(chip(backed, false).text == "Doesn't change the game" && chip(backed, false).tip.empty());
-            CHECK(chip(backed, true).text == "Changes the game" && chip(backed, true).warn);
+            CHECK((chip(backed, false).text == "Doesn't change the game" && chip(backed, false).tip.empty()));
+            CHECK((chip(backed, true).text == "Changes the game" && chip(backed, true).warn));
         }
         // Nobody stands behind it: an unlisted version, a declared or no source, an
         // update not listed yet, a version the team withdrew (kept or not) and a
@@ -540,15 +550,16 @@ int main() {
         for (const OriginFacts& own : {declared, none, update, withdrawn, kept, blocked}) {
             CHECK(!anvil::ui::team_backs_claims(own));
             const anvil::ui::FactChip calm = chip(own, false);
-            CHECK(calm.text == "Its own claim: doesn't change the game" && !calm.warn);
+            CHECK((calm.text == "Its own claim: doesn't change the game" && !calm.warn));
             CHECK(calm.tip == "Nobody has checked this. Anvil doesn't keep it out of ironman and multiplayer.");
             const anvil::ui::FactChip changes = chip(own, true);
-            CHECK(changes.text == "Its own claim: changes the game" && changes.warn);
+            CHECK((changes.text == "Its own claim: changes the game" && changes.warn));
             CHECK(changes.tip == "Kept out of ironman and multiplayer unless you allow it there.");
         }
     });
 
-    run("needs a look: a pill selects its plugin", [] {
+    co_yield "needs a look: a pill selects its plugin";
+    anvil_test::guarded([] {
         anvil::ui::Snapshot snapshot;
         anvil::ui::PluginSnap fine;
         fine.id = "fine";
@@ -575,7 +586,8 @@ int main() {
         CHECK(items("pill").empty());
     });
 
-    run("the From mods section page: its header link opens it; the switch asks, or turns off at once (#661)", [] {
+    co_yield "the From mods section page: its header link opens it; the switch asks, or turns off at once (#661)";
+    anvil_test::guarded([] {
         anvil::ui::Snapshot snapshot;
         anvil::ui::PluginSnap mod;
         mod.id = "hello";
@@ -627,10 +639,11 @@ int main() {
         toggle = items("##list-opt-in");
         if (toggle.size() == 1) click(toggle[0].GetCenter(), body, size);
         frame(ImVec2(-100, -100), body, size);
-        CHECK(host.written.empty() && items("Turn off").size() == 1);
+        CHECK((host.written.empty() && items("Turn off").size() == 1));
     });
 
-    run("detail: the origin card's link goes to the host", [] {
+    co_yield "detail: the origin card's link goes to the host";
+    anvil_test::guarded([] {
         anvil::ui::Snapshot snapshot = header_snapshot();
         snapshot.plugins[0].source = listed();
         LinkHost host;
@@ -643,10 +656,11 @@ int main() {
         CHECK(repo.size() == 1);
         if (repo.size() != 1) return;
         click(repo[0].GetCenter(), body, ImVec2(780, 500));
-        CHECK(host.opened.size() == 1 && host.opened[0] == kRepository);
+        CHECK((host.opened.size() == 1 && host.opened[0] == kRepository));
     });
 
-    run("end_failed_frame: a frame an exception left half drawn pops what it pushed and reports no user error", [] {
+    co_yield "end_failed_frame: a frame an exception left half drawn pops what it pushed and reports no user error";
+    anvil_test::guarded([] {
         ImGuiContext& g = *ImGui::GetCurrentContext();
         ImGuiStyle& style = ImGui::GetStyle();
         const ImVec4 text = style.Colors[ImGuiCol_Text];
@@ -670,18 +684,18 @@ int main() {
         CHECK(g.ColorStack.Size == 0);
         CHECK(g.StyleVarStack.Size == 0);
         CHECK(g.DisabledStackSize == 0);
-        CHECK(style.Colors[ImGuiCol_Text].x == text.x && style.Colors[ImGuiCol_Text].y == text.y);
+        CHECK((style.Colors[ImGuiCol_Text].x == text.x && style.Colors[ImGuiCol_Text].y == text.y));
         CHECK(style.Alpha == alpha);
-        CHECK(style.WindowPadding.x == padding.x && style.WindowPadding.y == padding.y);
+        CHECK((style.WindowPadding.x == padding.x && style.WindowPadding.y == padding.y));
         // Not reported as the code's mismatched Begin/End (a plain EndFrame() logs "Missing End()").
         CHECK(std::strstr(g.DebugLogBuf.c_str(), "[imgui-error]") == nullptr);
         // ImGui's own recovery settings are back as they were.
-        CHECK(g.IO.ConfigErrorRecovery && g.IO.ConfigErrorRecoveryEnableAssert &&
-              g.IO.ConfigErrorRecoveryEnableDebugLog && g.IO.ConfigErrorRecoveryEnableTooltip);
+        CHECK((g.IO.ConfigErrorRecovery && g.IO.ConfigErrorRecoveryEnableAssert &&
+              g.IO.ConfigErrorRecoveryEnableDebugLog && g.IO.ConfigErrorRecoveryEnableTooltip));
         // The next frame starts from the default style and shows no "Missing End()" tooltip.
         frame(ImVec2(10, 10), [] { ImGui::TextUnformatted("after"); });
         CHECK(shown_tooltip().empty());
-        CHECK(g.ColorStack.Size == 0 && g.DisabledStackSize == 0);
+        CHECK((g.ColorStack.Size == 0 && g.DisabledStackSize == 0));
         CHECK(style.Alpha == alpha);
         // Outside a frame it does nothing.
         const int ended = g.FrameCountEnded;
@@ -690,7 +704,8 @@ int main() {
     });
 
     // A setting's control (src/ui/setting_field.hpp), as both apps' hosts draw it.
-    run("setting field: a step button commits once, and the value stays inside its limits", [] {
+    co_yield "setting field: a step button commits once, and the value stays inside its limits";
+    anvil_test::guarded([] {
         anvil::ui::NumberField field;
         field.has_min = field.has_max = true;
         field.min = {0, 0.0};
@@ -705,20 +720,21 @@ int main() {
         };
         frame(ImVec2(-100, -100), body);
         const std::vector<ImRect> plus = items("+");
-        CHECK(plus.size() == 1 && items("-").size() == 1);
+        CHECK((plus.size() == 1 && items("-").size() == 1));
         if (plus.size() != 1) return;
         click(plus[0].GetCenter(), body);
-        CHECK(commits == 1 && value.integer == 10 && edits.numbers.empty());
+        CHECK((commits == 1 && value.integer == 10 && edits.numbers.empty()));
         // At the limit a step changes nothing, so nothing is written.
         click(plus[0].GetCenter(), body);
-        CHECK(commits == 1 && value.integer == 10 && edits.numbers.empty());
+        CHECK((commits == 1 && value.integer == 10 && edits.numbers.empty()));
         // Without a step there are no buttons (the overlay's field).
         field.step = {};
         frame(ImVec2(-100, -100), body);
-        CHECK(items("+").empty() && items("-").empty());
+        CHECK((items("+").empty() && items("-").empty()));
     });
 
-    run("setting field: a number typed is the player's once the field is left, clamped", [] {
+    co_yield "setting field: a number typed is the player's once the field is left, clamped";
+    anvil_test::guarded([] {
         anvil::ui::NumberField field;
         field.has_max = true;
         field.max = {50, 0.0};
@@ -744,15 +760,16 @@ int main() {
         keys.AddInputCharactersUTF8("70");
         frame(ImVec2(-100, -100), body);
         // Being typed: not the player's value yet.
-        CHECK(commits == 0 && value.integer == 3);
+        CHECK((commits == 0 && value.integer == 3));
         keys.AddKeyEvent(ImGuiKey_Enter, true);
         frame(ImVec2(-100, -100), body);
         keys.AddKeyEvent(ImGuiKey_Enter, false);
         frame(ImVec2(-100, -100), body);
-        CHECK(commits == 1 && value.integer == 50 && edits.numbers.empty());
+        CHECK((commits == 1 && value.integer == 50 && edits.numbers.empty()));
     });
 
-    run("setting field: a slider between two limits commits when it is let go", [] {
+    co_yield "setting field: a slider between two limits commits when it is let go";
+    anvil_test::guarded([] {
         anvil::ui::NumberField field;
         field.integer = false;
         field.has_min = field.has_max = true;
@@ -768,25 +785,26 @@ int main() {
         };
         frame(ImVec2(-100, -100), body);
         const std::vector<ImRect> slider = items("Speed");
-        CHECK(slider.size() == 1 && items("+").empty());
+        CHECK((slider.size() == 1 && items("+").empty()));
         if (slider.size() != 1) return;
         const ImVec2 right(slider[0].Max.x - 1.0f, slider[0].GetCenter().y);
         frame(right, body);
         ImGui::GetIO().AddMouseButtonEvent(0, true);
         frame(right, body);
         frame(right, body);
-        CHECK(commits == 0 && value.real == 0.5 && edits.numbers.count("p/speed") == 1);  // held down: not written yet
+        CHECK((commits == 0 && value.real == 0.5 && edits.numbers.count("p/speed") == 1));  // held down: not written yet
         ImGui::GetIO().AddMouseButtonEvent(0, false);
         frame(right, body);
         frame(ImVec2(-100, -100), body);
-        CHECK(commits == 1 && value.real == 2.0 && edits.numbers.empty());
+        CHECK((commits == 1 && value.real == 2.0 && edits.numbers.empty()));
         // With one limit only it is a field, slider or not.
         field.has_min = false;
         frame(ImVec2(-100, -100), body);
         CHECK(items("Speed").size() == 1);
     });
 
-    run("setting field: a choice returns the option picked, and nothing for the one it has", [] {
+    co_yield "setting field: a choice returns the option picked, and nothing for the one it has";
+    anvil_test::guarded([] {
         const std::vector<std::string> options = {"Low", "High"};
         int index = 0;
         int picks = 0;
@@ -802,19 +820,20 @@ int main() {
         const std::vector<ImRect> combo = {g_item_rects[combo_id]};
         click(combo[0].GetCenter(), body);
         std::vector<ImRect> high = items("High");
-        CHECK(high.size() == 1 && items("Low").size() == 1);
+        CHECK((high.size() == 1 && items("Low").size() == 1));
         if (high.size() != 1) return;
         click(high[0].GetCenter(), body);
-        CHECK(picks == 1 && index == 1);
+        CHECK((picks == 1 && index == 1));
         click(combo[0].GetCenter(), body);
         high = items("High");
         CHECK(high.size() == 1);
         if (high.size() != 1) return;
         click(high[0].GetCenter(), body);
-        CHECK(picks == 1 && index == 1);
+        CHECK((picks == 1 && index == 1));
     });
 
-    run("setting field: a text is the player's on Enter, and an unchanged one writes nothing", [] {
+    co_yield "setting field: a text is the player's on Enter, and an unchanged one writes nothing";
+    anvil_test::guarded([] {
         std::string value;
         anvil::ui::FieldEdits edits;
         int commits = 0;
@@ -823,7 +842,7 @@ int main() {
         };
         frame(ImVec2(-100, -100), body);
         const std::vector<ImRect> input = items("Name");
-        CHECK(input.size() == 1 && std::fabs(input[0].GetWidth() - 200.0f) < 1.0f);
+        CHECK((input.size() == 1 && std::fabs(input[0].GetWidth() - 200.0f) < 1.0f));
         if (input.size() != 1) return;
         ImGuiIO& keys = ImGui::GetIO();
         const auto enter = [&] {
@@ -835,12 +854,12 @@ int main() {
         click(input[0].GetCenter(), body);
         keys.AddInputCharactersUTF8("abc");
         frame(ImVec2(-100, -100), body);
-        CHECK(commits == 0 && value.empty());
+        CHECK((commits == 0 && value.empty()));
         enter();
-        CHECK(commits == 1 && value == "abc");
+        CHECK((commits == 1 && value == "abc"));
         click(input[0].GetCenter(), body);
         enter();
-        CHECK(commits == 1 && value == "abc");
+        CHECK((commits == 1 && value == "abc"));
         // What the host's source holds shows again when nothing is being typed.
         value = "from the file";
         frame(ImVec2(-100, -100), body);
@@ -848,7 +867,8 @@ int main() {
         CHECK(edits.texts["p/name"] == "from the file");
     });
 
-    run("setting field: a yes/no toggle switches at once; values as a row's note reads them", [] {
+    co_yield "setting field: a yes/no toggle switches at once; values as a row's note reads them";
+    anvil_test::guarded([] {
         bool on = false;
         int switched = 0;
         const auto body = [&] {
@@ -859,16 +879,17 @@ int main() {
         CHECK(toggle.size() == 1);
         if (toggle.size() != 1) return;
         click(toggle[0].GetCenter(), body);
-        CHECK(switched == 1 && on);
+        CHECK((switched == 1 && on));
         click(toggle[0].GetCenter(), body);
-        CHECK(switched == 2 && !on);
-        CHECK(anvil::ui::shown_flag(true) == "on" && anvil::ui::shown_flag(false) == "off");
-        CHECK(anvil::ui::shown_option("High", "high") == "High" && anvil::ui::shown_option("", "high") == "high");
-        CHECK(anvil::ui::shown_key("Ctrl+F12") == "Ctrl+F12" && anvil::ui::shown_key("") == "no key");
+        CHECK((switched == 2 && !on));
+        CHECK((anvil::ui::shown_flag(true) == "on" && anvil::ui::shown_flag(false) == "off"));
+        CHECK((anvil::ui::shown_option("High", "high") == "High" && anvil::ui::shown_option("", "high") == "high"));
+        CHECK((anvil::ui::shown_key("Ctrl+F12") == "Ctrl+F12" && anvil::ui::shown_key("") == "no key"));
     });
 
     // The host logic both apps share (src/ui/plugins_host.hpp).
-    run("host: the state of a plugin from a mod, in the overlay's words and in the Manager's", [] {
+    co_yield "host: the state of a plugin from a mod, in the overlay's words and in the Manager's";
+    anvil_test::guarded([] {
         using anvil::ui::ModState;
         using Two = std::pair<std::string, std::string>;
         anvil::ui::ModEntry m;
@@ -897,7 +918,8 @@ int main() {
         CHECK(anvil::ui::mod_state_text(m, true) == "approved for the next start");
     });
 
-    run("host: where the approval of a plugin from a mod stands", [] {
+    co_yield "host: where the approval of a plugin from a mod stands";
+    anvil_test::guarded([] {
         using anvil::ui::ModState;
         anvil::ui::PluginSnap p;
         p.origin = anvil::ui::Origin::FromMod;
@@ -907,18 +929,18 @@ int main() {
         m.reason = "the reason";
         // Waiting: a warning that says what waits, without the reason.
         anvil::ui::ModApproval a = anvil::ui::mod_approval(m, p, false, false);
-        CHECK(a.shown && a.tone == anvil::ui::Tone::Warn && a.state == anvil::ui::waits_text("", "") && a.details.empty());
-        CHECK(a.can_approve && !a.can_revoke && !a.disabled);
+        CHECK((a.shown && a.tone == anvil::ui::Tone::Warn && a.state == anvil::ui::waits_text("", "") && a.details.empty()));
+        CHECK((a.can_approve && !a.can_revoke && !a.disabled));
         m.state = ModState::UpdatePending;
         m.approved_version = "2.3.0";
         a = anvil::ui::mod_approval(m, p, true, false);
-        CHECK(a.state == anvil::ui::waits_text("2.4.0", "2.3.0") && a.disabled);
+        CHECK((a.state == anvil::ui::waits_text("2.4.0", "2.3.0") && a.disabled));
         // A conflict: the state, the reason, and the other mods in both apps.
         m.state = ModState::Conflict;
         m.others = "Other Mod";
         for (const bool in_game : {false, true}) {
             a = anvil::ui::mod_approval(m, p, false, in_game);
-            CHECK(a.shown && a.tone == anvil::ui::Tone::Warn && a.state == anvil::ui::mod_state_text(m, in_game));
+            CHECK((a.shown && a.tone == anvil::ui::Tone::Warn && a.state == anvil::ui::mod_state_text(m, in_game)));
             CHECK(a.details == (std::vector<std::string>{"the reason", "Other mods with this id: Other Mod"}));
         }
         // What `anvil check` finds follows them; a state that cannot load is an error.
@@ -926,7 +948,7 @@ int main() {
         m.others.clear();
         m.problems = {"plugin.toml: no version"};
         a = anvil::ui::mod_approval(m, p, false, false);
-        CHECK(a.tone == anvil::ui::Tone::Bad && a.details == (std::vector<std::string>{"the reason", "plugin.toml: no version"}));
+        CHECK((a.tone == anvil::ui::Tone::Bad && a.details == (std::vector<std::string>{"the reason", "plugin.toml: no version"})));
         // Approved and loading: nothing to say, and Revoke as a text button.
         m = {};
         m.state = ModState::Approved;
@@ -934,7 +956,7 @@ int main() {
         m.can_revoke = true;
         p.approved = true;
         a = anvil::ui::mod_approval(m, p, false, true);
-        CHECK(!a.shown && a.can_revoke && !a.can_approve);
+        CHECK((!a.shown && a.can_revoke && !a.can_approve));
         // A version the team warns about: its Revoke is the danger button under the origin card.
         p.source.blocked = anvil::ui::Blocked{"2026-12-07", "harmful"};
         CHECK(!anvil::ui::mod_approval(m, p, false, true).can_revoke);
@@ -943,10 +965,11 @@ int main() {
         m.can_approve = true;
         m.approved_next = true;
         a = anvil::ui::mod_approval(m, p, false, true);
-        CHECK(!a.shown && !a.can_approve);
+        CHECK((!a.shown && !a.can_approve));
     });
 
-    run("host: the approval line under a plugin from a mod", [] {
+    co_yield "host: the approval line under a plugin from a mod";
+    anvil_test::guarded([] {
         using anvil::ui::ApprovalLine;
         anvil::ui::PluginSnap p;
         p.approved = p.approved_in_effect = true;
@@ -980,7 +1003,8 @@ int main() {
         CHECK(anvil::ui::mod_approval_line(m, p) == (ApprovalLine{"", true, true}));
     });
 
-    run("host: the approval prompt and the Revoke question", [] {
+    co_yield "host: the approval prompt and the Revoke question";
+    anvil_test::guarded([] {
         anvil::ui::ModEntry m;
         m.id = "hello";
         m.mod = "Hello Mod";
@@ -994,29 +1018,29 @@ int main() {
         anvil::ui::OriginFacts origin;
         origin.level = anvil::ui::SourceLevel::Verified;
         anvil::ui::Confirm c = anvil::ui::approve_confirm(m, "Hello", origin);
-        CHECK(c.title == "New plugin from a mod" && c.button == "Approve" && c.prompt.has_value() && !c.action);
+        CHECK((c.title == "New plugin from a mod" && c.button == "Approve" && c.prompt.has_value() && !c.action));
         CHECK(c.lines.empty());
         if (!c.prompt) return;
-        CHECK(c.prompt->name == "Hello" && c.prompt->version == "2.4.0" && c.prompt->old_version.empty());
+        CHECK((c.prompt->name == "Hello" && c.prompt->version == "2.4.0" && c.prompt->old_version.empty()));
         CHECK(c.prompt->byline == anvil::ui::prompt_byline("Ada", "Hello Mod"));
-        CHECK(c.prompt->changes_game && c.prompt->modules == 2 && c.prompt->hooks == 3);
+        CHECK((c.prompt->changes_game && c.prompt->modules == 2 && c.prompt->hooks == 3));
         CHECK(c.prompt->origin.level == anvil::ui::SourceLevel::Verified);
         CHECK(c.prompt->details == (std::vector<std::pair<std::string, std::string>>{
                                        {"ID", "hello"}, {"Mod", anvil::ui::mod_detail("Hello Mod", "3290499798")}, {"Files hash", "abc123"}}));
         m.state = anvil::ui::ModState::UpdatePending;
         m.approved_version = "2.3.0";
         c = anvil::ui::approve_confirm(m, "Hello", origin);
-        CHECK(c.title == "Plugin update from a mod" && c.prompt && c.prompt->old_version == "2.3.0");
+        CHECK((c.title == "Plugin update from a mod" && c.prompt && c.prompt->old_version == "2.3.0"));
         // A plugin that presents itself as a listed one from another Workshop item: a banner under the card.
         m.imitates = "bellows";
         c = anvil::ui::approve_confirm(m, "Hello", origin);
         CHECK(c.lines == std::vector<std::string>{anvil::ui::imitation_text("bellows")});
-        CHECK(c.lines.size() == 1 && c.lines[0] == "It presents itself as bellows, but it is not the Workshop item the team's list names "
+        CHECK((c.lines.size() == 1 && c.lines[0] == "It presents itself as bellows, but it is not the Workshop item the team's list names "
                                                    "for bellows. Its name, authors and repository are what the mod says: Anvil cannot "
-                                                   "check them.");
+                                                   "check them."));
         m.imitates.clear();
         // The card offers the opt-in for a version the list would approve, with the opt-in off.
-        CHECK(anvil::ui::offers_list(false, origin) && !anvil::ui::offers_list(true, origin));
+        CHECK((anvil::ui::offers_list(false, origin) && !anvil::ui::offers_list(true, origin)));
         CHECK(!anvil::ui::offers_list(false, anvil::ui::OriginFacts{}));
 
         anvil::ui::Snapshot snapshot;
@@ -1027,17 +1051,18 @@ int main() {
         p.approved = true;
         snapshot.plugins = {p};
         anvil::ui::RevokeQuestion q = anvil::ui::revoke_question_of(snapshot, 0, true);
-        CHECK(q.declined && q.confirm.title == "Revoke Hello?" && q.confirm.button == "Revoke");
-        CHECK(q.confirm.style == anvil::ui::ActStyle::Danger && q.confirm.lines.size() == 1);
+        CHECK((q.declined && q.confirm.title == "Revoke Hello?" && q.confirm.button == "Revoke"));
+        CHECK((q.confirm.style == anvil::ui::ActStyle::Danger && q.confirm.lines.size() == 1));
         CHECK(q.confirm.notes == std::vector<std::string>{"The team's list won't approve it again until you do."});
         CHECK(anvil::ui::revoke_question_of(snapshot, 0, false).confirm.notes.empty());
         // From a warning: not the player's refusal, so the list may approve another version.
         snapshot.plugins[0].source.blocked = anvil::ui::Blocked{"2026-12-07", "harmful"};
         q = anvil::ui::revoke_question_of(snapshot, 0, true);
-        CHECK(!q.declined && q.confirm.notes.empty());
+        CHECK((!q.declined && q.confirm.notes.empty()));
     });
 
-    run("host: a shell is asked to approve with the question, and to revoke after a yes", [] {
+    co_yield "host: a shell is asked to approve with the question, and to revoke after a yes";
+    anvil_test::guarded([] {
         ShellHost host;
         anvil::ui::PluginSnap waiting;
         waiting.id = "hello";
@@ -1063,7 +1088,7 @@ int main() {
         second.approved_date = "2026-11-09T18:02:11Z";
         second.can_revoke = true;
         host.mods = {first, second, std::nullopt};
-        CHECK(!host.can_revoke(0) && host.can_revoke(1) && !host.can_revoke(2));
+        CHECK((!host.can_revoke(0) && host.can_revoke(1) && !host.can_revoke(2)));
 
         std::size_t shown = 0;
         const auto body = [&] {
@@ -1079,20 +1104,20 @@ int main() {
         };
         settle();
         std::vector<ImRect> approve = items("Approve...");
-        CHECK(approve.size() == 1 && items("Revoke approval...").empty());
+        CHECK((approve.size() == 1 && items("Revoke approval...").empty()));
         if (approve.size() != 1) return;
         click(approve[0].GetCenter(), body, size);
         // The version is one the list would approve and the opt-in is off: the shell is told to offer it.
         CHECK(host.approvals == (std::vector<std::pair<std::string, bool>>{{"New plugin from a mod", true}}));
         host.list_switch = false;  // an app without the switch never offers it
         click(approve[0].GetCenter(), body, size);
-        CHECK(host.approvals.size() == 2 && !host.approvals.back().second);
+        CHECK((host.approvals.size() == 2 && !host.approvals.back().second));
 
         // Revoke asks first; the shell's action runs on a yes, as the player's refusal.
         shown = 1;
         settle();
         const std::vector<ImRect> revoke = items("Revoke approval...");
-        CHECK(revoke.size() == 1 && items("Approve...").empty());
+        CHECK((revoke.size() == 1 && items("Approve...").empty()));
         if (revoke.size() != 1) return;
         click(revoke[0].GetCenter(), body, size);
         frame(ImVec2(-100, -100), body, size);
@@ -1113,10 +1138,11 @@ int main() {
         // A plugin of anvil/plugins has neither part.
         shown = 2;
         settle();
-        CHECK(items("Approve...").empty() && items("Revoke approval...").empty());
+        CHECK((items("Approve...").empty() && items("Revoke approval...").empty()));
     });
 
-    run("detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw", [] {
+    co_yield "detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw";
+    anvil_test::guarded([] {
         anvil::ui::Snapshot snapshot;
         anvil::ui::PluginSnap p;
         p.id = "free-ducats";
@@ -1147,6 +1173,60 @@ int main() {
     });
 
     ImGui::DestroyContext();
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(),
+    "toggle: the refusal shows over the track and the word, also disabled",
+    "toggle: without a word the tip shows over the track",
+    "strong_wrapped: a notice's title wraps short of its close button",
+    "plugin header: the switch never lies over Reset or Remove, at any pane width",
+    "origin card: each case's title, line, links and checkbox",
+    "runs_of: the placeholders become the links, in the translation's order",
+    "dialog row: Cancel first, the action last, both at the right edge",
+    "prompt buttons: Approve, a danger Approve anyway, and a blocked hash waits for its checkbox",
+    "prompt chips: changes the game, modules and hooks, counted",
+    "prompt chips: a declaration is the team's statement only on its list or from Anvil",
+    "needs a look: a pill selects its plugin",
+    "the From mods section page: its header link opens it; the switch asks, or turns off at once (#661)",
+    "detail: the origin card's link goes to the host",
+    "end_failed_frame: a frame an exception left half drawn pops what it pushed and reports no user error",
+    "setting field: a step button commits once, and the value stays inside its limits",
+    "setting field: a number typed is the player's once the field is left, clamped",
+    "setting field: a slider between two limits commits when it is let go",
+    "setting field: a choice returns the option picked, and nothing for the one it has",
+    "setting field: a text is the player's on Enter, and an unchanged one writes nothing",
+    "setting field: a yes/no toggle switches at once; values as a row's note reads them",
+    "host: the state of a plugin from a mod, in the overlay's words and in the Manager's",
+    "host: where the approval of a plugin from a mod stands",
+    "host: the approval line under a plugin from a mod",
+    "host: the approval prompt and the Revoke question",
+    "host: a shell is asked to approve with the question, and to revoke after a yes",
+    "detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw");
+TEST_CASE("toggle: the refusal shows over the track and the word, also disabled", "[ui_widgets_tests]") { main_steps.step("toggle: the refusal shows over the track and the word, also disabled"); }
+TEST_CASE("toggle: without a word the tip shows over the track", "[ui_widgets_tests]") { main_steps.step("toggle: without a word the tip shows over the track"); }
+TEST_CASE("strong_wrapped: a notice's title wraps short of its close button", "[ui_widgets_tests]") { main_steps.step("strong_wrapped: a notice's title wraps short of its close button"); }
+TEST_CASE("plugin header: the switch never lies over Reset or Remove, at any pane width", "[ui_widgets_tests]") { main_steps.step("plugin header: the switch never lies over Reset or Remove, at any pane width"); }
+TEST_CASE("origin card: each case's title, line, links and checkbox", "[ui_widgets_tests]") { main_steps.step("origin card: each case's title, line, links and checkbox"); }
+TEST_CASE("runs_of: the placeholders become the links, in the translation's order", "[ui_widgets_tests]") { main_steps.step("runs_of: the placeholders become the links, in the translation's order"); }
+TEST_CASE("dialog row: Cancel first, the action last, both at the right edge", "[ui_widgets_tests]") { main_steps.step("dialog row: Cancel first, the action last, both at the right edge"); }
+TEST_CASE("prompt buttons: Approve, a danger Approve anyway, and a blocked hash waits for its checkbox", "[ui_widgets_tests]") { main_steps.step("prompt buttons: Approve, a danger Approve anyway, and a blocked hash waits for its checkbox"); }
+TEST_CASE("prompt chips: changes the game, modules and hooks, counted", "[ui_widgets_tests]") { main_steps.step("prompt chips: changes the game, modules and hooks, counted"); }
+TEST_CASE("prompt chips: a declaration is the team's statement only on its list or from Anvil", "[ui_widgets_tests]") { main_steps.step("prompt chips: a declaration is the team's statement only on its list or from Anvil"); }
+TEST_CASE("needs a look: a pill selects its plugin", "[ui_widgets_tests]") { main_steps.step("needs a look: a pill selects its plugin"); }
+TEST_CASE("the From mods section page: its header link opens it; the switch asks, or turns off at once (#661)", "[ui_widgets_tests]") { main_steps.step("the From mods section page: its header link opens it; the switch asks, or turns off at once (#661)"); }
+TEST_CASE("detail: the origin card's link goes to the host", "[ui_widgets_tests]") { main_steps.step("detail: the origin card's link goes to the host"); }
+TEST_CASE("end_failed_frame: a frame an exception left half drawn pops what it pushed and reports no user error", "[ui_widgets_tests]") { main_steps.step("end_failed_frame: a frame an exception left half drawn pops what it pushed and reports no user error"); }
+TEST_CASE("setting field: a step button commits once, and the value stays inside its limits", "[ui_widgets_tests]") { main_steps.step("setting field: a step button commits once, and the value stays inside its limits"); }
+TEST_CASE("setting field: a number typed is the player's once the field is left, clamped", "[ui_widgets_tests]") { main_steps.step("setting field: a number typed is the player's once the field is left, clamped"); }
+TEST_CASE("setting field: a slider between two limits commits when it is let go", "[ui_widgets_tests]") { main_steps.step("setting field: a slider between two limits commits when it is let go"); }
+TEST_CASE("setting field: a choice returns the option picked, and nothing for the one it has", "[ui_widgets_tests]") { main_steps.step("setting field: a choice returns the option picked, and nothing for the one it has"); }
+TEST_CASE("setting field: a text is the player's on Enter, and an unchanged one writes nothing", "[ui_widgets_tests]") { main_steps.step("setting field: a text is the player's on Enter, and an unchanged one writes nothing"); }
+TEST_CASE("setting field: a yes/no toggle switches at once; values as a row's note reads them", "[ui_widgets_tests]") { main_steps.step("setting field: a yes/no toggle switches at once; values as a row's note reads them"); }
+TEST_CASE("host: the state of a plugin from a mod, in the overlay's words and in the Manager's", "[ui_widgets_tests]") { main_steps.step("host: the state of a plugin from a mod, in the overlay's words and in the Manager's"); }
+TEST_CASE("host: where the approval of a plugin from a mod stands", "[ui_widgets_tests]") { main_steps.step("host: where the approval of a plugin from a mod stands"); }
+TEST_CASE("host: the approval line under a plugin from a mod", "[ui_widgets_tests]") { main_steps.step("host: the approval line under a plugin from a mod"); }
+TEST_CASE("host: the approval prompt and the Revoke question", "[ui_widgets_tests]") { main_steps.step("host: the approval prompt and the Revoke question"); }
+TEST_CASE("host: a shell is asked to approve with the question, and to revoke after a yes", "[ui_widgets_tests]") { main_steps.step("host: a shell is asked to approve with the question, and to revoke after a yes"); }
+TEST_CASE("detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw", "[ui_widgets_tests]") { main_steps.step("detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw"); }
+

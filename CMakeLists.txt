@@ -387,32 +387,58 @@ endif()
 
 if(ANVIL_BUILD_TESTS)
     enable_testing()
+    # Catch2, the unit tests' framework (CONTRIBUTING.md, "Build and tests"):
+    # only the test programs link it, nothing that ships.
+    FetchContent_Declare(Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG 08092139210881f01a34e60c5f2fd6afa0ea4024 # v3.16.1
+        EXCLUDE_FROM_ALL)
+    # Checks in other threads (a hook's detour, a worker) are counted safely.
+    set(CATCH_CONFIG_EXPERIMENTAL_THREAD_SAFE_ASSERTIONS ON CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(Catch2)
+    # A unit test program: Catch2 and tests/catch_main.cpp, which takes the
+    # program's own arguments (paths) in front of Catch2's.
+    function(anvil_catch_test target)
+        target_sources(${target} PRIVATE tests/catch_main.cpp)
+        target_include_directories(${target} PRIVATE tests)
+        target_link_libraries(${target} PRIVATE Catch2::Catch2)
+    endfunction()
     add_executable(anvil_tests tests/test_main.cpp tests/manifest_tests.cpp tests/resolver_tests.cpp
         tests/change_tests.cpp tests/gameplay_tests.cpp tests/settings_tests.cpp tests/control_tests.cpp
         tests/benchmark_tests.cpp tests/translation_tests.cpp tests/plugin_set_tests.cpp
         tests/start_plan_tests.cpp tests/plugin_inventory_tests.cpp tests/profile_tests.cpp
         tests/player_state_tests.cpp tests/start_steps_tests.cpp)
+    anvil_catch_test(anvil_tests)
     target_link_libraries(anvil_tests PRIVATE anvil_loader anvil_i18n_files)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_tests version_dll)
     add_test(NAME anvil_tests COMMAND anvil_tests $<TARGET_FILE:version_dll>)
+    set_tests_properties(anvil_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The event bus; an executable of its own, as it counts every allocation of the process.
     add_executable(anvil_event_bus_tests tests/event_bus_tests.cpp)
+    anvil_catch_test(anvil_event_bus_tests)
     target_link_libraries(anvil_event_bus_tests PRIVATE anvil_loader)
     add_test(NAME anvil_event_bus_tests COMMAND anvil_event_bus_tests)
+    set_tests_properties(anvil_event_bus_tests PROPERTIES SKIP_RETURN_CODE 4)
     # Crash capture and safe mode; crashes for real in child processes of itself.
     # version.dll: the stack guarantee its DllMain gives new threads.
     add_executable(anvil_crash_tests tests/crash_tests.cpp)
+    anvil_catch_test(anvil_crash_tests)
     target_link_libraries(anvil_crash_tests PRIVATE anvil_loader)
     add_dependencies(anvil_crash_tests version_dll anvil_crash)
     add_test(NAME anvil_crash_tests COMMAND anvil_crash_tests $<TARGET_FILE:version_dll> $<TARGET_FILE:anvil_crash>)
+    set_tests_properties(anvil_crash_tests PROPERTIES SKIP_RETURN_CODE 4)
     # anvil.log opened late, after the game's own restart; the log is one per process.
     add_executable(anvil_log_tests tests/log_tests.cpp)
+    anvil_catch_test(anvil_log_tests)
     target_link_libraries(anvil_log_tests PRIVATE anvil_loader)
     add_test(NAME anvil_log_tests COMMAND anvil_log_tests)
+    set_tests_properties(anvil_log_tests PROPERTIES SKIP_RETURN_CODE 4)
     add_executable(anvil_symbols_tests tests/test_symbols.cpp)
+    anvil_catch_test(anvil_symbols_tests)
     target_link_libraries(anvil_symbols_tests PRIVATE anvil_loader)
     add_test(NAME anvil_symbols_tests COMMAND anvil_symbols_tests)
+    set_tests_properties(anvil_symbols_tests PROPERTIES SKIP_RETURN_CODE 4)
     # tools/symbols-to-digest.py ships in the SDK; its tests need Python 3.11 (tomllib).
     find_package(Python3 3.11 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
@@ -440,31 +466,39 @@ if(ANVIL_BUILD_TESTS)
     endif()
 
     add_executable(anvil_game_tests tests/game_tests.cpp)
+    anvil_catch_test(anvil_game_tests)
     target_link_libraries(anvil_game_tests PRIVATE anvil_tool)
     add_dependencies(anvil_game_tests anvil version_dll)
     add_test(NAME anvil_game_tests COMMAND anvil_game_tests $<TARGET_FILE:anvil> $<TARGET_FILE:version_dll>)
+    set_tests_properties(anvil_game_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # Plugins in mods (design §14, #60): the playset, the folder hash,
     # trust.toml, the decisions and approved copies, on made-up playsets.
     add_executable(anvil_workshop_tests tests/workshop_tests.cpp)
+    anvil_catch_test(anvil_workshop_tests)
     target_link_libraries(anvil_workshop_tests PRIVATE anvil_core anvil_loader)
     target_compile_definitions(anvil_workshop_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_workshop_tests COMMAND anvil_workshop_tests)
+    set_tests_properties(anvil_workshop_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # The team's list reader (ADR 0016): validation, source levels, withdrawals,
     # blocks, the built-in copy and the copies of a run, on the list CI's fixture.
     add_executable(anvil_trusted_list_tests tests/trusted_list_tests.cpp)
+    anvil_catch_test(anvil_trusted_list_tests)
     target_link_libraries(anvil_trusted_list_tests PRIVATE anvil_tool)
     target_compile_definitions(anvil_trusted_list_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_trusted_list_tests COMMAND anvil_trusted_list_tests)
+    set_tests_properties(anvil_trusted_list_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # The catalog's signatures (ADR 0021): envelopes, keys, the sequence floor
     # and catalog-seen.toml, with keys the test makes itself, and the envelopes
     # built into this build against its keys.
     add_executable(anvil_catalog_signature_tests tests/catalog_signature_tests.cpp)
+    anvil_catch_test(anvil_catalog_signature_tests)
     target_link_libraries(anvil_catalog_signature_tests PRIVATE anvil_core)
     target_compile_definitions(anvil_catalog_signature_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_catalog_signature_tests COMMAND anvil_catalog_signature_tests)
+    set_tests_properties(anvil_catalog_signature_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # The loader's start-up with plugins in mods, in child processes of the
     # test (tests/startup_tests.cpp), with mod-probe: a plugin without symbols.
@@ -478,9 +512,11 @@ if(ANVIL_BUILD_TESTS)
     endif()
     configure_file(tests/plugins/mod-probe/plugin.toml ${ANVIL_MOD_PROBE_DIR}/plugin.toml COPYONLY)
     add_executable(anvil_startup_tests tests/startup_tests.cpp)
+    anvil_catch_test(anvil_startup_tests)
     target_link_libraries(anvil_startup_tests PRIVATE anvil_loader)
     add_dependencies(anvil_startup_tests anvil_mod_probe)
     add_test(NAME anvil_startup_tests COMMAND anvil_startup_tests ${ANVIL_MOD_PROBE_DIR})
+    set_tests_properties(anvil_startup_tests PROPERTIES SKIP_RETURN_CODE 4)
     # Tests that load mod-probe as the DLL of a plugin of a given shape
     # (tests/plugin_set_fixture.hpp).
     function(anvil_test_uses_mod_probe target)
@@ -493,15 +529,18 @@ if(ANVIL_BUILD_TESTS)
     # The Manager's core: zips, Steam's files, install plans, plugin zips, the
     # start-up benchmark (anvil_loader: the core's own start record writer).
     add_executable(anvil_manager_tests tests/manager_tests.cpp tests/manager_benchmark_tests.cpp tests/manager_report_tests.cpp)
+    anvil_catch_test(anvil_manager_tests)
     target_link_libraries(anvil_manager_tests PRIVATE anvil_manager_core anvil_loader)
     target_compile_definitions(anvil_manager_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_manager_tests version_dll)
     add_test(NAME anvil_manager_tests COMMAND anvil_manager_tests $<TARGET_FILE:version_dll>)
+    set_tests_properties(anvil_manager_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # AnvilManager.exe carries the package of this build and reads it back.
     add_test(NAME anvil_manager_check_package COMMAND anvil_manager --check-package)
 
     add_executable(anvil_cli_tests tests/test_cli.cpp)
+    anvil_catch_test(anvil_cli_tests)
     target_link_libraries(anvil_cli_tests PRIVATE anvil_load_test)
     add_dependencies(anvil_cli_tests anvil)
     # A built plugin (hello-c) for the check of an entry DLL's symbols fingerprint.
@@ -509,9 +548,12 @@ if(ANVIL_BUILD_TESTS)
         add_dependencies(anvil_cli_tests hello_c)
     endif()
     add_test(NAME anvil_cli_tests COMMAND anvil_cli_tests $<TARGET_FILE:anvil> ${CMAKE_BINARY_DIR}/plugin)
+    set_tests_properties(anvil_cli_tests PROPERTIES SKIP_RETURN_CODE 4)
     add_executable(anvil_port_tests tests/port_tests.cpp)
+    anvil_catch_test(anvil_port_tests)
     target_link_libraries(anvil_port_tests PRIVATE anvil_tool)
     add_test(NAME anvil_port_tests COMMAND anvil_port_tests)
+    set_tests_properties(anvil_port_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # The SDK from Anvil's sources in a plugin project with C++ only (#81):
     # configuring must not need the C language.
@@ -552,9 +594,11 @@ if(ANVIL_BUILD_TESTS)
 
     # The C++ SDK's hook and swap objects against a fake host table.
     add_executable(anvil_cpp_sdk_tests tests/cpp_sdk_tests.cpp)
+    anvil_catch_test(anvil_cpp_sdk_tests)
     target_link_libraries(anvil_cpp_sdk_tests PRIVATE anvil_loader)
     target_include_directories(anvil_cpp_sdk_tests PRIVATE include)
     add_test(NAME anvil_cpp_sdk_tests COMMAND anvil_cpp_sdk_tests)
+    set_tests_properties(anvil_cpp_sdk_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # Plugin API 2 end to end: the host table loads the hello examples and the
     # test plugins against a synthetic image (tests/plugin_tests.cpp).
@@ -565,9 +609,11 @@ if(ANVIL_BUILD_TESTS)
         anvil_add_tree_plugin(anvil_throwing_plugin ID throwing DIR ${ANVIL_TEST_PLUGINS}/throwing
             OUTPUT_NAME throwing SYMBOLS ${ANVIL_TEST_PLUGINS}/symbols.toml SOURCES tests/plugins/throwing/throwing.cpp)
         add_executable(anvil_plugin_tests tests/plugin_tests.cpp)
+        anvil_catch_test(anvil_plugin_tests)
         target_link_libraries(anvil_plugin_tests PRIVATE anvil_loader)
         add_dependencies(anvil_plugin_tests anvil_probe_plugin anvil_throwing_plugin hello_c hello_cpp)
         add_test(NAME anvil_plugin_tests COMMAND anvil_plugin_tests ${CMAKE_BINARY_DIR}/plugin)
+        set_tests_properties(anvil_plugin_tests PROPERTIES SKIP_RETURN_CODE 4)
     endif()
 
     # anvil-game end to end on a synthetic image laid out like eu4.exe, with
@@ -579,11 +625,13 @@ if(ANVIL_BUILD_TESTS)
         plugins/anvil-game/src/saves.cpp
         plugins/anvil-game/src/session.cpp
         plugins/anvil-game/src/work_queue.cpp plugins/anvil-game/src/world.cpp)
+    anvil_catch_test(anvil_game_plugin_tests)
     target_link_libraries(anvil_game_plugin_tests PRIVATE anvil_loader)
     target_include_directories(anvil_game_plugin_tests PRIVATE src/control)  # crash_hints.cpp
     target_compile_definitions(anvil_game_plugin_tests PRIVATE ANVIL_GAME_COUNT_READS)  # world.cpp's read counts
     add_dependencies(anvil_game_plugin_tests anvil_game)
     add_test(NAME anvil_game_plugin_tests COMMAND anvil_game_plugin_tests ${CMAKE_BINARY_DIR}/plugin)
+    set_tests_properties(anvil_game_plugin_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # anvil-overlay's notices, its release check, key matching and input bindings, and anvil
     # check on its folder (tests/overlay_tests.cpp).
@@ -591,16 +639,20 @@ if(ANVIL_BUILD_TESTS)
         plugins/anvil-overlay/src/control_client.cpp plugins/anvil-overlay/src/panels.cpp
         plugins/anvil-overlay/src/release.cpp plugins/anvil-overlay/src/input.cpp
         plugins/anvil-overlay/src/plugins_model.cpp)
+    anvil_catch_test(anvil_overlay_tests)
     target_include_directories(anvil_overlay_tests PRIVATE src/control)
     target_link_libraries(anvil_overlay_tests PRIVATE anvil_loader anvil_i18n anvil_net anvil_ui_model)
     add_test(NAME anvil_overlay_tests COMMAND anvil_overlay_tests)
+    set_tests_properties(anvil_overlay_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # The Plugins tab's view model (tests/ui_model_tests.cpp).
     add_executable(anvil_ui_model_tests tests/ui_model_tests.cpp)
+    anvil_catch_test(anvil_ui_model_tests)
     target_link_libraries(anvil_ui_model_tests PRIVATE anvil_ui_model anvil_core)
     # The team's list of the fixtures, for the request's state (src/ui/team_list.hpp).
     target_compile_definitions(anvil_ui_model_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_ui_model_tests COMMAND anvil_ui_model_tests)
+    set_tests_properties(anvil_ui_model_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The shared widgets and the Plugins tab, drawn in a Dear ImGui context
     # without a window (tests/ui_widgets_tests.cpp). Its own Dear ImGui, built
     # with the test engine's hooks, tells the test where each item was drawn.
@@ -616,11 +668,13 @@ if(ANVIL_BUILD_TESTS)
     set_target_properties(anvil_ui_test_imgui PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
     add_executable(anvil_ui_widgets_tests tests/ui_widgets_tests.cpp src/ui/plugins_view.cpp src/ui/origin_view.cpp
         src/ui/setting_field.cpp src/ui/plugins_host.cpp)
+    anvil_catch_test(anvil_ui_widgets_tests)
     target_link_libraries(anvil_ui_widgets_tests PRIVATE anvil_ui_model anvil_i18n anvil_ui_test_imgui)
     if(MSVC)
         target_compile_options(anvil_ui_widgets_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
     endif()
     add_test(NAME anvil_ui_widgets_tests COMMAND anvil_ui_widgets_tests)
+    set_tests_properties(anvil_ui_widgets_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # The player's language (issue #158): messages by code, the language from
     # EU4's settings, and catalogs that translate every marked text of the
@@ -629,20 +683,23 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_i18n_tests tests/i18n_tests.cpp ${ANVIL_CJK_FONTS_RC}
         plugins/anvil-inspector/src/texts.cpp plugins/anvil-log-throttle/src/texts.cpp
         plugins/anvil-model-reload/src/texts.cpp plugins/anvil-script-profiler/src/texts.cpp)
+    anvil_catch_test(anvil_i18n_tests)
     target_link_libraries(anvil_i18n_tests PRIVATE anvil_core anvil_i18n anvil_i18n_files)
     target_compile_definitions(anvil_i18n_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     # ImGui's stb_truetype reads the CJK fonts as the atlas does.
     FetchContent_GetProperties(imgui)
     target_include_directories(anvil_i18n_tests PRIVATE ${imgui_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/plugins)
     add_test(NAME anvil_i18n_tests COMMAND anvil_i18n_tests ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(anvil_i18n_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The same on a real Direct3D 9 device with this test as the game image;
     # skipped (exit 77) where no device can be created.
     add_executable(anvil_overlay_d3d_tests tests/overlay_d3d_tests.cpp)
+    anvil_catch_test(anvil_overlay_d3d_tests)
     target_include_directories(anvil_overlay_d3d_tests PRIVATE src/control)
     target_link_libraries(anvil_overlay_d3d_tests PRIVATE anvil_loader d3d9)
     add_dependencies(anvil_overlay_d3d_tests anvil_overlay)
     add_test(NAME anvil_overlay_d3d_tests COMMAND anvil_overlay_d3d_tests ${CMAKE_BINARY_DIR}/plugin)
-    set_tests_properties(anvil_overlay_d3d_tests PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(anvil_overlay_d3d_tests PROPERTIES SKIP_RETURN_CODE 4)
     add_test(NAME anvil_overlay_check COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/plugins/anvil-overlay --complete-translations)
 
     # anvil-log-throttle's throttling on its own, and the plugin end to end on
@@ -650,26 +707,32 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_log_throttle_tests tests/log_throttle_tests.cpp plugins/anvil-log-throttle/src/throttle.cpp
         plugins/anvil-log-throttle/src/tally.cpp plugins/anvil-log-throttle/src/errors_model.cpp
         plugins/anvil-log-throttle/src/texts.cpp plugins/anvil-log-throttle/src/playset.cpp)
+    anvil_catch_test(anvil_log_throttle_tests)
     target_link_libraries(anvil_log_throttle_tests PRIVATE anvil_loader shell32 ole32)
     target_compile_definitions(anvil_log_throttle_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_log_throttle_tests anvil_log_throttle)
     add_test(NAME anvil_log_throttle_tests COMMAND anvil_log_throttle_tests ${CMAKE_BINARY_DIR}/plugin)
+    set_tests_properties(anvil_log_throttle_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # anvil_net's request limits (anvil#540) on given times, then its deadline,
     # stall limit, WinHTTP timeouts and cancel_all against a silent local
     # listener on 127.0.0.1:443; no request leaves the machine (tests/net_tests.cpp).
     add_executable(anvil_net_tests tests/net_tests.cpp)
+    anvil_catch_test(anvil_net_tests)
     target_link_libraries(anvil_net_tests PRIVATE anvil_net ws2_32)
     target_compile_definitions(anvil_net_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     add_test(NAME anvil_net_tests COMMAND anvil_net_tests)
+    set_tests_properties(anvil_net_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # anvil-inspector's reads through a stand-in of anvil-game.world, its rows
     # and its texts (tests/inspector_tests.cpp).
     add_executable(anvil_inspector_tests tests/inspector_tests.cpp plugins/anvil-inspector/src/snapshot.cpp
         plugins/anvil-inspector/src/rows.cpp plugins/anvil-inspector/src/texts.cpp)
+    anvil_catch_test(anvil_inspector_tests)
     target_include_directories(anvil_inspector_tests PRIVATE include)
     target_compile_definitions(anvil_inspector_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_inspector_tests COMMAND anvil_inspector_tests)
+    set_tests_properties(anvil_inspector_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # anvil-script-profiler's tables, owners, reports and texts on their own,
     # and the plugin end to end on a synthetic image: no change until a span
@@ -678,30 +741,36 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_script_profiler_tests tests/script_profiler_tests.cpp
         plugins/anvil-script-profiler/src/recorder.cpp plugins/anvil-script-profiler/src/owners.cpp
         plugins/anvil-script-profiler/src/report.cpp plugins/anvil-script-profiler/src/texts.cpp)
+    anvil_catch_test(anvil_script_profiler_tests)
     target_include_directories(anvil_script_profiler_tests PRIVATE src/control)
     target_link_libraries(anvil_script_profiler_tests PRIVATE anvil_loader)
     target_compile_definitions(anvil_script_profiler_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(anvil_script_profiler_tests anvil_script_profiler)
     anvil_test_uses_mod_probe(anvil_script_profiler_tests)  # the stand-in for anvil-game
     add_test(NAME anvil_script_profiler_tests COMMAND anvil_script_profiler_tests ${CMAKE_BINARY_DIR}/plugin
-        -userdir=${CMAKE_BINARY_DIR}/script-profiler-user)
+        -userdir=${CMAKE_BINARY_DIR}/script-profiler-user --)
+    set_tests_properties(anvil_script_profiler_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # anvil-model-reload's .gfx reader, file list, steps, run against a stand-in
     # of the game, rows and texts (tests/model_reload_tests.cpp).
     add_executable(anvil_model_reload_tests tests/model_reload_tests.cpp plugins/anvil-model-reload/src/files.cpp
         plugins/anvil-model-reload/src/gfx_file.cpp plugins/anvil-model-reload/src/reload.cpp
         plugins/anvil-model-reload/src/report.cpp plugins/anvil-model-reload/src/texts.cpp)
+    anvil_catch_test(anvil_model_reload_tests)
     target_compile_definitions(anvil_model_reload_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_model_reload_tests COMMAND anvil_model_reload_tests)
+    set_tests_properties(anvil_model_reload_tests PROPERTIES SKIP_RETURN_CODE 4)
 
     # anvil-map's registry, colour buffers and text rules on their own
     # (tests/map_modes_tests.cpp).
     add_executable(anvil_map_tests tests/map_modes_tests.cpp plugins/anvil-map/src/modes.cpp
         plugins/anvil-map/src/text.cpp plugins/anvil-map/src/files.cpp)
+    anvil_catch_test(anvil_map_tests)
     target_include_directories(anvil_map_tests PRIVATE include)
     target_compile_definitions(anvil_map_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(anvil_map_tests PRIVATE anvil_loader)
     add_test(NAME anvil_map_tests COMMAND anvil_map_tests)
+    set_tests_properties(anvil_map_tests PROPERTIES SKIP_RETURN_CODE 4)
     # Generated and mutated map mode files, .mod descriptors, dlc_load.json and
     # anvil.toml list edits: the loader's readers against what was written, and the
     # editor's result read back (tests/parser_fuzz_tests.cpp). Fixed seed;
@@ -717,31 +786,39 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_script_tests tests/script_tests.cpp plugins/anvil-script/src/registry.cpp
         plugins/anvil-script/src/day_end.cpp plugins/anvil-script/src/dlc_gate.cpp
         plugins/anvil-script/src/scripted.cpp plugins/anvil-script/src/triggers.cpp)
+    anvil_catch_test(anvil_script_tests)
     target_include_directories(anvil_script_tests PRIVATE src/control)
     target_link_libraries(anvil_script_tests PRIVATE anvil_loader)
     add_dependencies(anvil_script_tests anvil_script)
     add_test(NAME anvil_script_tests COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin)
+    set_tests_properties(anvil_script_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The same plugin on an image whose effect vtable it does not know: a
     # process of its own, since the DLL loads once.
     add_test(NAME anvil_script_unknown_vtable_tests
-        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-effect-vtable)
+        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin -- "[unknown-effect-vtable]")
+    set_tests_properties(anvil_script_unknown_vtable_tests PROPERTIES SKIP_RETURN_CODE 4)
     # And on one whose block reader it does not know.
     add_test(NAME anvil_script_unknown_block_reader_tests
-        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-block-reader)
+        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin -- "[unknown-block-reader]")
+    set_tests_properties(anvil_script_unknown_block_reader_tests PROPERTIES SKIP_RETURN_CODE 4)
     # And on one whose replaced vtable slots are other functions.
     add_test(NAME anvil_script_unknown_slots_tests
-        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin --unknown-slots)
+        COMMAND anvil_script_tests ${CMAKE_BINARY_DIR}/plugin -- "[unknown-slots]")
+    set_tests_properties(anvil_script_unknown_slots_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The hello-script example on stand-ins of anvil-script's services and of
     # anvil-game.world, with its mod's scripted effects read from the mod's
     # file (tests/hello_script_tests.cpp); then as an Anvil before 1.29 has it.
     if(ANVIL_BUILD_EXAMPLES)
         add_executable(anvil_hello_script_tests tests/hello_script_tests.cpp)
+        anvil_catch_test(anvil_hello_script_tests)
         target_link_libraries(anvil_hello_script_tests PRIVATE anvil_loader)
         add_dependencies(anvil_hello_script_tests hello_script)
         add_test(NAME anvil_hello_script_tests COMMAND anvil_hello_script_tests
             ${CMAKE_BINARY_DIR}/plugin/hello-script ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello-script/mod)
+        set_tests_properties(anvil_hello_script_tests PROPERTIES SKIP_RETURN_CODE 4)
         add_test(NAME anvil_hello_script_old_anvil_tests COMMAND anvil_hello_script_tests
-            ${CMAKE_BINARY_DIR}/plugin/hello-script ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello-script/mod --old-anvil)
+            ${CMAKE_BINARY_DIR}/plugin/hello-script ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello-script/mod -- "[old-anvil]")
+        set_tests_properties(anvil_hello_script_old_anvil_tests PROPERTIES SKIP_RETURN_CODE 4)
         add_test(NAME anvil_hello_script_manifest
             COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/examples/hello-script)
     endif()

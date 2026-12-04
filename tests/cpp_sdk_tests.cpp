@@ -191,7 +191,7 @@ AnvilHost make_new_host() {
     return h;
 }
 
-int main() {
+anvil_test::Sequence main_sequence() {
     static const AnvilHost host = make_host();  // no version: treated as 1.25.0 or older
     static const AnvilHost new_host = make_new_host();
     anvil::detail::g_host.store(&host);
@@ -200,16 +200,17 @@ int main() {
     int fakes[1] = {};
     void* const address = &fakes[0];
 
-    run("hook: a failed request on a reused hook leaves next as the removed change had it", [&] {
+    co_yield "hook: a failed request on a reused hook leaves next as the removed change had it";
+    anvil_test::guarded([&] {
         for (const bool old_core : {true, false}) {
             g_fake = {};
             g_fake.old_core = old_core;
             anvil::detail::g_host.store(old_core ? &host : &new_host);
             anvil::FunctionHook<int(int)> hook;
             h.hook_at(hook, address, &detour);
-            CHECK(hook.active() && hook.next_pointer() == &game_fn && hook.next(1) == 2);
+            CHECK((hook.active() && hook.next_pointer() == &game_fn && hook.next(1) == 2));
             hook.remove();
-            CHECK(!hook.active() && g_fake.removed == 1);
+            CHECK((!hook.active() && g_fake.removed == 1));
             // A thread still inside the removed detour calls next(): it must stay the old chain.
             g_fake.answer = ANVIL_ERROR_INTERNAL;
             g_fake.next_value = reinterpret_cast<void*>(&other_fn);
@@ -220,18 +221,19 @@ int main() {
                 threw = e.result() == ANVIL_ERROR_INTERNAL;
             }
             CHECK(threw);
-            CHECK(hook.next_pointer() == &game_fn && hook.next(1) == 2);
+            CHECK((hook.next_pointer() == &game_fn && hook.next(1) == 2));
             CHECK(!hook.active());
             // Free again: a later request succeeds and takes its own next.
             g_fake.answer = ANVIL_OK;
             h.hook_at(hook, address, &detour);
-            CHECK(hook.active() && hook.next_pointer() == &other_fn);
+            CHECK((hook.active() && hook.next_pointer() == &other_fn));
             hook.remove();
         }
         anvil::detail::g_host.store(&host);
     });
 
-    run("hook: a reused hook has its new next as soon as the change is enabled (Anvil after 1.25.0)", [&] {
+    co_yield "hook: a reused hook has its new next as soon as the change is enabled (Anvil after 1.25.0)";
+    anvil_test::guarded([&] {
         g_fake = {};
         g_fake.old_core = false;
         anvil::detail::g_host.store(&new_host);
@@ -244,12 +246,13 @@ int main() {
         Fn seen = nullptr;
         g_fake.during = [&] { seen = hook.next_pointer(); };
         h.hook_at(hook, address, &detour);
-        CHECK(seen == &other_fn && hook.next_pointer() == &other_fn && hook.active());
+        CHECK((seen == &other_fn && hook.next_pointer() == &other_fn && hook.active()));
         hook.remove();
         anvil::detail::g_host.store(&host);
     });
 
-    run("restores_next: Anvil after 1.25.0", [&] {
+    co_yield "restores_next: Anvil after 1.25.0";
+    anvil_test::guarded([&] {
         AnvilHost v = make_host();
         for (const char* old : {"", "1", "1.25", "1.25.0", "1.24.9", "1.9.99", "0.99.0", "x.y.z", "1.25.x"}) {
             v.anvil_version = old;
@@ -263,7 +266,8 @@ int main() {
         CHECK(!anvil::detail::restores_next(v));
     });
 
-    run("hook: a detour the game enters as soon as a first change is enabled already has next", [&] {
+    co_yield "hook: a detour the game enters as soon as a first change is enabled already has next";
+    anvil_test::guarded([&] {
         g_fake = {};
         anvil::FunctionHook<int(int)> hook;
         // Inside the request, after Anvil wrote next: when the core enables the
@@ -271,7 +275,7 @@ int main() {
         Fn seen = nullptr;
         g_fake.during = [&] { seen = hook.next_pointer(); };
         h.hook_at(hook, address, &detour);
-        CHECK(seen == &game_fn && hook.next_pointer() == &game_fn && hook.next(1) == 2);
+        CHECK((seen == &game_fn && hook.next_pointer() == &game_fn && hook.next(1) == 2));
         hook.remove();
         // A first request that fails leaves the hook empty.
         anvil::FunctionHook<int(int)> fresh;
@@ -283,10 +287,11 @@ int main() {
         } catch (const anvil::Error& e) {
             threw = e.result() == ANVIL_ERROR_INTERNAL;
         }
-        CHECK(threw && fresh.next_pointer() == nullptr && !fresh.active());
+        CHECK((threw && fresh.next_pointer() == nullptr && !fresh.active()));
     });
 
-    run("hook: a second request while one runs is refused and leaves the first alone", [&] {
+    co_yield "hook: a second request while one runs is refused and leaves the first alone";
+    anvil_test::guarded([&] {
         g_fake = {};
         anvil::FunctionHook<int(int)> hook;
         std::string refused;
@@ -301,17 +306,18 @@ int main() {
         };
         h.hook_at(hook, address, &detour);
         CHECK(refused == "hook_function_at: the hook object is in use; remove() it first");
-        CHECK(hook.active() && g_fake.handles == 1 && g_fake.removed == 0);
+        CHECK((hook.active() && g_fake.handles == 1 && g_fake.removed == 0));
         // remove() while a request holds the object does nothing; afterwards it removes.
         g_fake.during = [&] {
             g_fake.during = nullptr;
             hook.remove();
         };
         hook.remove();
-        CHECK(g_fake.removed == 1 && !hook.active());
+        CHECK((g_fake.removed == 1 && !hook.active()));
     });
 
-    run("hook: a request refused before it reaches Anvil frees the object", [&] {
+    co_yield "hook: a request refused before it reaches Anvil frees the object";
+    anvil_test::guarded([&] {
         g_fake = {};
         anvil::FunctionHook<int(int)> hook;
         anvil::detail::g_host.store(nullptr);
@@ -322,18 +328,19 @@ int main() {
             threw = e.result() == ANVIL_ERROR_WRONG_PHASE;
         }
         anvil::detail::g_host.store(&host);
-        CHECK(threw && !hook.active());
+        CHECK((threw && !hook.active()));
         h.hook_at(hook, address, &detour);
         CHECK(hook.active());
     });
 
-    run("swap: one request at a time, and a failed one frees the object", [&] {
+    co_yield "swap: one request at a time, and a failed one frees the object";
+    anvil_test::guarded([&] {
         g_fake = {};
         anvil::PointerSwap<int(int)> swap;
         h.swap(swap, kSlot, &detour);
-        CHECK(swap.active() && swap.previous() == &game_fn);
+        CHECK((swap.active() && swap.previous() == &game_fn));
         swap.remove();
-        CHECK(!swap.active() && g_fake.removed == 1);
+        CHECK((!swap.active() && g_fake.removed == 1));
         g_fake.answer = ANVIL_ERROR_INTERNAL;
         g_fake.previous_value = reinterpret_cast<void*>(&other_fn);
         bool threw = false;
@@ -342,7 +349,7 @@ int main() {
         } catch (const anvil::Error&) {
             threw = true;
         }
-        CHECK(threw && !swap.active() && swap.previous() == &game_fn);
+        CHECK((threw && !swap.active() && swap.previous() == &game_fn));
         g_fake.answer = ANVIL_OK;
         std::string refused;
         g_fake.during = [&] {
@@ -355,10 +362,11 @@ int main() {
         };
         h.swap(swap, kSlot, &detour);
         CHECK(refused == "swap_pointer: the hook object is in use; remove() it first");
-        CHECK(swap.active() && swap.previous() == &other_fn && g_fake.handles == 2);
+        CHECK((swap.active() && swap.previous() == &other_fn && g_fake.handles == 2));
     });
 
-    run("hook: destroying the object removes its change", [&] {
+    co_yield "hook: destroying the object removes its change";
+    anvil_test::guarded([&] {
         g_fake = {};
         {
             anvil::FunctionHook<int(int)> hook;
@@ -367,7 +375,8 @@ int main() {
         CHECK(g_fake.removed == 1);
     });
 
-    run("group: a group whose changes are dropped frees the hooks it filled", [&] {
+    co_yield "group: a group whose changes are dropped frees the hooks it filled";
+    anvil_test::guarded([&] {
         g_fake = {};
         anvil::FunctionHook<int(int)> kept;  // filled before the group: not the group's
         h.hook_at(kept, address, &detour);
@@ -384,8 +393,8 @@ int main() {
         } catch (const anvil::Error&) {
             threw = true;
         }
-        CHECK(threw && g_fake.aborts == 1);
-        CHECK(!hook.active() && !swap.active() && kept.active());
+        CHECK((threw && g_fake.aborts == 1));
+        CHECK((!hook.active() && !swap.active() && kept.active()));
         // Anvil refuses the commit (enabling failed: none enabled).
         g_fake.commit = ANVIL_ERROR_CONFLICT;
         threw = false;
@@ -394,7 +403,7 @@ int main() {
         } catch (const anvil::Error& e) {
             threw = e.result() == ANVIL_ERROR_CONFLICT;
         }
-        CHECK(threw && !hook.active());
+        CHECK((threw && !hook.active()));
         // A hook destroyed in the body leaves nothing for the group to touch.
         g_fake.commit = ANVIL_ERROR_CONFLICT;
         try {
@@ -412,14 +421,15 @@ int main() {
             h.group([] { throw anvil::Error(ANVIL_ERROR_INVALID_ARGUMENT, "nothing requested"); });
         } catch (const anvil::Error&) {
         }
-        CHECK(hook.active() && kept.active());
+        CHECK((hook.active() && kept.active()));
         const int removed = g_fake.removed;
         hook.remove();
         kept.remove();
         CHECK(g_fake.removed == removed + 2);
     });
 
-    run("game: the hash reads empty until the host sets it, and from an older host (S4, #545)", [&] {
+    co_yield "game: the hash reads empty until the host sets it, and from an older host (S4, #545)";
+    anvil_test::guarded([&] {
         g_game = {};
         g_game.size = sizeof(AnvilGameInfo);
         CHECK(h.game_sha256().empty());
@@ -429,7 +439,8 @@ int main() {
         CHECK(h.game_sha256().empty());
     });
 
-    run("group: a hook filled on another thread in a dropped group is freed (anvil#533)", [&] {
+    co_yield "group: a hook filled on another thread in a dropped group is freed (anvil#533)";
+    anvil_test::guarded([&] {
         g_fake = {};
         anvil::FunctionHook<int(int)> mine;
         anvil::FunctionHook<int(int)> theirs;
@@ -444,18 +455,19 @@ int main() {
         } catch (const anvil::Error&) {
             threw = true;
         }
-        CHECK(threw && g_fake.aborts == 1);
-        CHECK(!mine.active() && !theirs.active());
+        CHECK((threw && g_fake.aborts == 1));
+        CHECK((!mine.active() && !theirs.active()));
         // Both take a new request.
         h.hook_at(theirs, address, &detour);
         CHECK(theirs.active());
         theirs.remove();
     });
 
-    run("group: a module's hook is not part of the plugin's group (anvil#533)", [&] {
+    co_yield "group: a module's hook is not part of the plugin's group (anvil#533)";
+    anvil_test::guarded([&] {
         g_fake = {};
         const std::optional<anvil::Host> m = h.module("drill_all");
-        CHECK(m.has_value() && m->self() == kModule);
+        CHECK((m.has_value() && m->self() == kModule));
         anvil::FunctionHook<int(int)> plugin_hook;
         anvil::FunctionHook<int(int)> module_hook;
         try {
@@ -466,11 +478,12 @@ int main() {
             });
         } catch (const anvil::Error&) {
         }
-        CHECK(!plugin_hook.active() && module_hook.active());
+        CHECK((!plugin_hook.active() && module_hook.active()));
         module_hook.remove();
     });
 
-    run("group: a module's group inside the plugin's keeps the plugin's record (anvil#533)", [&] {
+    co_yield "group: a module's group inside the plugin's keeps the plugin's record (anvil#533)";
+    anvil_test::guarded([&] {
         g_fake = {};
         const std::optional<anvil::Host> m = h.module("drill_all");
         anvil::FunctionHook<int(int)> before;  // the plugin's, before the module's group
@@ -489,7 +502,7 @@ int main() {
         } catch (const anvil::Error& e) {
             threw = e.result() == ANVIL_ERROR_CONFLICT;
         }
-        CHECK(threw && !before.active() && !after.active() && module_hook.active());
+        CHECK((threw && !before.active() && !after.active() && module_hook.active()));
         module_hook.remove();
         // The module's group fails inside the plugin's, which commits: only the module's hook is freed.
         g_fake.fail_commit_of = kModule;
@@ -503,20 +516,21 @@ int main() {
             }
             h.hook_at(after, address, &detour);
         });
-        CHECK(threw && before.active() && after.active() && !module_hook.active());
+        CHECK((threw && before.active() && after.active() && !module_hook.active()));
         before.remove();
         after.remove();
     });
 
-    run("subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it", [&] {
+    co_yield "subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it";
+    anvil_test::guarded([&] {
         int calls = 0;
         const anvil::Subscription sub = h.module("m")->subscribe("x.e", [&] { ++calls; });
-        CHECK(g_subscribed.self == kModule && g_subscribed.event == "x.e" && g_subscribed.callback != nullptr);
+        CHECK((g_subscribed.self == kModule && g_subscribed.event == "x.e" && g_subscribed.callback != nullptr));
         g_subscribed.callback("x.e", nullptr, g_subscribed.context);
         CHECK(calls == 1);
         CHECK(sub.end() == ANVIL_OK);
-        CHECK(g_unsubscribed.self == kModule && g_unsubscribed.event == "x.e" &&
-              g_unsubscribed.callback == g_subscribed.callback && g_unsubscribed.context == g_subscribed.context);
+        CHECK((g_unsubscribed.self == kModule && g_unsubscribed.event == "x.e" &&
+              g_unsubscribed.callback == g_subscribed.callback && g_unsubscribed.context == g_subscribed.context));
         CHECK(anvil::Subscription{}.end() == ANVIL_ERROR_INVALID_ARGUMENT);
         h.subscribe("x.f", [](const void*) {});  // the value may be dropped: the subscription stays
         static AnvilHost old_host = make_host();
@@ -524,11 +538,12 @@ int main() {
         anvil::detail::g_host.store(&old_host);
         g_unsubscribed = {};
         const anvil::Subscription kept = h.subscribe("x.g", [] {});
-        CHECK(kept.end() == ANVIL_ERROR_UNSUPPORTED && g_unsubscribed.callback == nullptr);
+        CHECK((kept.end() == ANVIL_ERROR_UNSUPPORTED && g_unsubscribed.callback == nullptr));
         anvil::detail::g_host.store(&host);
     });
 
-    run("Table: reads and calls only what the provider's table has", [&] {
+    co_yield "Table: reads and calls only what the provider's table has";
+    anvil_test::guarded([&] {
         const auto unsupported = [](auto&& body) {
             try {
                 body();
@@ -540,38 +555,40 @@ int main() {
         // An older provider: its table ends after `first`.
         const TestService older{static_cast<uint32_t>(offsetof(TestService, second)), &service_first, nullptr};
         const anvil::Table<TestService> t(&older, "test.service");
-        CHECK(t && t.size() == offsetof(TestService, second) && t.get() == nullptr && t.data() == &older);
-        CHECK(t.has(&TestService::first) && !t.has(&TestService::second));
-        CHECK(t.read(&TestService::size) == older.size && !t.read(&TestService::second).has_value());
+        CHECK((t && t.size() == offsetof(TestService, second) && t.get() == nullptr && t.data() == &older));
+        CHECK((t.has(&TestService::first) && !t.has(&TestService::second)));
+        CHECK((t.read(&TestService::size) == older.size && !t.read(&TestService::second).has_value()));
         CHECK(t.call(&TestService::first, 21) == 42);
         CHECK(unsupported([&] { t.call(&TestService::second, 1, 2); }));
         // A table as long as the header's, with a hole.
         const TestService whole{sizeof(TestService), nullptr, &service_second};
         const anvil::Table<TestService> w(&whole, "test.service");
-        CHECK(w.get() == &whole && !w.has(&TestService::first) && w.has(&TestService::second));
-        CHECK(w.call(&TestService::second, 40, 2) == 42 && unsupported([&] { w.call(&TestService::first, 1); }));
+        CHECK((w.get() == &whole && !w.has(&TestService::first) && w.has(&TestService::second)));
+        CHECK((w.call(&TestService::second, 40, 2) == 42 && unsupported([&] { w.call(&TestService::first, 1); })));
         // No table.
         const anvil::Table<TestService> none(nullptr, "test.service");
-        CHECK(!none && none.size() == 0 && !none.has(&TestService::first));
+        CHECK((!none && none.size() == 0 && !none.has(&TestService::first)));
         CHECK(unsupported([&] { none.call(&TestService::first, 1); }));
     });
 
-    run("Table: supports asks the provider's supports, and says no for a provider without it", [&] {
+    co_yield "Table: supports asks the provider's supports, and says no for a provider without it";
+    anvil_test::guarded([&] {
         // Only a table type with `supports` has the call.
         static_assert(!AsksSupports<TestService> && AsksSupports<CapableService>);
         const CapableService whole{sizeof(CapableService), &service_first, &service_supports};
         const anvil::Table<CapableService> w(&whole, "test.capable");
-        CHECK(w.supports(1) && !w.supports(2) && w.supports(3) && !w.supports(0));
+        CHECK((w.supports(1) && !w.supports(2) && w.supports(3) && !w.supports(0)));
         // A provider older than the rule: its table ends before `supports`.
         const CapableService older{static_cast<uint32_t>(offsetof(CapableService, supports)), &service_first,
                                    &service_supports};
         CHECK(!anvil::Table<CapableService>(&older).supports(1));
         // A hole where the function would be, and no table.
         const CapableService hole{sizeof(CapableService), &service_first, nullptr};
-        CHECK(!anvil::Table<CapableService>(&hole).supports(1) && !anvil::Table<CapableService>().supports(1));
+        CHECK((!anvil::Table<CapableService>(&hole).supports(1) && !anvil::Table<CapableService>().supports(1)));
     });
 
-    run("Host{}: inside a callback a module's host registered it acts for the module", [&] {
+    co_yield "Host{}: inside a callback a module's host registered it acts for the module";
+    anvil_test::guarded([&] {
         g_fake = {};
         g_registered.clear();
         AnvilPlugin* const plugin = anvil::detail::self();
@@ -593,21 +610,56 @@ int main() {
         const anvil::Change mid = m->mid_hook_at(address, [&] { in_mid_hook = anvil::Host{}.self(); });  // [2]
         g_logged_by = nullptr;
         run_registered(0);
-        CHECK(in_module == kModule && in_plugin == plugin && after_nested == kModule);
+        CHECK((in_module == kModule && in_plugin == plugin && after_nested == kModule));
         CHECK(g_module_asked_by == plugin);
         // The adapter logged the exception as the module's.
-        CHECK(g_logged_by == kModule && g_logged.find("the module's handler failed") != std::string::npos);
+        CHECK((g_logged_by == kModule && g_logged.find("the module's handler failed") != std::string::npos));
         // Registered from the module's code: the module's call and the module's callback.
-        CHECK(g_registered.size() == 4 && g_registered[2].by == kModule && g_registered[3].by == kModule);
+        CHECK((g_registered.size() == 4 && g_registered[2].by == kModule && g_registered[3].by == kModule));
         run_registered(2);
         run_registered(3);
-        CHECK(in_mid_hook == kModule && later == kModule);
+        CHECK((in_mid_hook == kModule && later == kModule));
         // Outside any callback, and in the plugin's own: the plugin.
         CHECK(anvil::Host{}.self() == plugin);
         run_registered(1);
         CHECK(in_plugin == plugin);
     });
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(),
+    "hook: a failed request on a reused hook leaves next as the removed change had it",
+    "hook: a reused hook has its new next as soon as the change is enabled (Anvil after 1.25.0)",
+    "restores_next: Anvil after 1.25.0",
+    "hook: a detour the game enters as soon as a first change is enabled already has next",
+    "hook: a second request while one runs is refused and leaves the first alone",
+    "hook: a request refused before it reaches Anvil frees the object",
+    "swap: one request at a time, and a failed one frees the object",
+    "hook: destroying the object removes its change",
+    "group: a group whose changes are dropped frees the hooks it filled",
+    "game: the hash reads empty until the host sets it, and from an older host (S4, #545)",
+    "group: a hook filled on another thread in a dropped group is freed (anvil#533)",
+    "group: a module's hook is not part of the plugin's group (anvil#533)",
+    "group: a module's group inside the plugin's keeps the plugin's record (anvil#533)",
+    "subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it",
+    "Table: reads and calls only what the provider's table has",
+    "Table: supports asks the provider's supports, and says no for a provider without it",
+    "Host{}: inside a callback a module's host registered it acts for the module");
+TEST_CASE("hook: a failed request on a reused hook leaves next as the removed change had it", "[cpp_sdk_tests]") { main_steps.step("hook: a failed request on a reused hook leaves next as the removed change had it"); }
+TEST_CASE("hook: a reused hook has its new next as soon as the change is enabled (Anvil after 1.25.0)", "[cpp_sdk_tests]") { main_steps.step("hook: a reused hook has its new next as soon as the change is enabled (Anvil after 1.25.0)"); }
+TEST_CASE("restores_next: Anvil after 1.25.0", "[cpp_sdk_tests]") { main_steps.step("restores_next: Anvil after 1.25.0"); }
+TEST_CASE("hook: a detour the game enters as soon as a first change is enabled already has next", "[cpp_sdk_tests]") { main_steps.step("hook: a detour the game enters as soon as a first change is enabled already has next"); }
+TEST_CASE("hook: a second request while one runs is refused and leaves the first alone", "[cpp_sdk_tests]") { main_steps.step("hook: a second request while one runs is refused and leaves the first alone"); }
+TEST_CASE("hook: a request refused before it reaches Anvil frees the object", "[cpp_sdk_tests]") { main_steps.step("hook: a request refused before it reaches Anvil frees the object"); }
+TEST_CASE("swap: one request at a time, and a failed one frees the object", "[cpp_sdk_tests]") { main_steps.step("swap: one request at a time, and a failed one frees the object"); }
+TEST_CASE("hook: destroying the object removes its change", "[cpp_sdk_tests]") { main_steps.step("hook: destroying the object removes its change"); }
+TEST_CASE("group: a group whose changes are dropped frees the hooks it filled", "[cpp_sdk_tests]") { main_steps.step("group: a group whose changes are dropped frees the hooks it filled"); }
+TEST_CASE("game: the hash reads empty until the host sets it, and from an older host (S4, #545)", "[cpp_sdk_tests]") { main_steps.step("game: the hash reads empty until the host sets it, and from an older host (S4, #545)"); }
+TEST_CASE("group: a hook filled on another thread in a dropped group is freed (anvil#533)", "[cpp_sdk_tests]") { main_steps.step("group: a hook filled on another thread in a dropped group is freed (anvil#533)"); }
+TEST_CASE("group: a module's hook is not part of the plugin's group (anvil#533)", "[cpp_sdk_tests]") { main_steps.step("group: a module's hook is not part of the plugin's group (anvil#533)"); }
+TEST_CASE("group: a module's group inside the plugin's keeps the plugin's record (anvil#533)", "[cpp_sdk_tests]") { main_steps.step("group: a module's group inside the plugin's keeps the plugin's record (anvil#533)"); }
+TEST_CASE("subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it", "[cpp_sdk_tests]") { main_steps.step("subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it"); }
+TEST_CASE("Table: reads and calls only what the provider's table has", "[cpp_sdk_tests]") { main_steps.step("Table: reads and calls only what the provider's table has"); }
+TEST_CASE("Table: supports asks the provider's supports, and says no for a provider without it", "[cpp_sdk_tests]") { main_steps.step("Table: supports asks the provider's supports, and says no for a provider without it"); }
+TEST_CASE("Host{}: inside a callback a module's host registered it acts for the module", "[cpp_sdk_tests]") { main_steps.step("Host{}: inside a callback a module's host registered it acts for the module"); }
+

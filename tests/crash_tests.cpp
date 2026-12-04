@@ -709,10 +709,17 @@ const PIMAGE_TLS_CALLBACK anvil_test_exit_overflow = exit_overflow;
 #pragma const_seg()
 }
 
-int main(int argc, char** argv) {
+// The program as a helper process: its mode is on the command line.
+int test_mode(int argc, char** argv) {
     if (argc == 4 && std::string(argv[1]) == "--child") return child(argv[2], argv[3]);
+    return -1;
+}
+ANVIL_TEST_MODE(test_mode);
 
-    run("crash: addresses in changed bytes, next stubs and trampolines name their changes", [] {
+anvil_test::Sequence main_sequence(int argc, char** argv) {
+
+    co_yield "crash: addresses in changed bytes, next stubs and trampolines name their changes";
+    anvil_test::guarded([] {
         Scratch image(0x10000);
         image.put(0x100, kAddOne);
         ChangeRegistry r(image.at(0), 0x10000);
@@ -728,21 +735,21 @@ int main(int argc, char** argv) {
         CHECK(r.attribute(image.at(0x102), at));
         CHECK(at.role == AddressRole::ChangedBytes);
         CHECK(at.site == image.at(0x100));
-        CHECK(at.count == 2 && at.total == 2);
-        CHECK(at.changes[0].owner == a && at.changes[0].id == ia && at.changes[1].owner == b);
+        CHECK((at.count == 2 && at.total == 2));
+        CHECK((at.changes[0].owner == a && at.changes[0].id == ia && at.changes[1].owner == b));
         CHECK(at.changes[0].kind == ChangeKind::FunctionHook);
         CHECK(std::string(at.changes[0].symbol) == "add_one");
         CHECK(contains(at.changes[0].label, "function hook"));
 
         // A link's own next stub: that link only.
         CHECK(r.attribute(reinterpret_cast<uintptr_t>(g_next_a) + 3, at));
-        CHECK(at.role == AddressRole::Stub && at.count == 1 && at.changes[0].owner == a);
+        CHECK((at.role == AddressRole::Stub && at.count == 1 && at.changes[0].owner == a));
         CHECK(!at.context_return);
 
         // The innermost next leads to the trampoline: the copy of 0x100.
         const uintptr_t trampoline = stub_target(reinterpret_cast<void*>(g_next_b));
         CHECK(r.attribute(trampoline, at));
-        CHECK(at.role == AddressRole::Trampoline && at.original == image.at(0x100) && at.count == 2);
+        CHECK((at.role == AddressRole::Trampoline && at.original == image.at(0x100) && at.count == 2));
         CHECK(r.attribute(trampoline + 3, at));
         CHECK(at.original == image.at(0x103));
 
@@ -754,15 +761,15 @@ int main(int argc, char** argv) {
               ChangeStatus::Ok);
         const uintptr_t wide = stub_target(reinterpret_cast<void*>(next_wide));
         CHECK(r.attribute(wide + 2, at));
-        CHECK(at.role == AddressRole::Trampoline && at.original == image.at(0x202));
+        CHECK((at.role == AddressRole::Trampoline && at.original == image.at(0x202)));
         CHECK(r.attribute(wide + 3, at));
-        CHECK(at.role == AddressRole::Trampoline && at.original == image.at(0x203));
+        CHECK((at.role == AddressRole::Trampoline && at.original == image.at(0x203)));
         CHECK(r.attribute(wide + 8, at));
-        CHECK(at.role == AddressRole::Trampoline && at.original == image.at(0x203));
+        CHECK((at.role == AddressRole::Trampoline && at.original == image.at(0x203)));
 
         // Outside everything.
         CHECK(r.attribute(image.at(0x400), at));
-        CHECK(at.role == AddressRole::None && at.count == 0);
+        CHECK((at.role == AddressRole::None && at.count == 0));
         CHECK(r.attribute(reinterpret_cast<uintptr_t>(&detour_a), at));
         CHECK(at.role == AddressRole::None);
 
@@ -771,12 +778,13 @@ int main(int argc, char** argv) {
         CHECK(r.remove(b, ib) == ChangeStatus::Ok);
         CHECK(r.remove(a, ia) == ChangeStatus::Ok);
         CHECK(r.attribute(reinterpret_cast<uintptr_t>(next_a), at));
-        CHECK(at.role == AddressRole::Stub && at.count == 1 && at.changes[0].owner == a);
+        CHECK((at.role == AddressRole::Stub && at.count == 1 && at.changes[0].owner == a));
         CHECK(r.attribute(image.at(0x102), at));
         CHECK(at.role == AddressRole::None);
     });
 
-    run("crash: byte patches shared by two owners list both", [] {
+    co_yield "crash: byte patches shared by two owners list both";
+    anvil_test::guarded([] {
         Scratch image(0x10000);
         image.put(0x100, kAddOne);
         ChangeRegistry r(image.at(0), 0x10000);
@@ -786,13 +794,14 @@ int main(int argc, char** argv) {
         CHECK(r.patch_bytes(b, in_image(image.at(0x101)), nop, 1) == ChangeStatus::Ok);
         AddressAttribution at;
         CHECK(r.attribute(image.at(0x101), at));
-        CHECK(at.role == AddressRole::ChangedBytes && at.count == 2);
+        CHECK((at.role == AddressRole::ChangedBytes && at.count == 2));
         CHECK(at.changes[0].kind == ChangeKind::BytePatch);
         CHECK(r.attribute(image.at(0x102), at));
         CHECK(at.role == AddressRole::None);
     });
 
-    run("crash: the stack walk passes a mid hook's context stub to the hooked site and its caller", [] {
+    co_yield "crash: the stack walk passes a mid hook's context stub to the hooked site and its caller";
+    anvil_test::guarded([] {
         Scratch image(0x10000);
         image.put(0x100, kAddOne);
         image.put(0x200, kAddOne);
@@ -826,32 +835,33 @@ int main(int argc, char** argv) {
             const Frame& stub_frame = g_walked[stub];
             CHECK(stub_frame.where.change.role == AddressRole::Stub);
             CHECK(stub_frame.where.change.site == image.at(0x100));
-            CHECK(stub_frame.where.change.count == 1 && stub_frame.where.change.changes[0].owner == m);
+            CHECK((stub_frame.where.change.count == 1 && stub_frame.where.change.changes[0].owner == m));
             CHECK(contains(stub_frame.where.change.changes[0].label, "mid hook"));
             // The shared stub alone names no site; an unknown state is none.
             AddressAttribution shared;
             CHECK(r.attribute(stub_frame.where.address, shared));
-            CHECK(shared.role == AddressRole::Stub && shared.context_return && shared.count == 0);
+            CHECK((shared.role == AddressRole::Stub && shared.context_return && shared.count == 0));
             CHECK(r.attribute(stub_frame.where.address - 1, shared));
-            CHECK(shared.role == AddressRole::Stub && !shared.context_return);
+            CHECK((shared.role == AddressRole::Stub && !shared.context_return));
             CHECK(!r.attribute_context(image.at(0x100), shared));
             const Frame& site = g_walked[stub + 1];
             CHECK(site.source == FrameSource::ContextStub);
             CHECK(site.where.address == image.at(0x100));
-            CHECK(site.where.symbol != nullptr && site.where.symbol_offset == 0 && site.where.inside_symbol);
+            CHECK((site.where.symbol != nullptr && site.where.symbol_offset == 0 && site.where.inside_symbol));
             CHECK(site.where.change.role == AddressRole::ChangedBytes);
             // The game's caller: call_scratch, found through the site's
             // return address (the scratch "game" has no unwind data).
             const Frame& caller = g_walked[stub + 2];
             CHECK(caller.source == FrameSource::Unwind);
-            CHECK(caller.where.address > reinterpret_cast<uintptr_t>(&call_scratch) &&
-                  caller.where.address < reinterpret_cast<uintptr_t>(&call_scratch) + 64);
+            CHECK((caller.where.address > reinterpret_cast<uintptr_t>(&call_scratch) &&
+                  caller.where.address < reinterpret_cast<uintptr_t>(&call_scratch) + 64));
         }
         const CrashVerdict v = assess(g_walked, g_walked_count, sources);
-        CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("m"));
+        CHECK((v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("m")));
     });
 
-    run("crash: a fault in a call stub unwinds into the game after the site, and the scan knows the hooked call", [] {
+    co_yield "crash: a fault in a call stub unwinds into the game after the site, and the scan knows the hooked call";
+    anvil_test::guarded([] {
         // The game's function with the unwind data compiled code has:
         //   0x100 sub rsp, 28h
         //   0x104 mov rax, rcx     the site: 6 stolen bytes, the last a call
@@ -879,21 +889,21 @@ int main(int argc, char** argv) {
         g_walk_sources = &sources;
         CHECK(r.mid_hook(m, in_image(image.at(0x104)), quiet, nullptr) == ChangeStatus::Ok);
         int result = 0;
-        CHECK(!faults(game, table, result) && result == 7);
+        CHECK((!faults(game, table, result) && result == 7));
         CHECK(faults(game, bad, result));
 
         // The fault is in the call stub's jump; the stub is the site's.
         const uintptr_t stub = g_fault_rip - 27;
         AddressAttribution at;
         CHECK(r.attribute(g_fault_rip, at));
-        CHECK(at.role == AddressRole::Stub && at.site == image.at(0x104) && at.count == 1 && at.changes[0].owner == m);
-        CHECK(at.call_return == image.at(0x10A) && at.call_pushed == 8);
+        CHECK((at.role == AddressRole::Stub && at.site == image.at(0x104) && at.count == 1 && at.changes[0].owner == m));
+        CHECK((at.call_return == image.at(0x10A) && at.call_pushed == 8));
         for (const size_t offset : {size_t{0}, size_t{21}}) {
             CHECK(r.attribute(stub + offset, at));
-            CHECK(at.role == AddressRole::Stub && at.call_return == image.at(0x10A) && at.call_pushed == 0);
+            CHECK((at.role == AddressRole::Stub && at.call_return == image.at(0x10A) && at.call_pushed == 0));
         }
         CHECK(r.attribute(stub + 16, at));
-        CHECK(at.call_return == image.at(0x10A) && at.call_pushed == 8);
+        CHECK((at.call_return == image.at(0x10A) && at.call_pushed == 8));
 
         // Each walk: the stub, the game's function after the site (by its
         // unwind data from there), and the function that called it here.
@@ -905,11 +915,11 @@ int main(int argc, char** argv) {
             const int failures = g_failures;
             CHECK(w.count >= 3);
             if (w.count < 3) continue;
-            CHECK(w.frames[0].source == FrameSource::Context && w.frames[0].where.change.role == AddressRole::Stub);
-            CHECK(w.frames[1].source == FrameSource::Unwind && w.frames[1].where.address == image.at(0x10A));
+            CHECK((w.frames[0].source == FrameSource::Context && w.frames[0].where.change.role == AddressRole::Stub));
+            CHECK((w.frames[1].source == FrameSource::Unwind && w.frames[1].where.address == image.at(0x10A)));
             CHECK(w.frames[1].stack == game_rsp);
             CHECK(std::string(w.frames[1].where.module.name) == "eu4.exe");
-            CHECK(w.frames[2].source == FrameSource::Unwind && w.frames[2].where.address == fault.frames[2].where.address);
+            CHECK((w.frames[2].source == FrameSource::Unwind && w.frames[2].where.address == fault.frames[2].where.address));
             CHECK(w.frames[2].where.module.base == reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
             CHECK(w.frames[2].stack == game_rsp + 0x30);
             if (g_failures == failures) continue;
@@ -933,10 +943,10 @@ int main(int argc, char** argv) {
         int32_t rel = 0;
         std::memcpy(&rel, image.base + 0x105, sizeof(rel));
         const auto* tail = reinterpret_cast<const uint8_t*>(image.at(0x109) + static_cast<intptr_t>(rel));
-        CHECK(tail[0] == 0xFF && tail[1] == 0x25);
+        CHECK((tail[0] == 0xFF && tail[1] == 0x25));
         uintptr_t entry = 0;
         std::memcpy(&entry, tail + 6, sizeof(entry));
-        CHECK(r.attribute(entry, at) && at.role == AddressRole::Stub && at.call_return == 0);
+        CHECK((r.attribute(entry, at) && at.role == AddressRole::Stub && at.call_return == 0));
         uintptr_t stack[4] = {image.at(0x107), image.at(0x10A), 0, 0};
         CONTEXT ctx{};
         ctx.Rip = entry;
@@ -950,7 +960,7 @@ int main(int argc, char** argv) {
                         static_cast<unsigned long long>(frames[i].where.address - image.at(0)));
         }
         if (n == 2) {
-            CHECK(frames[1].source == FrameSource::Scan && frames[1].where.address == image.at(0x10A));
+            CHECK((frames[1].source == FrameSource::Scan && frames[1].where.address == image.at(0x10A)));
             CHECK(frames[1].stack == reinterpret_cast<uintptr_t>(&stack[1]));
         }
         // The registry's copy: the bytes around the site as shipped, those
@@ -963,7 +973,8 @@ int main(int argc, char** argv) {
         RtlDeleteFunctionTable(function);
     });
 
-    run("crash: the nearest declared symbol of any plugin", [] {
+    co_yield "crash: the nearest declared symbol of any plugin";
+    anvil_test::guarded([] {
         Scratch image(0x10000);
         TestStart start(image.at(0), 0x10000);
         add_plugin(start, "a").symbols = symbols(image.at(0), "low", 0x100, 8);
@@ -975,21 +986,22 @@ int main(int argc, char** argv) {
         sources.image_size = 0x10000;
         Located at;
         locate(image.at(0x104), sources, at);
-        CHECK(at.module.base == image.at(0) && std::string(at.module.name) == "eu4.exe");
-        CHECK(at.symbol != nullptr && at.symbol->declaration.name == "low" && at.symbol_plugin == &start.plugin("a"));
-        CHECK(at.symbol_offset == 4 && at.inside_symbol && at.also_declared == 0);
+        CHECK((at.module.base == image.at(0) && std::string(at.module.name) == "eu4.exe"));
+        CHECK((at.symbol != nullptr && at.symbol->declaration.name == "low" && at.symbol_plugin == &start.plugin("a")));
+        CHECK((at.symbol_offset == 4 && at.inside_symbol && at.also_declared == 0));
         locate(image.at(0x180), sources, at);
-        CHECK(at.symbol != nullptr && at.symbol->declaration.name == "low" && !at.inside_symbol);
+        CHECK((at.symbol != nullptr && at.symbol->declaration.name == "low" && !at.inside_symbol));
         locate(image.at(0x202), sources, at);
-        CHECK(at.symbol != nullptr && at.symbol->declaration.name == "high" && at.also_declared == 1);
+        CHECK((at.symbol != nullptr && at.symbol->declaration.name == "high" && at.also_declared == 1));
         locate(image.at(0x80), sources, at);
         CHECK(at.symbol == nullptr);
         locate(reinterpret_cast<uintptr_t>(&detour_a), sources, at);
-        CHECK(at.symbol == nullptr && at.module.base == reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+        CHECK((at.symbol == nullptr && at.module.base == reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))));
         CHECK(at.plugin == nullptr);
     });
 
-    run("crash: the four levels", [] {
+    co_yield "crash: the four levels";
+    anvil_test::guarded([] {
         TestStart start;
         for (const char* id : {"p0", "p1", "p2", "p3"}) add_plugin(start, id);
         CrashSources sources;
@@ -999,28 +1011,28 @@ int main(int argc, char** argv) {
         CHECK(assess(frames, 3, sources).level == CrashLevel::NoPlugin);
         frames[2].where.plugin = &start.plugin("p2");
         CrashVerdict v = assess(frames, 3, sources);
-        CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("p2"));
+        CHECK((v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("p2")));
         frames[1].where.change.role = AddressRole::Stub;
         frames[1].where.change.count = 1;
         frames[1].where.change.changes[0].owner = owner("p3");
         v = assess(frames, 3, sources);
-        CHECK(v.level == CrashLevel::OnStack && v.count == 2 && v.handles[0] == start.handle("p3") &&
-              v.handles[1] == start.handle("p2"));
+        CHECK((v.level == CrashLevel::OnStack && v.count == 2 && v.handles[0] == start.handle("p3") &&
+              v.handles[1] == start.handle("p2")));
         frames[0].where.change.role = AddressRole::ChangedBytes;
         frames[0].where.change.count = 2;
         frames[0].where.change.changes[0].owner = owner("p1");
         frames[0].where.change.changes[1].owner = owner("p0");
         v = assess(frames, 3, sources);
-        CHECK(v.level == CrashLevel::InChange && v.count == 2 && v.handles[0] == start.handle("p1") &&
-              v.handles[1] == start.handle("p0"));
+        CHECK((v.level == CrashLevel::InChange && v.count == 2 && v.handles[0] == start.handle("p1") &&
+              v.handles[1] == start.handle("p0")));
         // The core's own owner is no plugin's.
         frames[0].where.change.changes[1].owner = start.set().core_owner();
         v = assess(frames, 3, sources);
-        CHECK(v.level == CrashLevel::InChange && v.count == 1);
+        CHECK((v.level == CrashLevel::InChange && v.count == 1));
         frames[0].where.change.changes[1].owner = owner("p0");
         frames[0].where.plugin = &start.plugin("p2");
         v = assess(frames, 3, sources);
-        CHECK(v.level == CrashLevel::InCode && v.count == 1 && v.handles[0] == start.handle("p2"));
+        CHECK((v.level == CrashLevel::InCode && v.count == 1 && v.handles[0] == start.handle("p2")));
         CHECK(std::string(crash_level_key(CrashLevel::InCode)) == "in_plugin_code");
         CHECK(std::string(crash_level_key(CrashLevel::NoPlugin)) == "no_plugin");
 
@@ -1034,7 +1046,8 @@ int main(int argc, char** argv) {
         CHECK(out.view() == "no plugin involved");
     });
 
-    run("crash: a plugin only frames of the scan name is possibly on the stack, not involved", [] {
+    co_yield "crash: a plugin only frames of the scan name is possibly on the stack, not involved";
+    anvil_test::guarded([] {
         TestStart start;
         for (const char* id : {"p0", "p1", "p2"}) add_plugin(start, id);
         CrashSources sources;
@@ -1049,9 +1062,9 @@ int main(int argc, char** argv) {
         frames[3].where.change.count = 1;
         frames[3].where.change.changes[0].owner = start.handle("p1")->owner;
         CrashVerdict v = assess(frames, 4, sources);
-        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0);
-        CHECK(v.scanned_count == 2 && v.scanned[0] == &start.plugin("p2") && v.scanned_frame[0] == 2 &&
-              v.scanned[1] == &start.plugin("p1") && v.scanned_frame[1] == 3);
+        CHECK((v.level == CrashLevel::NoPlugin && v.count == 0));
+        CHECK((v.scanned_count == 2 && v.scanned[0] == &start.plugin("p2") && v.scanned_frame[0] == 2 &&
+              v.scanned[1] == &start.plugin("p1") && v.scanned_frame[1] == 3));
         char text[128];
         TextBuffer out(text, sizeof(text));
         describe_verdict(v, sources, out);
@@ -1062,21 +1075,22 @@ int main(int argc, char** argv) {
         // An unwound frame puts p2 on the stack; it is listed there only.
         frames[1].where.plugin = &start.plugin("p2");
         v = assess(frames, 4, sources);
-        CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("p2"));
-        CHECK(v.scanned_count == 1 && v.scanned[0] == &start.plugin("p1"));
+        CHECK((v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("p2")));
+        CHECK((v.scanned_count == 1 && v.scanned[0] == &start.plugin("p1")));
         out.clear();
         describe_verdict(v, sources, out);
         CHECK(out.view() == "plugin p2 on the stack");
         // A crash in a plugin's code is that plugin's alone, whatever the scan finds.
         frames[0].where.plugin = &start.plugin("p0");
         v = assess(frames, 4, sources);
-        CHECK(v.level == CrashLevel::InCode && v.count == 1 && v.scanned_count == 0);
+        CHECK((v.level == CrashLevel::InCode && v.count == 1 && v.scanned_count == 0));
         out.clear();
         describe_scanned(v, out);
         CHECK(out.view().empty());
     });
 
-    run("crash: the report names a plugin the scan found as possibly on the stack", [] {
+    co_yield "crash: the report names a plugin the scan found as possibly on the stack";
+    anvil_test::guarded([] {
         // The walk of a frame without a usable unwind (here: a frame pointer
         // that is not on the stack) goes on with a scan of this thread's stack,
         // which finds return addresses in this executable: plugin "scanned"'s DLL.
@@ -1115,8 +1129,8 @@ int main(int argc, char** argv) {
         TextBuffer json(json_data, sizeof(json_data)), text(text_data, sizeof(text_data));
         const CrashVerdict v = build_report(in, json, text);
         const std::string j(json.view()), t(text.view());
-        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0);
-        CHECK(v.scanned_count == 1 && v.scanned[0] == &start.plugin("scanned"));
+        CHECK((v.level == CrashLevel::NoPlugin && v.count == 0));
+        CHECK((v.scanned_count == 1 && v.scanned[0] == &start.plugin("scanned")));
         CHECK(Json::valid(j));
         CHECK(contains(j, "\"level\": \"no_plugin\""));
         CHECK(contains(j, "\"plugins_involved\": [],"));
@@ -1130,7 +1144,8 @@ int main(int argc, char** argv) {
         VirtualFree(page, 0, MEM_RELEASE);
     });
 
-    run("crash: a plugin whose detour only passed the call on to the game is not involved", [] {
+    co_yield "crash: a plugin whose detour only passed the call on to the game is not involved";
+    anvil_test::guarded([] {
         Scratch image(0x10000);
         image.put(0x100, kAddOne);
         TestStart start(image.at(0), 0x10000);
@@ -1157,8 +1172,8 @@ int main(int argc, char** argv) {
         frames[2].where.plugin = outer;
         frames[3].where.address = image.at(0x600);
         CrashVerdict v = assess(frames, 4, sources);
-        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0);
-        CHECK(v.passed_on_count == 1 && v.passed_on[0] == outer && v.passed_on_at[0] == image.at(0x100));
+        CHECK((v.level == CrashLevel::NoPlugin && v.count == 0));
+        CHECK((v.passed_on_count == 1 && v.passed_on[0] == outer && v.passed_on_at[0] == image.at(0x100)));
 
         // Two plugins' detours of one function, the later one inner: both passed it on.
         CHECK(r.hook_function(start.handle("inner")->owner, in_image(image.at(0x100)), reinterpret_cast<void*>(&detour_b),
@@ -1168,15 +1183,15 @@ int main(int argc, char** argv) {
         frames[3].where.plugin = outer;
         frames[4].where.address = image.at(0x600);
         v = assess(frames, 5, sources);
-        CHECK(v.level == CrashLevel::NoPlugin && v.passed_on_count == 2);
-        CHECK(v.passed_on[0] == inner && v.passed_on[1] == outer);
+        CHECK((v.level == CrashLevel::NoPlugin && v.passed_on_count == 2));
+        CHECK((v.passed_on[0] == inner && v.passed_on[1] == outer));
 
         // A plugin that does not hook the function is on the stack, and so is the
         // detour that called into it.
         frames[2].where.plugin = other;
         v = assess(frames, 5, sources);
-        CHECK(v.level == CrashLevel::OnStack && v.count == 2 && v.passed_on_count == 0);
-        CHECK(v.handles[0] == start.handle("other") && v.handles[1] == start.handle("outer"));
+        CHECK((v.level == CrashLevel::OnStack && v.count == 2 && v.passed_on_count == 0));
+        CHECK((v.handles[0] == start.handle("other") && v.handles[1] == start.handle("outer")));
 
         // Without the function's start (no unwind data) nothing passes on.
         frames[2].where.plugin = outer;
@@ -1184,14 +1199,14 @@ int main(int argc, char** argv) {
         frames[3].where.address = image.at(0x600);
         frames[1].where.function = 0;
         v = assess(frames, 4, sources);
-        CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("outer"));
+        CHECK((v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("outer")));
         frames[1].where.function = image.at(0x100);
 
         // A plugin that passed one call on but is involved through another frame counts.
         frames[4].where = Located{};
         frames[4].where.plugin = outer;
         v = assess(frames, 5, sources);
-        CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("outer"));
+        CHECK((v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("outer")));
         CHECK(v.passed_on_count == 0);
 
         // A detour the scan found passes the call on too, marked so; a later
@@ -1200,12 +1215,12 @@ int main(int argc, char** argv) {
         frames[2].source = FrameSource::Scan;
         frames[3].source = FrameSource::Scan;
         v = assess(frames, 4, sources);
-        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0 && v.scanned_count == 0);
-        CHECK(v.passed_on_count == 1 && v.passed_on[0] == outer && v.passed_on_scanned[0]);
+        CHECK((v.level == CrashLevel::NoPlugin && v.count == 0 && v.scanned_count == 0));
+        CHECK((v.passed_on_count == 1 && v.passed_on[0] == outer && v.passed_on_scanned[0]));
         frames[4].source = FrameSource::Scan;
         v = assess(frames, 5, sources);
-        CHECK(v.level == CrashLevel::NoPlugin && v.count == 0 && v.passed_on_count == 0);
-        CHECK(v.scanned_count == 1 && v.scanned[0] == outer && v.scanned_frame[0] == 4);
+        CHECK((v.level == CrashLevel::NoPlugin && v.count == 0 && v.passed_on_count == 0));
+        CHECK((v.scanned_count == 1 && v.scanned[0] == outer && v.scanned_frame[0] == 4));
         for (Frame& f : frames) f.source = FrameSource::Unwind;
 
         // The start of a function from the unwind data of this executable.
@@ -1222,7 +1237,8 @@ int main(int argc, char** argv) {
         CHECK(at.function == 0);  // no unwind data
     });
 
-    run("crash: the report in JSON and text, with issues, plugins, registers and the log", [] {
+    co_yield "crash: the report in JSON and text, with issues, plugins, registers and the log";
+    anvil_test::guarded([] {
         Scratch image(0x10000);
         image.put(0x100, kAddOne);
         TestStart start(image.at(0), 0x10000);
@@ -1230,7 +1246,7 @@ int main(int argc, char** argv) {
         add_plugin(start, "patcher", "issues = \"https://example.org/p\\\"q/issues\"\n").symbols =
             symbols(image.at(0), "add_one", 0x100, kAddOne.size());
         start.make();
-        CHECK(start.load("quiet") != nullptr && start.load("patcher") != nullptr);
+        CHECK((start.load("quiet") != nullptr && start.load("patcher") != nullptr));
         ChangeRegistry& r = start.changes;
         const OwnerId p = start.handle("patcher")->owner;
         const uint8_t ud2[] = {0x0F, 0x0B};
@@ -1261,8 +1277,8 @@ int main(int argc, char** argv) {
         static char json_data[256 * 1024], text_data[192 * 1024];
         TextBuffer json(json_data, sizeof(json_data)), text(text_data, sizeof(text_data));
         const CrashVerdict v = build_report(in, json, text);
-        CHECK(v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == start.handle("patcher"));
-        CHECK(!json.truncated() && !text.truncated());
+        CHECK((v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == start.handle("patcher")));
+        CHECK((!json.truncated() && !text.truncated()));
         CHECK(Json::valid(json.view()));
         const std::string_view j = json.view(), t = text.view();
         CHECK(contains(j, "\"level\": \"in_plugin_change\""));
@@ -1286,10 +1302,10 @@ int main(int argc, char** argv) {
         CHECK(contains(t, "Report it to patcher: https://example.org/p\"q/issues"));
         CHECK(contains(t, "changed bytes of patcher's byte patch rva 0x103 (2 B)"));
         CHECK(contains(t, "  quiet 1.0.0, loaded, main phase"));
-        CHECK(contains(j, "\"modules_involved\": []") && !contains(t, "Through module"));
-        CHECK(contains(j, "\"plugins_passed_on\": [],") && !contains(t, "not involved"));
+        CHECK((contains(j, "\"modules_involved\": []") && !contains(t, "Through module")));
+        CHECK((contains(j, "\"plugins_passed_on\": [],") && !contains(t, "not involved")));
         CHECK(contains(t, "End of anvil.log:"));
-        CHECK(contains(j, "\"notes\": [],") && !contains(t, "Notes from plugins"));
+        CHECK((contains(j, "\"notes\": [],") && !contains(t, "Notes from plugins")));
 
         // The plugins' notes: their lines under the plugin, a failed note named with what it wrote.
         const ReportNote notes[2] = {{"quiet", "Owners of script:\nevent a426.2: immediate\r\n\n"},
@@ -1350,7 +1366,8 @@ int main(int argc, char** argv) {
 
     // ADR 0011: every module that is on has its own owner, right after its
     // plugin's, so owners are no longer positions in the list of plugins.
-    run("crash: a crash in a module's change names the module and its plugin, and a later plugin keeps its name", [] {
+    co_yield "crash: a crash in a module's change names the module and its plugin, and a later plugin keeps its name";
+    anvil_test::guarded([] {
         Scratch image(0x10000);
         TestStart start(image.at(0), 0x10000);
         add_plugin(start, "smithy", "issues = \"https://example.org/smithy\"\n"
@@ -1359,11 +1376,11 @@ int main(int argc, char** argv) {
                                     "\n[[modules]]\nid = \"drill\"\nname = \"Drill\"\naffects_gameplay = false\n");
         add_plugin(start, "tongs", "issues = \"https://example.org/tongs\"\n");
         start.make();
-        CHECK(start.load("smithy") != nullptr && start.load("tongs") != nullptr);
+        CHECK((start.load("smithy") != nullptr && start.load("tongs") != nullptr));
         AnvilPlugin* ui_fix = start.module("smithy", "smithy.ui_fix");
         AnvilPlugin* drill = start.module("smithy", "smithy.drill");
         AnvilPlugin* tongs = start.handle("tongs");
-        CHECK(ui_fix != nullptr && drill != nullptr && start.module("smithy", "smithy.chase") == nullptr);
+        CHECK((ui_fix != nullptr && drill != nullptr && start.module("smithy", "smithy.chase") == nullptr));
         if (ui_fix == nullptr || drill == nullptr) return;
         // A byte patch of each, as the host makes it for the handle that asks.
         const uint8_t ud2[] = {0x0F, 0x0B};
@@ -1390,7 +1407,7 @@ int main(int argc, char** argv) {
         };
 
         CrashVerdict v = report(0x100);
-        CHECK(v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == ui_fix);
+        CHECK((v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == ui_fix));
         CHECK(Json::valid(json.view()));
         // The summary and plugins_involved name the plugin, as before modules:
         // safe mode and the overlay read them; the module is named beside them.
@@ -1402,44 +1419,46 @@ int main(int argc, char** argv) {
         CHECK(contains(text.view(), "Through module smithy.ui_fix of plugin smithy."));
         CHECK(contains(text.view(), "changed bytes of smithy.ui_fix's byte patch"));
         CHECK(contains(text.view(), "Report it to smithy: https://example.org/smithy"));
-        CHECK(!contains(text.view(), "tongs's") && !contains(json.view(), "\"?\""));
+        CHECK((!contains(text.view(), "tongs's") && !contains(json.view(), "\"?\"")));
         const CrashSummary summary = parse_crash_summary(json.view());
-        CHECK(summary.plugins == std::vector<std::string>{"smithy"} && summary.issues == "https://example.org/smithy");
-        CHECK(crash_in_plugin(summary, "smithy") && !crash_in_plugin(summary, "tongs"));
+        CHECK((summary.plugins == std::vector<std::string>{"smithy"} && summary.issues == "https://example.org/smithy"));
+        CHECK((crash_in_plugin(summary, "smithy") && !crash_in_plugin(summary, "tongs")));
         CHECK(i18n::crash_message(summary.level, summary.plugins, summary.summary).code == "crash_in_change");
 
         v = report(0x200);
-        CHECK(v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == drill);
+        CHECK((v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == drill));
         CHECK(contains(json.view(), "\"modules_involved\": [\"smithy.drill\"]"));
         CHECK(contains(text.view(), "Through module smithy.drill of plugin smithy."));
 
         // The plugin after the one with modules.
         v = report(0x300);
-        CHECK(v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == tongs);
+        CHECK((v.level == CrashLevel::InChange && v.count == 1 && v.handles[0] == tongs));
         CHECK(contains(json.view(), "\"summary\": \"in plugin tongs's change\""));
         CHECK(contains(json.view(), "\"plugins_involved\": [\"tongs\"],\n  \"modules_involved\": []"));
         CHECK(contains(json.view(), "\"plugin\": \"tongs\", \"kind\": \"byte patch\""));
-        CHECK(contains(text.view(), "Report it to tongs: https://example.org/tongs") && !contains(text.view(), "Through module"));
+        CHECK((contains(text.view(), "Report it to tongs: https://example.org/tongs") && !contains(text.view(), "Through module")));
         CHECK(crash_in_plugin(parse_crash_summary(json.view()), "tongs"));
         // The list of plugins: the two of this start, not their modules.
         CHECK(contains(text.view(), "Plugins (2):\r\n  smithy 1.0.0, loaded, main phase"));
     });
 
-    run("crash: text buffers cut what does not fit", [] {
+    co_yield "crash: text buffers cut what does not fit";
+    anvil_test::guarded([] {
         char small[8];
         TextBuffer b(small, sizeof(small));
         b.put("12345");
         b.putf("%d", 678);
-        CHECK(b.view() == "12345678" && !b.truncated());
+        CHECK((b.view() == "12345678" && !b.truncated()));
         b.put("9");
-        CHECK(b.view() == "12345678" && b.truncated());
+        CHECK((b.view() == "12345678" && b.truncated()));
         char json[32];
         TextBuffer j(json, sizeof(json));
         j.json("a\"\\\x01");
         CHECK(j.view() == "\"a\\\"\\\\\\u0001\"");
     });
 
-    run("start journal: its lines, the stages a start reaches and how it ends", [] {
+    co_yield "start journal: its lines, the stages a start reaches and how it ends";
+    anvil_test::guarded([] {
         const fs::path dir = fs::temp_directory_path() / ("anvil-journal-test-" + std::to_string(GetCurrentProcessId()));
         std::error_code ignored;
         fs::remove_all(dir, ignored);
@@ -1448,14 +1467,14 @@ int main(int argc, char** argv) {
         const auto parsed = parse_journal("# a comment\nstart 1-A stage menu end clean safe none\nnonsense\n"
                                           "start 2-B stage nowhere end clean\nstart 3-C stage loading end crash safe "
                                           "plugins_off report 2026-12-03_01-00-00\r\n");
-        CHECK(parsed.size() == 2 && parsed[0].start == "1-A" && parsed[1].stage == StartStage::loading);
-        CHECK(parsed.size() == 2 && parsed[1].end == StartEnd::crash && parsed[1].safe == SafeStart::plugins_off &&
-              parsed[1].report == "2026-12-03_01-00-00");
-        CHECK(parse_journal(journal_text(parsed)).size() == 2 && contains(journal_text(parsed), "start 1-A stage menu end clean safe none\n"));
+        CHECK((parsed.size() == 2 && parsed[0].start == "1-A" && parsed[1].stage == StartStage::loading));
+        CHECK((parsed.size() == 2 && parsed[1].end == StartEnd::crash && parsed[1].safe == SafeStart::plugins_off &&
+              parsed[1].report == "2026-12-03_01-00-00"));
+        CHECK((parse_journal(journal_text(parsed)).size() == 2 && contains(journal_text(parsed), "start 1-A stage menu end clean safe none\n")));
 
         StartJournal j;
         const StartRecord first = j.begin(dir, kGone1);
-        CHECK(first.unfinished == 0 && first.safe() == SafeStart::none && j.active());
+        CHECK((first.unfinished == 0 && first.safe() == SafeStart::none && j.active()));
         CHECK(contains(read_file(file), "start " + std::string(kGone1) + " stage loader end running safe none\n"));
         j.stage(StartStage::early_plugins);
         j.stage(StartStage::main_plugins);
@@ -1468,7 +1487,7 @@ int main(int argc, char** argv) {
         CHECK(contains(read_file(file), "stage in_game end running"));
         j.end(StartEnd::clean);
         j.end(StartEnd::crash);  // once
-        CHECK(!j.active() && contains(read_file(file), "start " + std::string(kGone1) + " stage in_game end clean safe none\n"));
+        CHECK((!j.active() && contains(read_file(file), "start " + std::string(kGone1) + " stage in_game end clean safe none\n")));
         CHECK(!fs::exists(file.wstring() + L".anvil-new"));
         // It keeps the last 8 starts.
         for (int i = 0; i < 9; ++i) {
@@ -1478,11 +1497,12 @@ int main(int argc, char** argv) {
             k.end(StartEnd::clean);
         }
         const auto kept = parse_journal(read_file(file));
-        CHECK(kept.size() == kJournalKept && kept.back().start == "999999999-0000000000000018");
+        CHECK((kept.size() == kJournalKept && kept.back().start == "999999999-0000000000000018"));
         fs::remove_all(dir, ignored);
     });
 
-    run("safe mode: decided from how far the failed starts came and what their crashes were in", [] {
+    co_yield "safe mode: decided from how far the failed starts came and what their crashes were in";
+    anvil_test::guarded([] {
         const fs::path dir = fs::temp_directory_path() / ("anvil-safe-mode-test-" + std::to_string(GetCurrentProcessId()));
         std::error_code ignored;
         const auto fresh = [&] {
@@ -1516,14 +1536,14 @@ int main(int argc, char** argv) {
         {
             StartJournal c;
             const StartRecord r = c.begin(dir, kGone3);
-            CHECK(r.unfinished == 2 && r.safe_mode && !r.plugins_off && r.crashes.empty());
+            CHECK((r.unfinished == 2 && r.safe_mode && !r.plugins_off && r.crashes.empty()));
             CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"), "end unknown safe none\nstart " + std::string(kGone3) + " stage loader end running safe all_off\n"));
             c.stage(StartStage::main_plugins);  // the safe start fails too
         }
         {
             StartJournal d;
             const StartRecord r = d.begin(dir, kGone4);
-            CHECK(r.unfinished == 0 && r.safe() == SafeStart::none);  // counting starts again after safe mode
+            CHECK((r.unfinished == 0 && r.safe() == SafeStart::none));  // counting starts again after safe mode
         }
 
         // Closed by the player, or ended with the Windows session, before the
@@ -1536,15 +1556,15 @@ int main(int argc, char** argv) {
         journal("start 1-A stage early_plugins end outside safe none\nstart 1-B stage main_plugins end clean safe none\n"
                 "start 1-C stage loader end outside safe none\n");
         const StartRecord killed_twice = read_start_record(dir);
-        CHECK(killed_twice.unfinished == 2 && killed_twice.safe_mode && killed_twice.crashes.empty());
+        CHECK((killed_twice.unfinished == 2 && killed_twice.safe_mode && killed_twice.crashes.empty()));
         journal("start 1-A stage early_plugins end unknown safe none\nstart 1-B stage menu end unknown safe none\n");
         CHECK(read_start_record(dir).unfinished == 0);
         journal("start 1-A stage early_plugins end outside safe none\nstart 1-B stage menu end outside safe none\n"
                 "start 1-C stage loading end session_end safe none\n");
         CHECK(read_start_record(dir).unfinished == 0);
         const std::vector<JournalEntry> ends = parse_journal("start 1-D stage loader end session_end safe none\n");
-        CHECK(ends.size() == 1 && ends[0].end == StartEnd::session_end &&
-              contains(journal_text(ends), "\nstart 1-D stage loader end session_end safe none\n"));
+        CHECK((ends.size() == 1 && ends[0].end == StartEnd::session_end &&
+              contains(journal_text(ends), "\nstart 1-D stage loader end session_end safe none\n")));
 
         // A crash while a game loads counts; one in a running game does not.
         // Two in a plugin's code leave that plugin out first.
@@ -1554,9 +1574,9 @@ int main(int argc, char** argv) {
         journal("start 2-Z stage in_game end clean safe none\nstart 2-A stage loading end running safe none\n"
                 "start 2-B stage menu end crash safe none\n");
         StartRecord r = read_start_record(dir);
-        CHECK(r.unfinished == 2 && r.plugins_off && !r.safe_mode && r.crashes.size() == 2);
+        CHECK((r.unfinished == 2 && r.plugins_off && !r.safe_mode && r.crashes.size() == 2));
         CHECK(crash_plugins(r.crashes) == std::vector<std::string>({"y", "x"}));
-        CHECK(!safe_mode_exclusion("x", r.crashes).empty() && safe_mode_exclusion("z", r.crashes).empty());
+        CHECK((!safe_mode_exclusion("x", r.crashes).empty() && safe_mode_exclusion("z", r.crashes).empty()));
         report("2026-12-03_01-00-02", "2-C", "in_game", "in_plugin_code", "x");
         journal("start 2-A stage loading end crash safe none report 2026-12-03_01-00-00\nstart 2-C stage in_game end crash safe none\n");
         CHECK(read_start_record(dir).unfinished == 0);
@@ -1573,7 +1593,7 @@ int main(int argc, char** argv) {
             off.end(StartEnd::crash);  // a fatal-looking exception right before the exit, no report
             StartJournal safe;
             const StartRecord s = safe.begin(dir, kGone2);
-            CHECK(s.safe_mode && s.unfinished == 3 && s.crashes.size() == 2);
+            CHECK((s.safe_mode && s.unfinished == 3 && s.crashes.size() == 2));
             CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"),
                            "start " + std::string(kGone1) + " stage early_plugins end crash safe plugins_off report -\n"));
         }
@@ -1583,13 +1603,13 @@ int main(int argc, char** argv) {
         report("2026-12-03_01-00-00", "3-A", "loader", "no_plugin", "x");
         journal("start 3-A stage loader end running safe none\nstart 3-B stage loader end unknown safe none\n");
         r = read_start_record(dir);
-        CHECK(r.safe_mode && r.crashes.size() == 1 && crash_plugins(r.crashes).empty());
+        CHECK((r.safe_mode && r.crashes.size() == 1 && crash_plugins(r.crashes).empty()));
 
         // A start whose process still runs is neither: another game, or this one read by the Manager.
         std::vector<JournalEntry> live = parse_journal("start 4-A stage loader end unknown\nstart 4-B stage loader end running\n");
         CrashReports none(dir / "crashes");
         resolve_journal(live, none, [](const std::string& start) { return start == "4-B"; });
-        CHECK(live[1].end == StartEnd::running && judge_start(live[1], nullptr) == StartVerdict::neutral);
+        CHECK((live[1].end == StartEnd::running && judge_start(live[1], nullptr) == StartVerdict::neutral));
         CHECK(decide_start(live, none).unfinished == 1);
 
         // The count before the journal (unfinished-starts.txt) counts as that many failed starts, once.
@@ -1604,13 +1624,14 @@ int main(int argc, char** argv) {
         fresh();
         std::ofstream(dir / "data" / "anvil" / "start-journal.txt") << "garbage";
         CHECK(read_start_record(dir).unfinished == 0);
-        CHECK(!loads_in_safe_mode("tongs") && loads_in_safe_mode("anvil-game") && loads_in_safe_mode("anvil-overlay"));
+        CHECK((!loads_in_safe_mode("tongs") && loads_in_safe_mode("anvil-game") && loads_in_safe_mode("anvil-overlay")));
         fs::remove_all(dir, ignored);
     });
 
     const fs::path root = fs::temp_directory_path() / ("anvil-crash-tests-" + std::to_string(GetCurrentProcessId()));
 
-    run("crash: a frame pointer a stack overrun overwrote ends the walk, not the report", [] {
+    co_yield "crash: a frame pointer a stack overrun overwrote ends the walk, not the report";
+    anvil_test::guarded([] {
         // A function with frame-pointer unwind data: push rbp; mov rbp, rsp;
         // then rbp is overwritten (0x10). RtlVirtualUnwind reads the saved rbp
         // at [rbp], unchecked.
@@ -1638,8 +1659,8 @@ int main(int argc, char** argv) {
         const size_t n = walk_stack(ctx, reinterpret_cast<uintptr_t>(tib->StackLimit),
                                     reinterpret_cast<uintptr_t>(tib->StackBase), sources, frames, 16);
         // The crashed frame, then what the scan finds on this thread's stack.
-        CHECK(n >= 2 && frames[0].where.address == reinterpret_cast<uintptr_t>(page + 5));
-        CHECK(n >= 2 && frames[1].source == FrameSource::Scan);
+        CHECK((n >= 2 && frames[0].where.address == reinterpret_cast<uintptr_t>(page + 5)));
+        CHECK((n >= 2 && frames[1].source == FrameSource::Scan));
         // The notes get the report's frames only up to the scan (anvil#603):
         // here the crashed frame alone, none of the scanned return addresses.
         EXCEPTION_RECORD record{};
@@ -1656,13 +1677,14 @@ int main(int argc, char** argv) {
         build_report(in, json, text);
         CHECK(contains(std::string(text.view()), "(scan)"));
         uintptr_t unwound[64] = {};
-        CHECK(unwound_addresses(unwound, 64) == 1 && unwound[0] == reinterpret_cast<uintptr_t>(page + 5));
+        CHECK((unwound_addresses(unwound, 64) == 1 && unwound[0] == reinterpret_cast<uintptr_t>(page + 5)));
         CHECK(unwound_addresses(unwound, 0) == 0);
         RtlDeleteFunctionTable(function);
         VirtualFree(page, 0, MEM_RELEASE);
     });
 
-    run("crash capture: a crash with the process heap locked still writes the report (child process)", [&] {
+    co_yield "crash capture: a crash with the process heap locked still writes the report (child process)";
+    anvil_test::guarded([&] {
         const ULONGLONG start = GetTickCount64();
         const ChildResult r = run_child("heap-locked", root / "heap-locked");
         const ULONGLONG ms = GetTickCount64() - start;
@@ -1678,12 +1700,13 @@ int main(int argc, char** argv) {
         explain(r);
     });
 
-    run("crash capture: an access violation in a plugin's code (child process)", [&] {
+    co_yield "crash capture: an access violation in a plugin's code (child process)";
+    anvil_test::guarded([&] {
         const ChildResult r = run_child("av", root / "av");
         CHECK(r.exit == 0xC0DE);  // Anvil's filter called the game's
         CHECK(r.next_filter);
         CHECK(r.reports.size() == 10);  // pruned to the last 10, the new one included
-        CHECK(!r.json.empty() && Json::valid(r.json));
+        CHECK((!r.json.empty() && Json::valid(r.json)));
         CHECK(contains(r.json, "\"code\": \"0xC0000005\""));
         CHECK(contains(r.json, "\"level\": \"in_plugin_code\""));
         CHECK(contains(r.json, "\"summary\": \"in plugin crasher's code\""));
@@ -1711,16 +1734,17 @@ int main(int argc, char** argv) {
                                "    before the fault\r\n"));
         CHECK(!contains(r.text, "half"));
         // A note that wrote nothing gets no heading, in the text or the JSON.
-        CHECK(!contains(r.text, "  silent:") && !contains(r.json, "{\"plugin\": \"silent\""));
+        CHECK((!contains(r.text, "  silent:") && !contains(r.json, "{\"plugin\": \"silent\"")));
         CHECK(contains(r.json, "{\"plugin\": \"patcher\", \"failed\": \"0xC0000005\""));
-        CHECK(r.dump && !r.pending_left);
+        CHECK((r.dump && !r.pending_left));
         explain(r);
     });
 
     // #82: EU4's filter kept the crashed thread and the game reached the menu;
     // readiness reset the safe-mode count, and an access violation got no
     // minidump (only a stack overflow had one).
-    run("crash capture: the game goes on to the menu after a crash on another thread (child process)", [&] {
+    co_yield "crash capture: the game goes on to the menu after a crash on another thread (child process)";
+    anvil_test::guarded([&] {
         const fs::path dir = root / "survive";
         const ChildResult r = run_child("survive", dir);
         CHECK(r.exit == 0x5AFE);
@@ -1734,18 +1758,19 @@ int main(int argc, char** argv) {
         // The end was left for the next start, which finds the report by the start's id.
         CHECK(contains(read_file(dir / "data" / "anvil" / "start-journal.txt"), " stage in_game end running safe none\n"));
         const StartRecord next = read_start_record(dir);
-        CHECK(next.unfinished == 2 && next.plugins_off && !next.safe_mode);
-        CHECK(next.crashes.size() == 1 && contains(r.json, "\"start\": \"" + next.crashes[0].start + "\""));
+        CHECK((next.unfinished == 2 && next.plugins_off && !next.safe_mode));
+        CHECK((next.crashes.size() == 1 && contains(r.json, "\"start\": \"" + next.crashes[0].start + "\"")));
         CHECK(crash_plugins(next.crashes) == std::vector<std::string>({"crasher"}));
         CHECK(fs::exists(dir / "dump-while-running.txt"));       // the dump was kept before readiness
         CHECK(contains(r.json, "\"minidump\": \"20"));
-        CHECK(r.dump && !r.pending_left);
+        CHECK((r.dump && !r.pending_left));
         explain(r);
     });
 
-    run("crash capture: the report lists the last 8 fatal-looking exceptions, oldest first (child process)", [&] {
+    co_yield "crash capture: the report lists the last 8 fatal-looking exceptions, oldest first (child process)";
+    anvil_test::guarded([&] {
         const ChildResult r = run_child("seen-ring", root / "seen-ring");
-        CHECK(r.exit == 0xC0DE && r.next_filter);
+        CHECK((r.exit == 0xC0DE && r.next_filter));
         CHECK(Json::valid(r.json));
         CHECK(contains(r.json, "\"earlier_exceptions_total\": 20,"));
         // 12 divisions by zero, then 7 array bounds, then the crash: the last 8.
@@ -1759,7 +1784,8 @@ int main(int argc, char** argv) {
         explain(r);
     });
 
-    run("crash capture: each later crash gets a report of its own, up to 4 a process (child process)", [&] {
+    co_yield "crash capture: each later crash gets a report of its own, up to 4 a process (child process)";
+    anvil_test::guarded([&] {
         const fs::path dir = root / "again";
         const ChildResult r = run_child("again", dir);
         CHECK(r.exit == 0x5AFE);
@@ -1780,13 +1806,14 @@ int main(int argc, char** argv) {
         std::sort(totals.begin(), totals.end());
         CHECK(totals == std::vector<std::string>({"1", "2", "3", "4"}));
         std::sort(threads.begin(), threads.end());
-        CHECK(threads.size() == 4 && std::unique(threads.begin(), threads.end()) == threads.end());
+        CHECK((threads.size() == 4 && std::unique(threads.begin(), threads.end()) == threads.end()));
         CHECK(kept_dumps(dir / "crashes") == 4);
         CHECK(!r.pending_left);
         explain(r);
     });
 
-    run("crash capture: a crash once the process exits gets no report and no wait (child process)", [&] {
+    co_yield "crash capture: a crash once the process exits gets no report and no wait (child process)";
+    anvil_test::guarded([&] {
         if (under_wine()) {
             wine_skip("a stack overflow in a TLS callback as the process exits");
             return;
@@ -1796,7 +1823,7 @@ int main(int argc, char** argv) {
         const ULONGLONG ms = GetTickCount64() - start;
         // The loader may catch the overflow in its call of the callback and
         // end the process with ExitProcess's code, or the game's filter ends it.
-        CHECK(r.exit == 0x5AFE || r.exit == 0xC0DE || r.exit == EXCEPTION_STACK_OVERFLOW);
+        CHECK((r.exit == 0x5AFE || r.exit == 0xC0DE || r.exit == EXCEPTION_STACK_OVERFLOW));
         CHECK(r.json.empty());  // the helper ended with the other threads
         // Not the crashed thread's 30 s wait for a report nobody writes.
         CHECK(ms < 15000);
@@ -1804,9 +1831,10 @@ int main(int argc, char** argv) {
         explain(r);
     });
 
-    run("crash capture: an illegal instruction in a plugin's byte patch (child process)", [&] {
+    co_yield "crash capture: an illegal instruction in a plugin's byte patch (child process)";
+    anvil_test::guarded([&] {
         const ChildResult r = run_child("change", root / "change");
-        CHECK(r.exit == 0xC0DE && r.next_filter);
+        CHECK((r.exit == 0xC0DE && r.next_filter));
         CHECK(Json::valid(r.json));
         CHECK(contains(r.json, "\"code\": \"0xC000001D\""));
         CHECK(contains(r.json, "\"level\": \"in_plugin_change\""));
@@ -1818,9 +1846,10 @@ int main(int argc, char** argv) {
         explain(r);
     });
 
-    run("crash capture: a crash in a mid hook's callback is reported through its context stub (child process)", [&] {
+    co_yield "crash capture: a crash in a mid hook's callback is reported through its context stub (child process)";
+    anvil_test::guarded([&] {
         const ChildResult r = run_child("mid", root / "mid");
-        CHECK(r.exit == 0xC0DE && r.next_filter);
+        CHECK((r.exit == 0xC0DE && r.next_filter));
         CHECK(Json::valid(r.json));
         CHECK(contains(r.json, "\"code\": \"0xC0000005\""));
         CHECK(contains(r.json, "\"level\": \"in_plugin_code\""));
@@ -1833,7 +1862,8 @@ int main(int argc, char** argv) {
         explain(r);
     });
 
-    run("crash: threads get a stack guarantee only where the exception context does not fit (AMX)", [] {
+    co_yield "crash: threads get a stack guarantee only where the exception context does not fit (AMX)";
+    anvil_test::guarded([] {
         CHECK(crash::thread_guarantee_for(1663) == 0);  // AVX
         CHECK(crash::thread_guarantee_for(3263) == 0);  // AVX-512
         CHECK(crash::thread_guarantee_for(8 * 1024) == 0);
@@ -1857,7 +1887,8 @@ int main(int argc, char** argv) {
               }) == 2);
     });
 
-    run("crash: version.dll in the game gives new threads the guarantee where the host needs it (child process)", [&] {
+    co_yield "crash: version.dll in the game gives new threads the guarantee where the host needs it (child process)";
+    anvil_test::guarded([&] {
         if (argc < 2) {
             std::printf("  (skipped: pass the built version.dll path)\n");
             return;
@@ -1892,77 +1923,82 @@ int main(int argc, char** argv) {
     const bool helper_built = argc >= 3;
     if (!helper_built) std::printf("  (helper process tests skipped: pass the built anvil-crash.exe path)\n");
 
-    if (helper_built) run("crash capture: the helper process writes the minidump from outside (child process)", [&] {
+    if (helper_built) { co_yield "crash capture: the helper process writes the minidump from outside (child process)";
+anvil_test::guarded([&] {
         const fs::path dir = root / "helper-av";
         const ChildResult r = with_helper("av", dir);
-        CHECK(r.exit == 0xC0DE && r.next_filter && r.helper);
+        CHECK((r.exit == 0xC0DE && r.next_filter && r.helper));
         CHECK(Json::valid(r.json));
         CHECK(contains(r.json, "\"minidump_by\": \"helper_process\""));
         CHECK(contains(r.text, ".dmp, written by Anvil's crash helper process\r\n"));
-        CHECK(r.dump && !r.pending_left);
+        CHECK((r.dump && !r.pending_left));
         CHECK(kept_dump(dir / "crashes").rfind("MDMP", 0) == 0);
         // The child's exit wrote no end; the helper process did, after the report.
         CHECK(contains(r.journal, " stage loader end crash safe none\n"));
         explain(r);
-    });
+    }); }
 
-    if (helper_built) run("crash capture: the helper process writes the minidump while the heap is locked (child process)", [&] {
+    if (helper_built) { co_yield "crash capture: the helper process writes the minidump while the heap is locked (child process)";
+anvil_test::guarded([&] {
         const ChildResult r = with_helper("heap-locked", root / "helper-heap-locked");
         CHECK(r.exit == 0xC0DE);
         CHECK(Json::valid(r.json));
         CHECK(contains(r.json, "\"minidump_by\": \"helper_process\""));
         CHECK(!contains(r.text, "the process heap was locked"));
-        CHECK(r.dump && !r.pending_left);
+        CHECK((r.dump && !r.pending_left));
         explain(r);
-    });
+    }); }
 
-    if (helper_built) run("crash capture: a helper process that does not answer leaves the dump to the game's process (child process)", [&] {
+    if (helper_built) { co_yield "crash capture: a helper process that does not answer leaves the dump to the game's process (child process)";
+anvil_test::guarded([&] {
         const ULONGLONG start = GetTickCount64();
         const ChildResult r = with_helper("av", root / "helper-silent", L"1000", true);
         CHECK(r.exit == 0xC0DE);
         CHECK(Json::valid(r.json));
         CHECK(contains(r.json, "\"minidump_by\": \"game_process\""));
         CHECK(contains(r.text, ".dmp, written in the game's process\r\n"));
-        CHECK(r.dump && !r.pending_left);
+        CHECK((r.dump && !r.pending_left));
         CHECK(GetTickCount64() - start < 20000);
         explain(r);
-    });
+    }); }
 
-    if (helper_built) run("start journal: the helper process records an end Anvil could not write (child process)", [&] {
+    if (helper_built) { co_yield "start journal: the helper process records an end Anvil could not write (child process)";
+anvil_test::guarded([&] {
         const ChildResult killed = with_helper("killed", root / "helper-killed");
-        CHECK(killed.exit == 1 && killed.helper && killed.json.empty());  // no report of its own
+        CHECK((killed.exit == 1 && killed.helper && killed.json.empty()));  // no report of its own
         CHECK(contains(killed.journal, " stage loader end outside safe none\n"));
         CHECK(!killed.pending_left);
         explain(killed);
         const ChildResult unwritten = with_helper("exit-unwritten", root / "helper-exit");
-        CHECK(unwritten.exit == 0 && unwritten.helper);
+        CHECK((unwritten.exit == 0 && unwritten.helper));
         CHECK(contains(unwritten.journal, " stage loader end clean safe none\n"));
         explain(unwritten);
         // An exception's code as the exit code is a crash's, unless Windows
         // was ending the session: then the end is the session's, whatever the code.
         const ChildResult code = with_helper("killed-code", root / "helper-code");
-        CHECK(code.exit == 0xC000013A && code.helper && code.json.empty());
+        CHECK((code.exit == 0xC000013A && code.helper && code.json.empty()));
         CHECK(contains(code.journal, " stage loader end crash safe none\n"));
         explain(code);
         for (const char* mode : {"killed", "killed-code"}) {
             SetEnvironmentVariableW(L"ANVIL_CRASH_TEST_SESSION_ENDING", L"1");
             const ChildResult session = with_helper(mode, root / (std::string("helper-session-") + mode));
-            CHECK(session.helper && session.json.empty());
+            CHECK((session.helper && session.json.empty()));
             CHECK(contains(session.journal, " stage loader end session_end safe none\n"));
             explain(session);
         }
         SetEnvironmentVariableW(L"ANVIL_CRASH_TEST_SESSION_ENDING", L"1");
         const ChildResult closing = with_helper("exit-unwritten", root / "helper-session-exit");
-        CHECK(closing.exit == 0 && contains(closing.journal, " stage loader end clean safe none\n"));
+        CHECK((closing.exit == 0 && contains(closing.journal, " stage loader end clean safe none\n")));
         explain(closing);
         // Without the helper process an end from outside stays unseen.
         const ChildResult alone = run_child("killed", root / "no-helper-killed");
-        CHECK(alone.exit == 1 && !alone.helper);
+        CHECK((alone.exit == 1 && !alone.helper));
         CHECK(contains(alone.journal, " stage loader end running safe none\n"));
         explain(alone);
-    });
+    }); }
 
-    run("crash capture: a stack overflow writes the report and a minidump (child process)", [&] {
+    co_yield "crash capture: a stack overflow writes the report and a minidump (child process)";
+    anvil_test::guarded([&] {
         if (const ULONG guarantee = crash::thread_guarantee(); guarantee != 0) {
             std::printf("  note: the exception context is %lu bytes here; the overflowing thread gets a %lu KB guarantee\n",
                         exception_context_bytes(), guarantee / 1024);
@@ -1972,11 +2008,11 @@ int main(int argc, char** argv) {
         CHECK(handled.exit == 0xC0DE);
         CHECK(Json::valid(handled.json));
         CHECK(contains(handled.json, "\"code\": \"0xC0000005\""));
-        CHECK(handled.dump && !handled.pending_left);
+        CHECK((handled.dump && !handled.pending_left));
         explain(handled);
         const ChildResult r = run_child("overflow", root / "overflow");
         // Wine ends the process with its own status once the filter returns; the report and dump are still checked.
-        CHECK(under_wine() ? r.exit != 0 : (r.exit == 0xC0DE || r.exit == EXCEPTION_STACK_OVERFLOW));
+        CHECK((under_wine() ? r.exit != 0 : (r.exit == 0xC0DE || r.exit == EXCEPTION_STACK_OVERFLOW)));
         CHECK(Json::valid(r.json));
         CHECK(contains(r.json, "\"code\": \"0xC00000FD\""));
         CHECK(contains(r.json, "\"level\": \"in_plugin_code\""));
@@ -1984,12 +2020,73 @@ int main(int argc, char** argv) {
         // The recursion is one frame with its repeats; the walk reaches the thread's start.
         CHECK(contains(r.json, "\"repeats\": "));
         CHECK(contains(r.text, "KERNEL32.dll+"));
-        CHECK(r.dump && !r.pending_left);
+        CHECK((r.dump && !r.pending_left));
         explain(r);
     });
     std::error_code ignored;
     fs::remove_all(root, ignored);
-
-    std::printf("\n%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv()),
+    "crash: addresses in changed bytes, next stubs and trampolines name their changes",
+    "crash: byte patches shared by two owners list both",
+    "crash: the stack walk passes a mid hook's context stub to the hooked site and its caller",
+    "crash: a fault in a call stub unwinds into the game after the site, and the scan knows the hooked call",
+    "crash: the nearest declared symbol of any plugin",
+    "crash: the four levels",
+    "crash: a plugin only frames of the scan name is possibly on the stack, not involved",
+    "crash: the report names a plugin the scan found as possibly on the stack",
+    "crash: a plugin whose detour only passed the call on to the game is not involved",
+    "crash: the report in JSON and text, with issues, plugins, registers and the log",
+    "crash: a crash in a module's change names the module and its plugin, and a later plugin keeps its name",
+    "crash: text buffers cut what does not fit",
+    "start journal: its lines, the stages a start reaches and how it ends",
+    "safe mode: decided from how far the failed starts came and what their crashes were in",
+    "crash: a frame pointer a stack overrun overwrote ends the walk, not the report",
+    "crash capture: a crash with the process heap locked still writes the report (child process)",
+    "crash capture: an access violation in a plugin's code (child process)",
+    "crash capture: the game goes on to the menu after a crash on another thread (child process)",
+    "crash capture: the report lists the last 8 fatal-looking exceptions, oldest first (child process)",
+    "crash capture: each later crash gets a report of its own, up to 4 a process (child process)",
+    "crash capture: a crash once the process exits gets no report and no wait (child process)",
+    "crash capture: an illegal instruction in a plugin's byte patch (child process)",
+    "crash capture: a crash in a mid hook's callback is reported through its context stub (child process)",
+    "crash: threads get a stack guarantee only where the exception context does not fit (AMX)",
+    "crash: version.dll in the game gives new threads the guarantee where the host needs it (child process)",
+    "crash capture: the helper process writes the minidump from outside (child process)",
+    "crash capture: the helper process writes the minidump while the heap is locked (child process)",
+    "crash capture: a helper process that does not answer leaves the dump to the game's process (child process)",
+    "start journal: the helper process records an end Anvil could not write (child process)",
+    "crash capture: a stack overflow writes the report and a minidump (child process)");
+TEST_CASE("crash: addresses in changed bytes, next stubs and trampolines name their changes", "[crash_tests]") { main_steps.step("crash: addresses in changed bytes, next stubs and trampolines name their changes"); }
+TEST_CASE("crash: byte patches shared by two owners list both", "[crash_tests]") { main_steps.step("crash: byte patches shared by two owners list both"); }
+TEST_CASE("crash: the stack walk passes a mid hook's context stub to the hooked site and its caller", "[crash_tests]") { main_steps.step("crash: the stack walk passes a mid hook's context stub to the hooked site and its caller"); }
+TEST_CASE("crash: a fault in a call stub unwinds into the game after the site, and the scan knows the hooked call", "[crash_tests]") { main_steps.step("crash: a fault in a call stub unwinds into the game after the site, and the scan knows the hooked call"); }
+TEST_CASE("crash: the nearest declared symbol of any plugin", "[crash_tests]") { main_steps.step("crash: the nearest declared symbol of any plugin"); }
+TEST_CASE("crash: the four levels", "[crash_tests]") { main_steps.step("crash: the four levels"); }
+TEST_CASE("crash: a plugin only frames of the scan name is possibly on the stack, not involved", "[crash_tests]") { main_steps.step("crash: a plugin only frames of the scan name is possibly on the stack, not involved"); }
+TEST_CASE("crash: the report names a plugin the scan found as possibly on the stack", "[crash_tests]") { main_steps.step("crash: the report names a plugin the scan found as possibly on the stack"); }
+TEST_CASE("crash: a plugin whose detour only passed the call on to the game is not involved", "[crash_tests]") { main_steps.step("crash: a plugin whose detour only passed the call on to the game is not involved"); }
+TEST_CASE("crash: the report in JSON and text, with issues, plugins, registers and the log", "[crash_tests]") { main_steps.step("crash: the report in JSON and text, with issues, plugins, registers and the log"); }
+TEST_CASE("crash: a crash in a module's change names the module and its plugin, and a later plugin keeps its name", "[crash_tests]") { main_steps.step("crash: a crash in a module's change names the module and its plugin, and a later plugin keeps its name"); }
+TEST_CASE("crash: text buffers cut what does not fit", "[crash_tests]") { main_steps.step("crash: text buffers cut what does not fit"); }
+TEST_CASE("start journal: its lines, the stages a start reaches and how it ends", "[crash_tests]") { main_steps.step("start journal: its lines, the stages a start reaches and how it ends"); }
+TEST_CASE("safe mode: decided from how far the failed starts came and what their crashes were in", "[crash_tests]") { main_steps.step("safe mode: decided from how far the failed starts came and what their crashes were in"); }
+TEST_CASE("crash: a frame pointer a stack overrun overwrote ends the walk, not the report", "[crash_tests]") { main_steps.step("crash: a frame pointer a stack overrun overwrote ends the walk, not the report"); }
+TEST_CASE("crash capture: a crash with the process heap locked still writes the report (child process)", "[crash_tests]") { main_steps.step("crash capture: a crash with the process heap locked still writes the report (child process)"); }
+TEST_CASE("crash capture: an access violation in a plugin's code (child process)", "[crash_tests]") { main_steps.step("crash capture: an access violation in a plugin's code (child process)"); }
+TEST_CASE("crash capture: the game goes on to the menu after a crash on another thread (child process)", "[crash_tests]") { main_steps.step("crash capture: the game goes on to the menu after a crash on another thread (child process)"); }
+TEST_CASE("crash capture: the report lists the last 8 fatal-looking exceptions, oldest first (child process)", "[crash_tests]") { main_steps.step("crash capture: the report lists the last 8 fatal-looking exceptions, oldest first (child process)"); }
+TEST_CASE("crash capture: each later crash gets a report of its own, up to 4 a process (child process)", "[crash_tests]") { main_steps.step("crash capture: each later crash gets a report of its own, up to 4 a process (child process)"); }
+TEST_CASE("crash capture: a crash once the process exits gets no report and no wait (child process)", "[crash_tests]") { main_steps.step("crash capture: a crash once the process exits gets no report and no wait (child process)"); }
+TEST_CASE("crash capture: an illegal instruction in a plugin's byte patch (child process)", "[crash_tests]") { main_steps.step("crash capture: an illegal instruction in a plugin's byte patch (child process)"); }
+TEST_CASE("crash capture: a crash in a mid hook's callback is reported through its context stub (child process)", "[crash_tests]") { main_steps.step("crash capture: a crash in a mid hook's callback is reported through its context stub (child process)"); }
+TEST_CASE("crash: threads get a stack guarantee only where the exception context does not fit (AMX)", "[crash_tests]") { main_steps.step("crash: threads get a stack guarantee only where the exception context does not fit (AMX)"); }
+TEST_CASE("crash: version.dll in the game gives new threads the guarantee where the host needs it (child process)", "[crash_tests]") { main_steps.step("crash: version.dll in the game gives new threads the guarantee where the host needs it (child process)"); }
+TEST_CASE("crash capture: the helper process writes the minidump from outside (child process)", "[crash_tests]") { main_steps.step("crash capture: the helper process writes the minidump from outside (child process)"); }
+TEST_CASE("crash capture: the helper process writes the minidump while the heap is locked (child process)", "[crash_tests]") { main_steps.step("crash capture: the helper process writes the minidump while the heap is locked (child process)"); }
+TEST_CASE("crash capture: a helper process that does not answer leaves the dump to the game's process (child process)", "[crash_tests]") { main_steps.step("crash capture: a helper process that does not answer leaves the dump to the game's process (child process)"); }
+TEST_CASE("start journal: the helper process records an end Anvil could not write (child process)", "[crash_tests]") { main_steps.step("start journal: the helper process records an end Anvil could not write (child process)"); }
+TEST_CASE("crash capture: a stack overflow writes the report and a minidump (child process)", "[crash_tests]") { main_steps.step("crash capture: a stack overflow writes the report and a minidump (child process)"); }
+

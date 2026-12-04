@@ -176,48 +176,51 @@ ListApprovalRun list_run(const Playground& g, const trusted::List& list, const s
 
 }  // namespace
 
-int main() {
+anvil_test::Sequence main_sequence() {
     const fs::path fixtures = fs::path(ANVIL_SOURCE_DIR) / "tests" / "fixtures" / "playset";
 
-    run("dlc_load.json: enabled_mods in order; other keys skipped; broken files are errors", [] {
+    co_yield "dlc_load.json: enabled_mods in order; other keys skipped; broken files are errors";
+    anvil_test::guarded([] {
         std::string error;
         const auto mods = parse_dlc_load(R"({"enabled_mods":["mod/ugc_1.mod","mod/a b.mod"],"disabled_dlcs":["x"]})", error);
-        CHECK(mods && mods->size() == 2 && (*mods)[0] == "mod/ugc_1.mod" && (*mods)[1] == "mod/a b.mod");
+        CHECK((mods && mods->size() == 2 && (*mods)[0] == "mod/ugc_1.mod" && (*mods)[1] == "mod/a b.mod"));
         const auto spaced = parse_dlc_load("\xEF\xBB\xBF { \"disabled_dlcs\" : [ ] , \"enabled_mods\" : [ ] }\n", error);
-        CHECK(spaced && spaced->empty());
+        CHECK((spaced && spaced->empty()));
         const auto none = parse_dlc_load("{}", error);
-        CHECK(none && none->empty());
+        CHECK((none && none->empty()));
         const auto escaped =
             parse_dlc_load("{\"enabled_mods\":[\"mod/\\" "u0141\\" "u00f3d\\" "u017a.mod\",\"mod\\/x.mod\"]}", error);
-        CHECK(escaped && (*escaped)[0] == "mod/\xC5\x81\xC3\xB3" "d\xC5\xBA.mod" && (*escaped)[1] == "mod/x.mod");
-        CHECK(!parse_dlc_load("[]", error) && error == "not a JSON object");
-        CHECK(!parse_dlc_load(R"({"enabled_mods":"mod/x.mod"})", error) && error == "enabled_mods is not an array");
-        CHECK(!parse_dlc_load(R"({"enabled_mods":[1]})", error) && contains(error, "other than strings"));
+        CHECK((escaped && (*escaped)[0] == "mod/\xC5\x81\xC3\xB3" "d\xC5\xBA.mod" && (*escaped)[1] == "mod/x.mod"));
+        CHECK((!parse_dlc_load("[]", error) && error == "not a JSON object"));
+        CHECK((!parse_dlc_load(R"({"enabled_mods":"mod/x.mod"})", error) && error == "enabled_mods is not an array"));
+        CHECK((!parse_dlc_load(R"({"enabled_mods":[1]})", error) && contains(error, "other than strings")));
         CHECK(!parse_dlc_load(R"({"enabled_mods":[]} trailing)", error));
         CHECK(!parse_dlc_load("{\"enabled_mods\":[\"\\" "ud800\"]}", error));  // a lone surrogate
     });
 
-    run("descriptors: name, path and archive; blocks and comments are skipped", [&] {
+    co_yield "descriptors: name, path and archive; blocks and comments are skipped";
+    anvil_test::guarded([&] {
         const PlaysetMod workshop = parse_mod_descriptor(read(fixtures / "mod" / "ugc_2016264376.mod"));
-        CHECK(workshop.name == "A Workshop Mod" && workshop.error.empty());
+        CHECK((workshop.name == "A Workshop Mod" && workshop.error.empty()));
         CHECK(generic(workshop.folder) == "C:/Program Files (x86)/Steam/steamapps/workshop/content/236850/2016264376");
         const PlaysetMod local = parse_mod_descriptor(read(fixtures / "mod" / "local-mod.mod"));
-        CHECK(local.name == "A Local Mod" && generic(local.folder) == "mod/local-mod");
+        CHECK((local.name == "A Local Mod" && generic(local.folder) == "mod/local-mod"));
         const PlaysetMod zipped = parse_mod_descriptor(read(fixtures / "mod" / "ugc_1385440355.mod"));
-        CHECK(zipped.folder.empty() && zipped.error.starts_with("a zipped mod"));
+        CHECK((zipped.folder.empty() && zipped.error.starts_with("a zipped mod")));
         CHECK(parse_mod_descriptor("name = \"x\"").error == "the descriptor has no path");
         // Keys inside blocks and nested blocks do not count; bare words are values too.
         const PlaysetMod nested = parse_mod_descriptor("tags = { path = \"no\" inner = { name = \"no\" } }\nname = yes\npath = \"C:/m\"");
-        CHECK(nested.name == "yes" && generic(nested.folder) == "C:/m");
+        CHECK((nested.name == "yes" && generic(nested.folder) == "C:/m"));
         // A backslash before the closing quote escapes it, as in the game, which
         // then does not load the mod (anvil#545 T7): its folder never exists.
         const PlaysetMod escaped = parse_mod_descriptor("name=\"e\"\npath=\"C:\\mods\\e\\\"\nsupported_version=\"1.37.*\"\n");
-        CHECK(escaped.name == "e" && generic(escaped.folder) == "C:/mods/e\"\nsupported_version=");
+        CHECK((escaped.name == "e" && generic(escaped.folder) == "C:/mods/e\"\nsupported_version="));
         CHECK(generic(parse_mod_descriptor("path=\"C:\\\\mods\\\\x\"").folder) == "C:/mods/x");
         CHECK(generic(parse_mod_descriptor("path=\"C:\\mods\\x\"").folder) == "C:/mods/x");  // other backslashes stay
     });
 
-    run("the playset: descriptors relative to the user folder; Workshop ids from the Workshop folder only", [] {
+    co_yield "the playset: descriptors relative to the user folder; Workshop ids from the Workshop folder only";
+    anvil_test::guarded([] {
         Playground g("playset");
         g.mod("local-a");
         g.mod("item", "123456");
@@ -227,41 +230,42 @@ int main() {
         g.enabled.push_back("mod/missing.mod");
         g.save();
         const Playset p = read_playset(g.user);
-        CHECK(p.found && p.error.empty() && p.mods.size() == 4);
-        CHECK(p.mods[0].descriptor == "mod/local-a.mod" && p.mods[0].folder == (g.user / "mod" / "local-a").lexically_normal());
+        CHECK((p.found && p.error.empty() && p.mods.size() == 4));
+        CHECK((p.mods[0].descriptor == "mod/local-a.mod" && p.mods[0].folder == (g.user / "mod" / "local-a").lexically_normal()));
         CHECK(p.mods[0].workshop_id.empty());
-        CHECK(p.mods[1].name == "item" && p.mods[1].workshop_id == "123456");
-        CHECK(p.mods[2].name == "Uploaded" && p.mods[2].workshop_id.empty());  // remote_file_id alone is no Workshop item
-        CHECK(p.mods[3].name == "missing.mod" && contains(p.mods[3].error, "cannot read the descriptor"));
+        CHECK((p.mods[1].name == "item" && p.mods[1].workshop_id == "123456"));
+        CHECK((p.mods[2].name == "Uploaded" && p.mods[2].workshop_id.empty()));  // remote_file_id alone is no Workshop item
+        CHECK((p.mods[3].name == "missing.mod" && contains(p.mods[3].error, "cannot read the descriptor")));
 
         // anvil.modset's folder (1.29): absolute and UTF-8, or why there is none.
         write(g.user / "mod" / "zipped.mod", "name=\"Zipped\"\narchive=\"mod/zipped.zip\"\n");
         g.enabled.push_back("mod/zipped.mod");
         g.save();
         Playset with_zip = read_playset(g.user);
-        CHECK(with_zip.mods.size() == 5 && with_zip.mods[4].zipped && !with_zip.mods[0].zipped);
+        CHECK((with_zip.mods.size() == 5 && with_zip.mods[4].zipped && !with_zip.mods[0].zipped));
         Modset modset(with_zip.mods, nullptr);
         const AnvilModsetService* svc = modset.service();
-        CHECK(svc->size == sizeof(AnvilModsetService) && ANVIL_MODSET_HAS(svc, folder));
+        CHECK((svc->size == sizeof(AnvilModsetService) && ANVIL_MODSET_HAS(svc, folder)));
         const char* folder = "x";
-        CHECK(svc->folder(0, &folder) == ANVIL_OK && folder != nullptr &&
+        CHECK((svc->folder(0, &folder) == ANVIL_OK && folder != nullptr &&
               fs::path(std::u8string(reinterpret_cast<const char8_t*>(folder))) ==
-                  (g.user / "mod" / "local-a").lexically_normal());
-        CHECK(svc->folder(3, &folder) == ANVIL_ERROR_NOT_FOUND && folder == nullptr);
-        CHECK(svc->folder(4, &folder) == ANVIL_ERROR_UNSUPPORTED && folder == nullptr);
-        CHECK(svc->folder(5, &folder) == ANVIL_ERROR_INVALID_ARGUMENT && svc->folder(0, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+                  (g.user / "mod" / "local-a").lexically_normal()));
+        CHECK((svc->folder(3, &folder) == ANVIL_ERROR_NOT_FOUND && folder == nullptr));
+        CHECK((svc->folder(4, &folder) == ANVIL_ERROR_UNSUPPORTED && folder == nullptr));
+        CHECK((svc->folder(5, &folder) == ANVIL_ERROR_INVALID_ARGUMENT && svc->folder(0, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT));
 
         write(g.user / "dlc_load.json", "{not json");
         const Playset broken = read_playset(g.user);
-        CHECK(broken.found && contains(broken.error, "dlc_load.json: ") && broken.mods.empty());
+        CHECK((broken.found && contains(broken.error, "dlc_load.json: ") && broken.mods.empty()));
         fs::remove(g.user / "dlc_load.json");
         const Playset none = read_playset(g.user);
-        CHECK(!none.found && none.error.empty() && none.mods.empty());
+        CHECK((!none.found && none.error.empty() && none.mods.empty()));
     });
 
-    run("the user folder: -userdir on the game's command line", [] {
+    co_yield "the user folder: -userdir on the game's command line";
+    anvil_test::guarded([] {
         const auto named = [](std::wstring_view line) { return user_dir_argument(line).value_or(fs::path()).wstring(); };
-        CHECK(named(L"eu4.exe") == L"" && named(L"\"C:\\Games\\eu4.exe\" -debug") == L"");
+        CHECK((named(L"eu4.exe") == L"" && named(L"\"C:\\Games\\eu4.exe\" -debug") == L""));
         CHECK(named(L"eu4.exe -userdir=C:/p/") == L"C:/p/");
         // As Node's spawn quotes an argument with a space (Etch), and the lab's bare ones.
         CHECK(named(L"\"C:\\My Games\\eu4.exe\" -continue=a.eu4 \"-userdir=C:/Jan Kowalski/p/\"") == L"C:/Jan Kowalski/p/");
@@ -277,7 +281,8 @@ int main() {
         CHECK(named(L"\"C:\\a -userdir=C:\\b\\eu4.exe\"") == L"");
     });
 
-    run("the user folder: a -userdir folder that does not exist yet is an empty playset (T2, #542)", [] {
+    co_yield "the user folder: a -userdir folder that does not exist yet is an empty playset (T2, #542)";
+    anvil_test::guarded([] {
         Playground g("userdir_missing");
         const fs::path game = g.root / "eu4";
         // userdir.txt names a folder with a playset: a -userdir start must not read it.
@@ -287,24 +292,25 @@ int main() {
         const fs::path fresh = g.root / "new-profile";
         const std::wstring line = L"eu4.exe -userdir=" + fresh.wstring() + L" -debug";
         const StartUserDir missing = start_user_dir(game, line);
-        CHECK(missing.from_argument && missing.dir == fresh);
-        CHECK(contains(missing.line, "does not exist yet") && contains(missing.line, "no plugins from mods"));
+        CHECK((missing.from_argument && missing.dir == fresh));
+        CHECK((contains(missing.line, "does not exist yet") && contains(missing.line, "no plugins from mods")));
         const Playset empty = read_playset(missing.dir);
-        CHECK(!empty.found && empty.mods.empty());
+        CHECK((!empty.found && empty.mods.empty()));
         fs::create_directories(fresh);
         const StartUserDir there = start_user_dir(game, line);
-        CHECK(there.dir == fresh && contains(there.line, "EU4's user folder from -userdir: "));
+        CHECK((there.dir == fresh && contains(there.line, "EU4's user folder from -userdir: ")));
         // Without -userdir: userdir.txt, and nothing to log.
         const StartUserDir plain = start_user_dir(game, L"eu4.exe -debug");
-        CHECK(!plain.from_argument && plain.dir == fs::path(widen(generic(other))) && plain.line.empty());
+        CHECK((!plain.from_argument && plain.dir == fs::path(widen(generic(other))) && plain.line.empty()));
         CHECK(read_playset(plain.dir).found);
     });
 
-    run("the user folder: userdir.txt names it, otherwise Documents", [] {
+    co_yield "the user folder: userdir.txt names it, otherwise Documents";
+    anvil_test::guarded([] {
         Playground g("userdir");
         const fs::path game = g.root / "eu4";
         const fs::path documents = eu4_user_dir(game);
-        CHECK(documents.filename() == L"Europa Universalis IV" && documents.parent_path().filename() == L"Paradox Interactive");
+        CHECK((documents.filename() == L"Europa Universalis IV" && documents.parent_path().filename() == L"Paradox Interactive"));
         write(game / "userdir.txt", "");  // the game ships an empty one
         CHECK(eu4_user_dir(game) == documents);
         write(game / "userdir.txt", "  " + generic(g.user) + "\r\n");
@@ -316,7 +322,8 @@ int main() {
         CHECK(eu4_user_dir(game) == documents.parent_path() / L"Europa Universalis IV GOG");
     });
 
-    run("the folder hash: sorted path, size and file hash lines, the same on every machine", [] {
+    co_yield "the folder hash: sorted path, size and file hash lines, the same on every machine";
+    anvil_test::guarded([] {
         Playground g("hash");
         const fs::path folder = g.root / "h";
         write(folder / "plugin.toml", "a");
@@ -324,8 +331,8 @@ int main() {
         fs::create_directories(folder / "empty");
         const FolderHash h = hash_plugin_folder(folder);
         // Computed independently: SHA-256 of "plugin.toml\0" "1\0" sha("a") "\n" "sub/b.dll\0" "2\0" sha("bc") "\n".
-        CHECK(h.error.empty() && h.sha256 == "b44c904cb3c2ae17fbf90e0e0f0a04d837ce3a4a9ae008bd74f50e6a2700a2c2");
-        CHECK(h.files.size() == 2 && h.files[1].relative == "sub/b.dll" && h.files[1].size == 2 && h.bytes == 3);
+        CHECK((h.error.empty() && h.sha256 == "b44c904cb3c2ae17fbf90e0e0f0a04d837ce3a4a9ae008bd74f50e6a2700a2c2"));
+        CHECK((h.files.size() == 2 && h.files[1].relative == "sub/b.dll" && h.files[1].size == 2 && h.bytes == 3));
         CHECK(h.files[0].sha256 == "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb");
         CHECK(short_hash(h.sha256) == "b44c904c…");
 
@@ -343,12 +350,13 @@ int main() {
         fs::create_directories(g.root / "outside");
         CHECK(make_junction(folder / "link", g.root / "outside"));
         const FolderHash linked = hash_plugin_folder(folder);
-        CHECK(linked.sha256.empty() && contains(linked.error, "link is a link"));
+        CHECK((linked.sha256.empty() && contains(linked.error, "link is a link")));
         RemoveDirectoryW((folder / "link").c_str());
         CHECK(contains(hash_plugin_folder(g.root / "none").error, "is not a folder"));
     });
 
-    run("the folder hash with locks: the files cannot be written or deleted until released", [] {
+    co_yield "the folder hash with locks: the files cannot be written or deleted until released";
+    anvil_test::guarded([] {
         Playground g("locks");
         const fs::path folder = g.root / "h";
         write(folder / "x.dll", "MZ");
@@ -373,13 +381,14 @@ int main() {
         CHECK(DeleteFileW((folder / "x.dll").c_str()));
     });
 
-    run("trust.toml: strict schema, written by id and read back", [] {
+    co_yield "trust.toml: strict schema, written by id and read back";
+    anvil_test::guarded([] {
         const std::string hash(64, 'a');
         const std::string entry = "[[plugin]]\nid = \"hello\"\nversion = \"1.0.0\"\nmod = \"mod/ugc_1.mod\"\nmod_name = \"Hello\"\n"
                                   "workshop_id = \"1\"\nhash = \"" + hash + "\"\napproved = 2026-10-20T18:05:11Z\n";
         const TrustFile ok = parse_trust_text("# comment\n" + entry);
-        CHECK(ok.error.empty() && ok.entries.size() == 1 && ok.find("hello") != nullptr);
-        CHECK(ok.entries[0].approved == "2026-10-20T18:05:11Z" && ok.entries[0].workshop_id == "1" && ok.entries[0].line == 2);
+        CHECK((ok.error.empty() && ok.entries.size() == 1 && ok.find("hello") != nullptr));
+        CHECK((ok.entries[0].approved == "2026-10-20T18:05:11Z" && ok.entries[0].workshop_id == "1" && ok.entries[0].line == 2));
         CHECK(parse_trust_text("").error.empty());
         CHECK(parse_trust_text("other = 1\n").error == "unknown key 'other'");
         CHECK(parse_trust_text(entry + "extra = 1\n").error == "unknown key 'extra'");
@@ -396,84 +405,86 @@ int main() {
         TrustEntry b{"b-two", "2.0.0", "mod/b.mod", "B \"quoted\"", "", std::string(64, 'b'), "2026-10-20T00:00:00Z"};
         TrustEntry a{"a-one", "1.0.0", "mod/ugc_5.mod", "A", "5", std::string(64, 'c'), "2026-10-19T23:59:59Z"};
         const std::string text = trust_text({b, a});
-        CHECK(text.starts_with("# Plugins from mods") && text.find("a-one") < text.find("b-two"));
+        CHECK((text.starts_with("# Plugins from mods") && text.find("a-one") < text.find("b-two")));
         const TrustFile back = parse_trust_text(text);
-        CHECK(back.error.empty() && back.entries.size() == 2 && back.entries[1].mod_name == "B \"quoted\"");
-        CHECK(utc_now().size() == 20 && utc_now().back() == 'Z');
+        CHECK((back.error.empty() && back.entries.size() == 2 && back.entries[1].mod_name == "B \"quoted\""));
+        CHECK((utc_now().size() == 20 && utc_now().back() == 'Z'));
 
         Playground g("trust");
         const fs::path file = g.anvil / "trust.toml";
         std::string error;
-        CHECK(write_trust(file, {a}, error) && read_trust(file).entries.size() == 1);
+        CHECK((write_trust(file, {a}, error) && read_trust(file).entries.size() == 1));
         write(file, "broken = [");
-        CHECK(!write_trust(file, {a}, error) && contains(error, "does not parse") && read(file) == "broken = [");
-        CHECK(!read_trust(file).error.empty() && read_trust(file).found);
+        CHECK((!write_trust(file, {a}, error) && contains(error, "does not parse") && read(file) == "broken = ["));
+        CHECK((!read_trust(file).error.empty() && read_trust(file).found));
         CHECK(!read_trust(g.anvil / "none.toml").found);
     });
 
-    run("decisions: pending, approved from the approved copy, an update keeps the approved copy", [] {
+    co_yield "decisions: pending, approved from the approved copy, an update keeps the approved copy";
+    anvil_test::guarded([] {
         Playground g("decide");
         const fs::path mod = g.mod("Hello Mod", "111");
         Playground::plugin(mod, "hello", "1.0.0", "MZ v1");
 
         ModDiscovery d = g.discover();
-        CHECK(d.warnings.empty() && d.plugins.size() == 1);
+        CHECK((d.warnings.empty() && d.plugins.size() == 1));
         const ModPlugin* p = find(d, "hello", "Hello Mod");
-        CHECK(p != nullptr && p->state == ModPluginState::Pending && !p->loads() && contains(p->reason, "waiting for approval"));
-        CHECK(p->mod.workshop_id == "111" && p->manifest && p->hash.size() == 64 && p->problem.empty());
+        CHECK((p != nullptr && p->state == ModPluginState::Pending && !p->loads() && contains(p->reason, "waiting for approval")));
+        CHECK((p->mod.workshop_id == "111" && p->manifest && p->hash.size() == 64 && p->problem.empty()));
 
         CHECK(approve(g, "hello", "Hello Mod"));
         const TrustFile trust = read_trust(g.anvil / "trust.toml");
-        CHECK(trust.entries.size() == 1 && trust.entries[0].mod == "mod/ugc_111.mod" && trust.entries[0].workshop_id == "111");
-        CHECK(trust.entries[0].mod_name == "Hello Mod" && trust.entries[0].version == "1.0.0" && trust.entries[0].hash == p->hash);
+        CHECK((trust.entries.size() == 1 && trust.entries[0].mod == "mod/ugc_111.mod" && trust.entries[0].workshop_id == "111"));
+        CHECK((trust.entries[0].mod_name == "Hello Mod" && trust.entries[0].version == "1.0.0" && trust.entries[0].hash == p->hash));
         const fs::path copy = approved_copy(g.anvil, "hello", p->hash);
-        CHECK(read(copy / "hello.dll") == "MZ v1" && hash_plugin_folder(copy).sha256 == p->hash);
+        CHECK((read(copy / "hello.dll") == "MZ v1" && hash_plugin_folder(copy).sha256 == p->hash));
 
         d = g.discover();
         p = find(d, "hello", "Hello Mod");
-        CHECK(p->state == ModPluginState::Approved && p->loads() && p->load_folder == copy && !p->copy_missing && p->bound);
-        CHECK(contains(p->reason, "approved on ") && state_name(p->state) == std::string("approved"));
+        CHECK((p->state == ModPluginState::Approved && p->loads() && p->load_folder == copy && !p->copy_missing && p->bound));
+        CHECK((contains(p->reason, "approved on ") && state_name(p->state) == std::string("approved")));
 
         // Steam updates the mod: the new hash waits, the approved copy loads.
         const std::string approved_hash = p->hash;
         Playground::plugin(mod, "hello", "1.1.0", "MZ v2");
         d = g.discover();
         p = find(d, "hello", "Hello Mod");
-        CHECK(p->state == ModPluginState::UpdatePending && p->loads() && p->load_folder == copy);
-        CHECK(contains(p->reason, "version 1.1.0") && contains(p->reason, "the approved 1.0.0 loads until then"));
+        CHECK((p->state == ModPluginState::UpdatePending && p->loads() && p->load_folder == copy));
+        CHECK((contains(p->reason, "version 1.1.0") && contains(p->reason, "the approved 1.0.0 loads until then")));
 
         // Approving the update while the old copy runs keeps that copy (in use) and adds the new one.
         CHECK(approve(g, "hello", "Hello Mod", approved_hash));
         d = g.discover();
         p = find(d, "hello", "Hello Mod");
-        CHECK(p->state == ModPluginState::Approved && p->hash != approved_hash && fs::exists(copy));
+        CHECK((p->state == ModPluginState::Approved && p->hash != approved_hash && fs::exists(copy)));
         // The next start prunes the copies trust.toml no longer names.
         prune_as_a_start(g);
-        CHECK(!fs::exists(copy) && fs::exists(approved_copy(g.anvil, "hello", p->hash)));
+        CHECK((!fs::exists(copy) && fs::exists(approved_copy(g.anvil, "hello", p->hash))));
 
         // An update whose approved copy is gone just waits.
         Playground::plugin(mod, "hello", "1.2.0", "MZ v3");
         remove_tree(approved_copy(g.anvil, "hello", p->hash));
         d = g.discover();
         p = find(d, "hello", "Hello Mod");
-        CHECK(p->state == ModPluginState::Pending && contains(p->reason, "approved copy is missing"));
+        CHECK((p->state == ModPluginState::Pending && contains(p->reason, "approved copy is missing")));
     });
 
-    run("decisions: a missing copy of an approved hash is made; a damaged one is replaced on approval", [] {
+    co_yield "decisions: a missing copy of an approved hash is made; a damaged one is replaced on approval";
+    anvil_test::guarded([] {
         Playground g("copy");
         const fs::path mod = g.mod("local-mod");
         Playground::plugin(mod, "tool");
         CHECK(approve(g, "tool", "local-mod"));
         ModDiscovery d = g.discover();
         const ModPlugin* p = find(d, "tool", "local-mod");
-        CHECK(p->mod.workshop_id.empty() && read_trust(g.anvil / "trust.toml").entries[0].workshop_id.empty());
+        CHECK((p->mod.workshop_id.empty() && read_trust(g.anvil / "trust.toml").entries[0].workshop_id.empty()));
         remove_tree(p->load_folder);
         d = g.discover();
         p = find(d, "tool", "local-mod");
-        CHECK(p->state == ModPluginState::Approved && p->copy_missing);
+        CHECK((p->state == ModPluginState::Approved && p->copy_missing));
         std::string error;
-        CHECK(copy_approved(g.anvil, p->id, p->folder, p->approval->hash, error) &&
-              hash_plugin_folder(p->load_folder).sha256 == p->hash);
+        CHECK((copy_approved(g.anvil, p->id, p->folder, p->approval->hash, error) &&
+              hash_plugin_folder(p->load_folder).sha256 == p->hash));
 
         write(p->load_folder / "tool.dll", "tampered");
         CHECK(hash_plugin_folder(p->load_folder).sha256 != p->hash);
@@ -482,10 +493,11 @@ int main() {
 
         // The mod's files changed after they were shown: no approval.
         Playground::plugin(mod, "tool", "1.0.1");
-        CHECK(!approve_mod_plugin(g.anvil, *p, p->hash, "", error) && contains(error, "files changed"));
+        CHECK((!approve_mod_plugin(g.anvil, *p, p->hash, "", error) && contains(error, "files changed")));
     });
 
-    run("decisions: two mods with one id load neither, until the player approves one", [] {
+    co_yield "decisions: two mods with one id load neither, until the player approves one";
+    anvil_test::guarded([] {
         Playground g("conflict");
         const fs::path a = g.mod("Mod A", "1");
         const fs::path b = g.mod("Mod B");
@@ -494,15 +506,15 @@ int main() {
         ModDiscovery d = g.discover();
         const ModPlugin* pa = find(d, "shared", "Mod A");
         const ModPlugin* pb = find(d, "shared", "Mod B");
-        CHECK(pa->state == ModPluginState::Conflict && pb->state == ModPluginState::Conflict);
-        CHECK(contains(pa->reason, "2 enabled mods have a plugin 'shared' ('Mod A', 'Mod B')") && contains(pa->reason, "none loads"));
-        CHECK(pa->others == std::vector<std::string>{"Mod B"} && pb->others == std::vector<std::string>{"Mod A"});
+        CHECK((pa->state == ModPluginState::Conflict && pb->state == ModPluginState::Conflict));
+        CHECK((contains(pa->reason, "2 enabled mods have a plugin 'shared' ('Mod A', 'Mod B')") && contains(pa->reason, "none loads")));
+        CHECK((pa->others == std::vector<std::string>{"Mod B"} && pb->others == std::vector<std::string>{"Mod A"}));
 
         CHECK(approve(g, "shared", "Mod B"));
         d = g.discover();
         pa = find(d, "shared", "Mod A");
         pb = find(d, "shared", "Mod B");
-        CHECK(pb->state == ModPluginState::Approved && pa->state == ModPluginState::Conflict);
+        CHECK((pb->state == ModPluginState::Approved && pa->state == ModPluginState::Conflict));
         CHECK(contains(pa->reason, "mod 'Mod B' has this plugin too and is approved for it"));
 
         // Approving the other one moves the binding.
@@ -516,11 +528,12 @@ int main() {
         g.enabled = {"mod/Mod B.mod"};
         g.save();
         d = g.discover();
-        CHECK(d.plugins.size() == 1 && d.plugins[0].state == ModPluginState::Pending);
+        CHECK((d.plugins.size() == 1 && d.plugins[0].state == ModPluginState::Pending));
         CHECK(contains(d.plugins[0].reason, "approved for another mod ('Mod A')"));
     });
 
-    run("decisions: a local plugin shadows every mod with its id; bad folders are invalid", [] {
+    co_yield "decisions: a local plugin shadows every mod with its id; bad folders are invalid";
+    anvil_test::guarded([] {
         Playground g("shadow");
         const fs::path a = g.mod("Mod A", "7");
         Playground::plugin(a, "anvil-overlay");
@@ -537,14 +550,15 @@ int main() {
         CHECK(contains(find(d, "anvil-overlay", "Mod A")->reason, "local plugin"));
         CHECK(find(d, "Bad_Name", "Mod A")->state == ModPluginState::Invalid);
         CHECK(contains(find(d, "renamed", "Mod A")->reason, "plugin.toml has id 'other-id'"));
-        CHECK(find(d, "broken", "Mod A")->state == ModPluginState::Invalid && contains(find(d, "broken", "Mod A")->reason, "plugin.toml: "));
+        CHECK((find(d, "broken", "Mod A")->state == ModPluginState::Invalid && contains(find(d, "broken", "Mod A")->reason, "plugin.toml: ")));
         CHECK(contains(find(d, "no-entry", "Mod A")->reason, "entry no-entry.dll not found"));
         std::string error;
         CHECK(!approve_mod_plugin(g.anvil, *find(d, "broken", "Mod A"), find(d, "broken", "Mod A")->hash, "", error));
         CHECK(contains(error, "cannot be approved"));
     });
 
-    run("decisions: a mod cannot supply 'anvil' or a standard plugin's id, also without the local copy", [] {
+    co_yield "decisions: a mod cannot supply 'anvil' or a standard plugin's id, also without the local copy";
+    anvil_test::guarded([] {
         Playground g("withheld");
         const fs::path a = g.mod("Mod A", "7");
         Playground::plugin(a, "anvil-game");
@@ -553,10 +567,10 @@ int main() {
         CHECK(d.plugins.size() == 2);
         const ModPlugin* game = find(d, "anvil-game", "Mod A");
         const ModPlugin* core = find(d, "anvil", "Mod A");
-        CHECK(game != nullptr && game->state == ModPluginState::Invalid &&
-              contains(game->reason, "one of Anvil's standard plugins"));
-        CHECK(core != nullptr && core->state == ModPluginState::Invalid && contains(core->reason, "reserved"));
-        CHECK(!approve(g, "anvil-game", "Mod A") && !approve(g, "anvil", "Mod A"));
+        CHECK((game != nullptr && game->state == ModPluginState::Invalid &&
+              contains(game->reason, "one of Anvil's standard plugins")));
+        CHECK((core != nullptr && core->state == ModPluginState::Invalid && contains(core->reason, "reserved")));
+        CHECK((!approve(g, "anvil-game", "Mod A") && !approve(g, "anvil", "Mod A")));
         // An approval written by hand does not make it loadable.
         if (game != nullptr) {
             write(g.anvil / "trust.toml", "[[plugin]]\nid = \"anvil-game\"\nversion = \"1.0.0\"\nmod = \"" +
@@ -564,69 +578,73 @@ int main() {
                                               game->hash + "\"\napproved = 2026-12-03T00:00:00Z\n");
         }
         d = g.discover();
-        CHECK(d.warnings.empty() && find(d, "anvil-game", "Mod A")->state == ModPluginState::Invalid &&
-              find(d, "anvil-game", "Mod A")->load_folder.empty());
+        CHECK((d.warnings.empty() && find(d, "anvil-game", "Mod A")->state == ModPluginState::Invalid &&
+              find(d, "anvil-game", "Mod A")->load_folder.empty()));
         // With the local copy there, the mod's is shadowed, as before.
         d = g.discover({"anvil-game"});
         CHECK(find(d, "anvil-game", "Mod A")->state == ModPluginState::Shadowed);
     });
 
-    run("decisions: a broken update keeps the approved copy; a broken trust.toml approves nothing", [] {
+    co_yield "decisions: a broken update keeps the approved copy; a broken trust.toml approves nothing";
+    anvil_test::guarded([] {
         Playground g("broken-update");
         const fs::path mod = g.mod("M");
         Playground::plugin(mod, "p");
         CHECK(approve(g, "p", "M"));
         write(mod / "anvil" / "p" / "plugin.toml", "id = ");
         ModDiscovery d = g.discover();
-        CHECK(d.plugins[0].state == ModPluginState::UpdatePending && contains(d.plugins[0].reason, "cannot be approved"));
+        CHECK((d.plugins[0].state == ModPluginState::UpdatePending && contains(d.plugins[0].reason, "cannot be approved")));
 
         const std::string trust = read(g.anvil / "trust.toml");
         write(g.anvil / "trust.toml", trust + "oops");
         d = g.discover();
-        CHECK(d.warnings.size() == 1 && contains(d.warnings[0], "trust.toml does not parse"));
+        CHECK((d.warnings.size() == 1 && contains(d.warnings[0], "trust.toml does not parse")));
         CHECK(d.plugins[0].state == ModPluginState::Invalid);
         const fs::path copies = g.anvil / "data" / "anvil" / "approved" / "p";
         prune_as_a_start(g);  // nothing goes while the file is broken
         CHECK(!fs::is_empty(copies));
         std::string error;
-        CHECK(!revoke_mod_plugin(g.anvil, "p", "", error) && contains(error, "does not parse"));
+        CHECK((!revoke_mod_plugin(g.anvil, "p", "", error) && contains(error, "does not parse")));
         write(g.anvil / "trust.toml", trust);
     });
 
-    run("revoking: the approval and its copies go, except the copy in use", [] {
+    co_yield "revoking: the approval and its copies go, except the copy in use";
+    anvil_test::guarded([] {
         Playground g("revoke");
         const fs::path mod = g.mod("M");
         Playground::plugin(mod, "p");
         Playground::plugin(mod, "q");
-        CHECK(approve(g, "p", "M") && approve(g, "q", "M"));
+        CHECK((approve(g, "p", "M") && approve(g, "q", "M")));
         ModDiscovery d = g.discover();
         const std::string hash_p = find(d, "p", "M")->hash;
         std::string error;
         CHECK(revoke_mod_plugin(g.anvil, "p", hash_p, error));
-        CHECK(read_trust(g.anvil / "trust.toml").find("p") == nullptr && read_trust(g.anvil / "trust.toml").find("q") != nullptr);
+        CHECK((read_trust(g.anvil / "trust.toml").find("p") == nullptr && read_trust(g.anvil / "trust.toml").find("q") != nullptr));
         CHECK(fs::exists(approved_copy(g.anvil, "p", hash_p)));
         d = g.discover();
-        CHECK(find(d, "p", "M")->state == ModPluginState::Pending && find(d, "q", "M")->state == ModPluginState::Approved);
+        CHECK((find(d, "p", "M")->state == ModPluginState::Pending && find(d, "q", "M")->state == ModPluginState::Approved));
         prune_as_a_start(g);
         CHECK(!fs::exists(g.anvil / "data" / "anvil" / "approved" / "p"));
         CHECK(fs::exists(approved_copy(g.anvil, "q", find(d, "q", "M")->hash)));
         CHECK(revoke_mod_plugin(g.anvil, "never-approved", "", error));
-        CHECK(revoke_mod_plugin(g.anvil, "q", "", error) && !fs::exists(g.anvil / "data" / "anvil" / "approved" / "q"));
+        CHECK((revoke_mod_plugin(g.anvil, "q", "", error) && !fs::exists(g.anvil / "data" / "anvil" / "approved" / "q")));
     });
 
-    run("mods that cannot be read are warnings; zipped mods are not", [] {
+    co_yield "mods that cannot be read are warnings; zipped mods are not";
+    anvil_test::guarded([] {
         Playground g("warnings");
         g.enabled = {"mod/missing.mod", "mod/zipped.mod"};
         write(g.user / "mod" / "zipped.mod", "name=\"Z\"\narchive=\"z.zip\"\n");
         g.save();
         ModDiscovery d = g.discover();
-        CHECK(d.warnings.size() == 1 && contains(d.warnings[0], "mod mod/missing.mod: cannot read the descriptor"));
+        CHECK((d.warnings.size() == 1 && contains(d.warnings[0], "mod mod/missing.mod: cannot read the descriptor")));
         write(g.user / "dlc_load.json", "{");
         d = g.discover();
-        CHECK(d.warnings.size() == 1 && contains(d.warnings[0], "no plugins from mods are loaded"));
+        CHECK((d.warnings.size() == 1 && contains(d.warnings[0], "no plugins from mods are loaded")));
     });
 
-    run("the team's list: approves a listed pending plugin with by = \"list\", nothing else", [] {
+    co_yield "the team's list: approves a listed pending plugin with by = \"list\", nothing else";
+    anvil_test::guarded([] {
         Playground g("list_approves");
         const fs::path mod = g.mod("M", "111");
         Playground::plugin(mod, "listed");
@@ -634,11 +652,11 @@ int main() {
         ModDiscovery d = g.discover();
         const std::string hash = find(d, "listed", "M")->hash;
         const ListApprovalRun run = list_run(g, list_of("listed", {hash}));
-        CHECK(run.error.empty() && run.failed.empty() && run.approved.size() == 1);
-        CHECK(run.approved[0].id == "listed" && run.approved[0].version == "1.0.0" && run.approved[0].mod_name == "M");
+        CHECK((run.error.empty() && run.failed.empty() && run.approved.size() == 1));
+        CHECK((run.approved[0].id == "listed" && run.approved[0].version == "1.0.0" && run.approved[0].mod_name == "M"));
         CHECK(contains(list_approval_line(run.approved[0]), "the team's list approved listed 1.0.0 from mod 'M'"));
         const TrustFile trust = read_trust(g.anvil / "trust.toml");
-        CHECK(trust.find("listed") != nullptr && trust.find("listed")->by == "list" && trust.find("other") == nullptr);
+        CHECK((trust.find("listed") != nullptr && trust.find("listed")->by == "list" && trust.find("other") == nullptr));
         CHECK(contains(read(g.anvil / "trust.toml"), "by = \"list\""));
         CHECK(fs::exists(approved_copy(g.anvil, "listed", hash)));
         d = g.discover();
@@ -647,7 +665,8 @@ int main() {
         CHECK(list_run(g, list_of("listed", {hash})).approved.empty());
     });
 
-    run("the team's list: an update in the bound mod, also over the player's approval", [] {
+    co_yield "the team's list: an update in the bound mod, also over the player's approval";
+    anvil_test::guarded([] {
         Playground g("list_update");
         const fs::path mod = g.mod("M");
         Playground::plugin(mod, "p", "1.0.0", "MZ one");
@@ -657,14 +676,15 @@ int main() {
         ModDiscovery d = g.discover();
         CHECK(find(d, "p", "M")->state == ModPluginState::UpdatePending);
         const ListApprovalRun run = list_run(g, list_of("p", {find(d, "p", "M")->hash}));
-        CHECK(run.approved.size() == 1 && run.approved[0].version == "1.1.0");
+        CHECK((run.approved.size() == 1 && run.approved[0].version == "1.1.0"));
         CHECK(read_trust(g.anvil / "trust.toml").find("p")->by == "list");
         // The player's approval of a later version records the player.
         Playground::plugin(mod, "p", "1.2.0", "MZ three");
-        CHECK(approve(g, "p", "M") && read_trust(g.anvil / "trust.toml").find("p")->by.empty());
+        CHECK((approve(g, "p", "M") && read_trust(g.anvil / "trust.toml").find("p")->by.empty()));
     });
 
-    run("the team's list: never withdrawn, blocked, unlisted, shadowed, conflicting, invalid or rebound", [] {
+    co_yield "the team's list: never withdrawn, blocked, unlisted, shadowed, conflicting, invalid or rebound";
+    anvil_test::guarded([] {
         Playground g("list_skips");
         const fs::path a = g.mod("A");
         const fs::path b = g.mod("B");
@@ -689,9 +709,9 @@ int main() {
         CHECK(skip("harmful", "A") == ListSkip::Blocked);
         CHECK(skip("unlisted", "A") == ListSkip::NotListed);
         CHECK(skip("shadow", "A") == ListSkip::NotEligible);
-        CHECK(skip("twice", "A") == ListSkip::NotEligible && skip("twice", "B") == ListSkip::NotEligible);
+        CHECK((skip("twice", "A") == ListSkip::NotEligible && skip("twice", "B") == ListSkip::NotEligible));
         CHECK(skip("broken", "A") == ListSkip::NotEligible);
-        CHECK(list_run(g, list, {"shadow"}).approved.empty() && !fs::exists(g.anvil / "trust.toml"));
+        CHECK((list_run(g, list, {"shadow"}).approved.empty() && !fs::exists(g.anvil / "trust.toml")));
         // An id the player bound to another mod is never rebound.
         Playground h("list_rebind");
         const fs::path m1 = h.mod("M1");
@@ -703,14 +723,15 @@ int main() {
         h.save();
         const ModDiscovery e = h.discover();
         const ModPlugin* p = find(e, "p", "M2");
-        CHECK(p != nullptr && p->state == ModPluginState::Pending);
+        CHECK((p != nullptr && p->state == ModPluginState::Pending));
         const TrustFile trust = read_trust(h.anvil / "trust.toml");
         CHECK(list_skip(*p, binding_in(trust, "p"), list_of("p", {other}), none) == ListSkip::BoundElsewhere);
         CHECK(list_run(h, list_of("p", {other})).approved.empty());
         CHECK(skip_name(ListSkip::BoundElsewhere) == std::string("bound-elsewhere"));
     });
 
-    run("list-declined.toml: a revocation by the player keeps the list away from that mod until a hand approval", [] {
+    co_yield "list-declined.toml: a revocation by the player keeps the list away from that mod until a hand approval";
+    anvil_test::guarded([] {
         Playground g("list_declined");
         const fs::path mod = g.mod("M", "222");
         const std::string hash = hash_plugin_folder(Playground::plugin(mod, "p")).sha256;
@@ -735,17 +756,18 @@ int main() {
         CHECK(revoke_mod_plugin(g.anvil, "p", "", error));
         write(list_declined_path(g.anvil), "[[plugin]]\nid = 3\n");
         const ListApprovalRun broken = list_run(g, list);
-        CHECK(broken.approved.empty() && contains(broken.error, "list-declined.toml does not parse"));
-        CHECK(!revoke_mod_plugin(g.anvil, "p", "", error, "mod/ugc_222.mod") && contains(error, "does not parse"));
+        CHECK((broken.approved.empty() && contains(broken.error, "list-declined.toml does not parse")));
+        CHECK((!revoke_mod_plugin(g.anvil, "p", "", error, "mod/ugc_222.mod") && contains(error, "does not parse")));
         CHECK(approve(g, "p", "M"));
         CHECK(read(list_declined_path(g.anvil)) == "[[plugin]]\nid = 3\n");  // left alone
     });
 
-    run("list-declined.toml: its format", [] {
+    co_yield "list-declined.toml: its format";
+    anvil_test::guarded([] {
         const ListDeclinedFile empty = parse_list_declined("");
-        CHECK(empty.error.empty() && empty.entries.empty());
+        CHECK((empty.error.empty() && empty.entries.empty()));
         const ListDeclinedFile two = parse_list_declined(list_declined_text({{"b", "mod/x.mod"}, {"a", "mod/ugc_1.mod"}}));
-        CHECK(two.error.empty() && two.entries.size() == 2 && two.entries[0].id == "a" && two.holds("b", "mod/x.mod"));
+        CHECK((two.error.empty() && two.entries.size() == 2 && two.entries[0].id == "a" && two.holds("b", "mod/x.mod")));
         CHECK(!two.holds("b", "mod/ugc_1.mod"));
         CHECK(contains(parse_list_declined("[[plugin]]\nid = \"a\"\n").error, "missing key 'mod'"));
         CHECK(contains(parse_list_declined("[[plugin]]\nid = \"A_\"\nmod = \"m\"\n").error, "not a plugin id"));
@@ -755,7 +777,8 @@ int main() {
     });
 
     // ADR 0016 A2 and A5: what a copy that may hold writes into trust.toml's [[held]].
-    run("holds: a harmful mark holds an approved hash or a local plugin; a cleared one lifts; an unused one goes", [] {
+    co_yield "holds: a harmful mark holds an approved hash or a local plugin; a cleared one lifts; an unused one goes";
+    anvil_test::guarded([] {
         const std::string bad(64, 'b'), worse(64, 'w'), fine(64, 'f'), gone(64, '0'), cleared(64, 'c'), other(64, 'e');
         trusted::List list;
         list.blocked.push_back({"eu4", "free-ducats", bad, "", "2026-12-05", "sends the save to a server", std::nullopt});
@@ -774,10 +797,10 @@ int main() {
                                                      {"hello", "1.0.0", fine, "Hello"},
                                                      {"unhashed", "", "", ""}};
         const HoldsPlan plan = plan_holds(holds, holding, {other}, marks, "2026-12-07T18:05:11Z");
-        CHECK(plan.changed() && plan.added.size() == 2 && plan.lifted.size() == 1 && plan.dropped.size() == 1);
-        CHECK(plan.added[0].hold.id == "free-ducats" && plan.added[0].hold.why == "blocked" &&
-              plan.added[0].hold.since == "2026-12-07T18:05:11Z" && plan.added[0].hold.holds());
-        CHECK(plan.lifted[0].hold.id == "mistaken" && plan.lifted[0].cleared->reason == "a false report");
+        CHECK((plan.changed() && plan.added.size() == 2 && plan.lifted.size() == 1 && plan.dropped.size() == 1));
+        CHECK((plan.added[0].hold.id == "free-ducats" && plan.added[0].hold.why == "blocked" &&
+              plan.added[0].hold.since == "2026-12-07T18:05:11Z" && plan.added[0].hold.holds()));
+        CHECK((plan.lifted[0].hold.id == "mistaken" && plan.lifted[0].cleared->reason == "a false report"));
         CHECK(plan.dropped[0].id == "left");
         // Kept: another approval's hash, and a hold whose local plugin could not be hashed.
         CHECK(plan.holds.size() == 4);
@@ -797,13 +820,14 @@ int main() {
             if (h.id == "free-ducats") h.overruled = "2026-12-08T09:12:40Z";
         }
         const HoldsPlan second = plan_holds(again, holding, {other}, marks, "2026-12-08T10:00:00Z");
-        CHECK(!second.changed() && second.holds.size() == again.size());
+        CHECK((!second.changed() && second.holds.size() == again.size()));
         // A copy that marks nothing (an older built-in one) lifts nothing it does not clear.
         const HoldsPlan quiet = plan_holds(again, holding, {other}, HoldMarks{}, "2026-12-08T10:00:00Z");
         CHECK(!quiet.changed());
     });
 
-    run("holds: trust.toml gets them with its approvals untouched; Load it anyway and Stop loading it", [] {
+    co_yield "holds: trust.toml gets them with its approvals untouched; Load it anyway and Stop loading it";
+    anvil_test::guarded([] {
         Playground g("holds");
         const fs::path file = g.anvil / "trust.toml";
         const std::string bad(64, 'b');
@@ -815,30 +839,79 @@ int main() {
         HoldsPlan plan;
         CHECK(update_holds(file, {{"free-ducats", "1.0.2", bad, "Free Ducats"}}, marks_of(list), plan, error));
         TrustFile back = read_trust(file);
-        CHECK(plan.added.size() == 1 && back.error.empty() && back.entries.size() == 1 && back.holds.size() == 1);
-        CHECK(back.hold(bad) != nullptr && back.hold(bad)->holds() && back.hold(bad)->why == "blocked");
+        CHECK((plan.added.size() == 1 && back.error.empty() && back.entries.size() == 1 && back.holds.size() == 1));
+        CHECK((back.hold(bad) != nullptr && back.hold(bad)->holds() && back.hold(bad)->why == "blocked"));
         const std::string written = read(file);
         CHECK(update_holds(file, {{"free-ducats", "1.0.2", bad, "Free Ducats"}}, marks_of(list), plan, error));
-        CHECK(!plan.changed() && read(file) == written);  // nothing to write
+        CHECK((!plan.changed() && read(file) == written));  // nothing to write
 
         CHECK(set_overruled(file, {"free-ducats", bad, "blocked", true}, error));
         back = read_trust(file);
-        CHECK(!back.hold(bad)->holds() && back.hold(bad)->overruled.size() == 20 && back.entries.size() == 1);
-        CHECK(set_overruled(file, {"free-ducats", bad, "blocked", false}, error) && read_trust(file).hold(bad)->holds());
+        CHECK((!back.hold(bad)->holds() && back.hold(bad)->overruled.size() == 20 && back.entries.size() == 1));
+        CHECK((set_overruled(file, {"free-ducats", bad, "blocked", false}, error) && read_trust(file).hold(bad)->holds()));
         // An approval by hand of a harmful hash that waits writes the hold overruled.
         const std::string other(64, 'd');
         CHECK(set_overruled(file, {"other", other, "withdrawn", true}, error));
         back = read_trust(file);
-        CHECK(back.holds.size() == 2 && back.hold(other)->why == "withdrawn" && !back.hold(other)->holds());
-        CHECK(set_overruled(file, {"none", std::string(64, 'e'), "blocked", false}, error) && read_trust(file).holds.size() == 2);
+        CHECK((back.holds.size() == 2 && back.hold(other)->why == "withdrawn" && !back.hold(other)->holds()));
+        CHECK((set_overruled(file, {"none", std::string(64, 'e'), "blocked", false}, error) && read_trust(file).holds.size() == 2));
 
         // A file that does not parse is never written.
         write(file, "broken = [");
         CHECK(!update_holds(file, {{"free-ducats", "1.0.2", bad, ""}}, marks_of(list), plan, error));
-        CHECK(contains(error, "does not parse") && read(file) == "broken = [");
-        CHECK(!set_overruled(file, {"free-ducats", bad, "blocked", true}, error) && read(file) == "broken = [");
+        CHECK((contains(error, "does not parse") && read(file) == "broken = ["));
+        CHECK((!set_overruled(file, {"free-ducats", bad, "blocked", true}, error) && read(file) == "broken = ["));
     });
-
-    std::printf("%d checks, %d failed\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    co_return 0;
 }
+
+ANVIL_SEQUENCE(main_steps, main_sequence(),
+    "dlc_load.json: enabled_mods in order; other keys skipped; broken files are errors",
+    "descriptors: name, path and archive; blocks and comments are skipped",
+    "the playset: descriptors relative to the user folder; Workshop ids from the Workshop folder only",
+    "the user folder: -userdir on the game's command line",
+    "the user folder: a -userdir folder that does not exist yet is an empty playset (T2, #542)",
+    "the user folder: userdir.txt names it, otherwise Documents",
+    "the folder hash: sorted path, size and file hash lines, the same on every machine",
+    "the folder hash with locks: the files cannot be written or deleted until released",
+    "trust.toml: strict schema, written by id and read back",
+    "decisions: pending, approved from the approved copy, an update keeps the approved copy",
+    "decisions: a missing copy of an approved hash is made; a damaged one is replaced on approval",
+    "decisions: two mods with one id load neither, until the player approves one",
+    "decisions: a local plugin shadows every mod with its id; bad folders are invalid",
+    "decisions: a mod cannot supply 'anvil' or a standard plugin's id, also without the local copy",
+    "decisions: a broken update keeps the approved copy; a broken trust.toml approves nothing",
+    "revoking: the approval and its copies go, except the copy in use",
+    "mods that cannot be read are warnings; zipped mods are not",
+    "the team's list: approves a listed pending plugin with by = \"list\", nothing else",
+    "the team's list: an update in the bound mod, also over the player's approval",
+    "the team's list: never withdrawn, blocked, unlisted, shadowed, conflicting, invalid or rebound",
+    "list-declined.toml: a revocation by the player keeps the list away from that mod until a hand approval",
+    "list-declined.toml: its format",
+    "holds: a harmful mark holds an approved hash or a local plugin; a cleared one lifts; an unused one goes",
+    "holds: trust.toml gets them with its approvals untouched; Load it anyway and Stop loading it");
+TEST_CASE("dlc_load.json: enabled_mods in order; other keys skipped; broken files are errors", "[workshop_tests]") { main_steps.step("dlc_load.json: enabled_mods in order; other keys skipped; broken files are errors"); }
+TEST_CASE("descriptors: name, path and archive; blocks and comments are skipped", "[workshop_tests]") { main_steps.step("descriptors: name, path and archive; blocks and comments are skipped"); }
+TEST_CASE("the playset: descriptors relative to the user folder; Workshop ids from the Workshop folder only", "[workshop_tests]") { main_steps.step("the playset: descriptors relative to the user folder; Workshop ids from the Workshop folder only"); }
+TEST_CASE("the user folder: -userdir on the game's command line", "[workshop_tests]") { main_steps.step("the user folder: -userdir on the game's command line"); }
+TEST_CASE("the user folder: a -userdir folder that does not exist yet is an empty playset (T2, #542)", "[workshop_tests]") { main_steps.step("the user folder: a -userdir folder that does not exist yet is an empty playset (T2, #542)"); }
+TEST_CASE("the user folder: userdir.txt names it, otherwise Documents", "[workshop_tests]") { main_steps.step("the user folder: userdir.txt names it, otherwise Documents"); }
+TEST_CASE("the folder hash: sorted path, size and file hash lines, the same on every machine", "[workshop_tests]") { main_steps.step("the folder hash: sorted path, size and file hash lines, the same on every machine"); }
+TEST_CASE("the folder hash with locks: the files cannot be written or deleted until released", "[workshop_tests]") { main_steps.step("the folder hash with locks: the files cannot be written or deleted until released"); }
+TEST_CASE("trust.toml: strict schema, written by id and read back", "[workshop_tests]") { main_steps.step("trust.toml: strict schema, written by id and read back"); }
+TEST_CASE("decisions: pending, approved from the approved copy, an update keeps the approved copy", "[workshop_tests]") { main_steps.step("decisions: pending, approved from the approved copy, an update keeps the approved copy"); }
+TEST_CASE("decisions: a missing copy of an approved hash is made; a damaged one is replaced on approval", "[workshop_tests]") { main_steps.step("decisions: a missing copy of an approved hash is made; a damaged one is replaced on approval"); }
+TEST_CASE("decisions: two mods with one id load neither, until the player approves one", "[workshop_tests]") { main_steps.step("decisions: two mods with one id load neither, until the player approves one"); }
+TEST_CASE("decisions: a local plugin shadows every mod with its id; bad folders are invalid", "[workshop_tests]") { main_steps.step("decisions: a local plugin shadows every mod with its id; bad folders are invalid"); }
+TEST_CASE("decisions: a mod cannot supply 'anvil' or a standard plugin's id, also without the local copy", "[workshop_tests]") { main_steps.step("decisions: a mod cannot supply 'anvil' or a standard plugin's id, also without the local copy"); }
+TEST_CASE("decisions: a broken update keeps the approved copy; a broken trust.toml approves nothing", "[workshop_tests]") { main_steps.step("decisions: a broken update keeps the approved copy; a broken trust.toml approves nothing"); }
+TEST_CASE("revoking: the approval and its copies go, except the copy in use", "[workshop_tests]") { main_steps.step("revoking: the approval and its copies go, except the copy in use"); }
+TEST_CASE("mods that cannot be read are warnings; zipped mods are not", "[workshop_tests]") { main_steps.step("mods that cannot be read are warnings; zipped mods are not"); }
+TEST_CASE("the team's list: approves a listed pending plugin with by = \"list\", nothing else", "[workshop_tests]") { main_steps.step("the team's list: approves a listed pending plugin with by = \"list\", nothing else"); }
+TEST_CASE("the team's list: an update in the bound mod, also over the player's approval", "[workshop_tests]") { main_steps.step("the team's list: an update in the bound mod, also over the player's approval"); }
+TEST_CASE("the team's list: never withdrawn, blocked, unlisted, shadowed, conflicting, invalid or rebound", "[workshop_tests]") { main_steps.step("the team's list: never withdrawn, blocked, unlisted, shadowed, conflicting, invalid or rebound"); }
+TEST_CASE("list-declined.toml: a revocation by the player keeps the list away from that mod until a hand approval", "[workshop_tests]") { main_steps.step("list-declined.toml: a revocation by the player keeps the list away from that mod until a hand approval"); }
+TEST_CASE("list-declined.toml: its format", "[workshop_tests]") { main_steps.step("list-declined.toml: its format"); }
+TEST_CASE("holds: a harmful mark holds an approved hash or a local plugin; a cleared one lifts; an unused one goes", "[workshop_tests]") { main_steps.step("holds: a harmful mark holds an approved hash or a local plugin; a cleared one lifts; an unused one goes"); }
+TEST_CASE("holds: trust.toml gets them with its approvals untouched; Load it anyway and Stop loading it", "[workshop_tests]") { main_steps.step("holds: trust.toml gets them with its approvals untouched; Load it anyway and Stop loading it"); }
+
