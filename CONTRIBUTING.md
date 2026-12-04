@@ -489,7 +489,7 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Configure fetches toml++ 3.5.1 and SafetyHook 0.7.0 with Zydis 4.1.0 (and Dear ImGui and
+Configure fetches toml++ 3.5.1 and SafetyHook 0.7.0 with Zydis 4.1.1 (and Dear ImGui and
 miniz for the overlay and the Manager); see [Fetched dependencies](#fetched-dependencies). The Rust crates
 (`sdk/rust/anvil-sys`, `sdk/rust/anvil-sdk`) and the Rust examples are a Cargo workspace at
 the root ([design §9](docs/design.md#9-plugin-api-2)). They need Rust 1.82 or newer (CI uses
