@@ -713,7 +713,8 @@ impl World {
     /// The game's countries, in the order of its own list (anvil-game
     /// 1.29.0): those that own no province now included (rebels, pirates,
     /// nations to release or form, spare tags for nations made in play), and
-    /// never the observer's pseudo-country.
+    /// never the observer's pseudo-country or the list's first entry, a
+    /// placeholder with no tag.
     pub fn countries(&self) -> Result<Vec<Tag>> {
         self.countries_of(ANVIL_GAME_COUNTRIES_ALL)
     }

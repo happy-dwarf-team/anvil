@@ -3346,6 +3346,10 @@ int main(int argc, char** argv) {
             // An entry whose own tag carries another index, or none, is not what it should be.
             FakeWorld::set(fake.tur, 0x20, game_tag("TUR", 2));
             CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_ERROR_INTERNAL);
+            // An entry whose tag says no country (the game's first one) is not listed.
+            FakeWorld::set(fake.tur, 0x20, game_tag("", 1, 0, 0));
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(listed[0].text, "RUS") == 0);
             FakeWorld::set(fake.tur, 0x20, game_tag("TUR", 1));
             fake.countries[1] = 0;
             CHECK(world->countries(ANVIL_GAME_COUNTRIES_ON_MAP, listed, 4, &count) == ANVIL_ERROR_INTERNAL);

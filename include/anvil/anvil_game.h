@@ -1023,7 +1023,8 @@ typedef struct AnvilGameWorldService {
      * list, as the game walks them in its updates: the tags it loaded with the
      * game, those that own no province now included (rebels, pirates, nations
      * a player may release or form, and the spare tags of colonial, custom and
-     * other nations made in play), and never the observer's pseudo-country.
+     * other nations made in play), and never the observer's pseudo-country
+     * or the list's first entry, a placeholder with no tag.
      * `which` ANVIL_GAME_COUNTRIES_ALL for all of them,
      * ANVIL_GAME_COUNTRIES_ON_MAP for those that own a province now. A read
      * walks the list once. ANVIL_ERROR_INVALID_ARGUMENT for another `which`;

@@ -465,7 +465,8 @@ AnvilResult read_countries(const WorldLayout& l, std::uint32_t which, std::vecto
             static_cast<std::int16_t>(own >> l.country_index_shift) != static_cast<std::int64_t>(i)) {
             return ANVIL_ERROR_INTERNAL;
         }
-        if (byte_of(own, l.tag_kind) == l.observer_kind) continue;
+        // The observer, and the game's first entry, whose tag says no country.
+        if (byte_of(own, l.tag_kind) == l.observer_kind || byte_of(own, l.tag_valid) == 0) continue;
         if (which == ANVIL_GAME_COUNTRIES_ON_MAP) {
             std::int32_t owned = 0;
             if (!read(countries[i] + l.owned_count, owned) || owned < 0) return ANVIL_ERROR_INTERNAL;
