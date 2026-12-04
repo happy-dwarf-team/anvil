@@ -889,8 +889,12 @@ void* parse_trigger(const std::string& text, const std::string& source, AnvilRes
         return nullptr;
     }
     // Type 1 (text), mode 0 (read), and none of the three owns what it is
-    // given: each is destroyed here.
-    host.call(sym::memory_file_ctor, file, static_cast<const void*>(text.data()), static_cast<int>(text.size()), 1, 0,
+    // given: each is destroyed here. The text goes in with a line break after
+    // it: in the game, `owned_by = ROOT` with nothing after ROOT compared the
+    // owner with no country (true on unowned provinces only), while the same
+    // text with a space after it compared it with ROOT.
+    const std::string bytes = text + '\n';
+    host.call(sym::memory_file_ctor, file, static_cast<const void*>(bytes.data()), static_cast<int>(bytes.size()), 1, 0,
               false);
     host.call(sym::text_lexer_ctor, lexer, file, false);
     GameString name;

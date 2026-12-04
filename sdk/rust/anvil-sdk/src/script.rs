@@ -825,9 +825,10 @@ impl Triggers {
     /// Compiles `text`, what a mod writes inside a trigger block, with the
     /// game's own reader: `owner = { is_core = ROOT } NOT = { owned_by = ROOT
     /// }`. A mod's scripted trigger is named inside the text, with its
-    /// arguments. `source` names the text in the reader's lines in
-    /// `error.log` (`None`: the plugin's id). The [`Trigger`] is released
-    /// when it is dropped.
+    /// arguments. `source` names the text in `anvil.log`'s line when the game
+    /// refuses it (`None`: the plugin's id); the game's own lines in
+    /// `error.log` name no file and count lines from the text's first. The
+    /// [`Trigger`] is released when it is dropped.
     ///
     /// The text is ASCII (tab, line breaks and 0x20-0x7E), at most 16384
     /// bytes, its braces balanced and its quotes closed outside comments; a

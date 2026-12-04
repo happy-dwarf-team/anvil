@@ -323,9 +323,11 @@ typedef struct AnvilScriptTriggersService {
      * A mod's scripted trigger is named inside the text, with its arguments.
      * The text is ASCII (tab, line breaks and 0x20-0x7E), at most 16384 bytes,
      * with its braces balanced and its quotes closed outside comments.
-     * `source` names the text in the reader's lines in error.log: printable
-     * ASCII, 1-255 bytes; NULL for the caller's id. On ANVIL_OK *out holds the
-     * trigger.
+     * `source` names the text in anvil.log's line when the game refuses it:
+     * printable ASCII, 1-255 bytes; NULL for the caller's id. The game's own
+     * lines in error.log name no file and count lines from the text's first,
+     * so a text read out of a file names the file and line in `source`. On
+     * ANVIL_OK *out holds the trigger.
      *
      * Only on the main thread, once the game is ready (anvil-game.game's
      * ready and main_thread_id), so a plugin compiles when it reads its own

@@ -589,7 +589,7 @@ bool g_off_main_thread = false;
 std::int32_t g_province_limit = 5000;
 int g_root_ctors = 0, g_root_dtors = 0, g_file_dtors = 0, g_lexer_dtors = 0, g_reader_dtors = 0;
 int g_string_frees = 0, g_evaluated = 0, g_subscopes = 0, g_roots_validated = 0;
-std::vector<std::string> g_reader_names;
+std::vector<std::string> g_reader_names, g_file_texts;
 std::vector<unsigned> g_trigger_dtor_flags;
 std::uintptr_t g_root_vtable_address = 0, g_persistent_vtable_address = 0, g_file_vtable_address = 0,
                g_lexer_vtable_address = 0;
@@ -600,6 +600,7 @@ void* fake_memory_file_ctor(void* file, const void* data, int size, int type, in
     std::memcpy(bytes, &g_file_vtable_address, sizeof g_file_vtable_address);
     std::memcpy(bytes + 0x40, &data, sizeof data);
     std::memcpy(bytes + 0x50, &size, sizeof size);
+    g_file_texts.emplace_back(static_cast<const char*>(data), static_cast<std::size_t>(size));
     return file;
 }
 void* fake_text_lexer_ctor(void* lexer, void* file, bool own_file) {
@@ -1989,6 +1990,7 @@ int main(int argc, char** argv) {
 
     run("triggers: the game's reader parses the text once into a root trigger, and every object goes", [&] {
         g_reader_names.clear();
+        g_file_texts.clear();
         g_trigger_dtor_flags.clear();
         const int roots = g_root_ctors, root_dtors = g_root_dtors, files = g_file_dtors, lexers = g_lexer_dtors,
                   readers = g_reader_dtors, frees = g_string_frees;
@@ -2004,6 +2006,9 @@ int main(int argc, char** argv) {
         // The name went to the reader and was freed; the file, the lexer and the
         // reader are destroyed (flags 0: our memory), the root is kept.
         CHECK((g_reader_names == std::vector<std::string>{"map_modes/cores.txt"}));
+        // The file holds the text and a line break after it, so a keyword that
+        // ends the text (ROOT) is read as one.
+        CHECK((g_file_texts == std::vector<std::string>{"province = 295\nroot = RUS\n"}));
         CHECK(g_root_ctors == roots + 1 && g_root_dtors == root_dtors && g_reader_dtors == readers + 1 &&
               g_file_dtors == files + 1 && g_lexer_dtors == lexers + 1 && g_string_frees == frees + 1);
         CHECK((g_trigger_dtor_flags == std::vector<unsigned>{0, 0}));

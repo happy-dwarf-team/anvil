@@ -55,15 +55,17 @@ owner = { is_core = ROOT }
 NOT = { owned_by = ROOT }
 ```
 
-A mod's scripted trigger is named inside the text, with its arguments, as in any file: `is_or_was_tag = { tag = RUS }`. The text is ASCII (tab, line breaks and 0x20 to 0x7E), at most 16384 bytes, with its braces balanced and its quotes closed outside comments (`#` to the line's end). The game's block reader stops at a closing brace of its own level, so one brace too many would end the trigger there and leave the rest unread; the service refuses such a text before the game reads it. `source` names the text in the reader's lines in `error.log`: printable ASCII, 1 to 255 bytes; `NULL` gives the caller's id.
+A mod's scripted trigger is named inside the text, with its arguments, as in any file: `is_or_was_tag = { tag = RUS }`. The text is ASCII (tab, line breaks and 0x20 to 0x7E), at most 16384 bytes, with its braces balanced and its quotes closed outside comments (`#` to the line's end). The game's block reader stops at a closing brace of its own level, so one brace too many would end the trigger there and leave the rest unread; the service refuses such a text before the game reads it. `source` names the text in `anvil.log`'s line when the game refuses it, and goes to the game's reader: printable ASCII, 1 to 255 bytes; `NULL` gives the caller's id. The reader's own lines in `error.log` name no file (`File: ""`) and count lines from the text's first, so a caller that reads triggers out of a file of its own names the file and line in `source` **[live]**.
 
 What the service does, each step a function of the game **[static]**:
 
-1. In memory of its own: a file over the text's bytes (type text, read, not owning them), a text lexer over the file, a reader over the lexer with the source's name, none of them owning the next, and the root trigger an event's `trigger = { }` holds, from its constructor.
+1. In memory of its own: a file over the text's bytes and a line break after them (type text, read, not owning them), a text lexer over the file, a reader over the lexer with the source's name, none of them owning the next, and the root trigger an event's `trigger = { }` holds, from its constructor.
 2. It checks the root trigger's vtable against the functions it knows: slot 6 the evaluation (the `AND` block's), slot 13 the validation, and slot 3 of the readable part's vtable the game's block reader. The check runs once at `anvil-game.ready`, on a root made and destroyed for it, and again on every compile.
 3. The game's block reader reads the text into the root, as the game reads an event's trigger; the game's trigger readers build every object inside (scripted triggers with their arguments too).
 4. The reader's fault flag (`+0x20`, which its report of an unexpected token sets) and the root's validation decide: a fault or a refusal destroys the root and answers `ANVIL_ERROR_INVALID_ARGUMENT`; the reader's own lines are in `error.log`.
 5. The reader, the lexer and the file are destroyed (the reader through its destructor, the other two through their deleting destructors with flags 0, since the memory is the service's), and the root is kept for the caller.
+
+The line break in step 1 is there for the text's last word **[live]**: in the game, `owned_by = ROOT` read from exactly those bytes compared the province's owner with no country (true on the 1673 unowned provinces of the Russia save, false on all 3268 owned ones with ROOT their owner), while the same rule inside a map mode file's block, with a space after ROOT, compared it with ROOT.
 
 Each plugin holds at most 1024 compiled triggers; a release frees a place.
 
@@ -128,7 +130,7 @@ It also uses `effect_read_block`, `scope_ctor`, `scope_dtor`, `country_tag_find`
 - a scope is one province or one country, with ROOT the scope or a country;
 - each plugin holds its own triggers; one released while evaluated goes when the evaluation ends;
 - compile needs `anvil-game.game`, a game that is ready and its main thread, then a text as section 3 says, before the game reads anything;
-- the game's reader parses the text once into a root trigger; the file, the lexer and the reader are destroyed with flags 0, the source's name reaches the reader and is freed, and a source left out names the caller;
+- the game's reader parses the text once into a root trigger, from a file of the text and a line break; the file, the lexer and the reader are destroyed with flags 0, the source's name reaches the reader and is freed, and a source left out names the caller;
 - any plugin evaluates on a province or a country, with ROOT the scope or a country, through the scopes of section 4, and nothing runs a scripted effect;
 - evaluate checks the trigger's owner, the world and the scope in the header's order, and a session's evaluations are one line at its end;
 - a fault the reader reports, or a trigger the game refuses, is refused with its source in the log, and its objects are gone;
