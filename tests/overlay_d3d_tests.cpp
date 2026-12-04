@@ -169,14 +169,14 @@ size_t frame(IDirect3DDevice9* device, RECT area) {
 
 // The keyboard the overlay reads. The overlay, and ImGui's Win32 backend built
 // into it, read Shift, Ctrl and Alt with GetKeyState, while the test sends its
-// keys with SendMessage, which leaves that state alone. The test's window is
-// never shown, so its thread never has the keyboard focus, and GetKeyState
-// there followed the machine's own keyboard: a Shift held on it (by a person,
-// or another program's SendInput) read as held right after SetKeyboardState
-// had cleared it, F11 did not match the panel key, and the clicks meant for the
-// panel reached the game. The overlay's import of GetKeyState answers from the
-// test's keyboard instead, where no key is held: a modifier of a case comes as
-// its WM_KEYDOWN, which the overlay tracks itself.
+// keys with SendMessage, which leaves that state alone. That state still takes
+// the machine's key changes: a Shift that went down on the machine (a person,
+// another program's SendInput) and that the thread had not read yet came back
+// at its next GetKeyState although SetKeyboardState had just cleared it. F11
+// then did not match the panel key, and the clicks meant for the panel reached
+// the game. The overlay's import of GetKeyState answers from the test's
+// keyboard instead, where no key is held: a modifier of a case comes as its
+// WM_KEYDOWN, which the overlay tracks itself.
 SHORT WINAPI test_key_state(int) { return 0; }
 void* g_machine_key_state = nullptr;  // the replaced import; the registry writes it while the change lives
 
