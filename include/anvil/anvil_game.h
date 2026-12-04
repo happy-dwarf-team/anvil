@@ -240,9 +240,9 @@ typedef struct AnvilGameService {
  * build has has no number: its function's *_HAS says it. A service version
  * never announces a function or a capability.
  *
- * The events of anvil-game.game. PLAYER, WAR and PENDING come only where
- * anvil-game.world is, WAR and PENDING only where a port declared their
- * symbols, and OOS only where it declared the out-of-sync symbols. */
+ * The events of anvil-game.game. PLAYER, WAR, PENDING and PROVINCE_OWNER come
+ * only where anvil-game.world is, WAR and PENDING only where a port declared
+ * their symbols, and OOS only where it declared the out-of-sync symbols. */
 #define ANVIL_GAME_CAN_EVENT_READY 1u
 #define ANVIL_GAME_CAN_EVENT_FRAME 2u
 #define ANVIL_GAME_CAN_EVENT_SESSION 3u
@@ -254,6 +254,7 @@ typedef struct AnvilGameService {
 #define ANVIL_GAME_CAN_EVENT_PLAYER 9u
 #define ANVIL_GAME_CAN_EVENT_WAR 10u
 #define ANVIL_GAME_CAN_EVENT_PENDING 11u
+#define ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER 12u /* since anvil-game 1.29.0 */
 
 /* Nonzero when `service` has `supports` and it answers yes for `capability`.
  * An anvil-game without `supports` (1.28.0 and older) is older than the rule.
@@ -366,6 +367,24 @@ typedef struct AnvilGameWarChange {
     const char *name; /* UTF-8, as the game names the war */
     uint64_t session; /* AnvilGameSession.number */
 } AnvilGameWarChange;
+
+/* Since anvil-game 1.29.0 (ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER): a province
+ * changed owner, after the outer frame of the day it happened, one event per
+ * province and after that day's anvil-game.war. The owners are compared once a
+ * game day, so a province that changes owner and changes back within one day
+ * is not reported, and a change made while the game is paused (a peace signed
+ * in a pause) comes with the next day. None for the owners a session starts
+ * with: at a session's start ask province(). Payload const
+ * AnvilGameProvinceOwnerChange*, valid for the handler. */
+#define ANVIL_GAME_EVENT_PROVINCE_OWNER "anvil-game.province_owner"
+
+typedef struct AnvilGameProvinceOwnerChange {
+    uint32_t size;         /* sizeof(AnvilGameProvinceOwnerChange) as known by anvil-game */
+    int32_t province;      /* the province's ID */
+    AnvilGameTag owner;    /* the owner now; "" when none (a colony given up) */
+    AnvilGameTag previous; /* the owner the day before; "" when none (a new colony) */
+    uint64_t session;      /* AnvilGameSession.number */
+} AnvilGameProvinceOwnerChange;
 
 /* AnvilGameProvince.flags. Ask anvil-game.world whether it has the later ones
  * (ANVIL_GAME_WORLD_CAN_PROVINCE_*): an older anvil-game leaves them 0. */

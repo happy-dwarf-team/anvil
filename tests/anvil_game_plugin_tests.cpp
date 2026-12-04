@@ -1176,6 +1176,15 @@ void listen_campaign(const char* event, const void* payload, void* context) {
                      std::to_string(c->date.day));
 }
 
+// "1 TUR RUS", "2 RUS -": province 1 went from RUS to TUR, province 2 from none to RUS.
+void listen_owner(const char*, const void* payload, void* context) {
+    const auto* c = static_cast<const AnvilGameProvinceOwnerChange*>(payload);
+    const auto text = [](const AnvilGameTag& t) { return t.text[0] != '\0' ? std::string(t.text) : std::string("-"); };
+    CHECK(c->size == sizeof(AnvilGameProvinceOwnerChange) && c->session != 0);
+    static_cast<std::vector<std::string>*>(context)->push_back(std::to_string(c->province) + " " + text(c->owner) + " " +
+                                                               text(c->previous));
+}
+
 // "added 5 RUS", "removed 8 RUS": the pending changes a plugin hears.
 void listen_pending(const char*, const void* payload, void* context) {
     const auto* c = static_cast<const AnvilGamePendingChange*>(payload);
@@ -1660,6 +1669,16 @@ int main(int argc, char** argv) {
         CHECK(c.ended.size() == 1 && c.ended[0].name == "a" && c.started.empty());
         c = t.update(2, {war(3, "c")});  // another session: a new baseline
         CHECK(c.started.empty() && c.ended.empty());
+
+        anvil_game::OwnerTracker owners;
+        CHECK(!owners.known(1) && owners.update(1, {0, 10, 20, 30}).empty() && owners.known(1));  // the baseline
+        auto changed = owners.update(1, {0, 10, 21, 30});
+        CHECK(changed.size() == 1 && changed[0].province == 2 && changed[0].owner == 21 && changed[0].previous == 20);
+        CHECK(owners.update(1, {0, 10, 21, 30}).empty());
+        CHECK(owners.update(1, {0, 10, 21, 30, 40}).empty());  // another length: a new baseline
+        changed = owners.update(1, {0, 11, 21, 30, 41});
+        CHECK(changed.size() == 2 && changed[0].province == 1 && changed[1].province == 4);
+        CHECK(owners.update(2, {0, 12, 22, 32, 42}).empty() && owners.known(2) && !owners.known(1));  // another session
     });
 
     run("anvil-game: a new war at a reused address (anvil#538)", [] {
@@ -2470,10 +2489,12 @@ int main(int argc, char** argv) {
         }
         CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_OOS) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PLAYER) &&
               !event_supported(none, ANVIL_GAME_CAN_EVENT_WAR) && !event_supported(none, ANVIL_GAME_CAN_EVENT_PENDING));
-        CHECK(!event_supported(none, 0) && !event_supported(none, 12));
+        CHECK(!event_supported(none, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER));
+        CHECK(!event_supported(none, 0) && !event_supported(none, 13));
         anvil_game::EventSymbols world;
         world.world = true;
-        CHECK(event_supported(world, ANVIL_GAME_CAN_EVENT_PLAYER) && !event_supported(world, ANVIL_GAME_CAN_EVENT_WAR) &&
+        CHECK(event_supported(world, ANVIL_GAME_CAN_EVENT_PLAYER) && event_supported(world, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER) &&
+              !event_supported(world, ANVIL_GAME_CAN_EVENT_WAR) &&
               !event_supported(world, ANVIL_GAME_CAN_EVENT_PENDING) && !event_supported(world, ANVIL_GAME_CAN_EVENT_OOS));
         // A war list or a pending list without the world publishes nothing.
         anvil_game::EventSymbols lists;
@@ -2573,6 +2594,8 @@ int main(int argc, char** argv) {
     bus.subscribe("listener", ANVIL_GAME_EVENT_SESSION, run_in_session_handler, nullptr);
     std::vector<std::string> pending_heard;
     bus.subscribe("listener", ANVIL_GAME_EVENT_PENDING, listen_pending, &pending_heard);
+    std::vector<std::string>& owners_heard = *new std::vector<std::string>;
+    bus.subscribe("listener", ANVIL_GAME_EVENT_PROVINCE_OWNER, listen_owner, &owners_heard);
     for (const char* event : {ANVIL_GAME_EVENT_READY, ANVIL_GAME_EVENT_FRAME, ANVIL_GAME_EVENT_SESSION,
                               ANVIL_GAME_EVENT_MAIN_MENU, ANVIL_GAME_EVENT_OOS}) {
         bus.subscribe("listener", event, listen, &heard);
@@ -2622,10 +2645,11 @@ int main(int argc, char** argv) {
               ANVIL_GAME_HAS(service, main_menu));
         // This build has the symbols of every event (ADR 0024); numbers past the list are no.
         if (service != nullptr) {
-            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_PENDING; ++e) {
+            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER; ++e) {
                 CHECK(ANVIL_GAME_SUPPORTS(service, e));
             }
-            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PENDING + 1));
+            CHECK(!ANVIL_GAME_SUPPORTS(service, 0) &&
+                  !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER + 1));
             // A caller built before the rule sees a table without it.
             AnvilGameService older = *service;
             older.size = static_cast<uint32_t>(offsetof(AnvilGameService, supports));
@@ -2634,7 +2658,8 @@ int main(int argc, char** argv) {
         CHECK(contains(log, "anvil-game: frame hook staged; events anvil-game.ready, anvil-game.frame, "
                             "anvil-game.session, anvil-game.main_menu; service anvil-game.game v1"));
         CHECK(contains(log, "anvil-game: service anvil-game.world v1 to v2; events anvil-game.day, anvil-game.month, "
-                            "anvil-game.year, anvil-game.player, anvil-game.war, anvil-game.pending_event"));
+                            "anvil-game.year, anvil-game.player, anvil-game.war, anvil-game.province_owner, "
+                            "anvil-game.pending_event"));
         g_service = service;
     });
     if (plugin == nullptr || service == nullptr) {
@@ -4977,6 +5002,38 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
         CHECK(campaign.size() == 8);  // no history at all: the same start date, nothing told
 
+        // Province owners: compared on each new day, one event per province.
+        auto* provinces = *reinterpret_cast<uint8_t**>(game.root + 0x1CA8);
+        const auto province = [&](int id) { return provinces + id * FakeWorld::kProvinceSize; };
+        const uint64_t moskva_owner = *reinterpret_cast<uint64_t*>(province(1) + 0x468);
+        const uint64_t wasteland_owner = *reinterpret_cast<uint64_t*>(province(2) + 0x468);
+        CHECK(owners_heard.empty());  // nothing changed so far
+        FakeWorld::set(province(1), 0x468, game_tag("TUR", 1));
+        FakeWorld::set(province(2), 0x468, game_tag("RUS", 0));
+        frame(game.app, 1);
+        CHECK(owners_heard.empty());  // no new day: the owners are not read
+        game.set_date(k31Dec + 9 * kDay);
+        frame(game.app, 1);
+        CHECK((owners_heard == std::vector<std::string>{"1 TUR RUS", "2 RUS -"}));
+        game.set_date(k31Dec + 10 * kDay);
+        frame(game.app, 1);
+        CHECK(owners_heard.size() == 2);  // told once
+        // A read that fails (province 3 holds another ID) skips the day: nothing looks changed.
+        FakeWorld::set(province(1), 0x468, moskva_owner);
+        FakeWorld::set(province(3), 0x20, 7);
+        game.set_date(k31Dec + 11 * kDay);
+        frame(game.app, 1);
+        CHECK(owners_heard.size() == 2);
+        FakeWorld::set(province(3), 0x20, 3);
+        game.set_date(k31Dec + 12 * kDay);
+        frame(game.app, 1);
+        CHECK(owners_heard.size() == 3 && owners_heard[2] == "1 RUS TUR");
+        FakeWorld::set(province(2), 0x468, wasteland_owner);
+        game.set_date(k31Dec + 13 * kDay);
+        frame(game.app, 1);
+        CHECK(owners_heard.size() == 4 && owners_heard[3] == "2 - RUS");
+        owners_heard.clear();
+
         // The player's country: formed, observed, then a new session starts a new baseline.
         campaign.clear();
         FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
@@ -4995,7 +5052,7 @@ int main(int argc, char** argv) {
         fake_wars = 2;
         set_session(game.root, game.session);
         frame(game.app, 1);
-        CHECK(campaign.empty());
+        CHECK(campaign.empty() && owners_heard.empty());
         fake_wars = 1;
     });
 

@@ -14,7 +14,7 @@ namespace anvil_game {
 // session's own, which every build that has the service has.
 struct EventSymbols {
     bool oos = false;      // the out-of-sync symbols: OOS
-    bool world = false;    // anvil-game.world is registered: PLAYER, WAR, PENDING
+    bool world = false;    // anvil-game.world is registered: PLAYER, WAR, PENDING, PROVINCE_OWNER
     bool wars = false;     // its war list: WAR
     bool pending = false;  // its list of pending events: PENDING
 };
@@ -29,7 +29,8 @@ constexpr bool event_supported(const EventSymbols& s, std::uint32_t capability) 
     case ANVIL_GAME_CAN_EVENT_MONTH:
     case ANVIL_GAME_CAN_EVENT_YEAR: return true;
     case ANVIL_GAME_CAN_EVENT_OOS: return s.oos;
-    case ANVIL_GAME_CAN_EVENT_PLAYER: return s.world;
+    case ANVIL_GAME_CAN_EVENT_PLAYER:
+    case ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER: return s.world;
     case ANVIL_GAME_CAN_EVENT_WAR: return s.world && s.wars;
     case ANVIL_GAME_CAN_EVENT_PENDING: return s.world && s.pending;
     default: return false;

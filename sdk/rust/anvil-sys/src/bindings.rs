@@ -27,6 +27,7 @@ pub const ANVIL_GAME_CAN_EVENT_YEAR: u32 = 8;
 pub const ANVIL_GAME_CAN_EVENT_PLAYER: u32 = 9;
 pub const ANVIL_GAME_CAN_EVENT_WAR: u32 = 10;
 pub const ANVIL_GAME_CAN_EVENT_PENDING: u32 = 11;
+pub const ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER: u32 = 12;
 pub const ANVIL_GAME_KEYBOARD_TEXT: u32 = 1;
 pub const ANVIL_GAME_KEYBOARD_SHORTCUT: u32 = 2;
 pub const ANVIL_GAME_OOS_DETECTED: u32 = 1;
@@ -37,6 +38,7 @@ pub const ANVIL_GAME_EVENT_MONTH: &[u8; 17] = b"anvil-game.month\0";
 pub const ANVIL_GAME_EVENT_YEAR: &[u8; 16] = b"anvil-game.year\0";
 pub const ANVIL_GAME_EVENT_PLAYER: &[u8; 18] = b"anvil-game.player\0";
 pub const ANVIL_GAME_EVENT_WAR: &[u8; 15] = b"anvil-game.war\0";
+pub const ANVIL_GAME_EVENT_PROVINCE_OWNER: &[u8; 26] = b"anvil-game.province_owner\0";
 pub const ANVIL_GAME_PROVINCE_LAND: u32 = 1;
 pub const ANVIL_GAME_PROVINCE_WASTELAND: u32 = 2;
 pub const ANVIL_GAME_PROVINCE_HRE: u32 = 4;
@@ -1048,6 +1050,39 @@ const _: () = {
     [
         "Offset of field: AnvilGameWarChange::session",
     ][::core::mem::offset_of!(AnvilGameWarChange, session) - 32usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilGameProvinceOwnerChange {
+    pub size: u32,
+    pub province: i32,
+    pub owner: AnvilGameTag,
+    pub previous: AnvilGameTag,
+    pub session: u64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of AnvilGameProvinceOwnerChange",
+    ][::core::mem::size_of::<AnvilGameProvinceOwnerChange>() - 24usize];
+    [
+        "Alignment of AnvilGameProvinceOwnerChange",
+    ][::core::mem::align_of::<AnvilGameProvinceOwnerChange>() - 8usize];
+    [
+        "Offset of field: AnvilGameProvinceOwnerChange::size",
+    ][::core::mem::offset_of!(AnvilGameProvinceOwnerChange, size) - 0usize];
+    [
+        "Offset of field: AnvilGameProvinceOwnerChange::province",
+    ][::core::mem::offset_of!(AnvilGameProvinceOwnerChange, province) - 4usize];
+    [
+        "Offset of field: AnvilGameProvinceOwnerChange::owner",
+    ][::core::mem::offset_of!(AnvilGameProvinceOwnerChange, owner) - 8usize];
+    [
+        "Offset of field: AnvilGameProvinceOwnerChange::previous",
+    ][::core::mem::offset_of!(AnvilGameProvinceOwnerChange, previous) - 12usize];
+    [
+        "Offset of field: AnvilGameProvinceOwnerChange::session",
+    ][::core::mem::offset_of!(AnvilGameProvinceOwnerChange, session) - 16usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

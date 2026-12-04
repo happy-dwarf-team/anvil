@@ -12,10 +12,10 @@ use crate::event::{read_sized, Event, Payload};
 use crate::host::Host;
 use crate::sys::{
     AnvilGameDate, AnvilGameDateChange, AnvilGameFrame, AnvilGameOosChange, AnvilGamePendingChange,
-    AnvilGamePlayerChange, AnvilGameService, AnvilGameSession, AnvilGameWarChange,
-    ANVIL_GAME_PENDING_ADDED, ANVIL_GAME_PENDING_REMOVED, ANVIL_GAME_SERVICE_VERSION,
-    ANVIL_GAME_SESSION_ENDED, ANVIL_GAME_SESSION_STARTED, ANVIL_GAME_WAR_ENDED,
-    ANVIL_GAME_WAR_STARTED,
+    AnvilGamePlayerChange, AnvilGameProvinceOwnerChange, AnvilGameService, AnvilGameSession,
+    AnvilGameWarChange, ANVIL_GAME_PENDING_ADDED, ANVIL_GAME_PENDING_REMOVED,
+    ANVIL_GAME_SERVICE_VERSION, ANVIL_GAME_SESSION_ENDED, ANVIL_GAME_SESSION_STARTED,
+    ANVIL_GAME_WAR_ENDED, ANVIL_GAME_WAR_STARTED,
 };
 use crate::table::Table;
 use crate::text::{owned_string, Tag};
@@ -228,6 +228,19 @@ pub struct WarChange {
     pub session: u64,
 }
 
+/// `anvil-game.province_owner`'s payload (anvil-game 1.29.0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProvinceOwnerChange {
+    /// The province's ID.
+    pub province: i32,
+    /// The owner now; `None` when none (a colony given up).
+    pub owner: Option<Tag>,
+    /// The owner the day before; `None` when none (a new colony).
+    pub previous: Option<Tag>,
+    /// The [`Session::number`].
+    pub session: u64,
+}
+
 /// How a pending event of the player changed (anvil-game 1.21.0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PendingChangeKind {
@@ -327,6 +340,19 @@ unsafe impl Payload for WarChange {
     }
 }
 
+// SAFETY: anvil-game.province_owner publishes a const AnvilGameProvinceOwnerChange*.
+unsafe impl Payload for ProvinceOwnerChange {
+    unsafe fn read(raw: *const c_void) -> Option<Self> {
+        // SAFETY: the event's payload type.
+        unsafe { read_sized::<AnvilGameProvinceOwnerChange>(raw) }.map(|c| Self {
+            province: c.province,
+            owner: Tag::from_raw(&c.owner),
+            previous: Tag::from_raw(&c.previous),
+            session: c.session,
+        })
+    }
+}
+
 // SAFETY: anvil-game.pending_event publishes a const AnvilGamePendingChange*.
 unsafe impl Payload for PendingChange {
     unsafe fn read(raw: *const c_void) -> Option<Self> {
@@ -379,6 +405,12 @@ pub const WAR: Event<WarChange> = unsafe { Event::new(c"anvil-game.war") };
 /// A pending event of the player's own country came or left (anvil-game 1.21.0).
 // SAFETY: anvil_game.h names the payload type, which this one reads.
 pub const PENDING_EVENT: Event<PendingChange> = unsafe { Event::new(c"anvil-game.pending_event") };
+/// A province changed owner (anvil-game 1.29.0), compared once a game day,
+/// after that day's [`WAR`]. Ask [`Game::supports`] with
+/// [`CAN_EVENT_PROVINCE_OWNER`]: an older anvil-game never publishes it.
+// SAFETY: anvil_game.h names the payload type, which this one reads.
+pub const PROVINCE_OWNER: Event<ProvinceOwnerChange> =
+    unsafe { Event::new(c"anvil-game.province_owner") };
 
 /// The `anvil-game.game` service.
 #[derive(Clone, Copy)]
@@ -600,3 +632,5 @@ pub const CAN_EVENT_PLAYER: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PLAYER;
 pub const CAN_EVENT_WAR: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_WAR;
 /// [`Game::supports`]: [`PENDING_EVENT`], only where `anvil-game.world` and its pending list are.
 pub const CAN_EVENT_PENDING: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PENDING;
+/// [`Game::supports`]: [`PROVINCE_OWNER`] (anvil-game 1.29.0), only where `anvil-game.world` is.
+pub const CAN_EVENT_PROVINCE_OWNER: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER;
