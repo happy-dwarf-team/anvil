@@ -1271,6 +1271,8 @@ void PluginsTab::draw_warning(const Snapshot& model, size_t i, PluginsHost& host
     ImGui::EndDisabled();
     if (held) {
         weak_wrapped(tr("Anvil doesn't load it."));
+        // The overlay runs next to the plugins, so the overrule is the Manager's alone (A4).
+        if (!host.overrules_holds()) weak_wrapped(tr("To load it anyway, use Anvil Manager."));
     } else if (overruled) {
         weak_wrapped(trf("You chose to load it anyway on {0}.", {p.hold->overruled.substr(0, 10)}));
     } else if (can_revoke) {

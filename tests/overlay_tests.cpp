@@ -367,6 +367,41 @@ int main() {
         if (many != nullptr) CHECK(many->lines.size() == 7 && many->lines.back() == "and 6 more");
     });
 
+    run("notices: a plugin a hold keeps out, or stops at the next start, has a notice that ignores the setting (ADR 0016 A3)", [] {
+        StartFacts facts;
+        PluginRow local = row("free-ducats", "skipped", "the Anvil team's list marks this version as harmful (held since 2026-12-07)");
+        local.name = "Free Ducats";
+        local.version = "1.0.2";
+        local.why = anvil::i18n::Message("held", {"2026-12-07"});
+        PluginRow from_mod = row("map-tint", "skipped", "from mod 'Tint' (local mod): held");
+        from_mod.why = anvil::i18n::Message("from_mod", {"Tint", anvil::i18n::Message("local_mod", {}),
+                                                         anvil::i18n::Message("held", {"2026-12-07"})});
+        facts.plugins = {local, from_mod, row("other", "skipped", "why")};
+        const auto notices = start_notices(facts);
+        // Not in the list of plugins not loaded: each held one has its own notice.
+        const Notice* not_loaded = find(notices, "not-loaded");
+        CHECK(not_loaded != nullptr && not_loaded->lines.size() == 1 && not_loaded->lines[0] == "other: why");
+        std::vector<const Notice*> held;
+        for (const Notice& n : notices) {
+            if (n.id == "held") held.push_back(&n);
+        }
+        CHECK(held.size() == 2);
+        if (held.size() != 2) return;
+        CHECK(held[0]->title == "Free Ducats 1.0.2 didn't load: the Anvil team's list marks this version as harmful.");
+        CHECK(held[0]->always && held[0]->until_closed && !held[0]->without_notifications && held[0]->kind == NoticeKind::Error);
+        CHECK(held[0]->weak_lines == std::vector<std::string>{"Anvil stopped loading it. It can't undo what the plugin did while it ran."});
+        CHECK(held[0]->actions.size() == 2 && held[0]->actions[1].type == NoticeAction::Type::OpenPanel &&
+              held[0]->actions[1].plugin == "free-ducats" && held[0]->actions[1].label == "Details");
+        CHECK(held[1]->title == "map-tint didn't load: the Anvil team's list marks this version as harmful.");
+        // A hold written while it runs: the next start stops it, with the restart when anvil-game offers it.
+        const auto next = held_notices({{"free-ducats", "Free Ducats", "1.0.2", true}}, true);
+        CHECK(next.size() == 1 && next[0].id == "held-next" && next[0].always && next[0].weak_lines.empty());
+        CHECK(next[0].title == "Free Ducats 1.0.2 is known to be harmful. Anvil stops loading it at the next start.");
+        CHECK(next[0].actions.size() == 3 && next[0].actions[1].type == NoticeAction::Type::Restart);
+        CHECK(held_notices({{"x", "", "", true}}, false)[0].actions.size() == 2);
+        CHECK(held_reason(anvil::i18n::Message("held", {"2026-12-07"})) && !held_reason(anvil::i18n::Message("disabled", {})));
+    });
+
     run("notices: an unknown game build gives one notice that stays", [] {
         StartFacts facts;
         for (const char* id : {"anvil-game", "bellows", "tongs"}) {

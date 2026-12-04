@@ -3,6 +3,7 @@
 #include "control/anvil_control.h"
 #include "crash_history.hpp"
 #include "gameplay_policy.hpp"
+#include "holds.hpp"
 #include "list_declined.hpp"
 #include "mod_plugins.hpp"
 #include "plugin_inventory.hpp"
@@ -140,6 +141,11 @@ public:
     AnvilResult keep_withdrawn(std::string_view hash, std::string_view by, std::string& error);
     // catalog-seen.toml (ADR 0021): the overlay's accepted envelope sequence.
     AnvilResult record_catalog_seen(std::string_view file, int64_t sequence, std::string_view by, std::string& error);
+    // trust.toml's holds (ADR 0016 A2, A5) from the marks of a copy of the
+    // team's list that may hold, which the overlay hands over: the approvals of
+    // the enabled mods, and the local plugins whose id a mark or a hold names,
+    // are what holds can name. `changed` says whether the file changed.
+    AnvilResult update_holds(std::vector<trusted::HashMark> marks, std::string_view by, std::string& error, bool& changed);
     bool disabled_next_start(std::string_view plugin_id) const;
 
     // Plugins in mods (design §14). Approving or revoking changes trust.toml

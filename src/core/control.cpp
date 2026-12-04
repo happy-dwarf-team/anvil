@@ -433,6 +433,47 @@ AnvilResult svc_record_catalog_seen(AnvilPlugin* self, const char* file, int64_t
     return r;
 }
 
+bool lower_hex_64(std::string_view s) {
+    return s.size() == 64 && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+// One mark of the overlay's copy, as the core takes it; nullopt for one the call refuses.
+std::optional<trusted::HashMark> mark_entry(const AnvilControlHoldMark& m) {
+    if (m.size != sizeof(AnvilControlHoldMark)) return std::nullopt;
+    for (const char* s : {m.hash, m.why, m.id, m.version, m.date, m.reason, m.cleared_date, m.cleared_reason}) {
+        if (s == nullptr) return std::nullopt;
+    }
+    const std::string_view why = m.why;
+    if (!lower_hex_64(m.hash) || (why != "" && why != "blocked" && why != "withdrawn")) return std::nullopt;
+    trusted::HashMark e{m.hash, std::nullopt, std::nullopt};
+    if (!why.empty()) {
+        e.harmful = trusted::HarmfulMark{why == "blocked" ? trusted::HarmfulMark::Why::Blocked : trusted::HarmfulMark::Why::Withdrawn,
+                                         m.id, m.version, m.date, m.reason};
+    }
+    if (*m.cleared_date != '\0') e.cleared = trusted::Cleared{m.cleared_date, m.cleared_reason};
+    if (!e.harmful && !e.cleared) return std::nullopt;
+    return e;
+}
+
+AnvilResult svc_update_holds(AnvilPlugin* self, const AnvilControlHoldMark* marks, uint32_t count, AnvilControlResult* out) {
+    if (!may_write(self, out)) return ANVIL_ERROR_UNSUPPORTED;
+    if (count > 0 && marks == nullptr) return ANVIL_ERROR_INVALID_ARGUMENT;
+    std::vector<trusted::HashMark> entries;
+    for (uint32_t i = 0; i < count; ++i) {
+        // The stride is the caller's sizeof, which must be the core's: checked on the first entry before indexing.
+        if (marks[0].size != sizeof(AnvilControlHoldMark)) return ANVIL_ERROR_INVALID_ARGUMENT;
+        std::optional<trusted::HashMark> e = mark_entry(marks[i]);
+        if (!e) return ANVIL_ERROR_INVALID_ARGUMENT;
+        entries.push_back(std::move(*e));
+    }
+    std::string error;
+    bool changed = false;
+    const AnvilResult r = g_control->update_holds(std::move(entries), self->name, error, changed);
+    if (out != nullptr) out->saved = r == ANVIL_OK && changed ? 1 : 0;
+    copy_error(out, error);
+    return r;
+}
+
 const AnvilControlWrites* svc_writes(AnvilPlugin* self) { return g_control != nullptr ? g_control->writes(self) : nullptr; }
 
 uint64_t svc_generation() { return g_control != nullptr ? g_control->generation() : 0; }
@@ -467,6 +508,7 @@ const AnvilControlWrites kWrites{
     c_api<writing<svc_approve_mod_plugin_by_list>>,
     c_api<writing<svc_revoke_mod_plugin_declined>>,
     c_api<writing<svc_record_catalog_seen>>,
+    c_api<writing<svc_update_holds>>,
 };
 
 const AnvilControlService kService{
@@ -963,6 +1005,44 @@ AnvilResult Control::record_catalog_seen(std::string_view file, int64_t sequence
                           by_line(std::string(file) + ": the signed sequence " + std::to_string(sequence) +
                                       " is this game folder's floor (catalog-seen.toml)",
                                   by));
+    return ANVIL_OK;
+}
+
+AnvilResult Control::update_holds(std::vector<trusted::HashMark> marks, std::string_view by, std::string& error, bool& changed) {
+    changed = false;
+    std::set<std::string> named;  // the ids whose local plugin gets hashed (ADR 0016 A2)
+    for (const trusted::HashMark& m : marks) {
+        if (m.harmful) named.insert(m.harmful->id);
+    }
+    std::lock_guard lock(mutex_);
+    const fs::path file = sources_.anvil_dir / "trust.toml";
+    const TrustFile trust = read_trust(file);
+    std::vector<HoldablePlugin> holding;
+    std::set<std::string> enabled_mods;
+    if (sources_.mods != nullptr) {
+        for (const ModPlugin& p : sources_.mods->plugins) enabled_mods.insert(p.mod.descriptor);
+    }
+    for (const TrustEntry& e : trust.entries) {
+        if (enabled_mods.contains(e.mod)) holding.push_back({e.id, e.version, e.hash, e.mod_name});
+    }
+    if (sources_.inventory != nullptr) {
+        for (const InventoryPlugin& p : sources_.inventory->local) {
+            if (!named.contains(p.id) && !trust.holds_id(p.id)) continue;
+            const FolderHash hash = hash_plugin_folder(p.folder);
+            const std::string version = p.check.manifest.manifest ? p.check.manifest.manifest->version.to_string() : std::string();
+            holding.push_back({p.id, version, hash.error.empty() ? hash.sha256 : std::string(), ""});
+        }
+    }
+    HoldsPlan plan;
+    if (!anvil::update_holds(file, holding, marks_of(std::move(marks)), plan, error)) {
+        Log::instance().write(ANVIL_LOG_WARNING, "anvil", by_line("team's list: no hold was written into trust.toml: " + error, by));
+        return ANVIL_ERROR_INTERNAL;
+    }
+    for (const HoldChange& c : plan.added) Log::instance().write(ANVIL_LOG_WARNING, "anvil", by_line(hold_added_line(c), by));
+    for (const HoldChange& c : plan.lifted) Log::instance().write(ANVIL_LOG_INFO, "anvil", by_line(hold_lifted_line(c), by));
+    for (const Hold& h : plan.dropped) Log::instance().write(ANVIL_LOG_INFO, "anvil", by_line(hold_dropped_line(h), by));
+    changed = plan.changed();
+    if (changed) next_plan_.reset();
     return ANVIL_OK;
 }
 

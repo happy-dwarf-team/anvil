@@ -59,7 +59,24 @@ struct Notice {
     // Shown only while the player turned notifications off: what the team's list
     // says of security problems and harmful plugins, which that setting does not hide.
     bool without_notifications = false;
+    // Shown whatever the notifications setting, until closed: a plugin a hold of
+    // the team's list keeps out or stops (ADR 0016 A3).
+    bool always = false;
 };
+
+// A plugin a hold names (ADR 0016 A2): one it kept out of this start, or one
+// that runs now and that a hold written in this run stops at the next start.
+struct HeldPlugin {
+    std::string id, name, version;
+    bool runs = false;
+};
+// One notice per plugin (A3): "Free Ducats 1.0.2 didn't load: the Anvil team's
+// list marks this version as harmful." ("held"), or "... is known to be
+// harmful. Anvil stops loading it at the next start." with [Restart game...]
+// when `can_restart` ("held-next"); each with [Details] on its entry.
+std::vector<Notice> held_notices(const std::vector<HeldPlugin>& held, bool can_restart);
+// The start skipped it for a hold: its reason is "held", or "from_mod" with it.
+bool held_reason(const anvil::i18n::Message& why);
 
 // A plugin the team's list warns about at this start (anvil::ui::warned_origin):
 // the copy that loads at the next start or runs now, or a first approval that waits.

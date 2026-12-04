@@ -1,6 +1,7 @@
 #include "core/holds.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <set>
 
 namespace anvil {
@@ -8,6 +9,24 @@ namespace anvil {
 HoldMarks marks_of(const trusted::List& list) {
     return {[&list](std::string_view hash) { return list.harmful(hash); },
             [&list](std::string_view hash) { return list.cleared(hash); }};
+}
+
+HoldMarks marks_of(std::vector<trusted::HashMark> marks) {
+    const auto shared = std::make_shared<const std::vector<trusted::HashMark>>(std::move(marks));
+    const auto find = [shared](std::string_view hash) -> const trusted::HashMark* {
+        for (const trusted::HashMark& e : *shared) {
+            if (e.hash == hash) return &e;
+        }
+        return nullptr;
+    };
+    return {[find](std::string_view hash) {
+                const trusted::HashMark* e = find(hash);
+                return e != nullptr ? e->harmful : std::nullopt;
+            },
+            [find](std::string_view hash) {
+                const trusted::HashMark* e = find(hash);
+                return e != nullptr ? e->cleared : std::nullopt;
+            }};
 }
 
 namespace {

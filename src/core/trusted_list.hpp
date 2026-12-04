@@ -96,6 +96,13 @@ struct HarmfulMark {
 };
 const char* why_name(HarmfulMark::Why why);  // "blocked", "withdrawn" (trust.toml's `why`)
 
+// A hash of this game that a copy marks harmful or clears (ADR 0016 A1, A5).
+struct HashMark {
+    std::string hash;
+    std::optional<HarmfulMark> harmful;  // List::harmful
+    std::optional<Cleared> cleared;      // List::cleared
+};
+
 // A listed version with its plugin.
 struct Listing {
     const ListedPlugin* plugin = nullptr;
@@ -122,6 +129,11 @@ struct List {
     // block's `cleared`; nullopt when the copy clears none.
     std::optional<Cleared> cleared(std::string_view hash) const;
 };
+
+// Every hash of this game the copy marks harmful or clears, each once: what a
+// writer of holds that holds no copy of the list needs of it (anvil.control
+// update_holds, ADR 0016 A2).
+std::vector<HashMark> hash_marks(const List& list);
 
 struct ParseResult {
     std::optional<List> list;  // set when the copy validates
