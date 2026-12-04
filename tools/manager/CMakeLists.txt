@@ -13,7 +13,7 @@
 include(FetchContent)
 FetchContent_Declare(miniz
     GIT_REPOSITORY https://github.com/richgel999/miniz.git
-    GIT_TAG 293d4db1b7d0ffee9756d035b9ac6f7431ef8492 # 3.0.2
+    GIT_TAG 77d0dce8627735138c51770d1799a1ef48f2117d # 3.1.2
     SOURCE_SUBDIR no-cmake)
 FetchContent_MakeAvailable(miniz)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/miniz/miniz_export.h "#pragma once\n#define MINIZ_EXPORT\n")
