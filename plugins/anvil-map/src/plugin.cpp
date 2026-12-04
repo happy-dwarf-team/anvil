@@ -25,6 +25,7 @@
 #include <anvil/anvil.hpp>
 #include <anvil/anvil_game.h>
 #include <anvil/anvil_map.h>
+#include <anvil/anvil_modset.h>
 #include <anvil/anvil_panel.h>
 
 #define NOMINMAX
@@ -33,8 +34,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -327,10 +330,38 @@ void describe_asked(AnvilMapMode* shown) {
 
 namespace files = anvil_map::files;
 
+// A list read from anvil-game.world into `list`, which keeps its room from
+// one read to the next; empty when the read fails.
+template <class T, class Read> void read_list(std::vector<T>& list, Read read) {
+    if (list.capacity() < 64) list.reserve(64);
+    list.resize(list.capacity());
+    std::uint32_t count = 0;
+    if (read(list.data(), static_cast<std::uint32_t>(list.size()), &count) != ANVIL_OK) {
+        list.clear();
+        return;
+    }
+    if (count > list.size()) {
+        list.resize(count);
+        if (read(list.data(), count, &count) != ANVIL_OK) {
+            list.clear();
+            return;
+        }
+    }
+    list.resize(std::min<std::size_t>(count, list.size()));
+}
+
 // anvil-game.world as the rules read it. Main thread, in a step or an
-// anvil-game event's handler.
+// anvil-game event's handler. The rules read one province after another, and
+// several rules may read the same province: its record, flags and cores are
+// read once for all of them, until the next province or forget().
 class GameWorld final : public files::World {
 public:
+    // Forgets what it read: the world may have moved since (the next pass, a tooltip).
+    void forget() {
+        record_of_ = kNone;
+        flags_of_ = kNone;
+        cores_of_ = kNone;
+    }
     std::int32_t province_limit() override { return g_world->province_limit(); }
     std::optional<std::int32_t> flag_id(const std::string& name) override {
         std::int32_t id = 0;
@@ -348,19 +379,13 @@ public:
     }
     bool has_flag(std::int32_t province, std::int32_t flag) override {
         if (!ANVIL_GAME_WORLD_HAS(g_world, province_flags)) return false;
-        std::array<AnvilGameFlag, 64> some{};
-        std::uint32_t count = 0;
-        if (g_world->province_flags(province, some.data(), static_cast<std::uint32_t>(some.size()), &count) !=
-            ANVIL_OK) {
-            return false;
+        if (province != flags_of_) {
+            flags_of_ = province;
+            read_list(flags_, [&](AnvilGameFlag* out, std::uint32_t capacity, std::uint32_t* count) {
+                return g_world->province_flags(province, out, capacity, count);
+            });
         }
-        if (count <= some.size()) {
-            return std::any_of(some.begin(), some.begin() + count, [&](const AnvilGameFlag& f) { return f.id == flag; });
-        }
-        std::vector<AnvilGameFlag> all(count);
-        if (g_world->province_flags(province, all.data(), count, &count) != ANVIL_OK) return false;
-        count = std::min<std::uint32_t>(count, static_cast<std::uint32_t>(all.size()));
-        return std::any_of(all.begin(), all.begin() + count, [&](const AnvilGameFlag& f) { return f.id == flag; });
+        return std::any_of(flags_.begin(), flags_.end(), [&](const AnvilGameFlag& f) { return f.id == flag; });
     }
     std::int64_t variable(std::int32_t province, const std::string& name) override {
         std::int32_t value = 0;
@@ -376,33 +401,23 @@ public:
         return value;
     }
     std::string owner(std::int32_t province) override {
-        AnvilGameProvince p{};
-        p.size = sizeof(p);
-        if (g_world->province(province, &p) != ANVIL_OK) return {};
-        return std::string(p.owner.text, strnlen(p.owner.text, sizeof(p.owner.text)));
+        const AnvilGameProvince* p = record(province);
+        if (p == nullptr) return {};
+        return std::string(p->owner.text, strnlen(p->owner.text, sizeof(p->owner.text)));
     }
     std::string controller(std::int32_t province) override {
-        AnvilGameProvince p{};
-        p.size = sizeof(p);
-        if (g_world->province(province, &p) != ANVIL_OK) return {};
-        return std::string(p.controller.text, strnlen(p.controller.text, sizeof(p.controller.text)));
+        const AnvilGameProvince* p = record(province);
+        if (p == nullptr) return {};
+        return std::string(p->controller.text, strnlen(p->controller.text, sizeof(p->controller.text)));
     }
     bool has_core(std::int32_t province, const std::string& tag) override {
-        std::array<AnvilGameTag, 16> some{};
-        std::uint32_t count = 0;
-        if (g_world->province_cores(province, some.data(), static_cast<std::uint32_t>(some.size()), &count) !=
-            ANVIL_OK) {
-            return false;
+        if (province != cores_of_) {
+            cores_of_ = province;
+            read_list(cores_, [&](AnvilGameTag* out, std::uint32_t capacity, std::uint32_t* count) {
+                return g_world->province_cores(province, out, capacity, count);
+            });
         }
-        std::vector<AnvilGameTag> all;
-        const AnvilGameTag* tags = some.data();
-        if (count > some.size()) {
-            all.resize(count);
-            if (g_world->province_cores(province, all.data(), count, &count) != ANVIL_OK) return false;
-            count = std::min<std::uint32_t>(count, static_cast<std::uint32_t>(all.size()));
-            tags = all.data();
-        }
-        return std::any_of(tags, tags + count, [&](const AnvilGameTag& t) {
+        return std::any_of(cores_.begin(), cores_.end(), [&](const AnvilGameTag& t) {
             return std::string_view(t.text, strnlen(t.text, sizeof(t.text))) == tag;
         });
     }
@@ -422,9 +437,9 @@ public:
         return c.capital;
     }
     std::optional<bool> province_is(std::int32_t province, files::Test test) override {
-        AnvilGameProvince p{};
-        p.size = sizeof(p);
-        if (g_world->province(province, &p) != ANVIL_OK) return std::nullopt;
+        const AnvilGameProvince* record_read = record(province);
+        if (record_read == nullptr) return std::nullopt;
+        const AnvilGameProvince& p = *record_read;
         // An older anvil-game leaves the flag 0 for every province, which would read as "no": the
         // Empire, city and coastal flags came with 1.26.0 (and province_key), the state flag with
         // 1.27.0 (and the values, which every build anvil-game knows has).
@@ -510,9 +525,9 @@ public:
         return value;
     }
     std::optional<std::int64_t> province_value(std::int32_t province, files::Value value) override {
-        AnvilGameProvince p{};
-        p.size = sizeof(p);
-        if (g_world->province(province, &p) != ANVIL_OK) return std::nullopt;
+        const AnvilGameProvince* record_read = record(province);
+        if (record_read == nullptr) return std::nullopt;
+        const AnvilGameProvince& p = *record_read;
         switch (value) {
             case files::Value::base_tax:
                 return p.base_tax;
@@ -560,12 +575,35 @@ public:
                 return std::nullopt;
         }
     }
+
+private:
+    static constexpr std::int32_t kNone = std::numeric_limits<std::int32_t>::min();
+
+    const AnvilGameProvince* record(std::int32_t province) {
+        if (province != record_of_) {
+            record_of_ = province;
+            record_ = AnvilGameProvince{};
+            record_.size = sizeof(record_);
+            record_ok_ = g_world->province(province, &record_) == ANVIL_OK;
+        }
+        return record_ok_ ? &record_ : nullptr;
+    }
+
+    std::int32_t record_of_ = kNone;
+    AnvilGameProvince record_{};
+    bool record_ok_ = false;
+    std::int32_t flags_of_ = kNone;
+    std::vector<AnvilGameFlag> flags_;
+    std::int32_t cores_of_ = kNone;
+    std::vector<AnvilGameTag> cores_;
 };
 
 struct FileEntry {
     files::FileMode def;
     const AnvilMapMode* mode = nullptr;
-    std::unique_ptr<files::Evaluator> evaluator;  // of the last computation, for the tooltip
+    // Kept from pass to pass (ids hold while the game runs), and of the last
+    // computation for the tooltip; reset when the rules are read again.
+    std::unique_ptr<files::Evaluator> evaluator;
     bool warned = false;                          // unknown modifiers were logged
 };
 
@@ -585,6 +623,7 @@ FileEntry* file_entry(const AnvilMapMode* mode) {
 std::size_t file_describe(void* context, const AnvilMapMode*, std::int32_t province, char* text, std::size_t capacity) {
     auto* entry = static_cast<FileEntry*>(context);
     if (entry->evaluator == nullptr || capacity == 0) return 0;
+    g_game_world.forget();
     std::int64_t value = 0;
     const files::Rule* rule = entry->evaluator->match(province, &value);
     if (rule == nullptr) return 0;
@@ -597,11 +636,24 @@ std::size_t file_describe(void* context, const AnvilMapMode*, std::int32_t provi
     return n;
 }
 
+// The passes of modes from files in this session: how many, and their time.
+struct Passes {
+    std::uint64_t count = 0;
+    std::chrono::microseconds total{0}, longest{0};
+};
+Passes g_passes;  // main thread
+
 // Computes the colours of a mode from a file and hands them over.
 void compute(FileEntry& entry) {
     if (g_world == nullptr) return;
+    const auto start = std::chrono::steady_clock::now();
     const std::uint64_t epoch = g_registry.epoch();
-    entry.evaluator = std::make_unique<files::Evaluator>(entry.def, g_game_world);
+    if (entry.evaluator == nullptr) {
+        entry.evaluator = std::make_unique<files::Evaluator>(entry.def, g_game_world);
+    } else {
+        entry.evaluator->refresh();
+    }
+    g_game_world.forget();
     if (!entry.warned && !entry.evaluator->unknown().empty()) {
         entry.warned = true;
         const anvil::Host host;
@@ -615,10 +667,17 @@ void compute(FileEntry& entry) {
                                g_province_limit.load(std::memory_order_relaxed), *buffer) == ANVIL_OK) {
         g_registry.store_colors(entry.mode, std::move(buffer), epoch);
     }
+    const auto took = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+    ++g_passes.count;
+    g_passes.total += took;
+    g_passes.longest = std::max(g_passes.longest, took);
 }
 
-// The user folder the files were found from, and their stamps: main thread.
-std::filesystem::path g_user_dir;
+// The playset's mods, as anvil.modset gave them at ready, and the stamps of
+// their mode files: main thread. The game reads its playset once, at its
+// start, and so does the core for anvil.modset.
+std::vector<files::Mod> g_mods;
+bool g_mods_read = false;
 std::vector<files::Stamp> g_file_stamps;
 
 // The mode's legend from its rules, or none.
@@ -635,13 +694,13 @@ void apply_legend(const FileEntry& entry) {
 // restarting the game. Rules and legends change; a mode's button, a new mode
 // and a mode now gone wait for a restart. Main thread.
 void reload_file_modes() {
-    if (g_file_modes.empty() || g_user_dir.empty()) return;
-    std::vector<std::string> problems;
-    const std::vector<files::Found> found = files::playset_files(g_user_dir, problems);
+    if (g_file_modes.empty() || !g_mods_read) return;
+    const std::vector<files::Found> found = files::playset_files(g_mods);
     std::vector<files::Stamp> now = files::stamps(found);
     if (now == g_file_stamps) return;
     g_file_stamps = std::move(now);
     const anvil::Host host;
+    std::vector<std::string> problems;
     std::vector<files::FileMode> fresh = files::load(found, problems);
     for (const std::string& p : problems) host.warn("map mode file {}", p);
     std::vector<const files::FileMode*> registered;
@@ -674,17 +733,41 @@ void reload_file_modes() {
     }
 }
 
+// The playset's mods and their folders, from the core's anvil.modset.
+bool read_mods() {
+    const anvil::Host host;
+    const auto modset = host.service_table<AnvilModsetService>(ANVIL_MODSET_SERVICE, ANVIL_MODSET_SERVICE_VERSION);
+    if (!modset.has(&AnvilModsetService::folder)) {
+        host.info("map modes from files need anvil.modset's mod folders (Anvil 1.29): none read");
+        return false;
+    }
+    const std::uint32_t count = modset.call(&AnvilModsetService::count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        AnvilMod mod{};
+        if (modset.call(&AnvilModsetService::get, i, &mod) != ANVIL_OK) continue;
+        files::Mod m;
+        const char* name = mod.name != nullptr && *mod.name != 0 ? mod.name : mod.descriptor;
+        m.name = name != nullptr && anvil_map::valid_utf8(name) ? name : "mod " + std::to_string(i + 1);
+        const char* folder = nullptr;
+        const AnvilResult r = modset.call(&AnvilModsetService::folder, i, &folder);
+        if (r == ANVIL_OK && folder != nullptr) {
+            const std::string_view utf8(folder);
+            m.folder = std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+        } else if (r == ANVIL_ERROR_UNSUPPORTED) {
+            host.warn("map mode file {}: a zipped mod; its anvil/map_modes files are not read", m.name);
+        }
+        g_mods.push_back(std::move(m));
+    }
+    return true;
+}
+
 // The modes of the playset's files, registered once at ready.
 void load_file_modes() {
     const anvil::Host host;
-    const auto* game = host.service<AnvilGameService>(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION);
-    if (game == nullptr || !ANVIL_GAME_HAS(game, user_dir) || game->user_dir() == nullptr) {
-        host.info("map modes from files need anvil-game 1.24.0 (user_dir): none read");
-        return;
-    }
+    g_mods_read = read_mods();
+    if (!g_mods_read) return;
     std::vector<std::string> problems;
-    g_user_dir = std::filesystem::path(game->user_dir());
-    const std::vector<files::Found> found = files::playset_files(g_user_dir, problems);
+    const std::vector<files::Found> found = files::playset_files(g_mods);
     g_file_stamps = files::stamps(found);
     std::vector<files::FileMode> modes = files::load(found, problems);
     for (const std::string& p : problems) host.warn("map mode file {}", p);
@@ -828,6 +911,13 @@ void on_session(const void* payload) {
         const anvil::Host host;
         host.info("session {} ended: {} paints and {} tooltips of plugin modes", s->number, paints, tooltips);
     }
+    if (g_passes.count != 0) {
+        const anvil::Host host;
+        host.info("session {}: {} passes of modes from files, {:.1f} ms in all, the longest {:.1f} ms", s->number,
+                  g_passes.count, static_cast<double>(g_passes.total.count()) / 1000.0,
+                  static_cast<double>(g_passes.longest.count()) / 1000.0);
+    }
+    g_passes = {};
     g_asked_mode.store(nullptr, std::memory_order_relaxed);
     g_registry.clear_session();
     if (AnvilMapMode* last = g_shown.exchange(nullptr, std::memory_order_acq_rel)) {

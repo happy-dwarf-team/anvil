@@ -29,7 +29,7 @@ use crate::error::{check, Result};
 use crate::host::Host;
 use crate::sys::{
     AnvilMod, AnvilModsetProfile, AnvilModsetService, ANVIL_ERROR_NOT_DECLARED,
-    ANVIL_MODSET_SERVICE_VERSION,
+    ANVIL_ERROR_NOT_FOUND, ANVIL_ERROR_UNSUPPORTED, ANVIL_MODSET_SERVICE_VERSION,
 };
 use crate::table::Table;
 
@@ -123,6 +123,22 @@ impl Modset {
             });
         }
         Ok(out)
+    }
+
+    /// The folder of the mod at `index` of [`mods`](Self::mods) (Anvil 1.29):
+    /// its descriptor's `path`, absolute; the folder may not exist. `None` for
+    /// a mod without one: a zipped mod, or a descriptor that cannot be read or
+    /// names no path. An older Anvil gives an error.
+    pub fn folder(&self, index: u32) -> Result<Option<String>> {
+        let f = function!(self.table, AnvilModsetService, folder)?;
+        let mut out: *const c_char = ptr::null();
+        // SAFETY: an index and a pointer to fill.
+        let result = unsafe { f(index, &mut out) };
+        if result == ANVIL_ERROR_NOT_FOUND || result == ANVIL_ERROR_UNSUPPORTED {
+            return Ok(None);
+        }
+        check(result, || format!("modset folder {index}"))?;
+        Ok(Some(owned(out)))
     }
 
     /// The settings profile of the plugin (or module) of `host`; `None` when

@@ -131,6 +131,10 @@ public:
 class Evaluator {
 public:
     Evaluator(const FileMode& mode, World& world);
+    // For the next pass over a world that moved: asks again for the flag ids
+    // the game had none for (a flag no effect had set yet) and forgets the
+    // countries' answers. The other ids hold while the game runs.
+    void refresh();
     // The first rule the province passes, or null; `value` gets what the rule
     // read (x 1000; 1 for always and a test that passes or not).
     const Rule* match(std::int32_t province, std::int64_t* value = nullptr);
@@ -171,11 +175,12 @@ std::vector<LegendItem> legend_of(const FileMode& mode);
 
 // ---- the playset ---------------------------------------------------------------
 
-// The entries of "enabled_mods" in dlc_load.json, in order ("mod/ugc_1.mod").
-std::vector<std::string> enabled_mods(std::string_view dlc_load_json);
-// The value of `key` at the top level of a .mod file, as Anvil's loader reads
-// it (the last one, quoted or bare); empty when it has none.
-std::string mod_value(std::string_view mod_text, std::string_view key);
+// One enabled mod, as the core's anvil.modset gives it: the playset the game
+// started with, read once before any plugin loaded.
+struct Mod {
+    std::string name;              // for messages
+    std::filesystem::path folder;  // absolute; empty when it has none (a zipped mod)
+};
 
 // One mode file found in the playset.
 struct Found {
@@ -183,12 +188,11 @@ struct Found {
     std::string source;  // "<mod name>/anvil/map_modes/<file>"
 };
 
-// The mode files of the playset in the user folder `user`: each enabled
-// mod's anvil/map_modes/*.txt, mods in load order and each mod's files by
-// name. A file of the same name in a later mod replaces an earlier one, as
-// the game's files do. A mod without a folder `path` (a zip archive), or
-// whose entry or path is not UTF-8, is skipped with a line in `problems`.
-std::vector<Found> playset_files(const std::filesystem::path& user, std::vector<std::string>& problems);
+// The mode files of the playset's mods: each mod's anvil/map_modes/*.txt, mods
+// in load order and each mod's files by name. A file of the same name in a
+// later mod replaces an earlier one, as the game's files do. A mod without a
+// folder is skipped. Lists only folders: the playset itself is not read again.
+std::vector<Found> playset_files(const std::vector<Mod>& mods);
 
 // Reads and parses every file of `found`. A mode whose name an earlier mode
 // already took is left out with a line in `problems`, at most kFaultsShown

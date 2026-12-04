@@ -1,7 +1,7 @@
 // Generated and mutated inputs for the parsers that read modders' and
-// players' files: anvil-map's map mode files, the .mod descriptor and
-// dlc_load.json (anvil-map's readers against the loader's), and the
-// anvil.toml list editor. Deterministic: a fixed seed, so a failure repeats.
+// players' files: anvil-map's map mode files, the loader's .mod descriptor and
+// dlc_load.json readers (anvil-map takes the playset from anvil.modset since
+// 1.29, so the loader's are the only ones), and the anvil.toml list editor. Deterministic: a fixed seed, so a failure repeats.
 // ANVIL_FUZZ_ITERATIONS (default 2000 per target) and ANVIL_FUZZ_SEED widen a
 // local run; a failing case is printed in full.
 #include "../plugins/anvil-map/src/files.hpp"
@@ -226,7 +226,7 @@ void map_mode_files(std::size_t iterations, std::uint64_t seed) {
     }
 }
 
-// ---- .mod descriptors: anvil-map against the loader -----------------------------
+// ---- .mod descriptors: the loader ----------------------------------------------
 
 std::wstring wide(std::string_view utf8) {
     if (utf8.empty()) return {};
@@ -251,20 +251,33 @@ std::string quoted(Gen& g, std::string& value) {
     return q + "\"";
 }
 
-std::string descriptor(Gen& g) {
+// A descriptor, and the name and path the loader must read from it: the last
+// of each at the top level.
+std::string descriptor(Gen& g, std::string& name, std::string& path) {
     std::string text = g.chance(10) ? "\xEF\xBB\xBF" : "";
+    name.clear();
+    path.clear();
     const std::size_t n = 1 + g.below(7);
     for (std::size_t i = 0; i < n; ++i) {
         std::string value;
         switch (g.below(8)) {
-            case 0: text += "name = " + quoted(g, value); break;
-            case 1: text += "path = " + quoted(g, value); break;
-            case 2: text += "path=" + g.word() + "/" + g.word(); break;  // a bare value
+            case 0:
+                text += "name = " + quoted(g, value);
+                name = value;
+                break;
+            case 1:
+                text += "path = " + quoted(g, value);
+                path = value;
+                break;
+            case 2:  // a bare value, which ends at the next space
+                path = g.word() + "/" + g.word();
+                text += "path=" + path + " ";
+                break;
             case 3: text += "tags = {" + g.gap() + quoted(g, value) + g.gap() + "path = " + quoted(g, value) + " }"; break;
             case 4: text += "archive = " + quoted(g, value); break;
             case 5: text += "replace_path = " + quoted(g, value); break;
-            case 6: text += "# path = " + quoted(g, value) + "\n"; break;
-            default: text += g.word() + " = " + quoted(g, value); break;
+            case 6: text += "# path = \"mod/old\" name = x\n"; break;
+            default: text += "x_" + g.word() + " = " + quoted(g, value); break;
         }
         text += g.chance(80) ? g.gap() : "";
     }
@@ -274,29 +287,20 @@ std::string descriptor(Gen& g) {
 void descriptors(std::size_t iterations, std::uint64_t seed) {
     Gen g(seed);
     for (std::size_t it = 0; it < iterations; ++it) {
-        const std::string text = descriptor(g);
+        std::string expected_name, expected_path;
+        const std::string text = descriptor(g, expected_name, expected_path);
         // The loader takes a BOM off when it reads the file, before parsing.
         std::string_view body = text;
         if (body.starts_with("\xEF\xBB\xBF")) body.remove_prefix(3);
         const anvil::PlaysetMod loader = anvil::parse_mod_descriptor(body);
-        std::string path = anvil_map::files::mod_value(text, "path");
-        std::string name = anvil_map::files::mod_value(text, "name");
-        // A quoted text left open at the end of the file (a # comment ended by a
-        // newline inside the generated text leaves one): the loader takes it to
-        // the end, anvil-map takes none. The game loads no such mod either
-        // (anvil#545 T7), so no map mode file is read from it either way. When
-        // closing that quote gives the loader's value, they agree.
-        const std::string closed = text + "\"";
-        if (path.empty() && !loader.folder.empty()) path = anvil_map::files::mod_value(closed, "path");
-        if (name.empty() && !loader.name.empty()) name = anvil_map::files::mod_value(closed, "name");
-        check(name == loader.name, "descriptor", "name: anvil-map '" + name + "', loader '" + loader.name + "'", text);
-        check(std::filesystem::path(wide(path)) == loader.folder, "descriptor",
-              "path: anvil-map '" + path + "', loader " + std::to_string(loader.folder.u8string().size()) + " bytes",
+        check(loader.name == expected_name, "descriptor", "name: '" + loader.name + "', written '" + expected_name + "'",
+              text);
+        check(loader.folder == std::filesystem::path(wide(expected_path)), "descriptor",
+              "path: " + std::to_string(loader.folder.u8string().size()) + " bytes, written '" + expected_path + "'",
               text);
 
         const std::string mutated = g.mutate(text, 1 + g.below(8));
         try {
-            (void)anvil_map::files::mod_value(mutated, "path");
             (void)anvil::parse_mod_descriptor(mutated);
         } catch (const std::exception& e) {
             fail("descriptor (edits)", std::string("exception: ") + e.what(), mutated);
@@ -304,7 +308,7 @@ void descriptors(std::size_t iterations, std::uint64_t seed) {
     }
 }
 
-// ---- dlc_load.json: anvil-map against the loader --------------------------------
+// ---- dlc_load.json: the loader ---------------------------------------------------
 
 std::string json_gap(Gen& g) {
     static const std::vector<std::string> gaps = {"", " ", "\n", "\r\n", "\t", "\n  "};
@@ -343,11 +347,13 @@ void dlc_load(std::size_t iterations, std::uint64_t seed) {
     Gen g(seed);
     for (std::size_t it = 0; it < iterations; ++it) {
         std::vector<std::string> members;
+        std::vector<std::string> written;
         const std::size_t mods = g.below(5);
         std::string list = "[";
         for (std::size_t i = 0; i < mods; ++i) {
             std::string value;
             list += (i ? "," + json_gap(g) : json_gap(g)) + json_string(g, value);
+            written.push_back(value);
         }
         list += json_gap(g) + "]";
         members.push_back("\"enabled_mods\":" + json_gap(g) + list);
@@ -369,14 +375,13 @@ void dlc_load(std::size_t iterations, std::uint64_t seed) {
             fail("dlc_load.json", "the loader refuses a generated file: " + error, text);
             continue;
         }
-        const std::vector<std::string> map = anvil_map::files::enabled_mods(text);
         std::string differ;
-        if (map != *loader) {
-            differ = "anvil-map reads " + std::to_string(map.size()) + " mods, the loader " +
-                     std::to_string(loader->size());
-            for (std::size_t i = 0; i < std::min(map.size(), loader->size()); ++i) {
-                if (map[i] != (*loader)[i]) {
-                    differ += "; first difference '" + map[i] + "' / '" + (*loader)[i] + "'";
+        if (written != *loader) {
+            differ = "the loader reads " + std::to_string(loader->size()) + " mods, the file has " +
+                     std::to_string(written.size());
+            for (std::size_t i = 0; i < std::min(written.size(), loader->size()); ++i) {
+                if (written[i] != (*loader)[i]) {
+                    differ += "; first difference '" + (*loader)[i] + "' / '" + written[i] + "'";
                     break;
                 }
             }
@@ -385,7 +390,6 @@ void dlc_load(std::size_t iterations, std::uint64_t seed) {
 
         const std::string mutated = g.mutate(text, 1 + g.below(8));
         try {
-            (void)anvil_map::files::enabled_mods(mutated);
             (void)anvil::parse_dlc_load(mutated, error);
         } catch (const std::exception& e) {
             fail("dlc_load.json (edits)", std::string("exception: ") + e.what(), mutated);

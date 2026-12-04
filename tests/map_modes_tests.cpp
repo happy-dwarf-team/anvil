@@ -368,6 +368,7 @@ public:
     std::map<std::pair<std::int32_t, std::string>, std::int64_t> variables{{{3, "my_faith"}, 5000}, {{4, "my_faith"}, 4999}};
     std::map<std::pair<std::int32_t, std::int32_t>, std::int64_t> modifiers{{{5, 40}, 20}};
     int flag_lookups = 0;
+    int modifier_lookups = 0;
 
     std::int32_t province_limit() override { return limit; }
     std::optional<std::int32_t> flag_id(const std::string& name) override {
@@ -376,6 +377,7 @@ public:
         return it == flag_ids.end() ? std::nullopt : std::optional<std::int32_t>(it->second);
     }
     std::optional<std::int32_t> modifier_id(const std::string& key) override {
+        ++modifier_lookups;
         const auto it = modifier_ids.find(key);
         return it == modifier_ids.end() ? std::nullopt : std::optional<std::int32_t>(it->second);
     }
@@ -670,6 +672,34 @@ void file_tests() {
         CHECK(later.unknown().size() == 1 && later.unknown()[0] == "local_missionary_strength");
         // Province 2's flag is not seen; its my_faith 9 passes the next rule.
         CHECK(later.match(2) == &modes[0].rules[1] && later.match(5) == nullptr && later.match(3) == &modes[0].rules[1]);
+    });
+
+    run("map mode files: an evaluator kept for the next pass asks only for the ids still missing", [] {
+        std::vector<files::FileMode> modes;
+        CHECK(parse_problems(kHolySites, &modes).empty());
+        TableWorld world;
+        world.flag_ids.clear();  // no effect has set my_holy_site yet
+        files::Evaluator e(modes[0], world);
+        CHECK(world.flag_lookups == 1 && world.modifier_lookups == 1);
+        CHECK(e.colors()[2] == ANVIL_MAP_NO_COLOR);
+        world.flag_ids["my_holy_site"] = 3;  // an effect set it since
+        e.refresh();
+        CHECK(world.flag_lookups == 2 && e.colors()[2] == 0xE0B000);
+        e.refresh();
+        e.refresh();
+        // Found ids hold while the game runs: neither is asked for again.
+        CHECK(world.flag_lookups == 2 && world.modifier_lookups == 1);
+
+        // The countries' answers are of one pass: the next one reads them again.
+        CHECK(parse_problems("m={label=M rule={variable=my_faith owner=yes at_least=2 color={2 0 0} label=Faith}}",
+                             &modes)
+                  .empty());
+        files::Evaluator owners(modes[0], world);
+        CHECK(owners.colors()[1] == 0x020000 && world.country_reads == 2);  // RUS and POL
+        world.country_variables[{"RUS", "my_faith"}] = 1000;
+        CHECK(owners.colors()[1] == 0x020000 && world.country_reads == 2);  // the same pass's answers
+        owners.refresh();
+        CHECK(owners.colors()[1] == ANVIL_MAP_NO_COLOR && world.country_reads == 4);
     });
 
     run("map mode files: owner = yes reads the province's owner, once per country (anvil#580)", [] {
@@ -1119,46 +1149,6 @@ void file_tests() {
     });
 
     run("map mode files: the playset's mods give their files in load order", [] {
-        CHECK(files::enabled_mods(R"({"enabled_mods":["mod/a.mod", "mod/ugc_2.mod"],"disabled_dlcs":[]})") ==
-              std::vector<std::string>({"mod/a.mod", "mod/ugc_2.mod"}));
-        CHECK(files::enabled_mods("{}").empty());
-        // As Anvil's loader reads dlc_load.json: escapes decoded, a ] in a name,
-        // a BOM, the last enabled_mods, none from inside another value, and none
-        // at all from a file that is not such a JSON object.
-        using Mods = std::vector<std::string>;
-        CHECK(files::enabled_mods("{\"enabled_mods\":[\"mod\\/a.mod\",\"mod/Kr\\u00f3l.mod\",\"mod/\\\"q\\\".mod\"]}") ==
-              Mods({"mod/a.mod", "mod/Kr\xC3\xB3l.mod", "mod/\"q\".mod"}));
-        CHECK(files::enabled_mods(R"({"enabled_mods":["mod/a].mod","mod/b.mod"]})") == Mods({"mod/a].mod", "mod/b.mod"}));
-        CHECK(files::enabled_mods("\xEF\xBB\xBF{\"enabled_mods\":[\"mod/a.mod\"]}") == Mods({"mod/a.mod"}));
-        CHECK(files::enabled_mods(R"({"enabled_mods":["mod/a.mod"],"enabled_mods":["mod/b.mod"]})") == Mods({"mod/b.mod"}));
-        CHECK(files::enabled_mods(R"({"old":{"enabled_mods":["mod/x.mod"]},"enabled_mods":[]})").empty());
-        CHECK(files::enabled_mods(R"({"enabled_mods":["mod/a.mod", 3]})").empty());
-        CHECK(files::enabled_mods(R"({"enabled_mods":["mod/a.mod"]} and more)").empty());
-        CHECK(files::enabled_mods(R"({"enabled_mods":["mod/a.mod"])").empty());
-        CHECK(files::mod_value("name=\"A mod\"\npath = \"C:/mods/a\"\n", "path") == "C:/mods/a");
-        CHECK(files::mod_value("replace_path=\"x\"\n", "path").empty());
-        // As Anvil's loader reads a descriptor: a BOM, comments and escapes.
-        CHECK(files::mod_value("\xEF\xBB\xBFpath=\"mod/a\"\n", "path") == "mod/a");
-        CHECK(files::mod_value("# path=\"mod/old\"\npath=\"mod/new\"\n", "path") == "mod/new");
-        // A # in a quoted text is no comment, and a key in a quoted text is none.
-        CHECK(files::mod_value("name=\"Mod #2\" path=\"mod/x\"\n", "path") == "mod/x");
-        CHECK(files::mod_value("name=\"a path=\\\"y\\\"\" path=\"mod/x\"\n", "path") == "mod/x");
-        CHECK(files::mod_value("name=\"a path = 1\"\n", "path").empty());
-        CHECK(files::mod_value("name=\"A \\\"quoted\\\" mod\"\n", "name") == "A \"quoted\" mod");
-        CHECK(files::mod_value("path=\"C:\\\\mods\\\\a\"\n", "path") == "C:\\mods\\a");
-        CHECK(files::mod_value("path=\"C:\\mods\\a\\\"\n", "path").empty());  // \" does not close it, as in the game
-        // As the loader: a bare value, a quote in a comment after it, a quoted
-        // text over two lines, the last of two keys, no space before a key, and
-        // only the top level.
-        CHECK(files::mod_value("path=mod/x\n", "path") == "mod/x");
-        CHECK(files::mod_value("path=mod/x # was \"mod/old\"\n", "path") == "mod/x");
-        CHECK(files::mod_value("name=\"My\nmod\" path=\"mod/x\"\n", "path") == "mod/x");
-        CHECK(files::mod_value("name=\"My\nmod\" path=\"mod/x\"\n", "name") == "My\nmod");
-        CHECK(files::mod_value("path=\"mod/a\"\npath=\"mod/b\"\n", "path") == "mod/b");
-        CHECK(files::mod_value("name=\"a\"path=\"mod/x\"\n", "path") == "mod/x");
-        CHECK(files::mod_value("tags={ path=\"mod/x\" }\n", "path").empty());
-        CHECK(files::mod_value("path={ \"mod/x\" }\n", "path").empty());
-
         const std::filesystem::path user = std::filesystem::temp_directory_path() /
                                            ("anvil-map-files-" + std::to_string(GetCurrentProcessId()));
         std::filesystem::remove_all(user);
@@ -1166,32 +1156,26 @@ void file_tests() {
             std::filesystem::create_directories(p.parent_path());
             std::ofstream(p, std::ios::binary) << text;
         };
-        // The last entry is not UTF-8 (a .mod named in Windows-1252 by hand).
-        write(user / "dlc_load.json",
-              "{\"enabled_mods\":[\"mod/a.mod\",\"mod/z.mod\",\"mod/ansi.mod\",\"mod/b.mod\",\"mod/Kr\xF3l.mod\"]}");
-        write(user / "mod/a.mod", "name=\"First\"\npath=\"mod/first\"\n");
-        write(user / "mod/z.mod", "name=\"Zipped\"\narchive=\"mod/z.zip\"\n");
-        // Saved in Windows-1252 by hand: std::filesystem::path would throw on it.
-        write(user / "mod/ansi.mod", "name=\"Ansi\"\npath=\"mod/Kr\xF3lestwo\"\n");
-        write(user / "mod/b.mod", "name=\"Second\"\npath=\"" + (user / "second").generic_string() + "\"\n");
         write(user / "mod/first/anvil/map_modes/shared.txt", "old={label=Old rule={always=yes color={0 0 0} label=x}}");
         write(user / "mod/first/anvil/map_modes/own.txt", "mine={label=Mine rule={always=yes color={0 0 0} label=x}}");
         write(user / "mod/first/anvil/map_modes/notes.md", "not read");
         write(user / "second/anvil/map_modes/Shared.TXT", "new={label=New rule={always=yes color={0 0 0} label=x}}");
         write(user / "second/anvil/map_modes/z.txt", "mine={label=Again rule={always=yes color={0 0 0} label=x}}");
+        // The mods as anvil.modset gives them: a zipped one has no folder, and a
+        // folder may not exist.
+        const std::vector<files::Mod> mods = {{"First", user / "mod/first"},
+                                              {"Zipped", {}},
+                                              {"Gone", user / "gone"},
+                                              {"Second", user / "second"}};
 
-        std::vector<std::string> problems;
-        const std::vector<files::Found> found = files::playset_files(user, problems);
-        CHECK(problems.size() == 3 && problems[0] == "Zipped: a zipped mod; its anvil/map_modes files are not read" &&
-              problems[1] == "Ansi: its path is not UTF-8; its anvil/map_modes files are not read" &&
-              problems[2] == "dlc_load.json: mod 5 is not a UTF-8 file name; its anvil/map_modes files are not read");
+        const std::vector<files::Found> found = files::playset_files(mods);
         CHECK(found.size() == 3);
         if (found.size() == 3) {
             CHECK(found[0].source == "First/anvil/map_modes/own.txt");
             CHECK(found[1].source == "Second/anvil/map_modes/Shared.TXT");  // replaced the first mod's
             CHECK(found[2].source == "Second/anvil/map_modes/z.txt");
         }
-        problems.clear();
+        std::vector<std::string> problems;
         const std::vector<files::FileMode> modes = files::load(found, problems);
         CHECK(modes.size() == 2 && modes[0].name == "mine" && modes[1].name == "new");
         CHECK(problems.size() == 1 &&
@@ -1216,10 +1200,10 @@ void file_tests() {
         write(user / "second/anvil/map_modes/Shared.TXT",
               "new={label=New rule={always=yes color={255 0 0} label=red}}\n"
               "extra={label=Extra rule={always=yes color={0 0 0} label=x}}");
-        std::vector<files::Stamp> after = files::stamps(files::playset_files(user, problems));
+        std::vector<files::Stamp> after = files::stamps(files::playset_files(mods));
         CHECK(after.size() == 3 && after != before && after[0] == before[0] && after[2] == before[2]);
         problems.clear();
-        std::vector<files::FileMode> again = files::load(files::playset_files(user, problems), problems);
+        std::vector<files::FileMode> again = files::load(files::playset_files(mods), problems);
         std::vector<const files::FileMode*> registered{&modes[0], &modes[1]};
         files::Reload plan = files::plan_reload(registered, again);
         CHECK(plan.fresh.size() == 2 && plan.fresh[0] == 0 && plan.fresh[1] == 1);
@@ -1231,7 +1215,7 @@ void file_tests() {
         write(user / "mod/first/anvil/map_modes/own.txt", "mine={label=Mine rule={always=yes}}");  // a fault now
         std::filesystem::remove(user / "second/anvil/map_modes/z.txt");  // else its mine would take over
         problems.clear();
-        const std::vector<files::Found> fewer = files::playset_files(user, problems);
+        const std::vector<files::Found> fewer = files::playset_files(mods);
         CHECK(fewer.size() == 2 && files::stamps(fewer).size() == 2);  // a file gone changes the stamps too
         again = files::load(fewer, problems);
         plan = files::plan_reload(registered, again);

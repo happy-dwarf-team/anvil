@@ -30,10 +30,13 @@ public:
     uint32_t count() const { return static_cast<uint32_t>(mods_.size()); }
     AnvilResult get(uint32_t index, AnvilMod* out) const;
     AnvilResult profile(AnvilPlugin* self, AnvilModsetProfile* out);
+    AnvilResult folder(uint32_t index, const char** out) const;
 
 private:
     struct Entry {
         std::string descriptor, name, version, workshop_id;
+        std::string folder;  // UTF-8, absolute; empty without one
+        bool zipped = false;
     };
     std::vector<Entry> mods_;
     ProfileOf profile_of_;

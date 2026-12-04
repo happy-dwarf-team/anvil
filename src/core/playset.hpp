@@ -48,6 +48,7 @@ struct PlaysetMod {
     std::string workshop_id;
     std::filesystem::path folder;  // `path`, absolute (a relative one is in the user folder)
     std::string error;             // why the mod is not read: no descriptor, no `path`, a zipped mod
+    bool zipped = false;           // an `archive` and no `path`
 };
 
 struct Playset {

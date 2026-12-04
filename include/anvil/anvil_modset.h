@@ -61,6 +61,15 @@ typedef struct AnvilModsetService {
      * its plugin): ANVIL_ERROR_NOT_DECLARED when its settings.toml has no
      * profile selector, ANVIL_ERROR_INVALID_ARGUMENT for a NULL argument. */
     AnvilResult (*profile)(AnvilPlugin *self, AnvilModsetProfile *out);
+
+    /* Since Anvil 1.29. The folder of the mod at `index`, in UTF-8: its
+     * descriptor's `path`, made absolute (a relative one is in the user folder
+     * the start read). The folder may not exist. ANVIL_ERROR_UNSUPPORTED,
+     * with *out NULL, for a zipped mod (an `archive` and no `path`);
+     * ANVIL_ERROR_NOT_FOUND, with *out NULL, when its descriptor cannot be
+     * read or has neither; ANVIL_ERROR_INVALID_ARGUMENT for an index at or
+     * past count() or a NULL `out`. */
+    AnvilResult (*folder)(uint32_t index, const char **out);
 } AnvilModsetService;
 
 /* Nonzero when `service` provides `field`. */

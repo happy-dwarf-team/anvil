@@ -259,6 +259,7 @@ PlaysetMod parse_mod_descriptor(std::string_view text) {
     if (!path.empty()) {
         mod.folder = from_utf8(path);
     } else if (!archive.empty()) {
+        mod.zipped = true;
         mod.error = "a zipped mod (archive = \"" + archive + "\"); plugins load only from a mod folder";
     } else {
         mod.error = "the descriptor has no path";
