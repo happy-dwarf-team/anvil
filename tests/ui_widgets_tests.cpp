@@ -942,6 +942,13 @@ int main() {
         p.approved_in_effect = false;
         p.approved_by_list = true;
         CHECK(anvil::ui::mod_approval_line(m, p) == (ApprovalLine{"2026-11-09", true, true}));
+        // A hold keeps it out (ADR 0016 A2): it does not load at the next start, whatever the copy.
+        const anvil::ui::LoadState loads = p.next;
+        p.next.why = anvil::ui::LoadState::Why::Held;
+        m.copy_missing = true;
+        CHECK(anvil::ui::mod_approval_line(m, p) == (ApprovalLine{"2026-11-09", false, true}));
+        p.next = loads;
+        m.copy_missing = false;
         // An older approval of a plugin that waits again says nothing.
         m.state = anvil::ui::ModState::Pending;
         CHECK(!anvil::ui::mod_approval_line(m, p));

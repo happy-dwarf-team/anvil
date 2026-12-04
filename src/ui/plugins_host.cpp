@@ -59,7 +59,9 @@ ModApproval mod_approval(const ModEntry& m, const PluginSnap& plugin, bool read_
 std::optional<ApprovalLine> mod_approval_line(const ModEntry& m, const PluginSnap& plugin) {
     if (m.approved_next) return ApprovalLine{std::string(), true, plugin.approved_by_list};
     if (!m.approval || m.state == ModState::Pending) return std::nullopt;
-    return ApprovalLine{m.approved_date.substr(0, 10), plugin.approved != plugin.approved_in_effect || m.copy_missing,
+    // "loads at the next start" only when it does: a hold keeps an approved copy out (ADR 0016 A2).
+    const bool held = plugin.next.why == LoadState::Why::Held;
+    return ApprovalLine{m.approved_date.substr(0, 10), !held && (plugin.approved != plugin.approved_in_effect || m.copy_missing),
                         plugin.approved_by_list};
 }
 
