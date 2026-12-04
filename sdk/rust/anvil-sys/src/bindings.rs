@@ -150,6 +150,8 @@ pub const ANVIL_GAME_CAMERA_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_OVERLAY_ID: &[u8; 14] = b"anvil-overlay\0";
 pub const ANVIL_PANEL_SERVICE: &[u8; 20] = b"anvil-overlay.panel\0";
 pub const ANVIL_PANEL_SERVICE_VERSION: u32 = 1;
+pub const ANVIL_PANEL_MAX_INDENT: u32 = 8;
+pub const ANVIL_PANEL_MAX_CELLS: u32 = 8;
 pub const ANVIL_INPUT_SERVICE: &[u8; 20] = b"anvil-overlay.input\0";
 pub const ANVIL_INPUT_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_INPUT_SHIFT: u32 = 256;
@@ -2338,6 +2340,9 @@ pub const ANVIL_PANEL_TEXT: AnvilPanelRowKind = 1;
 pub const ANVIL_PANEL_BUTTON: AnvilPanelRowKind = 2;
 pub const ANVIL_PANEL_SEPARATOR: AnvilPanelRowKind = 3;
 pub const ANVIL_PANEL_SWATCH: AnvilPanelRowKind = 4;
+pub const ANVIL_PANEL_HEADING: AnvilPanelRowKind = 5;
+pub const ANVIL_PANEL_CHECKBOX: AnvilPanelRowKind = 6;
+pub const ANVIL_PANEL_COLUMNS: AnvilPanelRowKind = 7;
 pub type AnvilPanelRowKind = core::ffi::c_int;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -2349,10 +2354,15 @@ pub struct AnvilPanelRow {
     pub id: u64,
     pub color: u32,
     pub reserved2: u32,
+    pub indent: u32,
+    pub state: u32,
+    pub cells: *const *const core::ffi::c_char,
+    pub cell_count: u32,
+    pub reserved3: u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of AnvilPanelRow"][::core::mem::size_of::<AnvilPanelRow>() - 40usize];
+    ["Size of AnvilPanelRow"][::core::mem::size_of::<AnvilPanelRow>() - 64usize];
     ["Alignment of AnvilPanelRow"][::core::mem::align_of::<AnvilPanelRow>() - 8usize];
     [
         "Offset of field: AnvilPanelRow::kind",
@@ -2375,9 +2385,67 @@ const _: () = {
     [
         "Offset of field: AnvilPanelRow::reserved2",
     ][::core::mem::offset_of!(AnvilPanelRow, reserved2) - 36usize];
+    [
+        "Offset of field: AnvilPanelRow::indent",
+    ][::core::mem::offset_of!(AnvilPanelRow, indent) - 40usize];
+    [
+        "Offset of field: AnvilPanelRow::state",
+    ][::core::mem::offset_of!(AnvilPanelRow, state) - 44usize];
+    [
+        "Offset of field: AnvilPanelRow::cells",
+    ][::core::mem::offset_of!(AnvilPanelRow, cells) - 48usize];
+    [
+        "Offset of field: AnvilPanelRow::cell_count",
+    ][::core::mem::offset_of!(AnvilPanelRow, cell_count) - 56usize];
+    [
+        "Offset of field: AnvilPanelRow::reserved3",
+    ][::core::mem::offset_of!(AnvilPanelRow, reserved3) - 60usize];
 };
 pub type AnvilPanelClick = ::core::option::Option<
     unsafe extern "C" fn(context: *mut core::ffi::c_void, id: u64),
+>;
+pub const ANVIL_PANEL_EVENT_SHOWN: AnvilPanelEventKind = 1;
+pub const ANVIL_PANEL_EVENT_HIDDEN: AnvilPanelEventKind = 2;
+pub const ANVIL_PANEL_EVENT_REFRESH: AnvilPanelEventKind = 3;
+pub const ANVIL_PANEL_EVENT_CHANGED: AnvilPanelEventKind = 4;
+pub type AnvilPanelEventKind = core::ffi::c_int;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct AnvilPanelEvent {
+    pub size: u32,
+    pub kind: u32,
+    pub panel: *mut AnvilPanel,
+    pub id: u64,
+    pub state: u32,
+    pub reserved: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AnvilPanelEvent"][::core::mem::size_of::<AnvilPanelEvent>() - 32usize];
+    [
+        "Alignment of AnvilPanelEvent",
+    ][::core::mem::align_of::<AnvilPanelEvent>() - 8usize];
+    [
+        "Offset of field: AnvilPanelEvent::size",
+    ][::core::mem::offset_of!(AnvilPanelEvent, size) - 0usize];
+    [
+        "Offset of field: AnvilPanelEvent::kind",
+    ][::core::mem::offset_of!(AnvilPanelEvent, kind) - 4usize];
+    [
+        "Offset of field: AnvilPanelEvent::panel",
+    ][::core::mem::offset_of!(AnvilPanelEvent, panel) - 8usize];
+    [
+        "Offset of field: AnvilPanelEvent::id",
+    ][::core::mem::offset_of!(AnvilPanelEvent, id) - 16usize];
+    [
+        "Offset of field: AnvilPanelEvent::state",
+    ][::core::mem::offset_of!(AnvilPanelEvent, state) - 24usize];
+    [
+        "Offset of field: AnvilPanelEvent::reserved",
+    ][::core::mem::offset_of!(AnvilPanelEvent, reserved) - 28usize];
+};
+pub type AnvilPanelEventHandler = ::core::option::Option<
+    unsafe extern "C" fn(context: *mut core::ffi::c_void, event: *const AnvilPanelEvent),
 >;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -2416,10 +2484,20 @@ pub struct AnvilPanelService {
     pub language: ::core::option::Option<
         unsafe extern "C" fn() -> *const core::ffi::c_char,
     >,
+    pub on_event: ::core::option::Option<
+        unsafe extern "C" fn(
+            panel: *mut AnvilPanel,
+            handler: AnvilPanelEventHandler,
+            context: *mut core::ffi::c_void,
+        ) -> AnvilResult,
+    >,
+    pub set_refresh: ::core::option::Option<
+        unsafe extern "C" fn(panel: *mut AnvilPanel, interval_ms: u32) -> AnvilResult,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of AnvilPanelService"][::core::mem::size_of::<AnvilPanelService>() - 56usize];
+    ["Size of AnvilPanelService"][::core::mem::size_of::<AnvilPanelService>() - 72usize];
     [
         "Alignment of AnvilPanelService",
     ][::core::mem::align_of::<AnvilPanelService>() - 8usize];
@@ -2444,6 +2522,12 @@ const _: () = {
     [
         "Offset of field: AnvilPanelService::language",
     ][::core::mem::offset_of!(AnvilPanelService, language) - 48usize];
+    [
+        "Offset of field: AnvilPanelService::on_event",
+    ][::core::mem::offset_of!(AnvilPanelService, on_event) - 56usize];
+    [
+        "Offset of field: AnvilPanelService::set_refresh",
+    ][::core::mem::offset_of!(AnvilPanelService, set_refresh) - 64usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

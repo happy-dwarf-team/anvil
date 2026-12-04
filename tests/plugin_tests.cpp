@@ -125,10 +125,22 @@ struct FakeGame {
 // them: a session in Russia on 1719.3.17 and a panel that keeps its rows.
 namespace fake {
 
-std::vector<std::string> rows;  // "label=value", "[button 1]", "---"
+// "label=value", "[button 1]", "---", "v heading=value" (open) or "> heading",
+// "[x] checkbox 4", "a|b|c" (columns; "#a|b" a header), two spaces per indent.
+std::vector<std::string> rows;
 AnvilPanelClick click = nullptr;
 void* click_context = nullptr;
+AnvilPanelEventHandler events = nullptr;
+void* events_context = nullptr;
+uint32_t refresh_ms = 0;
 int shown = 0;
+
+// As the overlay sends them: on the main thread, which the fake's
+// run_on_main_thread runs at once.
+void send(uint32_t kind, uint64_t id = 0, uint32_t state = 0) {
+    const AnvilPanelEvent e{sizeof(AnvilPanelEvent), kind, reinterpret_cast<AnvilPanel*>(uintptr_t{0x10}), id, state, 0};
+    if (events != nullptr) events(events_context, &e);
+}
 
 AnvilResult panel_create(const char*, AnvilPanel** out) {
     *out = reinterpret_cast<AnvilPanel*>(uintptr_t{0x10});
@@ -138,12 +150,22 @@ AnvilResult panel_set_rows(AnvilPanel*, const AnvilPanelRow* r, uint32_t count, 
     if (row_size != sizeof(AnvilPanelRow)) return ANVIL_ERROR_INVALID_ARGUMENT;
     rows.clear();
     for (uint32_t i = 0; i < count; ++i) {
+        const std::string indent(2 * r[i].indent, ' ');
+        const std::string value = r[i].value != nullptr ? "=" + std::string(r[i].value) : "";
         if (r[i].kind == ANVIL_PANEL_SEPARATOR) {
-            rows.push_back("---");
+            rows.push_back(indent + "---");
         } else if (r[i].kind == ANVIL_PANEL_BUTTON) {
-            rows.push_back("[" + std::string(r[i].label) + " " + std::to_string(r[i].id) + "]");
+            rows.push_back(indent + "[" + std::string(r[i].label) + " " + std::to_string(r[i].id) + "]");
+        } else if (r[i].kind == ANVIL_PANEL_HEADING) {
+            rows.push_back(indent + (r[i].state ? "v " : "> ") + r[i].label + value);
+        } else if (r[i].kind == ANVIL_PANEL_CHECKBOX) {
+            rows.push_back(indent + (r[i].state ? "[x] " : "[ ] ") + r[i].label + " " + std::to_string(r[i].id));
+        } else if (r[i].kind == ANVIL_PANEL_COLUMNS) {
+            std::string line = indent + (r[i].state ? "#" : "") + r[i].label;
+            for (uint32_t c = 0; c < r[i].cell_count; ++c) line += "|" + std::string(r[i].cells[c]);
+            rows.push_back(line);
         } else {
-            rows.push_back(std::string(r[i].label) + (r[i].value != nullptr ? "=" + std::string(r[i].value) : ""));
+            rows.push_back(indent + r[i].label + value);
         }
     }
     return ANVIL_OK;
@@ -154,7 +176,19 @@ AnvilResult panel_on_click(AnvilPanel*, AnvilPanelClick c, void* context) {
     return ANVIL_OK;
 }
 AnvilResult panel_show(AnvilPanel*, int s) {
+    const bool changed = shown != s;
     shown = s;
+    if (changed) send(s != 0 ? ANVIL_PANEL_EVENT_SHOWN : ANVIL_PANEL_EVENT_HIDDEN);
+    return ANVIL_OK;
+}
+AnvilResult panel_on_event(AnvilPanel*, AnvilPanelEventHandler handler, void* context) {
+    events = handler;
+    events_context = context;
+    if (shown != 0) send(ANVIL_PANEL_EVENT_SHOWN);
+    return ANVIL_OK;
+}
+AnvilResult panel_set_refresh(AnvilPanel*, uint32_t interval_ms) {
+    refresh_ms = interval_ms;
     return ANVIL_OK;
 }
 int panel_shown(const AnvilPanel*) { return shown; }
@@ -221,6 +255,8 @@ AnvilPanelService panel_service() {
     s.show = panel_show;
     s.shown = panel_shown;
     s.language = panel_language;
+    s.on_event = panel_on_event;
+    s.set_refresh = panel_set_refresh;
     return s;
 }
 AnvilGameService game_service() {
@@ -473,25 +509,31 @@ int main(int argc, char** argv) {
         AnvilPlugin* panel = start.load("panel-rust");
         CHECK(panel != nullptr && start.changes.count(panel->owner) == 0);
         if (panel == nullptr) return;
-        CHECK(start.logged("panel-rust: country panel loaded (world service: yes, panel: yes)"));
-        CHECK(fake::shown == 1 && fake::click != nullptr);
-        CHECK((fake::rows == std::vector<std::string>{"No game is loaded."}));
+        CHECK(start.logged("panel-rust: country panel loaded (world service: yes, panel: yes, events: yes)"));
+        CHECK(fake::shown == 1 && fake::click != nullptr && fake::events != nullptr && fake::refresh_ms == 1000);
+        CHECK((fake::rows == std::vector<std::string>{"No game is loaded."}));  // SHOWN outside a session
 
         fake::in_session = true;
         const AnvilGameSession started{sizeof(AnvilGameSession), ANVIL_GAME_SESSION_STARTED, 0, 0, 1};
         start.bus.publish(ANVIL_GAME_EVENT_SESSION, &started);
         const std::string summary = "RUS on 1719.3.17: capital Moskva (295), 123 provinces, treasury 1234.5, stability 1";
         CHECK(start.logged("panel-rust: session 1: " + summary));
-        CHECK((fake::rows == std::vector<std::string>{"Country=RUS", "Date=1719.3.17", "Capital=Moskva (295)",
-                                                       "Provinces=123", "Treasury=1234.5", "Monthly income=?",
-                                                       "Stability=1", "Prestige=?", "Manpower=?", "---",
-                                                       "[Refresh 1]", "[Log the selected units 2]"}));
-        // A month with nothing new: the rows again, no new log line.
-        AnvilGameDateChange month{};
-        month.size = sizeof(month);
-        month.days = 1;
-        start.bus.publish(ANVIL_GAME_EVENT_MONTH, &month);
-        CHECK(start.logged_containing(summary) == 1 && fake::rows.size() == 12);
+        const std::vector<std::string> folded_open{
+            "v RUS on 1719.3.17=Moskva (295)", "  Provinces=123",       "  #|Now|Since shown",
+            "  Treasury|1234.5|0",             "  Monthly income|?|",   "  Stability|1|0",
+            "  Prestige|?|",                   "  Manpower|?|",         "---",
+            "[x] Refresh every second 4",      "[Refresh 1]",           "[Log the selected units 2]"};
+        CHECK(fake::rows == folded_open);
+        // A REFRESH with nothing new: the rows again, no new log line.
+        fake::send(ANVIL_PANEL_EVENT_REFRESH);
+        CHECK(start.logged_containing(summary) == 1 && fake::rows == folded_open);
+        // The heading folds, the checkbox stops the refresh.
+        fake::send(ANVIL_PANEL_EVENT_CHANGED, 3, 0);
+        fake::send(ANVIL_PANEL_EVENT_CHANGED, 4, 0);
+        CHECK((fake::rows == std::vector<std::string>{"> RUS on 1719.3.17=Moskva (295)", "---",
+                                                       "[ ] Refresh every second 4", "[Refresh 1]",
+                                                       "[Log the selected units 2]"}));
+        CHECK(fake::refresh_ms == 0);
         // Clicks, as the overlay delivers them on the main thread.
         fake::click(fake::click_context, 1);
         CHECK(start.logged("panel-rust: refresh: " + summary));

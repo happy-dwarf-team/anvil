@@ -580,9 +580,16 @@ AnvilResult panel_show(AnvilPanel* panel, int shown) {
 }
 int panel_shown(const AnvilPanel* panel) { return shared().panels.shown(panel) ? 1 : 0; }
 const char* panel_language() { return anvil::i18n::language_code(anvil::i18n::language()); }
+AnvilResult panel_on_event(AnvilPanel* panel, AnvilPanelEventHandler handler, void* context) {
+    return shared().panels.on_event(panel, handler, context);
+}
+AnvilResult panel_set_refresh(AnvilPanel* panel, std::uint32_t interval_ms) {
+    return shared().panels.set_refresh(panel, interval_ms);
+}
 
-constexpr AnvilPanelService kPanelService = {sizeof(AnvilPanelService), panel_create, panel_set_rows, panel_on_click,
-                                             panel_show,                panel_shown,  panel_language};
+constexpr AnvilPanelService kPanelService = {sizeof(AnvilPanelService), panel_create,   panel_set_rows,
+                                             panel_on_click,            panel_show,     panel_shown,
+                                             panel_language,            panel_on_event, panel_set_refresh};
 
 // The player's language: ANVIL_LANGUAGE, else the `language` setting, else
 // the core's choice (EU4's settings.txt, or with Mei Steam's or Windows').
@@ -663,6 +670,8 @@ struct AnvilOverlay : anvil::Plugin {
         const auto* game = host.service<AnvilGameService>(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION);
         s.uses_game_plugin.store(game != nullptr);
         s.game_work = game;
+        // A panel's events run where its clicks do (ADR 0019).
+        if (game != nullptr) s.panels.set_post(game->run_on_main_thread);
         host.register_service(ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION, kPanelService);
         host.register_service(ANVIL_INPUT_SERVICE, ANVIL_INPUT_SERVICE_VERSION, kInputService);
         if (game != nullptr) {

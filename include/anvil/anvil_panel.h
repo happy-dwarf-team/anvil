@@ -23,8 +23,20 @@
  * outer frame, as run_on_main_thread work of anvil-game, so a click handler may
  * read anvil-game.world. Without anvil-game no click is delivered.
  *
+ * Events (since anvil-overlay 1.29.0, docs/adr/0019-panel-events-and-rows.md).
+ * on_event() hears when the panel is shown or hidden, a refresh while it is
+ * shown (set_refresh), and a heading folded or a checkbox ticked. Events run
+ * like clicks: on the game's main thread after an outer frame, in one queue
+ * with the clicks, so a handler may read anvil-game.world and call every
+ * function of this service. Return soon: the game's next frame waits. A
+ * plugin whose window only needs fresh rows while the player looks needs no
+ * thread of its own: fill the rows at SHOWN and at each REFRESH.
+ *
  * Plain C11, like anvil_game.h. Within version 1 functions are only appended
- * to the end of the service, and rows grow behind row_size.
+ * to the end of the service, and rows grow behind row_size: pass
+ * sizeof(AnvilPanelRow) as this header has it. An older overlay reads only the
+ * fields it knows; this one reads the ones row_size covers and takes the rest
+ * as 0.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -53,8 +65,29 @@ typedef enum AnvilPanelRowKind {
     /* Since anvil-overlay 1.26.0: a square of `color` before `label`, and
      * `value` beside it when not NULL. An older overlay refuses the kind with
      * ANVIL_ERROR_INVALID_ARGUMENT. Needs row_size >= sizeof(AnvilPanelRow). */
-    ANVIL_PANEL_SWATCH = 4
+    ANVIL_PANEL_SWATCH = 4,
+    /* Since anvil-overlay 1.29.0; check ANVIL_PANEL_HAS(service, set_refresh).
+     * An older overlay refuses these kinds with ANVIL_ERROR_INVALID_ARGUMENT,
+     * and so does this one in rows shorter than ANVIL_PANEL_ROW_SIZE_2.
+     *
+     * A heading that folds: `label`, and `value` beside it when not NULL (a
+     * count, say). Open while `state` is nonzero. A click flips the arrow at
+     * once and sends ANVIL_PANEL_EVENT_CHANGED with `id` and the new state;
+     * the rows under it are the plugin's: send them while it is open, leave
+     * them out while it is closed. */
+    ANVIL_PANEL_HEADING = 5,
+    /* A checkbox with `label`, ticked while `state` is nonzero. A click
+     * ticks it at once and sends ANVIL_PANEL_EVENT_CHANGED with `id` and the
+     * new state; the next set_rows says what stays. */
+    ANVIL_PANEL_CHECKBOX = 6,
+    /* Cells in columns: `label` is the first cell, `cells` the others (at
+     * most ANVIL_PANEL_MAX_CELLS in all). Consecutive column rows are one
+     * table whose columns line up; a row with `state` nonzero is a header. */
+    ANVIL_PANEL_COLUMNS = 7
 } AnvilPanelRowKind;
+
+#define ANVIL_PANEL_MAX_INDENT 8 /* `indent` at most */
+#define ANVIL_PANEL_MAX_CELLS 8  /* a column row's cells, `label` included */
 
 typedef struct AnvilPanelRow {
     uint32_t kind; /* AnvilPanelRowKind */
@@ -65,10 +98,50 @@ typedef struct AnvilPanelRow {
     /* Since anvil-overlay 1.26.0, read for ANVIL_PANEL_SWATCH only. */
     uint32_t color;    /* 0x00RRGGBB */
     uint32_t reserved2;
+    /* Since anvil-overlay 1.29.0; an older overlay ignores them. */
+    uint32_t indent;   /* steps of indentation before the row, 0 to ANVIL_PANEL_MAX_INDENT; any kind */
+    uint32_t state;    /* nonzero: a HEADING open, a CHECKBOX ticked, a COLUMNS header row */
+    const char *const *cells; /* COLUMNS: cell_count texts (UTF-8) after `label` */
+    uint32_t cell_count;      /* COLUMNS: 0 to ANVIL_PANEL_MAX_CELLS - 1 */
+    uint32_t reserved3;
 } AnvilPanelRow;
+
+/* The row_size that carries the 1.29.0 fields and kinds. */
+#define ANVIL_PANEL_ROW_SIZE_2 (offsetof(AnvilPanelRow, reserved3) + sizeof(uint32_t))
 
 /* A click on a button; see "Threads" above. */
 typedef void (*AnvilPanelClick)(void *context, uint64_t id);
+
+/* Since anvil-overlay 1.29.0: what on_event() hears; see "Events" above. */
+typedef enum AnvilPanelEventKind {
+    /* The panel is now shown (show(1), or the player's switch in the
+     * overlay's status line): fill the rows. SHOWN and HIDDEN report a
+     * state: they alternate, SHOWN first, and a change that was undone
+     * before it was delivered is not delivered. */
+    ANVIL_PANEL_EVENT_SHOWN = 1,
+    /* The panel is now hidden (its close button, the switch, or show(0)). */
+    ANVIL_PANEL_EVENT_HIDDEN = 2,
+    /* Shown and drawn for one more interval of set_refresh(). Only after a
+     * frame that drew the panel (not over a loading screen, not while the
+     * overlay is hidden or draws nothing); the first one interval after
+     * SHOWN. At most one is queued: a busy main thread gets fewer. */
+    ANVIL_PANEL_EVENT_REFRESH = 3,
+    /* The player folded or opened a heading or ticked a checkbox: `id` and
+     * the new `state`. One per click. */
+    ANVIL_PANEL_EVENT_CHANGED = 4
+} AnvilPanelEventKind;
+
+typedef struct AnvilPanelEvent {
+    uint32_t size;      /* sizeof(AnvilPanelEvent) as known by the overlay */
+    uint32_t kind;      /* AnvilPanelEventKind; ignore a kind you do not know */
+    AnvilPanel *panel;
+    uint64_t id;        /* CHANGED: the row's id */
+    uint32_t state;     /* CHANGED: the row's new state, 0 or 1 */
+    uint32_t reserved;
+} AnvilPanelEvent;
+
+/* An event of a panel; valid during the call only. See "Events" above. */
+typedef void (*AnvilPanelEventHandler)(void *context, const AnvilPanelEvent *event);
 
 typedef struct AnvilPanelService {
     uint32_t size; /* sizeof(AnvilPanelService) as known by the overlay */
@@ -88,6 +161,18 @@ typedef struct AnvilPanelService {
     /* The player's language: "en", "fr", "de", "es", "zh-Hans", "zh-Hant",
      * "ja", "ko", or since 1.16 "pl". Valid until the process ends. */
     const char *(*language)(void);
+
+    /* Since anvil-overlay 1.29.0; check ANVIL_PANEL_HAS(service, set_refresh),
+     * which covers these, the 1.29.0 row kinds and the row fields. */
+
+    /* The handler of the panel's events, replacing the last one; NULL stops
+     * them. Set on a shown panel, it hears SHOWN. ANVIL_ERROR_UNSUPPORTED
+     * without anvil-game, which delivers them (as it delivers clicks). */
+    AnvilResult (*on_event)(AnvilPanel *panel, AnvilPanelEventHandler handler, void *context);
+    /* ANVIL_PANEL_EVENT_REFRESH every `interval_ms` while the panel is shown
+     * and drawn: 0 (the default) for none, else 100 to 3600000, else
+     * ANVIL_ERROR_INVALID_ARGUMENT. */
+    AnvilResult (*set_refresh)(AnvilPanel *panel, uint32_t interval_ms);
 } AnvilPanelService;
 
 /* Nonzero when `service` provides `field`. */

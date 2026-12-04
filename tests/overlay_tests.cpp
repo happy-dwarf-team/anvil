@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -159,6 +160,185 @@ int main() {
         CHECK(titled.create("\xE5\x8C\x97", &other) == ANVIL_OK && titled.wants_cjk());
         for (uint32_t i = 1; i < kMaxPanels; ++i) CHECK(titled.create("x", &other) == ANVIL_OK);
         CHECK(titled.create("x", &other) == ANVIL_ERROR_OUT_OF_MEMORY);
+    });
+
+    run("overlay: plugins' panels take headings, checkboxes, columns and indents (ADR 0019)", [] {
+        PanelStore store;
+        AnvilPanel* panel = nullptr;
+        CHECK(store.create("Rows", &panel) == ANVIL_OK);
+        const char* cells[] = {"12.3 ms", "1 234"};
+        AnvilPanelRow rows[4] = {};
+        rows[0] = {ANVIL_PANEL_HEADING, 0, "Flags##1", "3", 7};
+        rows[0].state = 1;
+        rows[1] = {ANVIL_PANEL_CHECKBOX, 0, "Only new", "ignored", 8};
+        rows[1].indent = 1;
+        rows[2] = {ANVIL_PANEL_COLUMNS, 0, "Name", nullptr, 0};
+        rows[2].cells = cells;
+        rows[2].cell_count = 2;
+        rows[2].state = 1;
+        rows[3] = {ANVIL_PANEL_TEXT, 0, "deep", nullptr, 0};
+        rows[3].indent = ANVIL_PANEL_MAX_INDENT;
+        static_assert(sizeof(AnvilPanelRow) == ANVIL_PANEL_ROW_SIZE_2 && sizeof(AnvilPanelRow) == 64);
+        CHECK(store.set_rows(panel, rows, 4, sizeof(AnvilPanelRow)) == ANVIL_OK);
+        store.each([](AnvilPanel& p) {
+            CHECK(p.rows.size() == 4);
+            CHECK(p.rows[0].kind == ANVIL_PANEL_HEADING && p.rows[0].label == "Flags# #1" && p.rows[0].value == "3" &&
+                  p.rows[0].has_value && p.rows[0].state && p.rows[0].id == 7);
+            CHECK(p.rows[1].indent == 1 && !p.rows[1].state && !p.rows[1].has_value);  // a checkbox has no value
+            CHECK(p.rows[2].cells.size() == 2 && p.rows[2].cells[1] == "1 234" && p.rows[2].state);
+            CHECK(p.rows[3].indent == ANVIL_PANEL_MAX_INDENT && !p.rows[3].state);
+        });
+        // The new kinds need the whole row; the old ones keep their shorter rows.
+        CHECK(store.set_rows(panel, rows, 1, offsetof(AnvilPanelRow, indent)) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(store.set_rows(panel, &rows[3], 1, offsetof(AnvilPanelRow, indent)) == ANVIL_OK);
+        store.each([](AnvilPanel& p) { CHECK(p.rows.size() == 1 && p.rows[0].indent == 0); });  // not read
+        AnvilPanelRow bad = rows[3];
+        bad.indent = ANVIL_PANEL_MAX_INDENT + 1;
+        CHECK(store.set_rows(panel, &bad, 1, sizeof(AnvilPanelRow)) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad = rows[2];
+        bad.cell_count = ANVIL_PANEL_MAX_CELLS;  // nine cells with the label
+        CHECK(store.set_rows(panel, &bad, 1, sizeof(AnvilPanelRow)) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad.cell_count = 1;
+        bad.cells = nullptr;
+        CHECK(store.set_rows(panel, &bad, 1, sizeof(AnvilPanelRow)) == ANVIL_ERROR_INVALID_ARGUMENT);
+        const char* null_cell[] = {nullptr};
+        bad.cells = null_cell;
+        CHECK(store.set_rows(panel, &bad, 1, sizeof(AnvilPanelRow)) == ANVIL_ERROR_INVALID_ARGUMENT);
+        bad = rows[0];
+        bad.kind = ANVIL_PANEL_COLUMNS + 1;
+        CHECK(store.set_rows(panel, &bad, 1, sizeof(AnvilPanelRow)) == ANVIL_ERROR_INVALID_ARGUMENT);
+        store.each([](AnvilPanel& p) { CHECK(p.rows.size() == 1); });  // a refused set changes nothing
+    });
+
+    run("overlay: plugins' panels send their events on the main thread (ADR 0019)", [] {
+        // The main thread's queue: work runs when the test says so.
+        static std::vector<std::pair<AnvilGameWork, void*>> queue;
+        static bool refuse = false;
+        const auto run_queue = [] {
+            const auto work = std::move(queue);
+            queue.clear();
+            for (const auto& [f, c] : work) f(c);
+        };
+        static std::vector<std::pair<uint32_t, uint64_t>> heard;  // kind, id or state
+        static PanelStore* in_store = nullptr;
+        static AnvilPanel* in_panel = nullptr;
+        const AnvilPanelEventHandler handler = [](void* context, const AnvilPanelEvent* e) {
+            CHECK(context == &queue && e->size == sizeof(AnvilPanelEvent) && e->panel == in_panel);
+            heard.emplace_back(e->kind, e->kind == ANVIL_PANEL_EVENT_CHANGED ? e->id * 10 + e->state : 0);
+            // A handler may call the service: the store's lock is not held.
+            if (e->kind == ANVIL_PANEL_EVENT_SHOWN) {
+                const AnvilPanelRow row{ANVIL_PANEL_TEXT, 0, "filled", nullptr, 0};
+                CHECK(in_store->set_rows(in_panel, &row, 1, sizeof(AnvilPanelRow)) == ANVIL_OK);
+            }
+        };
+
+        PanelStore without;
+        AnvilPanel* lone = nullptr;
+        CHECK(without.create("No game", &lone) == ANVIL_OK);
+        CHECK(without.on_event(lone, handler, &queue) == ANVIL_ERROR_UNSUPPORTED);  // no anvil-game
+
+        PanelStore store;
+        in_store = &store;
+        store.set_post([](AnvilGameWork work, void* context) -> AnvilResult {
+            if (refuse) return ANVIL_ERROR_OUT_OF_MEMORY;
+            queue.emplace_back(work, context);
+            return ANVIL_OK;
+        });
+        AnvilPanel* panel = nullptr;
+        CHECK(store.create("Events", &panel) == ANVIL_OK);
+        in_panel = panel;
+        AnvilPanel stranger;
+        CHECK(store.on_event(&stranger, handler, &queue) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(store.on_event(panel, handler, &queue) == ANVIL_OK);
+        run_queue();
+        CHECK(heard.empty());  // hidden: nothing to tell
+
+        // Shown: SHOWN once, on the main thread, and the handler filled the rows.
+        CHECK(store.show(panel, true) == ANVIL_OK && store.show(panel, true) == ANVIL_OK);
+        CHECK(heard.empty() && queue.size() == 1);  // queued, not run
+        run_queue();
+        CHECK(heard.size() == 1 && heard[0].first == ANVIL_PANEL_EVENT_SHOWN);
+        store.each([](AnvilPanel& p) { CHECK(p.rows.size() == 1 && p.rows[0].label == "filled"); });
+
+        // A state, not each change: hidden and shown again before the work ran
+        // tells nothing; hidden, shown, hidden tells HIDDEN once.
+        heard.clear();
+        store.show(panel, false);
+        store.show(panel, true);
+        CHECK(queue.size() == 1);
+        run_queue();
+        CHECK(heard.empty());
+        store.show(panel, false);
+        store.show(panel, true);
+        store.each([&](AnvilPanel& p) { store.set_shown_locked(p, false); });  // the player closed it
+        run_queue();
+        CHECK(heard.size() == 1 && heard[0].first == ANVIL_PANEL_EVENT_HIDDEN);
+
+        // REFRESH: off by default; within its bounds; only while shown and
+        // drawn, one interval after the first frame, one queued at a time.
+        heard.clear();
+        CHECK(store.set_refresh(panel, 99) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(store.set_refresh(panel, kMaxRefreshMs + 1) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(store.set_refresh(&stranger, 1000) == ANVIL_ERROR_INVALID_ARGUMENT);
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 10000); });  // hidden: never
+        CHECK(queue.empty());
+        store.show(panel, true);
+        run_queue();
+        heard.clear();
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 10000); });
+        CHECK(queue.empty());  // no interval set
+        CHECK(store.set_refresh(panel, 1000) == ANVIL_OK);
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 20000); });  // the first frame starts the interval
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 20999); });
+        CHECK(queue.empty());
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 21000); });
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 25000); });  // one is queued already
+        CHECK(queue.size() == 1);
+        run_queue();
+        CHECK(heard.size() == 1 && heard[0].first == ANVIL_PANEL_EVENT_REFRESH);
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 21999); });  // counted from the last one queued
+        CHECK(queue.empty());
+        store.each([&](AnvilPanel& p) { store.drew_locked(p, 22000); });
+        CHECK(queue.size() == 1);
+        store.show(panel, false);  // hidden before it ran: dropped, and HIDDEN told
+        run_queue();
+        CHECK(heard.size() == 2 && heard[1].first == ANVIL_PANEL_EVENT_HIDDEN);
+
+        // CHANGED: the copy flips at once, the plugin hears the row and its state.
+        heard.clear();
+        AnvilPanelRow fold[2] = {};
+        fold[0] = {ANVIL_PANEL_HEADING, 0, "Lists", nullptr, 4};
+        fold[1] = {ANVIL_PANEL_CHECKBOX, 0, "New", nullptr, 5};
+        fold[1].state = 1;
+        CHECK(store.set_rows(panel, fold, 2, sizeof(AnvilPanelRow)) == ANVIL_OK);
+        store.each([&](AnvilPanel& p) {
+            store.flip_locked(p, 0);
+            store.flip_locked(p, 1);
+            store.flip_locked(p, 7);  // no such row
+            CHECK(p.rows[0].state && !p.rows[1].state);
+        });
+        run_queue();
+        CHECK(heard.size() == 2 && heard[0] == std::make_pair(uint32_t{ANVIL_PANEL_EVENT_CHANGED}, uint64_t{41}) &&
+              heard[1] == std::make_pair(uint32_t{ANVIL_PANEL_EVENT_CHANGED}, uint64_t{50}));
+
+        // A new handler on a shown panel hears SHOWN; NULL stops the events;
+        // a queue that refuses work loses the event, not the next one.
+        heard.clear();
+        store.show(panel, true);
+        CHECK(store.on_event(panel, nullptr, nullptr) == ANVIL_OK);
+        run_queue();
+        CHECK(heard.empty());
+        CHECK(store.on_event(panel, handler, &queue) == ANVIL_OK);
+        run_queue();
+        CHECK(heard.size() == 1 && heard[0].first == ANVIL_PANEL_EVENT_SHOWN);
+        refuse = true;
+        store.show(panel, false);
+        CHECK(queue.empty());
+        refuse = false;
+        store.show(panel, true);
+        store.show(panel, false);
+        run_queue();
+        CHECK(heard.size() == 2 && heard[1].first == ANVIL_PANEL_EVENT_HIDDEN);
     });
 
     run("notices: a clean start shows none", [] {

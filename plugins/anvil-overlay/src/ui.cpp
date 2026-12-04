@@ -1050,7 +1050,61 @@ void queue_click(const AnvilPanel& panel, uint64_t id) {
     if (game->run_on_main_thread(run_click, click.get()) == ANVIL_OK) click.release();
 }
 
-void draw_plugin_panel(AnvilPanel& panel) {
+// A run of labelled values lines up in one table: rows [from, end) of the same
+// indent. Returns `end`.
+size_t draw_values(const std::vector<AnvilPanel::Row>& rows, size_t from) {
+    size_t end = from;
+    while (end < rows.size() && rows[end].kind == ANVIL_PANEL_TEXT && rows[end].has_value &&
+           rows[end].indent == rows[from].indent) {
+        ++end;
+    }
+    if (ImGui::BeginTable("values", 2, ImGuiTableFlags_SizingFixedFit)) {
+        for (size_t i = from; i < end; ++i) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(rows[i].label.c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(rows[i].value.c_str());
+        }
+        ImGui::EndTable();
+    }
+    return end;
+}
+
+// A run of column rows is one table (ANVIL_PANEL_COLUMNS): rows [from, end) of
+// the same indent, as many columns as its widest row. A header row has the
+// table's header background and weak text. Returns `end`.
+size_t draw_columns(const std::vector<AnvilPanel::Row>& rows, size_t from) {
+    size_t end = from;
+    size_t columns = 1;
+    while (end < rows.size() && rows[end].kind == ANVIL_PANEL_COLUMNS && rows[end].indent == rows[from].indent) {
+        columns = std::max(columns, rows[end].cells.size() + 1);
+        ++end;
+    }
+    if (ImGui::BeginTable("columns", static_cast<int>(columns), ImGuiTableFlags_SizingFixedFit)) {
+        for (size_t i = from; i < end; ++i) {
+            const AnvilPanel::Row& row = rows[i];
+            ImGui::TableNextRow(row.state ? ImGuiTableRowFlags_Headers : ImGuiTableRowFlags_None);
+            if (row.state) {
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
+                ImGui::PushStyleColor(ImGuiCol_Text, anvil::ui::kTextWeak);
+            }
+            for (size_t c = 0; c < columns; ++c) {
+                ImGui::TableNextColumn();
+                if (c == 0) {
+                    ImGui::TextUnformatted(row.label.c_str());
+                } else if (c - 1 < row.cells.size()) {
+                    ImGui::TextUnformatted(row.cells[c - 1].c_str());
+                }
+            }
+            if (row.state) ImGui::PopStyleColor();
+        }
+        ImGui::EndTable();
+    }
+    return end;
+}
+
+void draw_plugin_panel(AnvilPanel& panel, ULONGLONG now) {
     const float s = scale();
     // Side by side first: a window's size is not known before it is drawn.
     const float index = static_cast<float>(panel.index % 4);
@@ -1065,9 +1119,12 @@ void draw_plugin_panel(AnvilPanel& panel) {
     if (ImGui::Begin(name.c_str(), &open, flags)) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
         const auto& rows = panel.rows;
+        const float step = ImGui::GetStyle().IndentSpacing;
         for (size_t i = 0; i < rows.size(); ++i) {
             const AnvilPanel::Row& row = rows[i];
             ImGui::PushID(static_cast<int>(i));
+            const float indent = static_cast<float>(row.indent) * step;
+            if (indent > 0.0f) ImGui::Indent(indent);
             if (row.kind == ANVIL_PANEL_SEPARATOR) {
                 ImGui::Separator();
             } else if (row.kind == ANVIL_PANEL_BUTTON) {
@@ -1088,33 +1145,42 @@ void draw_plugin_panel(AnvilPanel& panel) {
                     ImGui::SameLine();
                     ImGui::TextDisabled("%s", row.value.c_str());
                 }
+            } else if (row.kind == ANVIL_PANEL_HEADING) {
+                // The fold is the plugin's: the arrow shows its state, a click
+                // flips it and tells the plugin, which sends the rows under it.
+                ImGui::SetNextItemOpen(row.state, ImGuiCond_Always);
+                const bool opened = ImGui::TreeNodeEx("heading", ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", row.label.c_str());
+                if (row.has_value) {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%s", row.value.c_str());
+                }
+                if (opened != row.state) shared().panels.flip_locked(panel, i);
+            } else if (row.kind == ANVIL_PANEL_CHECKBOX) {
+                bool ticked = row.state;
+                if (anvil::ui::checkbox(row.label.c_str(), &ticked)) shared().panels.flip_locked(panel, i);
+            } else if (row.kind == ANVIL_PANEL_COLUMNS) {
+                i = draw_columns(rows, i) - 1;
             } else if (!row.has_value) {
                 ImGui::TextUnformatted(row.label.c_str());
             } else {
-                // A run of labelled values lines up in one table.
-                if (ImGui::BeginTable("values", 2, ImGuiTableFlags_SizingFixedFit)) {
-                    for (; i < rows.size() && rows[i].kind == ANVIL_PANEL_TEXT && rows[i].has_value; ++i) {
-                        ImGui::TableNextRow();
-                        ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(rows[i].label.c_str());
-                        ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(rows[i].value.c_str());
-                    }
-                    --i;
-                    ImGui::EndTable();
-                }
+                i = draw_values(rows, i) - 1;
             }
+            if (indent > 0.0f) ImGui::Unindent(indent);
             ImGui::PopID();
         }
         ImGui::PopTextWrapPos();
     }
     ImGui::End();
-    if (!open) shared().panels.set_shown_locked(panel, false);
+    if (!open) {
+        shared().panels.set_shown_locked(panel, false);
+    } else {
+        shared().panels.drew_locked(panel, now);
+    }
 }
 
-void draw_plugin_panels() {
-    shared().panels.each([](AnvilPanel& panel) {
-        if (panel.shown) draw_plugin_panel(panel);
+void draw_plugin_panels(ULONGLONG now) {
+    shared().panels.each([now](AnvilPanel& panel) {
+        if (panel.shown) draw_plugin_panel(panel, now);
     });
 }
 
@@ -2116,7 +2182,7 @@ void ui_frame(IDirect3DDevice9* device) {
     try {
         draw_notices(frame_ms);
         if (badge) draw_badge(now);
-        draw_plugin_panels();
+        draw_plugin_panels(now);
         if (s.panel_open.load()) draw_panel();
     } catch (...) {
         // A failed allocation in the drawing (the caller catches it): end the

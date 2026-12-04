@@ -1,7 +1,7 @@
 # Panel events and rows: a plugin's window learns when it is looked at
 
-Status: **accepted** (2026-12-03). Not built yet: the overlay, the header and the SDKs follow in their own pull
-request, then the inspector and the script errors panel move to it.
+Status: **accepted** (2026-12-03), built in anvil#724 (Anvil 1.29): the header, the overlay, `anvil-sdk` 0.5.1 and
+`examples/panel-rust`. The inspector and the script errors panel move to it in pull requests of their own.
 
 `anvil-overlay.panel` version 1 ([`anvil_panel.h`](../../include/anvil/anvil_panel.h), [ADR 0004](0004-plugins-without-addresses.md)
 stage 2, design §15 "Windows of plugins") lets a plugin create a window, hand over rows of four kinds (text with a
