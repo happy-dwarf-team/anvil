@@ -119,6 +119,25 @@ void click(ImVec2 at, const std::function<void()>& body, ImVec2 size = ImVec2(40
     frame(ImVec2(-100, -100), body, size);
 }
 
+// A host whose local actions draw nothing (the overlay without a newer listed
+// version) or end on a SameLine (the Manager's Update without Remove...), and
+// that records where the detail's notes start, the first thing under a warning.
+struct WarningHost final : anvil::ui::PluginsHost {
+    bool update = false;
+    float notes_y = 0;
+    bool read_only() const override { return false; }
+    void apply(const std::vector<anvil::ui::Edit>&, anvil::ui::OnRefusal) override {}
+    bool known(std::size_t) const override { return true; }
+    void draw_setting_control(std::size_t, std::size_t, bool) override {}
+    std::string shown_value(std::size_t, std::size_t, const std::string& value) const override { return value; }
+    void draw_local_actions(std::size_t) override {
+        if (!update) return;
+        ImGui::Button("Update");
+        ImGui::SameLine();
+    }
+    void draw_notes(std::size_t) override { notes_y = ImGui::GetCursorScreenPos().y; }
+};
+
 // A host with the From mods section page (#661): the switch's state and what was written.
 struct OptInHost final : anvil::ui::PluginsHost {
     anvil::ui::ListOptIn state;
@@ -1095,6 +1114,36 @@ int main() {
         shown = 2;
         settle();
         CHECK(items("Approve...").empty() && items("Revoke approval...").empty());
+    });
+
+    run("detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw", [] {
+        anvil::ui::Snapshot snapshot;
+        anvil::ui::PluginSnap p;
+        p.id = "free-ducats";
+        p.name = "Free Ducats";
+        p.version = "1.0.2";
+        p.next.why = anvil::ui::LoadState::Why::Held;
+        p.source = blocked();
+        p.hold = anvil::ui::HoldSnap{"", "blocked", "2026-12-07T18:05:11Z", ""};
+        snapshot.plugins = {p};
+        for (const bool update : {false, true}) {
+            WarningHost host;
+            host.update = update;
+            anvil::ui::PluginsTab tab;
+            tab.selected = anvil::ui::entry_key(snapshot, 0);
+            const auto body = [&] { tab.draw_panes(snapshot, host); };
+            const ImVec2 size(780, 500);
+            frame(ImVec2(-100, -100), body, size);
+            frame(ImVec2(-100, -100), body, size);
+            const std::vector<ImRect> disable = items("Disable");
+            CHECK(disable.size() == 1);
+            if (disable.size() != 1) continue;
+            // "Anvil doesn't load it." and "To load it anyway, use Anvil Manager.": two lines of
+            // their own under the buttons, none beside the last one.
+            const float below = host.notes_y - disable[0].Max.y;
+            CHECK(below >= 2 * ImGui::GetTextLineHeight());
+            if (below < 2 * ImGui::GetTextLineHeight()) std::printf("  with Update %d: %g under the buttons\n", update, below);
+        }
     });
 
     ImGui::DestroyContext();

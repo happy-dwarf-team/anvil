@@ -1233,6 +1233,7 @@ void PluginsTab::draw_warning(const Snapshot& model, size_t i, PluginsHost& host
     const bool overruled = p.hold && !p.hold->holds();
     const bool can_revoke = from_mod && host.can_revoke(i);
     ImGui::BeginDisabled(host.read_only());
+    const float row_x = ImGui::GetCursorPosX();
     bool first = true;
     const auto next = [&] {
         if (!first) ImGui::SameLine();
@@ -1269,6 +1270,10 @@ void PluginsTab::draw_warning(const Snapshot& model, size_t i, PluginsHost& host
         host.draw_hold_action(i);
     }
     ImGui::EndDisabled();
+    // The buttons' row ends here. A host's local actions may draw nothing after the
+    // SameLine before them (the overlay without a newer listed version, the Manager's
+    // Update without Remove...), which would put the next line beside the last button.
+    if (ImGui::GetCursorPosX() > row_x + 0.5f) ImGui::NewLine();
     if (held) {
         weak_wrapped(tr("Anvil doesn't load it."));
         // The overlay runs next to the plugins, so the overrule is the Manager's alone (A4).
