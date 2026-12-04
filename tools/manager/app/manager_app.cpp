@@ -687,6 +687,19 @@ void ManagerApp::draw() {
         open_zip(fs::path(widen(shot_dialog_.substr(4))));
         shot_dialog_.clear();
     }
+    if (shot_dialog_ == "load-anyway" && settled() && plugins_) {
+        // The selected plugin's [Load it anyway...] (ADR 0016 A4), on a fixture with its hold (fixture.py --held).
+        for (size_t i = 0; i < plugins_->model.plugins.size(); ++i) {
+            if (plugins_->model.plugins[i].id == plugins_tab_.selected) ask_load_anyway(i);
+        }
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_ == "mark-cleared" && settled()) {
+        // The banner of a hold the team's list lifted in this run (A5), which the screenshot mode never writes.
+        holds_lifted_[plugins_tab_.selected] =
+            trf("The Anvil team took back its mark on {0}: {1}", {"2026-12-09", "The report was about another plugin with the same id."});
+        shot_dialog_.clear();
+    }
     if (!shot_dialog_.empty() && settled() && snapshot_ && snapshot_->installation && package_) {
         const bool uninstall = shot_dialog_ == "uninstall";
         if (!uninstall || snapshot_->installation->installed()) start_plan(uninstall);

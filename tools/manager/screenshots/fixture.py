@@ -1,6 +1,6 @@
 """Lays out the game folder the Manager's screenshot mode draws (ADR 0013, point 13).
 
-    python -I tools/manager/screenshots/fixture.py <build dir> <out dir>
+    python -I tools/manager/screenshots/fixture.py <build dir> <out dir> [--held held|overruled|lifted]
 
 <out>/game is an EU4 folder with the package the build's AnvilManager.exe
 carries (tools/manager/anvil-package.zip) and a few plugins that show the
@@ -13,6 +13,12 @@ off (ADR 0014), and Pacing, whose settings profile Automatic resolves to the
 profile of the enabled Fixture mod 2.4 (ADR 0015; --select pacing). <out>/user is EU4's user folder (game/userdir.txt
 names it). <out>/zips holds a plugin zip for the install dialog.
 
+--held approves Siege overview and holds its folder hash in trust.toml as a
+version the team's list marks harmful (ADR 0016 A2), "overruled" with the
+player's overrule (A4), "lifted" with the approval alone, as a hold the team
+took back leaves it (A5; --dialog mark-cleared draws its banner). The hash is
+the one the build's `anvil check --game` prints.
+
 eu4.exe is a stand-in (the build's anvil.exe), so run the Manager with
 --build eu4-1.37.5-steam-win64. The standard plugins lose their `symbols` line:
 their symbols could only be checked against the real eu4.exe. The Anvil tab
@@ -22,10 +28,13 @@ therefore lists those plugin.toml files as changed. Nothing here is the game's.
 import json
 import pathlib
 import shutil
+import subprocess
 import sys
 import zipfile
 
 build, out = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
+held = sys.argv[4] if len(sys.argv) > 4 and sys.argv[3] == "--held" else ""
+assert held in ("", "held", "overruled", "lifted"), held
 game, user = out / "game", out / "user"
 if out.exists():
     shutil.rmtree(out)
@@ -254,4 +263,17 @@ shutil.rmtree(zips / "army-colors")
 repo = pathlib.Path(__file__).resolve().parents[3]
 write(game / "anvil" / "data" / "anvil" / "benchmarks" / "2026-10-26T10-00-00.json",
       (repo / "services" / "bench-receiver" / "examples" / "report-format-1.json").read_text(encoding="utf-8"))
+
+if held:
+    checked = subprocess.run([str(build / "Release" / "anvil.exe"), "check", "--game", str(game), "--format", "json"],
+                             capture_output=True, encoding="utf-8")
+    sieges = next(p for p in json.loads(checked.stdout)["mod_plugins"] if p["id"] == "sieges")
+    trust = (f'[[plugin]]\nid = "sieges"\nversion = "2.1.0"\nmod = "mod/fixture-mod.mod"\nmod_name = "Fixture mod"\n'
+             f'workshop_id = ""\nhash = "{sieges["hash"]}"\napproved = 2026-12-03T10:00:00Z\n')
+    if held != "lifted":
+        trust += (f'\n[[held]]\nid = "sieges"\nhash = "{sieges["hash"]}"\nsince = 2026-12-07T18:05:11Z\n'
+                  f'why = "blocked"\n')
+    if held == "overruled":
+        trust += "overruled = 2026-12-08T09:12:40Z\n"
+    write(game / "anvil" / "trust.toml", trust)
 print(game)
