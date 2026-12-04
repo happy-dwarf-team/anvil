@@ -622,12 +622,13 @@ if(ANVIL_BUILD_TESTS)
     target_include_directories(anvil_i18n_tests PRIVATE ${imgui_SOURCE_DIR})
     add_test(NAME anvil_i18n_tests COMMAND anvil_i18n_tests ${CMAKE_CURRENT_SOURCE_DIR})
     # The same on a real Direct3D 9 device with this test as the game image;
-    # passes with a note where no device can be created.
+    # skipped (exit 77) where no device can be created.
     add_executable(anvil_overlay_d3d_tests tests/overlay_d3d_tests.cpp)
     target_include_directories(anvil_overlay_d3d_tests PRIVATE src/control)
     target_link_libraries(anvil_overlay_d3d_tests PRIVATE anvil_loader d3d9)
     add_dependencies(anvil_overlay_d3d_tests anvil_overlay)
     add_test(NAME anvil_overlay_d3d_tests COMMAND anvil_overlay_d3d_tests ${CMAKE_BINARY_DIR}/plugin)
+    set_tests_properties(anvil_overlay_d3d_tests PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME anvil_overlay_check COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/plugins/anvil-overlay --complete-translations)
 
     # anvil-log-throttle's throttling on its own, and the plugin end to end on

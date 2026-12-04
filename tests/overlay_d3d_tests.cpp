@@ -5,8 +5,8 @@
 // on a window of its own. It checks the hooks, that a notice and the panel are
 // drawn on the back buffer, the panel key through the window procedure, a
 // settings change, a device reset, and the badge of the main menu against a
-// stand-in of anvil-game's service. Without a Direct3D 9 device (some CI
-// machines) it reports that and passes.
+// stand-in of anvil-game's service. Without a Direct3D 9 device it checks the
+// load and the hooks only, and ctest shows it skipped.
 // Usage: anvil_overlay_d3d_tests <folder with one folder per plugin>
 #include "core/control.hpp"
 #include "plugin_set_fixture.hpp"
@@ -30,6 +30,7 @@ namespace {
 using namespace anvil;
 namespace fs = std::filesystem;
 
+constexpr int kSkipped = 77;  // the test's SKIP_RETURN_CODE in CMakeLists.txt
 constexpr D3DCOLOR kClear = D3DCOLOR_XRGB(0, 0, 0);
 constexpr UINT kWidth = 1280, kHeight = 720;
 
@@ -276,8 +277,11 @@ int main(int argc, char** argv) {
     if (d3d == nullptr || FAILED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
                                                    D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp,
                                                    &device))) {
-        std::printf("skipped: no Direct3D 9 device on this machine\n%d checks, %d failed\n", g_checks, g_failures);
-        return g_failures == 0 ? 0 : 1;
+        // ctest shows the test as skipped (SKIP_RETURN_CODE), not passed: none of the device's cases ran.
+        std::printf("skipped: no Direct3D 9 device on this machine; only the load and the hooks were checked\n"
+                    "%d checks, %d failed\n",
+                    g_checks, g_failures);
+        return g_failures == 0 ? kSkipped : 1;
     }
     const RECT top_right{static_cast<LONG>(kWidth) - 480, 0, static_cast<LONG>(kWidth), 200};
     const RECT middle{static_cast<LONG>(kWidth) / 2 - 100, static_cast<LONG>(kHeight) / 2 - 50,
