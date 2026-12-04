@@ -238,6 +238,7 @@ private:
 
     ControlSources sources_;
     std::vector<std::string> versions_;  // by plugin index; "" for one whose plugin.toml is not known
+    std::vector<std::string> authors_;   // likewise: plugin.toml's authors, ", " between them
     // The reasons as messages (i18n::serialize), by plugin index: the skipped
     // plugins' made once, the others' at loading_done.
     std::vector<std::string> messages_;
