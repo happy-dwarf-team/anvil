@@ -486,7 +486,7 @@ To add to the table of ui-guidelines §1 when each is built.
 **The window.** `SetWindowTextW` for the title, `WM_NCACTIVATE` for the two colours,
 `ITaskbarList3` for the progress. None exists today.
 
-**Type.** Four sizes and two weights in place of three fonts. Dear ImGui is pinned at v1.93.0,
+**Type.** Four sizes and two weights in place of three fonts. Dear ImGui is pinned at v1.93.1,
 and since 1.92 it can draw one loaded font at any size; the code still loads one font per size,
 each with its CJK merge. Decide how the sizes are loaded before the first screen is redrawn,
 and watch the overlay's memory.
