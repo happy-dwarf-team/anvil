@@ -51,6 +51,33 @@ bool list_warns_about_id(const trusted::List& list, std::string_view id) {
     return false;
 }
 
+namespace {
+
+// A repository's address for comparison: case, a trailing slash and ".git" do not tell two apart.
+std::string folded_repository(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    while (out.ends_with('/')) out.pop_back();
+    if (out.ends_with(".git")) out.resize(out.size() - 4);
+    return out;
+}
+
+}  // namespace
+
+const trusted::ListedPlugin* imitated_listed(const trusted::List& list, std::string_view id, std::string_view repository,
+                                             std::string_view workshop_id, std::string_view hash) {
+    if (!hash.empty() && list.listed(hash)) return nullptr;  // the listed bytes
+    const std::string declared = folded_repository(repository);
+    for (const trusted::ListedPlugin& p : list.plugins) {
+        if (p.game != trusted::kGame || p.workshop.empty()) continue;
+        const bool claims = p.id == id || (!declared.empty() && folded_repository(p.repository) == declared);
+        if (claims && p.workshop != workshop_id) return &p;
+    }
+    return nullptr;
+}
+
 std::string newer_listed(const trusted::List& list, std::string_view id, std::string_view version) {
     const std::optional<Version> current = Version::parse(version);
     if (!current) return {};
