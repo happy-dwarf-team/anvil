@@ -69,6 +69,7 @@ const synthetic::Values kSteamValues = {
     {"province_base_tax.countries_db", 0x233D8D0},
     {"player_country.countries_db", 0x233D8D0},
     {"country_exists.countries_db", 0x233D8D0},
+    {"country_list.countries_db", 0x233D8D0},
     {"modifier_definitions.definitions_end", 0x2358088},
     {"modifier_definitions.definitions", 0x2358080},
     {"selection.input", 0x1B80},
@@ -1023,6 +1024,7 @@ struct FakeWorld {
         set(rus, 0xE38, 9750);
         set(tur, 0x14B8, 99);  // no such province
         set(db, 0x118, reinterpret_cast<uintptr_t>(countries));
+        set(db, 0x100, int32_t{3});
         for (int n = 0; n < 64; ++n) {
             set(db, 0x148 + n * 0x18, reinterpret_cast<uintptr_t>(bucket_tags[n].data()));
             set(db, 0x154 + n * 0x18, static_cast<int32_t>(bucket_tags[n].size()));
@@ -2574,7 +2576,7 @@ int main(int argc, char** argv) {
         start.add(gp_toml);
         start.add(plugin_toml("other"));
         start.make();
-        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 214);
+        CHECK(start.plugin(ANVIL_GAME_ID).symbols().size() == 215);
         AnvilPlugin* p = start.load(ANVIL_GAME_ID);
         CHECK(p != nullptr);
         if (p == nullptr) return;
@@ -3438,6 +3440,30 @@ int main(int argc, char** argv) {
             int32_t ids[4] = {};
             CHECK(world->country_provinces("RUS", ids, 4, &count) == ANVIL_OK && count == 2 && ids[0] == 1 && ids[1] == 3);
             CHECK(world->country_provinces("TUR", nullptr, 0, &count) == ANVIL_OK && count == 0);
+            // The game's list: RUS, TUR and the observer, which is never listed.
+            AnvilGameTag listed[4] = {};
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 2 &&
+                  std::strcmp(listed[0].text, "RUS") == 0 && std::strcmp(listed[1].text, "TUR") == 0);
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ON_MAP, listed, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(listed[0].text, "RUS") == 0);
+            listed[1] = AnvilGameTag{};
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 1, &count) == ANVIL_OK && count == 2 &&
+                  std::strcmp(listed[0].text, "RUS") == 0 && listed[1].text[0] == '\0');
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, nullptr, 0, &count) == ANVIL_OK && count == 2);
+            CHECK(world->countries(2, listed, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, nullptr, 4, &count) == ANVIL_ERROR_INVALID_ARGUMENT);
+            // An entry whose own tag carries another index, or none, is not what it should be.
+            FakeWorld::set(fake.tur, 0x20, game_tag("TUR", 2));
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_ERROR_INTERNAL);
+            // An entry whose tag says no country (the game's first one) is not listed.
+            FakeWorld::set(fake.tur, 0x20, game_tag("", 1, 0, 0));
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 1 &&
+                  std::strcmp(listed[0].text, "RUS") == 0);
+            FakeWorld::set(fake.tur, 0x20, game_tag("TUR", 1));
+            fake.countries[1] = 0;
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ON_MAP, listed, 4, &count) == ANVIL_ERROR_INTERNAL);
+            fake.countries[1] = reinterpret_cast<uintptr_t>(fake.tur);
+            CHECK(world->countries(ANVIL_GAME_COUNTRIES_ALL, listed, 4, &count) == ANVIL_OK && count == 2);
 
             uint64_t war_ids[4] = {};
             CHECK(world->war_ids(war_ids, 4, &count) == ANVIL_OK && count == 1 &&
@@ -3529,6 +3555,12 @@ int main(int argc, char** argv) {
         AnvilGameCountry partial{};
         CHECK(anvil_game::read_country(l, "RUS", partial) == ANVIL_OK && partial.values == ANVIL_GAME_VALUE_TREASURY &&
               partial.treasury == 123456 && partial.stability == 0);
+        // The country list is absent on a build: the list alone answers so.
+        std::vector<AnvilGameTag> list;
+        CHECK(anvil_game::read_countries(l, ANVIL_GAME_COUNTRIES_ALL, list) == ANVIL_ERROR_NOT_DECLARED);
+        CHECK(anvil_game::read_countries(l, 2, list) == ANVIL_ERROR_INVALID_ARGUMENT);
+        l.country_count = 0x100;
+        CHECK(anvil_game::read_countries(l, ANVIL_GAME_COUNTRIES_ALL, list) == ANVIL_OK && list.size() == 2);
     });
 
     run("anvil-game.world: units and the selection", [&] {

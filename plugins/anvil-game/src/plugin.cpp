@@ -1754,6 +1754,10 @@ AnvilResult world_region_key(std::int32_t region, char* utf8, std::uint32_t capa
 
 int world_supports(std::uint32_t capability) { return anvil_game::province_flag_supported(capability) ? 1 : 0; }
 
+AnvilResult world_countries(std::uint32_t which, AnvilGameTag* out, std::uint32_t capacity, std::uint32_t* count) {
+    return give_tags([&](auto& t) { return anvil_game::read_countries(g_world, which, t); }, out, capacity, count);
+}
+
 constexpr AnvilGameWorldService kWorldService = {
     sizeof(AnvilGameWorldService), world_player,         world_province_limit, world_province,
     world_province_name,           world_province_cores, world_country,        world_country_provinces,
@@ -1775,6 +1779,7 @@ constexpr AnvilGameWorldService kWorldService = {
     world_exploration_regions,     world_region_name,       world_region_key,
     world_province_triggered_modifier_keys,
     world_province_key,            world_country_key,      world_supports,
+    world_countries,
 };
 
 // A port may declare these symbols absent on a new build (ADR 0004): the game
@@ -1845,6 +1850,11 @@ void load_world(anvil::Host& host) {
     l.tag_valid = sym::player_country.observed_valid - sym::player_country.observed;
     l.observer_kind = sym::player_country.observer_kind;
     l.countries = sym::province_base_tax.countries;
+    if (host.present(sym::country_list) &&
+        host.value(sym::country_list, "countries_db") == host.value(sym::province_base_tax, "countries_db") &&
+        sym::country_list.countries == l.countries) {
+        l.country_count = sym::country_list.count;
+    }
     l.buckets = sym::tag_buckets.buckets;
     l.bucket_count = sym::tag_buckets.bucket_count;
     l.bucket_mask = sym::tag_buckets.bucket_mask;

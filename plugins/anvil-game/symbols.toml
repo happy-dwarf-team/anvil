@@ -634,6 +634,28 @@ rva = 0x75A94A
 sha256 = "ADA8A6AD34FAFB5794111DF4337589E8AB6FD5D01026CA55F139B9F24B016683"
 size = 43
 
+[symbol.country_list]
+memory = "code"
+values.countries_db = { at = 3, rip_relative = 7 }
+values.count = { at = 29, size = 4, is = 0x100 }
+values.countries = { at = 70, size = 4, is = 0x118 }
+note = "a loop over every country (in the function at 0x31DE40 on Steam): count = int32 at db+0x100, country i = (db+0x118)[i]"
+
+[symbol.country_list.build."eu4-1.37.5-steam-win64"]
+rva = 0x31DE8D
+sha256 = "819D4A92C8353F84B6865A8C07F1EB64FD3597B42B3819CCEA98D8D284C22CCF"
+size = 74
+
+[symbol.country_list.build."eu4-1.37.5.2-gog-win64"]
+rva = 0x31DE1D
+sha256 = "27E1CE59F974D7DECA2FF5991FEDAC3CA5DB61A83B2897E0191866EC6FA981FF"
+size = 74
+
+[symbol.country_list.build."eu4-1.37.5.0-gog-win64"]
+rva = 0x31DE1D
+sha256 = "27E1CE59F974D7DECA2FF5991FEDAC3CA5DB61A83B2897E0191866EC6FA981FF"
+size = 74
+
 [symbol.country_provinces]
 sha256 = "7AC27BBE991F6101DDB50E2C7279EB14D7C43260F2103B4BEEBED2A4989CE52A"
 size = 18

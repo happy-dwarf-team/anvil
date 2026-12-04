@@ -47,6 +47,8 @@ pub const ANVIL_GAME_PROVINCE_VALUE_LOCAL_AUTONOMY: u32 = 1;
 pub const ANVIL_GAME_PROVINCE_VALUE_DEVASTATION: u32 = 2;
 pub const ANVIL_GAME_PROVINCE_VALUE_TRADE_POWER: u32 = 4;
 pub const ANVIL_GAME_COUNTRY_OBSERVER: u32 = 1;
+pub const ANVIL_GAME_COUNTRIES_ALL: u32 = 0;
+pub const ANVIL_GAME_COUNTRIES_ON_MAP: u32 = 1;
 pub const ANVIL_GAME_VALUE_TREASURY: u32 = 1;
 pub const ANVIL_GAME_VALUE_STABILITY: u32 = 2;
 pub const ANVIL_GAME_VALUE_PRESTIGE: u32 = 4;
@@ -1966,12 +1968,20 @@ pub struct AnvilGameWorldService {
     pub supports: ::core::option::Option<
         unsafe extern "C" fn(capability: u32) -> core::ffi::c_int,
     >,
+    pub countries: ::core::option::Option<
+        unsafe extern "C" fn(
+            which: u32,
+            out: *mut AnvilGameTag,
+            capacity: u32,
+            count: *mut u32,
+        ) -> AnvilResult,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of AnvilGameWorldService",
-    ][::core::mem::size_of::<AnvilGameWorldService>() - 480usize];
+    ][::core::mem::size_of::<AnvilGameWorldService>() - 488usize];
     [
         "Alignment of AnvilGameWorldService",
     ][::core::mem::align_of::<AnvilGameWorldService>() - 8usize];
@@ -2161,6 +2171,9 @@ const _: () = {
     [
         "Offset of field: AnvilGameWorldService::supports",
     ][::core::mem::offset_of!(AnvilGameWorldService, supports) - 472usize];
+    [
+        "Offset of field: AnvilGameWorldService::countries",
+    ][::core::mem::offset_of!(AnvilGameWorldService, countries) - 480usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

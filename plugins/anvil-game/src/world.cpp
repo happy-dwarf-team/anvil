@@ -19,6 +19,7 @@ constexpr std::int32_t kMaxWars = 4096;        // likewise the running wars
 constexpr std::size_t kMaxWarSide = 1024;      // likewise one side of a war
 constexpr std::int32_t kMaxWarHistory = 100000;  // likewise a war's history list
 constexpr std::int64_t kMaxModifiers = 65536;  // likewise the definitions
+constexpr std::int32_t kMaxListed = 0x7FFF;  // the country list: a tag's country index is an int16
 
 bool read_raw(std::uintptr_t address, void* out, std::size_t size) {
     __try {
@@ -437,6 +438,42 @@ AnvilResult read_country_provinces(const WorldLayout& l, std::string_view tag, s
     }
     out.resize(static_cast<std::size_t>(n));
     if (n > 0 && !read_raw(owned, out.data(), out.size() * sizeof(std::int32_t))) return ANVIL_ERROR_INTERNAL;
+    return ANVIL_OK;
+}
+
+// The game's own loop over every country (symbol country_list): its count,
+// then each entry of the list, which holds its own tag, and the tag the
+// index of its entry.
+AnvilResult read_countries(const WorldLayout& l, std::uint32_t which, std::vector<AnvilGameTag>& out) {
+    if (which != ANVIL_GAME_COUNTRIES_ALL && which != ANVIL_GAME_COUNTRIES_ON_MAP) return ANVIL_ERROR_INVALID_ARGUMENT;
+    if (l.country_count == 0) return ANVIL_ERROR_NOT_DECLARED;
+    std::uintptr_t db = 0, list = 0;
+    std::int32_t n = 0;
+    if (!read(l.countries_db, db) || db == 0 || !read(db + l.country_count, n) || n < 0 || n > kMaxListed ||
+        !read(db + l.countries, list) || (n > 0 && list == 0)) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+    std::vector<std::uintptr_t> countries(static_cast<std::size_t>(n));
+    if (n > 0 && !read_raw(list, countries.data(), countries.size() * sizeof(std::uintptr_t))) {
+        return ANVIL_ERROR_INTERNAL;
+    }
+    out.clear();
+    out.reserve(countries.size());
+    for (std::size_t i = 0; i < countries.size(); ++i) {
+        std::uint64_t own = 0;
+        if (countries[i] == 0 || !read(countries[i] + l.country_tag, own) ||
+            static_cast<std::int16_t>(own >> l.country_index_shift) != static_cast<std::int64_t>(i)) {
+            return ANVIL_ERROR_INTERNAL;
+        }
+        // The observer, and the game's first entry, whose tag says no country.
+        if (byte_of(own, l.tag_kind) == l.observer_kind || byte_of(own, l.tag_valid) == 0) continue;
+        if (which == ANVIL_GAME_COUNTRIES_ON_MAP) {
+            std::int32_t owned = 0;
+            if (!read(countries[i] + l.owned_count, owned) || owned < 0) return ANVIL_ERROR_INTERNAL;
+            if (owned == 0) continue;
+        }
+        out.push_back(tag_text(own, l));
+    }
     return ANVIL_OK;
 }
 

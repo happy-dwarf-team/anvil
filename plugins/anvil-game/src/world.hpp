@@ -66,6 +66,7 @@ struct WorldLayout {
     std::uint32_t observer_kind = 0;
 
     std::uint32_t countries = 0;     // db: Country*[], by country index
+    std::uint32_t country_count = 0; // db: int32, the entries of `countries`; 0 when absent on this build
     std::uint32_t buckets = 0;       // db + n * stride: the tags of bucket n
     std::uint32_t bucket_count = 0;  // db + n * stride: int32
     std::uint32_t bucket_mask = 0;
@@ -356,6 +357,10 @@ AnvilResult read_province_name(const WorldLayout& l, std::int32_t id, std::strin
 AnvilResult read_province_cores(const WorldLayout& l, std::int32_t id, std::vector<AnvilGameTag>& out);
 AnvilResult read_country(const WorldLayout& l, std::string_view tag, AnvilGameCountry& out);
 AnvilResult read_country_provinces(const WorldLayout& l, std::string_view tag, std::vector<std::int32_t>& out);
+// The countries of the game's list in its order, without the observer's
+// pseudo-country; with ANVIL_GAME_COUNTRIES_ON_MAP only those that own a
+// province. ANVIL_ERROR_NOT_DECLARED when `country_count` is 0.
+AnvilResult read_countries(const WorldLayout& l, std::uint32_t which, std::vector<AnvilGameTag>& out);
 AnvilResult read_player(const WorldLayout& l, AnvilGameTag& out);
 // The effective tag (read_player's), the root's own and observed tags, and the
 // observer flag, from one read of the root.
