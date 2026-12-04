@@ -10,7 +10,8 @@ not parse, a plugin from a mod that waits for approval, a copy of Camera in that
 mod that the local Camera shadows (its settings shown read-only), a retired setting
 the next start moves into anvil.toml (ADR 0013, point 4), which turns its module
 off (ADR 0014), and Pacing, whose settings profile Automatic resolves to the
-profile of the enabled Fixture mod 2.4 (ADR 0015; --select pacing). <out>/user is EU4's user folder (game/userdir.txt
+profile of the enabled Fixture mod 2.4, under one value of the player's own
+(ADR 0015, ADR 0023; --select pacing). <out>/user is EU4's user folder (game/userdir.txt
 names it). <out>/zips holds a plugin zip for the install dialog.
 
 --held approves Siege overview and holds its folder hash in trust.toml as a
@@ -177,6 +178,14 @@ max = 50
 label = "Frame interval (ms)"
 module = "frame_cap"
 
+[setting.idle_ms]
+type = "int"
+default = 100
+min = 10
+max = 1000
+label = "Sleep while paused (ms)"
+module = "idle_sleep"
+
 [profile.default]
 label = "Default"
 
@@ -184,8 +193,11 @@ label = "Default"
 label = "Fixture mod 2"
 match = [{ name = "Fixture mod", version = ">=2, <3" }]
 modules = { idle_sleep = true }
-values = { interval_ms = 20 }
+values = { interval_ms = 20, idle_ms = 250 }
 ''')
+# One value of the player's own over that profile (ADR 0023): the selector reads Custom, the
+# interval is "changed by you", and Idle sleep and its value stay the profile's.
+write(game / "anvil" / "data" / "pacing" / "settings.toml", "anvil-format = 2\ninterval_ms = 24\n")
 write(plugins / "broken" / "plugin.toml", 'id = "broken"\nname = "Broken"\nversion = "1.0"\n')
 # Merge fleets in port is off and keeps its multiplayer opt-in: its row names it.
 write(game / "anvil" / "anvil.toml", 'disabled_plugins = ["ledger-lib"]\nallow_ironman = ["tuning.drill_all"]\n'

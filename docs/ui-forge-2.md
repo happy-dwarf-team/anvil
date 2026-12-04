@@ -598,7 +598,7 @@ The standing rules a step rewrites when it lands. What is not listed stays.
 | ui-design-system, Shell: the caption in `window`, a `line` border, the sidebar at 11.8 font sizes | The caption in `bg0`, the border and the title by activity, the sidebar at 12 font sizes |
 
 Two rules stand although the boards do not show them. A changed value still says so in words
-with its default ("changed · default: 100"): the boards mark it with an ember dot and "Reset"
+with its default ("changed by you · default: 100"): the boards mark it with an ember dot and "Reset"
 only, and a dot alone is colour alone (§3). A reset of more than one value still confirms.
 
 ## 12. Open

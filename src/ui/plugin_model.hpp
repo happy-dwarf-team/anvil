@@ -53,8 +53,8 @@ struct SettingSnap {
     std::string overridden;   // in the game: the value in effect when an environment
                               // variable overrides the saved one; "" for none
     // ADR 0023: where the saved value comes from, as the source says it. `own`:
-    // the player's own entry ("changed", with a Reset); `by_profile`: the settings
-    // profile underneath gives it ("set by profile"); neither: the default.
+    // the player's own entry ("changed by you", with a Reset); `by_profile`: the
+    // profile underneath gives it ("set by <its label>"); neither: the default.
     // `underneath` is the value without the own entry (the profile's, else the
     // default): what a Reset goes back to.
     bool selector = false;  // ADR 0015: the plugin's profile selector
@@ -394,7 +394,7 @@ std::size_t pending_count(const Snapshot& snapshot);
 bool setting_pending(const SettingSnap& setting);
 bool setting_changed(const SettingSnap& setting);
 // The width a setting row keeps free after a yes/no label on its first line, so
-// that "(?)" and the notes that follow ("changed · default: off" and Reset)
+// that "(?)" and the notes that follow ("changed by you · default: off" and Reset)
 // stay beside the label, which wraps under itself instead: all of `trailing`
 // when the row is `avail` wide and that leaves the control and its label at
 // least `min_label`; else 0, the label takes the line and the notes wrap under it.

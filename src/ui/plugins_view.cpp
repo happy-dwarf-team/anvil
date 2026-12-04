@@ -5,6 +5,7 @@
 
 #include "i18n/translate.hpp"
 #include "ui/forge_widgets.hpp"
+#include "ui/plugin_facts.hpp"
 #include "ui/plugin_widgets.hpp"
 
 #include <imgui.h>
@@ -866,7 +867,7 @@ void PluginsTab::draw_detail(const Snapshot& model, size_t i, PluginsHost& host)
     if (const SettingSnap* selector = profile_selector(p)) {
         ImGui::SeparatorText(tr("Settings profile"));
         draw_setting(model, i, static_cast<size_t>(selector - p.settings.data()), locked || settings_shown_only, host);
-        weak_wrapped(p.profile.reason + " " + tr("Changing any option switches to Custom."));
+        weak_wrapped(profile_line(p));
     }
     if (!p.modules.empty()) {
         ImGui::SeparatorText(trf("Modules ({0})", {std::to_string(p.modules.size())}).c_str());
@@ -953,6 +954,8 @@ void PluginsTab::draw_module(const Snapshot& model, size_t i, size_t m, bool dis
                                                              : i18n::N_("allowed in multiplayer")),
                          kTextWeak});
     }
+    // Its switch is the player's own, or the profile's against the plugin's default (ADR 0023).
+    if (std::string source = module_source_fact(p, mod); !source.empty()) facts.push_back({std::move(source), mod.own ? kInfo : kTextWeak});
     if (n > 0) facts.push_back({trn("{0} setting|{0} settings", static_cast<long long>(n)), kTextWeak});
     if (changed > 0) facts.push_back({trf("{0} changed", {std::to_string(changed)}), kInfo});
     if (host.in_game()) {
@@ -1110,11 +1113,12 @@ void PluginsTab::draw_setting(const Snapshot& model, size_t i, size_t s, bool di
         const bool pending = setting_pending(snap);
         if (pending || !snap.overridden.empty()) now = trf("now: {0}", {host.shown_value(i, s, pending ? snap.in_effect : snap.overridden)});
     }
-    if (setting_changed(snap)) changed = trf("changed · default: {0}", {host.shown_value(i, s, snap.default_value)});
-    // ADR 0015: a profile's value is not the player's change, so it has no Reset.
-    if (snap.by_profile && snap.saved != snap.default_value) {
-        note += (note.empty() ? "" : " · ") + trf("set by profile · default: {0}", {host.shown_value(i, s, snap.default_value)});
-    }
+    // ADR 0023: the player's own value has a Reset, back to what is underneath. A
+    // profile's value is not the player's change, so it has none.
+    const std::string source =
+        setting_source_note(p, snap, host.shown_value(i, s, snap.default_value), host.shown_value(i, s, snap.underneath));
+    if (setting_changed(snap)) changed = source;
+    else if (!source.empty()) note += (note.empty() ? "" : " · ") + source;
     float trailing = gap + text_width("(?)");
     if (!note.empty()) trailing += gap + text_width(note);
     if (!now.empty()) trailing += gap + text_width(now);

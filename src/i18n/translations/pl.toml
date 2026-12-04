@@ -18,6 +18,7 @@ status = "checked"
 "+ Multiplayer" = { text = "+ Gra wieloosobowa", status = "draft" }
 "< Result" = "< Wynik"
 "A Workshop update of {0} waits for approval" = "Aktualizacja {0} z Warsztatu czeka na zatwierdzenie"
+"A change of your own makes it Custom; the rest keeps following the profile." = { text = "Twoja własna zmiana przełącza na Własny; reszta nadal podąża za profilem.", status = "draft" }
 "A cold difference needs a cold start in both arms." = "Różnica na zimno wymaga zimnego startu w obu wariantach."
 "A newer Anvil, when the game or Manager starts." = { text = "Nowszy Anvil – przy starcie gry lub Managera.", status = "draft" }
 "A start did not quit by itself and had to be ended; later starts would begin from a changed settings.txt, so the series ended." = "Jedno uruchomienie nie zakończyło się samo i trzeba było je przerwać; kolejne zaczynałyby od zmienionego settings.txt, więc seria się zakończyła."
@@ -97,7 +98,6 @@ status = "checked"
 "Change..." = "Zmień..."
 "Changed settings" = { text = "Zmienione ustawienia", status = "draft" }
 "Changes the game" = { text = "Zmienia grę", status = "draft" }
-"Changing any option switches to Custom." = { text = "Zmiana dowolnej opcji przełącza na Własny.", status = "draft" }
 "Check GitHub for updates?" = { text = "Sprawdzać aktualizacje na GitHubie?", status = "draft" }
 "Check again" = "Sprawdź ponownie"
 "Check for new releases" = { text = "Sprawdzaj nowe wydania", status = "draft" }
@@ -134,6 +134,8 @@ status = "checked"
 "Crash report" = "Raport awarii"
 "Crashes" = "Awarie"
 "Custom" = { text = "Własny", status = "draft" }
+"Custom: your own choices. They differ from {1} in {0} place.|Custom: your own choices. They differ from {1} in {0} places." = { text = "Własny: twoje własne wybory. Różnią się od {1} w {0} miejscu.|Własny: twoje własne wybory. Różnią się od {1} w {0} miejscach.|Własny: twoje własne wybory. Różnią się od {1} w {0} miejscach.", status = "draft" }
+"Custom: your own choices. They match {0} now." = { text = "Własny: twoje własne wybory. Teraz są takie same jak {0}.", status = "draft" }
 "Dear ImGui, miniz, toml++ and Zydis (MIT License). Their license texts are in anvil/docs/third-party after installing." = "Dear ImGui, miniz, toml++ i Zydis (licencja MIT). Teksty ich licencji są po instalacji w anvil/docs/third-party."
 "Default: {0}" = { text = "Domyślnie: {0}", status = "draft" }
 "Details" = "Szczegóły"
@@ -659,8 +661,10 @@ status = "checked"
 "cannot remove" = "nie można usunąć"
 "cannot remove {0} (error {1})" = "nie można usunąć {0} (błąd {1})"
 "cannot unpack '{0}' ({1})" = "nie można rozpakować „{0}” ({1})"
+"changed by you" = { text = "zmienione przez ciebie", status = "draft" }
+"changed by you · default: {0}" = { text = "zmienione przez ciebie · domyślnie: {0}", status = "draft" }
+"changed by you · {0}: {1}" = { text = "zmienione przez ciebie · {0}: {1}", status = "draft" }
 "changed since {0} was approved and the approved copy is missing; waiting for approval (hash {1})" = "zmieniona od zatwierdzenia {0}, a zatwierdzonej kopii brak; czeka na zatwierdzenie (hash {1})"
-"changed · default: {0}" = { text = "zmienione · domyślnie: {0}", status = "draft" }
 "changes the game" = "zmienia grę"
 "cold" = "na zimno"
 "cold by open cost" = "na zimno wg kosztu otwarcia"
@@ -739,11 +743,13 @@ status = "checked"
 "nothing to repair" = "nie ma czego naprawiać"
 "now: {0}" = { text = "teraz: {0}", status = "draft" }
 "off" = { text = "wyłączone", status = "draft" }
+"off by {0}" = { text = "wyłączone przez {0}", status = "draft" }
 "off in this game" = { text = "wyłączone w tej grze", status = "draft" }
 "off with its plugin in this game" = { text = "wyłączone razem z wtyczką w tej grze", status = "draft" }
 "off: needs {0}" = { text = "wyłączone: potrzebuje {0}", status = "draft" }
 "off: needs {0}, which is not installed" = { text = "wyłączone: potrzebuje {0}, które nie jest zainstalowane", status = "draft" }
 "on" = { text = "włączone", status = "draft" }
+"on by {0}" = { text = "włączone przez {0}", status = "draft" }
 "pending" = "oczekuje"
 "plugin {0} on the stack" = "wtyczka {0} na stosie"
 "plugin.toml cannot be read" = "nie można odczytać plugin.toml"
@@ -761,7 +767,7 @@ status = "checked"
 "safe mode" = "tryb awaryjny"
 "safe mode; the crash before it was {0} (report {1})" = "tryb awaryjny; wcześniejsza awaria nastąpiła {0} (raport {1})"
 "sent" = "wysłany"
-"set by profile · default: {0}" = { text = "ustawione przez profil · domyślnie: {0}", status = "draft" }
+"set by {0} · default: {1}" = { text = "ustawione przez {0} · domyślnie: {1}", status = "draft" }
 "skipped: {0}" = "pominięta: {0}"
 "something changed during the start" = "coś się zmieniło w trakcie uruchomienia"
 "stopped" = { text = "zatrzymana", status = "draft" }
