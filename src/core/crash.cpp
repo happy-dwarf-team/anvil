@@ -406,6 +406,22 @@ void dump_failed(Dump& dump, const char* step, unsigned long error) {
     std::snprintf(dump.why, sizeof(dump.why), "%s (error 0x%08lX)", step, error);
 }
 
+// The exception's context without its extended state (CONTEXT_XSTATE: the
+// AVX, AVX-512 and AMX registers), the rest as the exception has it, XMM0-15
+// included. One at a time: the helper thread writes one dump after another.
+alignas(16) CONTEXT g_plain_context;
+EXCEPTION_POINTERS g_plain_pointers;
+
+constexpr DWORD kXStateFlag = CONTEXT_XSTATE & ~CONTEXT_AMD64;
+
+EXCEPTION_POINTERS* without_xstate(EXCEPTION_POINTERS* pointers) {
+    std::memcpy(&g_plain_context, pointers->ContextRecord, sizeof(CONTEXT));
+    g_plain_context.ContextFlags &= ~kXStateFlag;
+    g_plain_pointers.ExceptionRecord = pointers->ExceptionRecord;
+    g_plain_pointers.ContextRecord = &g_plain_context;
+    return &g_plain_pointers;
+}
+
 void write_dump(void* argument) {
     auto& dump = *static_cast<Dump*>(argument);
     // With the helper process this thread opened no file of its own at its
@@ -426,8 +442,24 @@ void write_dump(void* argument) {
     const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
     wchar_t name[80] = {};
     // MiniDumpWriteDump's last error is an HRESULT.
-    if (!g_write_dump(GetCurrentProcess(), GetCurrentProcessId(), g_dump, type, &exception, nullptr, nullptr)) {
-        return dump_failed(dump, "the minidump writer failed", GetLastError());
+    const auto write = [&] {
+        return g_write_dump(GetCurrentProcess(), GetCurrentProcessId(), g_dump, type, &exception, nullptr, nullptr) != FALSE;
+    };
+    if (!write()) {
+        const unsigned long error = GetLastError();
+        // On a host with AMX, whose exception context is 11.5 KB, the writer
+        // failed in about one dump in ten (0x8007045D) when the exception's
+        // context had its extended state, on a thread that had caught a stack
+        // overflow before; without that state it never failed. Such a dump is
+        // written again without it (the crash helper process does the same).
+        if ((dump.request->pointers->ContextRecord->ContextFlags & kXStateFlag) == 0) {
+            return dump_failed(dump, "the minidump writer failed", error);
+        }
+        exception.ExceptionPointers = without_xstate(dump.request->pointers);
+        if (!SetFilePointerEx(g_dump, start, nullptr, FILE_BEGIN) || !SetEndOfFile(g_dump)) {
+            return dump_failed(dump, "its file could not be emptied", GetLastError());
+        }
+        if (!write()) return dump_failed(dump, "the minidump writer failed", GetLastError());
     }
     if (!keep_dump(g_stem, name)) return dump_failed(dump, "its file could not be kept", GetLastError());
     for (size_t i = 0; i + 1 < std::size(dump.name) && name[i] != L'\0'; ++i) dump.name[i] = static_cast<char>(name[i]);

@@ -111,6 +111,32 @@ DWORD keep(HANDLE file, const std::wstring& target) {
     return 0;
 }
 
+// The game's exception record and its context without the extended state
+// (CONTEXT_XSTATE: the AVX, AVX-512 and AMX registers), copied into this
+// process: false when the game's memory cannot be read or the context has
+// no extended state.
+struct PlainException {
+    EXCEPTION_RECORD record{};
+    alignas(16) CONTEXT context{};
+    EXCEPTION_POINTERS pointers{};
+};
+
+bool read_without_xstate(HANDLE game, uint64_t remote, PlainException& out) {
+    EXCEPTION_POINTERS there{};
+    if (!ReadProcessMemory(game, reinterpret_cast<const void*>(static_cast<uintptr_t>(remote)), &there, sizeof(there),
+                           nullptr) ||
+        !ReadProcessMemory(game, there.ExceptionRecord, &out.record, sizeof(out.record), nullptr) ||
+        !ReadProcessMemory(game, there.ContextRecord, &out.context, sizeof(out.context), nullptr)) {
+        return false;
+    }
+    constexpr DWORD kXStateFlag = CONTEXT_XSTATE & ~CONTEXT_AMD64;
+    if ((out.context.ContextFlags & kXStateFlag) == 0) return false;
+    out.context.ContextFlags &= ~kXStateFlag;
+    out.pointers.ExceptionRecord = &out.record;
+    out.pointers.ContextRecord = &out.context;
+    return true;
+}
+
 // One request: the dump into the pending file, kept as <stem>.dmp; a new
 // pending file for the next one. 0, or the Win32 error.
 DWORD write_dump(const Arguments& a, const Channel& channel, MiniDumpWriteDumpFn write, DWORD game_pid, HANDLE& file) {
@@ -132,7 +158,18 @@ DWORD write_dump(const Arguments& a, const Channel& channel, MiniDumpWriteDumpFn
     const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
     if (!write(a.game, game_pid, file, type, &exception, nullptr, nullptr)) {
         const DWORD error = GetLastError();
-        return error != 0 ? error : ERROR_GEN_FAILURE;
+        // On a host with AMX the writer failed in about one dump in ten
+        // (0x8007012B) over a context with its extended state, as it did in
+        // the game's process (crash.cpp, write_dump): such a dump is written
+        // once more from this process's copy of the context without it.
+        static PlainException plain;
+        if (!read_without_xstate(a.game, channel.pointers, plain)) return error != 0 ? error : ERROR_GEN_FAILURE;
+        if (!SetFilePointerEx(file, start, nullptr, FILE_BEGIN) || !SetEndOfFile(file)) return GetLastError();
+        MINIDUMP_EXCEPTION_INFORMATION copy{channel.thread, &plain.pointers, FALSE};
+        if (!write(a.game, game_pid, file, type, &copy, nullptr, nullptr)) {
+            const DWORD second = GetLastError();
+            return second != 0 ? second : ERROR_GEN_FAILURE;
+        }
     }
     const DWORD kept = keep(file, a.crashes + L"\\" + stem + L".dmp");
     if (kept != 0) return kept;
