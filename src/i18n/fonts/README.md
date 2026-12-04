@@ -3,9 +3,8 @@
 The overlay and the Manager draw Latin text with Segoe UI from Windows (or ImGui's own
 font). Chinese, Japanese and Korean come from these four fonts, which `fonts.rc` links into
 `anvil_overlay.dll`, `AnvilManager.exe` and `anvil_i18n_tests.exe` (design §15). Only the
-player's language's font is loaded, and only the characters its catalog and the language's
-texts in `catalog/plugins.json` (the Catalog page's summaries and notes) use go into the
-atlas, merged into the Latin font.
+player's language's font is loaded, merged into the Latin font, and ImGui rasterizes a glyph
+when a text first needs it. A character the font does not have is drawn as a missing glyph.
 
 | File | Language | Face of Source Han Sans 2.005R |
 | --- | --- | --- |
@@ -14,9 +13,13 @@ atlas, merged into the Latin font.
 | `anvil-cjk-jp.otf` | Japanese (`translations/ja.toml`) | J Regular |
 | `anvil-cjk-kr.otf` | Korean (`translations/ko.toml`) | K Regular |
 
-Each is a subset with the characters of its catalog and of `catalog/plugins.json` beyond Latin Extended-A (a few hundred,
-35–115 KB), without hinting and OpenType layout, which ImGui does not use. A region's own
-face gives each language its own forms of the ideographs it shares with the others.
+Each is a subset with the characters beyond Latin Extended-A of the language's texts (a few
+hundred, 45–140 KB): its catalog, the summaries and notes of `catalog/plugins.json` (the
+Catalog page) and Anvil's own plugins, whose `translations/<code>.toml` (descriptions and
+settings) and panels' tables of words (`src/texts.cpp`) the overlay and the Manager draw with
+the same font. The subsets have no hinting and no OpenType layout, which ImGui does not use. A
+region's own face gives each language its own forms of the ideographs it shares with the
+others.
 
 ## Source and licence
 
@@ -27,16 +30,18 @@ is a Modified Version, which may not use the Reserved Font Name "Source": their 
 "Anvil CJK SC", "Anvil CJK TC", "Anvil CJK JP" and "Anvil CJK KR", and `anvil_i18n_tests`
 checks that their names do not contain it. The copyright notice stays in each font.
 
-## When a CJK catalog or `catalog/plugins.json` changes
+## When a CJK text changes
 
-`anvil_i18n_tests` fails while a catalog or a plugin's translated summary or note uses a
-character its font does not have. Write the
-fonts again from `SourceHanSans.ttc` of the release's `01_SourceHanSans.ttc.zip`, which the
-script checks by SHA-256 (fontTools 4.55.3):
+`anvil_i18n_tests` fails while one of those texts in Chinese, Japanese or Korean uses a
+character its font does not have, while a plugin has a `src/texts.cpp` the test does not link,
+and while a CJK catalog leaves out a text that French, German, Spanish and Polish translate, so
+leaving the translation out is no way around it. Write the fonts again from `SourceHanSans.ttc`
+of the release's `01_SourceHanSans.ttc.zip`, which the script checks by SHA-256 (fontTools
+4.55.3):
 
 ```
 pip install fonttools==4.55.3
 python -I tools/i18n/cjk-fonts.py <folder>/SourceHanSans.ttc
 ```
 
-The script prints each font's characters, glyphs and size; commit the fonts with the catalog.
+The script prints each font's characters, glyphs and size; commit the fonts with the texts.
