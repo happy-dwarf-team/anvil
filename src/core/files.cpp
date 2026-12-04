@@ -78,8 +78,19 @@ bool write_file_atomic(const std::filesystem::path& file, std::string_view bytes
         DeleteFileW(temporary.c_str());
         return fail(temporary, "cannot write", write_error);
     }
-    if (!MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    // While another process has the file open, even shared for delete, the
+    // replace fails with access denied (or a sharing violation) until it
+    // closes it: the Manager reads the start record every 250 ms while the
+    // game writes it, a virus scanner opens a new file. Such a reader holds it
+    // for a moment, so the replace is tried again for up to 250 ms. A folder
+    // that refuses writing already refused the temporary file above.
+    const ULONGLONG until = GetTickCount64() + 250;
+    while (!MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         const DWORD code = GetLastError();
+        if ((code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION) && GetTickCount64() < until) {
+            Sleep(1);
+            continue;
+        }
         DeleteFileW(temporary.c_str());
         return fail(file, "cannot replace", code);
     }

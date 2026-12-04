@@ -21,6 +21,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -29,6 +30,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace anvil;
@@ -718,6 +720,17 @@ RunProgress finish(SeriesRunner& runner, int seconds = 60) {
     return runner.progress();
 }
 
+// For a failed check: how the series ended and each start's row.
+void print_starts(const RunProgress& p) {
+    std::printf("    series: %s after %zu starts\n", p.series.complete() ? "complete" : p.series.stop_reason().c_str(),
+                p.series.rows().size());
+    for (const StartRow& row : p.series.rows()) {
+        std::printf("      start %d (%s): %s%s, %lld ms to ready\n", row.position, arm_name(row.arm),
+                    row.valid ? "valid" : row.discard_reason.c_str(), row.killed ? ", killed" : "",
+                    static_cast<long long>(row.time_ms.value_or(-1)));
+    }
+}
+
 LRESULT CALLBACK fake_window(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_CLOSE) {
         PostQuitMessage(0);
@@ -914,6 +927,48 @@ void manager_runner_tests() {
         CHECK(p.series.stop_reason() == "timeout" && p.series.rows().size() == 1 && p.series.rows()[0].killed);
     });
 
+    run("runner: the game's record replaces one that a reader has open", [] {
+        // The runner reads the record every poll while the game replaces it,
+        // and a virus scanner holds a new file a moment: a replace then is
+        // refused until the reader closes the file. Without the retry that write
+        // was lost, and the runner saw no ready (a timeout) or no end.
+        const fs::path dir = fs::temp_directory_path() / ("anvil-bench-replace-" + std::to_string(GetCurrentProcessId()));
+        const fs::path record = dir / "benchmark-start.json";
+        std::string error;
+        CHECK(write_file_atomic(record, "{}", error));
+        std::atomic<bool> stop{false};
+        std::atomic<int> reads{0};
+        std::thread reader([&] {
+            while (!stop.load()) {
+                // As read_text_file opens it: shared for reading, writing and deleting.
+                const HANDLE h = CreateFileW(record.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h != INVALID_HANDLE_VALUE) {
+                    ++reads;
+                    Sleep(1);
+                    CloseHandle(h);
+                }
+                Sleep(1);
+            }
+        });
+        int failed = 0;
+        std::string last_error;
+        for (int i = 0; i < 100; ++i) {
+            if (!write_file_atomic(record, "{\"write\":" + std::to_string(i) + "}", error)) {
+                ++failed;
+                last_error = error;
+            }
+        }
+        stop.store(true);
+        reader.join();
+        CHECK(failed == 0 && reads.load() > 0);
+        if (failed != 0) std::printf("    %d of 100 writes failed, the last: %s\n", failed, last_error.c_str());
+        const auto text = read_text_file(record, 4096);
+        CHECK(text && *text == "{\"write\":99}");
+        std::error_code ignored;
+        fs::remove_all(dir, ignored);
+    });
+
     run("runner: WM_CLOSE after ready ends a game that does not quit; a kill stops the series", [] {
         {
             FakeGame game("window");
@@ -921,11 +976,9 @@ void manager_runner_tests() {
             c.close_after = std::chrono::milliseconds(100);
             SeriesRunner runner(c);
             const RunProgress p = finish(runner);
-            CHECK(p.series.complete() && p.series.rows().size() == 6 && !p.series.rows()[0].killed);
-            if (!p.series.complete()) {
-                std::printf("    stopped: %s after %zu starts, the last one %s\n", p.series.stop_reason().c_str(),
-                            p.series.rows().size(), !p.series.rows().empty() && p.series.rows().back().killed ? "killed" : "not killed");
-            }
+            const bool whole = p.series.complete() && p.series.rows().size() == 6 && !p.series.rows()[0].killed;
+            CHECK(whole);
+            if (!whole) print_starts(p);
         }
         FakeGame game("stuck");
         RunnerConfig c = fake_config(game, 3, Arm::Without);
