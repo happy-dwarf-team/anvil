@@ -1161,7 +1161,10 @@ typedef struct AnvilGameWorldService {
  *     ANVIL_ERROR_NOT_FOUND, posting nothing, when `region` is not in one of
  *     them, since the game's command does not check it. `size` covers
  *     `region`. These are not intents on a state: every fleet given gets the
- *     command, and `skipped` stays 0.
+ *     command, also one exploring already (the new region replaces the old
+ *     one), and `skipped` stays 0. In EU4 1.37.5 the game then lets only a
+ *     fleet in port with an explorer and at least three light or heavy ships
+ *     explore (transports do not count); `posted` counts the others too.
  *   The game checks the command when it runs it, as for the button: a unit
  *   the game does not let explore stays as it was, so read anvil-game.world a
  *   few frames later. `flags` 0; ANVIL_ERROR_INVALID_ARGUMENT for another
