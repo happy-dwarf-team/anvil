@@ -164,9 +164,23 @@ constexpr size_t kThunkJumpEnd = 11;  // the jmp's rel32 counts from here
 //   +56  dq target
 // No register or flag changes.
 constexpr size_t kCallStubSize = 64;
+constexpr size_t kCallStubDrop = 16;
 constexpr size_t kCallStubJump = 27;
 constexpr size_t kCallStubReturn = 48;
 constexpr size_t kCallStubTarget = 56;
+
+// What a call stub has pushed onto the game's stack before the instruction at
+// `offset`, for a stack walk from a fault there: nothing before its call (a
+// push that faults, at a stack's end, is not made), the call's own return
+// address until the lea drops it, nothing at the push, and from the jump on
+// the game's return address, as on entry to the callee. The jump is where the
+// operand of a `call r/m64` is read, so a bad one faults there.
+size_t call_stub_pushed(size_t offset) {
+    if (offset < 5) return 0;
+    if (offset <= kCallStubDrop) return 8;
+    if (offset < kCallStubJump) return 0;
+    return 8;
+}
 
 // Counting stub (profile = true), in front of a function hook's or call
 // redirect's detour: push rax; mov rax, counter; lock inc qword [rax]; pop rax;
@@ -1560,9 +1574,9 @@ ChangeRegistry::CallEnd ChangeRegistry::add_call_stub(Site& code, const Site* ca
     const uint8_t head[] = {0xE8, 0x0B, 0x00, 0x00, 0x00};                             // call +16
     const uint8_t drop[] = {0x48, 0x8D, 0x64, 0x24, 0x08,                              // lea rsp, [rsp+8]
                             0xFF, 0x35, 0x15, 0x00, 0x00, 0x00};                       // push qword [rip+21]
-    static_assert(16 + sizeof(drop) == kCallStubJump && 21 + 6 + 0x15 == kCallStubReturn);
+    static_assert(kCallStubDrop + sizeof(drop) == kCallStubJump && 21 + 6 + 0x15 == kCallStubReturn);
     std::memcpy(body, head, sizeof(head));
-    std::memcpy(body + 16, drop, sizeof(drop));
+    std::memcpy(body + kCallStubDrop, drop, sizeof(drop));
     uintptr_t target = 0;
     if (direct) {
         const uint8_t jump[] = {0xFF, 0x25, 0x17, 0x00, 0x00, 0x00};                   // jmp qword [rip+23]
@@ -2084,16 +2098,20 @@ bool ChangeRegistry::suspended(OwnerId owner) const {
 
 bool ChangeRegistry::read_original_locked(uintptr_t address, void* out, size_t size) const {
     if (!memory_->readable(address, size)) return false;
-    auto* actual = static_cast<uint8_t*>(out);
-    std::memcpy(actual, reinterpret_cast<const void*>(address), size);
-    // Show the game's own bytes: undo every installed change in the copy.
+    std::memcpy(out, reinterpret_cast<const void*>(address), size);
+    undo_changes_locked(address, static_cast<uint8_t*>(out), size);
+    return true;
+}
+
+// Shows the game's own bytes: undoes every installed change in `bytes`, a
+// copy of the memory at `address`.
+void ChangeRegistry::undo_changes_locked(uintptr_t address, uint8_t* bytes, size_t size) const {
     for (const auto& s : sites_) {
         if (!s->installed) continue;
         const uintptr_t begin = std::max(address, s->address);
         const uintptr_t end = std::min(address + size, s->address + s->original.size());
-        for (uintptr_t a = begin; a < end; ++a) actual[a - address] = s->original[a - s->address];
+        for (uintptr_t a = begin; a < end; ++a) bytes[a - address] = s->original[a - s->address];
     }
-    return true;
 }
 
 bool ChangeRegistry::read_original(uintptr_t address, void* out, size_t size) const {
@@ -2249,6 +2267,10 @@ bool ChangeRegistry::attribute(uintptr_t address, AddressAttribution& out) const
         if (inside(s.entry, kStubSize) || inside(s.call_stub, kCallStubSize) ||
             (s.cpu && inside(s.cpu->code, kThunkSize))) {
             out.role = AddressRole::Stub;
+            if (inside(s.call_stub, kCallStubSize)) {
+                out.call_return = s.address + s.footprint;
+                out.call_pushed = call_stub_pushed(address - reinterpret_cast<uintptr_t>(s.call_stub));
+            }
             add_site(s);
             return true;
         }
@@ -2286,6 +2308,13 @@ bool ChangeRegistry::attribute(uintptr_t address, AddressAttribution& out) const
         }
     }
     if (memory_->allocated_near(address)) out.role = AddressRole::StubMemory;
+    return true;
+}
+
+bool ChangeRegistry::shipped_bytes(uintptr_t address, uint8_t* bytes, size_t size) const {
+    std::unique_lock lock(mutex_, std::try_to_lock);
+    if (!lock.owns_lock()) return false;
+    undo_changes_locked(address, bytes, size);
     return true;
 }
 

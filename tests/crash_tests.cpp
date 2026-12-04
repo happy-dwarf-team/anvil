@@ -209,6 +209,47 @@ __declspec(noinline) int call_scratch(Fn f, int x) { return f(x) + 1; }
 
 void quiet(AnvilCpuContext*, void*) {}
 
+// ---- a fault in a call stub ----------------------------------------------------
+
+// The game's function of the call stub test, f(table) calls table[1](table).
+using TableFn = int (*)(void* const* table);
+int seven(void* const*) { return 7; }
+
+// The walks from a fault in a call stub's jump (+27): from the fault's own
+// context, then as if the same thread had stopped at the stub's push (+21) and
+// at its call (+0), where the stub has pushed nothing onto the game's stack.
+struct StubWalk {
+    Frame frames[16];
+    size_t count = 0;
+};
+StubWalk g_stub_walks[3];
+uintptr_t g_fault_rip = 0;
+
+int walk_stub_fault(EXCEPTION_POINTERS* e) {
+    const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+    const auto low = reinterpret_cast<uintptr_t>(tib->StackLimit);
+    const auto high = reinterpret_cast<uintptr_t>(tib->StackBase);
+    CONTEXT ctx = *e->ContextRecord;
+    g_fault_rip = ctx.Rip;
+    g_stub_walks[0].count = walk_stack(ctx, low, high, *g_walk_sources, g_stub_walks[0].frames, 16);
+    ctx.Rsp += 8;
+    for (size_t i = 1; i < 3; ++i) {
+        ctx.Rip = g_fault_rip - 27 + (i == 1 ? 21 : 0);
+        g_stub_walks[i].count = walk_stack(ctx, low, high, *g_walk_sources, g_stub_walks[i].frames, 16);
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// True when f(table) faults; the walks above are then from that fault.
+__declspec(noinline) bool faults(TableFn f, void* const* table, int& result) {
+    __try {
+        result = f(table);
+        return false;
+    } __except (walk_stub_fault(GetExceptionInformation())) {
+        return true;
+    }
+}
+
 // Start ids of processes that cannot run (no such pid).
 constexpr const char* kGone1 = "999999999-0000000000000001";
 constexpr const char* kGone2 = "999999999-0000000000000002";
@@ -797,6 +838,118 @@ int main(int argc, char** argv) {
         }
         const CrashVerdict v = assess(g_walked, g_walked_count, sources);
         CHECK(v.level == CrashLevel::OnStack && v.count == 1 && v.handles[0] == start.handle("m"));
+    });
+
+    run("crash: a fault in a call stub unwinds into the game after the site, and the scan knows the hooked call", [] {
+        // The game's function with the unwind data compiled code has:
+        //   0x100 sub rsp, 28h
+        //   0x104 mov rax, rcx     the site: 6 stolen bytes, the last a call
+        //   0x107 call [rax+8]
+        //   0x10A add rsp, 28h     where the call returns
+        //   0x10E ret
+        Scratch image(0x2000);
+        image.put(0x100, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xC8, 0xFF, 0x50, 0x08, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+        // UNWIND_INFO: version 1, a 4-byte prologue, UWOP_ALLOC_SMALL of 0x28.
+        image.put(0x1F00, {0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00});
+        auto* function = reinterpret_cast<RUNTIME_FUNCTION*>(image.base + 0x1800);
+        *function = {0x100, 0x10F, 0x1F00};
+        CHECK(RtlAddFunctionTable(function, 1, image.at(0)));
+        const auto game = reinterpret_cast<TableFn>(image.at(0x100));
+        void* const table[2] = {nullptr, reinterpret_cast<void*>(&seven)};
+        // Out of the first page: the stub's jmp [rax+8] faults reading 0x18.
+        const auto bad = reinterpret_cast<void* const*>(0x10);
+
+        ChangeRegistry r(image.at(0), 0x2000);
+        const OwnerId m = r.add_owner("m");
+        CrashSources sources;
+        sources.changes = &r;
+        sources.image_base = image.at(0);
+        sources.image_size = 0x2000;
+        g_walk_sources = &sources;
+        CHECK(r.mid_hook(m, in_image(image.at(0x104)), quiet, nullptr) == ChangeStatus::Ok);
+        int result = 0;
+        CHECK(!faults(game, table, result) && result == 7);
+        CHECK(faults(game, bad, result));
+
+        // The fault is in the call stub's jump; the stub is the site's.
+        const uintptr_t stub = g_fault_rip - 27;
+        AddressAttribution at;
+        CHECK(r.attribute(g_fault_rip, at));
+        CHECK(at.role == AddressRole::Stub && at.site == image.at(0x104) && at.count == 1 && at.changes[0].owner == m);
+        CHECK(at.call_return == image.at(0x10A) && at.call_pushed == 8);
+        for (const size_t offset : {size_t{0}, size_t{21}}) {
+            CHECK(r.attribute(stub + offset, at));
+            CHECK(at.role == AddressRole::Stub && at.call_return == image.at(0x10A) && at.call_pushed == 0);
+        }
+        CHECK(r.attribute(stub + 16, at));
+        CHECK(at.call_return == image.at(0x10A) && at.call_pushed == 8);
+
+        // Each walk: the stub, the game's function after the site (by its
+        // unwind data from there), and the function that called it here.
+        const StubWalk& fault = g_stub_walks[0];
+        CHECK(fault.count >= 3);
+        if (fault.count < 3) return;
+        const uintptr_t game_rsp = fault.frames[0].stack + 8;
+        for (const StubWalk& w : g_stub_walks) {
+            const int failures = g_failures;
+            CHECK(w.count >= 3);
+            if (w.count < 3) continue;
+            CHECK(w.frames[0].source == FrameSource::Context && w.frames[0].where.change.role == AddressRole::Stub);
+            CHECK(w.frames[1].source == FrameSource::Unwind && w.frames[1].where.address == image.at(0x10A));
+            CHECK(w.frames[1].stack == game_rsp);
+            CHECK(std::string(w.frames[1].where.module.name) == "eu4.exe");
+            CHECK(w.frames[2].source == FrameSource::Unwind && w.frames[2].where.address == fault.frames[2].where.address);
+            CHECK(w.frames[2].where.module.base == reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+            CHECK(w.frames[2].stack == game_rsp + 0x30);
+            if (g_failures == failures) continue;
+            // The walk as the report would list it.
+            std::printf("  walk from stub+%llu:\n", static_cast<unsigned long long>(w.frames[0].where.address - stub));
+            for (size_t i = 0; i < w.count && i < 4; ++i) {
+                static char data[256];
+                TextBuffer line(data, sizeof(data));
+                describe_address(w.frames[i].where.address, sources, line);
+                std::printf("    %zu %s, %s\n", i, frame_source_name(w.frames[i].source), std::string(line.view()).c_str());
+            }
+        }
+
+        // The scan, from a stub that has no unwind data and pushes nothing (the
+        // site's entry stub): the address after the site is a return address
+        // by the shipped bytes, `call [rax+8]`, though the hook's jump stands
+        // there now; the one after the site's first instruction is none. The
+        // hook's jump leads to the trampoline's last jump, jmp qword [rip+0],
+        // whose qword is the entry stub.
+        CHECK(image.base[0x104] == 0xE9);
+        int32_t rel = 0;
+        std::memcpy(&rel, image.base + 0x105, sizeof(rel));
+        const auto* tail = reinterpret_cast<const uint8_t*>(image.at(0x109) + static_cast<intptr_t>(rel));
+        CHECK(tail[0] == 0xFF && tail[1] == 0x25);
+        uintptr_t entry = 0;
+        std::memcpy(&entry, tail + 6, sizeof(entry));
+        CHECK(r.attribute(entry, at) && at.role == AddressRole::Stub && at.call_return == 0);
+        uintptr_t stack[4] = {image.at(0x107), image.at(0x10A), 0, 0};
+        CONTEXT ctx{};
+        ctx.Rip = entry;
+        ctx.Rsp = reinterpret_cast<DWORD64>(&stack[0]);
+        Frame frames[8];
+        const size_t n = walk_stack(ctx, reinterpret_cast<uintptr_t>(&stack[0]), reinterpret_cast<uintptr_t>(&stack[4]),
+                                    sources, frames, 8);
+        CHECK(n == 2);
+        for (size_t i = 0; n != 2 && i < n; ++i) {
+            std::printf("  scan frame %zu: %s, image+0x%llX\n", i, frame_source_name(frames[i].source),
+                        static_cast<unsigned long long>(frames[i].where.address - image.at(0)));
+        }
+        if (n == 2) {
+            CHECK(frames[1].source == FrameSource::Scan && frames[1].where.address == image.at(0x10A));
+            CHECK(frames[1].stack == reinterpret_cast<uintptr_t>(&stack[1]));
+        }
+        // The registry's copy: the bytes around the site as shipped, those
+        // outside it as they are.
+        uint8_t bytes[8] = {};
+        std::memcpy(bytes, image.base + 0x102, sizeof(bytes));
+        CHECK(r.shipped_bytes(image.at(0x102), bytes, sizeof(bytes)));
+        const uint8_t shipped[] = {0xEC, 0x28, 0x48, 0x89, 0xC8, 0xFF, 0x50, 0x08};
+        CHECK(std::memcmp(bytes, shipped, sizeof(shipped)) == 0);
+        RtlDeleteFunctionTable(function);
     });
 
     run("crash: the nearest declared symbol of any plugin", [] {
