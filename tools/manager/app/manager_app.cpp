@@ -651,6 +651,16 @@ void ManagerApp::draw() {
                std::move(e));
         shot_dialog_.clear();
     }
+    if (shot_dialog_.starts_with("not-now:") && settled()) {
+        // not-now:<reading|elevating|running|series>: the write gate's refusal of a zip dropped then.
+        const std::string why = shot_dialog_.substr(8);
+        const WriteBlock block = why == "reading"     ? WriteBlock::Reading
+                                 : why == "elevating" ? WriteBlock::Elevating
+                                 : why == "series"    ? WriteBlock::Series
+                                                      : WriteBlock::GameRunning;
+        show_message(tr("Not now"), write_block_reason(block));
+        shot_dialog_.clear();
+    }
     if (shot_dialog_ == "elevating" && settled()) {
         shot_elevating_ = true;
         shot_dialog_.clear();
