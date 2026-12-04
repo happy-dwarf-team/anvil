@@ -181,11 +181,7 @@ struct ManagerApp::PluginsHost final : mui::ModsHost {
     std::function<void()> revoke_action(size_t i, bool declined) override {
         return [&app = app, m = *source(i).mod, declined, key = mui::entry_key(model(), i), name = model().plugins[i].name] {
             // The game may have started since the page was drawn: it has this copy loaded.
-            if (game_running(app.game_)) {
-                app.running_ = true;
-                app.show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-                return;
-            }
+            if (!app.may_write_now(tr("Nothing changed"))) return;
             std::string error;
             bool denied = false;
             if (!revoke_shown_plugin(app.game_, m, error, declined, &denied)) {
@@ -577,11 +573,7 @@ void ManagerApp::draw_setting_control(size_t i, size_t s, bool disabled) {
 
 void ManagerApp::keep_withdrawn(const std::string& hash) {
     // The game writes the file while it runs (one writer, design §15): the overlay offers it there.
-    if (game_running(game_)) {
-        running_ = true;
-        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-        return;
-    }
+    if (!may_write_now(tr("Nothing changed"))) return;
     std::string error;
     bool denied = false;
     if (!keep_withdrawn_version(game_, hash, error, &denied)) {
@@ -657,7 +649,17 @@ bool ManagerApp::save_choices(size_t i, PlayerState state, bool values_only, boo
 // anvil.toml. A module's switch, a profile and the lists change what loads, so
 // the folder is read again after them.
 void ManagerApp::apply_edits(const std::vector<mui::Edit>& edits, mui::OnRefusal on_refusal) {
-    if (edits.empty() || !plugins_ || read_only()) return;
+    // The game may have started since the page was drawn (it is checked every 1.5 s): it is then the
+    // only writer of anvil.toml and the players' files (ADR 0013 point 6).
+    if (edits.empty() || !plugins_) return;
+    if (!may_write_now(tr("Nothing changed"))) {
+        // A field shows the saved value again, not what was being typed into it.
+        for (const mui::Edit& e : edits) {
+            setting_texts_.erase(e.plugin + "/" + e.setting);
+            setting_edits_.erase(e.plugin + "/" + e.setting);
+        }
+        return;
+    }
     const fs::path toml = game_ / "anvil" / "anvil.toml";
     bool reread = false;
     bool refused = false;
@@ -785,11 +787,7 @@ void ManagerApp::ask_remove(const std::string& folder) {
     c.lines.push_back(trf("Remove the folder {0}? Its settings and data in anvil/data stay.", {"anvil/plugins/" + folder}));
     c.action = [this, folder] {
         // The game may have started since the page was drawn (it is checked every 1.5 s).
-        if (game_running(game_)) {
-            running_ = true;
-            show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-            return;
-        }
+        if (!may_write_now(tr("Nothing changed"))) return;
         std::string error;
         bool denied = false;
         if (!remove_plugin_folder(game_, folder, package_->standard_plugins, error, &denied)) {

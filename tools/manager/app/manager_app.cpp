@@ -389,7 +389,10 @@ void ManagerApp::poll() {
         take_list(list_requests_.take(fetch.list, catalog_by_check_ ? TeamListConsent::ReleaseCheck : TeamListConsent::GetCurrentList,
                                       trusted::run_copies(), local_time_now(), seen_floor(trusted::CatalogFile::Trusted)));
     }
-    if (download_pending_.valid() && download_pending_.wait_for(0s) == std::future_status::ready) {
+    // A download that arrives while the folder is read again or a step runs as
+    // administrator waits for them, rather than being refused and lost.
+    if (download_pending_.valid() && !pending_.valid() && !elevated_pending_.valid() &&
+        download_pending_.wait_for(0s) == std::future_status::ready) {
         downloaded(download_pending_.get());
     }
     if (elevated_pending_.valid() && elevated_pending_.wait_for(0s) == std::future_status::ready) {
@@ -530,11 +533,7 @@ void ManagerApp::holds_step() {
 
 void ManagerApp::set_list_opt_in(bool on) {
     // The game may have started since the page was drawn: it writes the switch then (one writer, ADR 0013 point 6).
-    if (game_.empty() || read_only() || game_running(game_)) {
-        running_ = running_ || (!game_.empty() && game_running(game_));
-        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-        return;
-    }
+    if (game_.empty() || !may_write_now(tr("Nothing changed"))) return;
     std::string error;
     const fs::path toml = game_ / "anvil" / "anvil.toml";
     if (!set_trusted_list(toml, on, error)) {
@@ -588,8 +587,24 @@ void ManagerApp::record_seen(trusted::CatalogFile file, int64_t sequence) {
 
 // A benchmark series locks every page but its own; a zip dropped or downloaded
 // meanwhile must not change the plugins between its starts.
-bool ManagerApp::read_only() const {
-    return running_ || pending_.valid() || benchmark_.busy() || elevated_pending_.valid();
+FolderActivity ManagerApp::folder_activity(bool needs_anvil) const {
+    FolderActivity a;
+    a.series = benchmark_.busy();
+    a.game_running = running_;
+    a.elevating = elevated_pending_.valid();
+    a.reading = pending_.valid();
+    a.anvil_read = !needs_anvil || (snapshot_ && snapshot_->report);
+    return a;
+}
+
+bool ManagerApp::read_only() const { return write_block(folder_activity()) != WriteBlock::None; }
+
+bool ManagerApp::may_write_now(const char* title, bool needs_anvil) {
+    const WriteCheck check = check_write_now(folder_activity(needs_anvil), [this] { return !game_.empty() && game_running(game_); });
+    if (check.game_seen_now) running_ = true;  // the pages lock at once, not at the next poll
+    if (check.block == WriteBlock::None) return true;
+    show_message(title, write_block_reason(check.block));
+    return false;
 }
 
 bool ManagerApp::anvil_installed() const {
@@ -634,6 +649,16 @@ void ManagerApp::draw() {
         e.what = what;
         failed(what, trf("Windows refused access to {0} (error {1}); nothing was changed", {u8(game_ / "anvil"), "5"}),
                std::move(e));
+        shot_dialog_.clear();
+    }
+    if (shot_dialog_.starts_with("not-now:") && settled()) {
+        // not-now:<reading|elevating|running|series>: the write gate's refusal of a zip dropped then.
+        const std::string why = shot_dialog_.substr(8);
+        const WriteBlock block = why == "reading"     ? WriteBlock::Reading
+                                 : why == "elevating" ? WriteBlock::Elevating
+                                 : why == "series"    ? WriteBlock::Series
+                                                      : WriteBlock::GameRunning;
+        show_message(tr("Not now"), write_block_reason(block));
         shot_dialog_.clear();
     }
     if (shot_dialog_ == "elevating" && settled()) {
@@ -1355,12 +1380,10 @@ void ManagerApp::draw_approve_modal() {
     // Approving copies the plugin and removes its other approved copies: not
     // under a running game, which may have loaded one of them.
     const DialogAnswer answer = mui::prompt_buttons(prompt, approve_ack_, !read_only());
-    if (answer == DialogAnswer::Act && game_running(game_)) {
-        running_ = true;
+    if (answer == DialogAnswer::Act && !may_write_now(tr("Nothing changed"))) {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         approve_.reset();
-        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
         return;
     }
     if (answer == DialogAnswer::Act) {
@@ -1442,11 +1465,7 @@ void ManagerApp::ask_load_anyway(size_t i) {
 void ManagerApp::stop_loading(size_t i) {
     const mui::PluginSnap& p = plugins_->model.plugins[i];
     if (!p.hold || p.hold->holds()) return;
-    if (game_running(game_)) {
-        running_ = true;
-        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-        return;
-    }
+    if (!may_write_now(tr("Nothing changed"))) return;
     const Overrule o{p.id, p.hold->hash, p.hold->why, false};
     const std::string line = "the player stopped loading " + p.id + " " + p.version +
                              ", which the Anvil team's list marks as harmful; it does not load from the next start";
@@ -1491,11 +1510,7 @@ void ManagerApp::draw_overrule_modal() {
         overrule_.reset();
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
-        if (game_running(game_)) {
-            running_ = true;
-            show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-            return;
-        }
+        if (!may_write_now(tr("Nothing changed"))) return;
         const Overrule o{q.id, q.hash, q.why, true};
         const std::string line = "the player chose to load " + q.id + " " + q.version +
                                  " anyway, although the Anvil team's list marks it as harmful (Load it anyway)";
@@ -1772,11 +1787,7 @@ void ManagerApp::start_plan(bool uninstall) {
 void ManagerApp::run_plan() {
     const PendingPlan pending = std::move(*plan_);
     plan_.reset();
-    if (game_running(game_)) {
-        running_ = true;
-        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-        return;
-    }
+    if (!may_write_now(tr("Nothing changed"))) return;
     const ApplyResult result = apply_plan(*package_, pending.plan, game_, exe_);
     refresh();
     if (!result.ok) {
@@ -1829,23 +1840,8 @@ void ManagerApp::plan_done(bool uninstall, bool manager_left, bool removed_at_re
     }
 }
 
-namespace {
-
-std::string not_now_reason(bool series, bool running) {
-    if (series) {
-        return tr("A start-up benchmark series is running: EU4 starts and quits by itself. The other "
-                  "pages are locked until the series ends.");
-    }
-    return running ? tr("Close the game first.") : tr("Install Anvil first, then its plugins.");
-}
-
-}  // namespace
-
 void ManagerApp::open_zip(const fs::path& file) {
-    if (read_only() || !snapshot_ || !snapshot_->report) {
-        show_message(tr("Not now"), not_now_reason(benchmark_.busy(), running_));
-        return;
-    }
+    if (!may_write_now(tr("Not now"), true)) return;
     std::string error;
     auto zip = ZipArchive::open_file(file, error);
     if (!zip) {
@@ -1879,10 +1875,7 @@ void ManagerApp::downloaded(ZipDownload download) {
         show_message(tr("The plugin was not installed"), zip_file_name(*plugin) + ": " + download.error);
         return;
     }
-    if (read_only() || !snapshot_ || !snapshot_->report) {
-        show_message(tr("Not now"), not_now_reason(benchmark_.busy(), running_));
-        return;
-    }
+    if (!may_write_now(tr("Not now"), true)) return;
     std::string error;
     auto zip = ZipArchive::open(std::move(download.bytes), error);
     if (!zip) {
@@ -1893,15 +1886,7 @@ void ManagerApp::downloaded(ZipDownload download) {
 }
 
 void ManagerApp::install_zip() {
-    if (game_running(game_)) {
-        running_ = true;
-        show_message(tr("Nothing changed"), tr("EU4 is running from this folder. Close it first."));
-        return;
-    }
-    if (benchmark_.busy()) {
-        show_message(tr("Nothing changed"), not_now_reason(true, false));
-        return;
-    }
+    if (!may_write_now(tr("Nothing changed"))) return;
     const PluginInstallResult result = install_plugin_zip(*zip_, *zip_check_, game_);
     const std::string id = zip_check_->id;
     std::optional<Elevation> retry;
@@ -2021,7 +2006,11 @@ void ManagerApp::draw_modals() {
         wrapped(message_text_);
         // [OK] [Retry as administrator]: the one that only closes first.
         const DialogAnswer answer = elevation_ ? dialog_row(tr("OK"), tr("Retry as administrator")) : dialog_row(nullptr, tr("OK"));
-        if (elevation_ && answer == DialogAnswer::Act) {
+        if (elevation_ && answer == DialogAnswer::Act && !may_write_now(tr("Nothing changed"))) {
+            // The game started since the step was refused: it is now the folder's only writer.
+            elevation_.reset();
+            ImGui::CloseCurrentPopup();
+        } else if (elevation_ && answer == DialogAnswer::Act) {
             // Only this step runs elevated, in a copy of its own; this Manager waits for it.
             elevating_ = std::move(elevation_);
             elevation_.reset();

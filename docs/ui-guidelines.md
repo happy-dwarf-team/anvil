@@ -441,7 +441,8 @@ How a plugin's manifest makes this UI work. `anvil check` enforces what it can.
       (`--tab Anvil --dialog install|uninstall`). The approval prompt opens with
       `--tab Plugins --select sieges --dialog approve`, the zip install dialog with
       `--dialog zip:<out>/zips/army-colors-2.1.0.zip`, a catalog plugin's download prompt (or its
-      refusal of a withdrawn pin) with `--dialog download:<id>`, and `--origin <case>` gives them and
+      refusal of a withdrawn pin) with `--dialog download:<id>`, the write gate's refusal
+      with `--dialog not-now:reading|elevating|running|series`, and `--origin <case>` gives them and
       the selected plugin's detail a case of the origin card until the team's list exists.
       `fixture.py <build> <out> --held held|overruled|lifted` lays out the folder with a hold on
       Siege overview (ADR 0016 A2), its overrule, or the approval a lifted hold leaves; on it

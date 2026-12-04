@@ -15,6 +15,7 @@
 #include "platform.hpp"
 #include "plugin_zip.hpp"
 #include "plugins_snapshot.hpp"
+#include "write_gate.hpp"
 #include "ui/log_view.hpp"
 #include "ui/plugin_model.hpp"
 #include "ui/plugins_host.hpp"
@@ -126,7 +127,13 @@ private:
     std::vector<const CatalogPlugin*> catalog_updates_here() const;
     void refresh();
     void poll();
+    // What the folder write gate (write_gate.hpp) knows from the last poll.
+    FolderActivity folder_activity(bool needs_anvil = false) const;
+    // The pages draw their changes disabled while this holds.
     bool read_only() const;
+    // Asked when the player clicks a change of the folder: looks for the game
+    // again and, when the change may not happen now, says why under `title`.
+    bool may_write_now(const char* title, bool needs_anvil = false);
     bool anvil_installed() const;  // the snapshot found Anvil's version.dll in game_
 
     // The shell (docs/ui-design-system.md, "Shell"): the sidebar with Play EU4
