@@ -1499,6 +1499,34 @@ int main(int argc, char** argv) {
         CHECK(report.plan.lists.disabled_modules.empty());
     });
 
+    run("plugins tab: the snapshot words a plugin's texts in the player's language and keeps its name", [] {
+        TempDir temp("snapshot-texts");
+        const fs::path game = make_game(temp.dir / "game");
+        const fs::path user = temp.dir / "user";
+        fs::create_directories(user);
+        const fs::path lode = game / "anvil" / "plugins" / "lode";
+        write(lode / "plugin.toml", plugin_toml("lode", "description = \"Digs.\"\nsettings = \"settings.toml\"\n\n[[modules]]\nid = \"flows\"\n"
+                                                        "name = \"Flows\"\naffects_gameplay = true\n"));
+        write(lode / "lode.dll", "MZ");
+        write(lode / "settings.toml", "[setting.level]\ntype = \"int\"\ndefault = 1\nlabel = \"Level\"\n");
+        cli::GameOptions options;
+        options.game_dir = game;
+        options.user_dir = user;
+        const auto text = [](const fs::path&, const std::string& english) { return "<" + english + ">"; };
+        const cli::GameReport report = cli::check_game(options);
+        const PluginsSnapshot snapshot = build_plugins_snapshot(game, report, {}, text);
+        CHECK(snapshot.model.plugins.size() == 1 && snapshot.sources.size() == 1);
+        const anvil::ui::PluginSnap& p = snapshot.model.plugins[0];
+        // The name stays as plugin.toml has it (design §5.4); the other texts go through the translation.
+        CHECK(p.id == "lode" && p.name == "lode" && p.description == "<Digs.>" && p.version == "1.0.0");
+        CHECK(p.modules.size() == 1 && p.modules[0].name == "<Flows>" && p.modules[0].changes_game && p.changes_game);
+        CHECK(p.settings.size() == 1 && p.settings[0].label == "<Level>" && p.settings[0].saved == "1");
+        // The plan's manifest and verdict: a module that changes the game needs anvil-game, which is not installed here.
+        CHECK(p.requires_ids == std::vector<std::string>({"anvil-game"}));
+        CHECK(!p.next.loads && p.next.why == anvil::ui::LoadState::Why::NotInstalled && p.next.missing == "anvil-game");
+        CHECK(p.next.reason.empty() && p.saved.on && p.in_effect.on && !p.profile.active());
+    });
+
     run("the team's list read with the catalog: the copy in use, the log line and the From mods line", [] {
         std::string fixture = read(fs::path(ANVIL_SOURCE_DIR) / "tests" / "fixtures" / "catalog" / "trusted.json");
         std::erase(fixture, '\r');

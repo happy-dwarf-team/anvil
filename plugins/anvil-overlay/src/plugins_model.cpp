@@ -1,5 +1,7 @@
 #include "plugins_model.hpp"
 
+#include "ui/plugin_facts.hpp"
+
 #include <algorithm>
 #include <cstddef>
 
@@ -46,26 +48,27 @@ SwitchPair switches_of(const ControlClient& control, const std::string& key, boo
     return out;
 }
 
-void fill_modules(const ControlClient& control, mui::PluginSnap& p, const std::vector<ModuleRow>& modules) {
+std::vector<mui::ModuleFacts> modules_of(const ControlClient& control, const std::vector<ModuleRow>& modules) {
+    std::vector<mui::ModuleFacts> out;
     for (const ModuleRow& m : modules) {
-        mui::ModuleSnap s;
-        s.id = module_id(m);
-        s.name = m.name.empty() ? s.id : m.name;
-        s.description = m.description;
-        s.group = m.group;
-        s.changes_game = m.gameplay;
-        s.default_on = m.on_by_default;
-        s.offers = {m.offers_ironman, m.offers_multiplayer};
+        mui::ModuleFacts f;
+        f.id = module_id(m);
+        f.name = m.name;
+        f.description = m.description;
+        f.group = m.group;
+        f.changes_game = m.gameplay;
+        f.default_on = m.on_by_default;
+        f.offers = {m.offers_ironman, m.offers_multiplayer};
         // A module of a plugin that is off at this start is "skipped": switch_state says whether it is on.
         const SwitchPair sw = switches_of(control, m.key, m.enabled, m.enabled);
-        s.saved = sw.saved;
-        s.in_effect = sw.in_effect;
-        p.changes_game = p.changes_game || m.gameplay;
-        p.modules.push_back(std::move(s));
+        f.saved = sw.saved;
+        f.in_effect = sw.in_effect;
+        out.push_back(std::move(f));
     }
+    return out;
 }
 
-void fill_settings(const ControlClient& control, mui::PluginSnap& p, OverlaySource& source,
+void fill_settings(const ControlClient& control, mui::PluginFacts& p, OverlaySource& source,
                    const std::vector<ModuleRow>& modules) {
     const uint32_t count = control.setting_count(p.id);
     for (AnvilSetting id = 0; id < count; ++id) {
@@ -75,9 +78,9 @@ void fill_settings(const ControlClient& control, mui::PluginSnap& p, OverlaySour
         o.id = id;
         o.info = *info;
         if (info->type == ANVIL_CONTROL_SETTING_ENUM) o.options = control.setting_options(p.id, id);
-        mui::SettingSnap s;
+        mui::SettingFacts s;
         s.name = info->name != nullptr ? info->name : "";
-        s.label = info->label != nullptr && *info->label != '\0' ? info->label : s.name;
+        s.label = info->label != nullptr ? info->label : "";
         s.description = info->description != nullptr ? info->description : "";
         s.group = info->group != nullptr ? info->group : "";
         if (info->size > offsetof(AnvilControlSetting, locked)) {
@@ -92,12 +95,6 @@ void fill_settings(const ControlClient& control, mui::PluginSnap& p, OverlaySour
         s.default_value = control.setting_value(p.id, id, ANVIL_CONTROL_VALUE_DEFAULT);
         s.saved = control.setting_value(p.id, id, ANVIL_CONTROL_VALUE_SAVED);
         s.in_effect = control.setting_value(p.id, id, ANVIL_CONTROL_VALUE_CURRENT);
-        // A setting that applies at once differs from the saved one only by an
-        // environment override, which waits for nothing: "Undo them" would save it.
-        if (!s.restart && s.in_effect != s.saved) {
-            s.overridden = std::move(s.in_effect);
-            s.in_effect = s.saved;
-        }
         p.settings.push_back(std::move(s));
         source.settings.push_back(std::move(o));
     }
@@ -105,62 +102,42 @@ void fill_settings(const ControlClient& control, mui::PluginSnap& p, OverlaySour
 
 // ADR 0015: the selector and what Automatic gives; under a profile the
 // module switches and values are the profile's (switch_state, setting_value).
-void fill_profile(const ControlClient& control, mui::PluginSnap& p, const OverlaySource& source) {
+void fill_profile(const ControlClient& control, mui::PluginFacts& p, const OverlaySource& source) {
     const auto row = control.profile(p.id);
     if (!row) return;
-    p.profile.setting = row->setting;
-    p.profile.auto_value = "auto";
-    p.profile.custom_value = "custom";
-    p.profile.automatic = row->automatic;
-    p.profile.automatic_label = row->automatic;
-    p.profile.has_custom_set = row->has_custom_set;
+    mui::ProfileFacts f;
+    f.setting = row->setting;
+    // Values as anvil.control's setting_value gives them: option names.
+    f.auto_value = "auto";
+    f.custom_value = "custom";
+    f.automatic = row->automatic;
+    f.mod_name = row->mod_name;
+    f.mod_version = row->mod_version;
+    f.has_custom_set = row->has_custom_set;
     for (size_t s = 0; s < p.settings.size() && s < source.settings.size(); ++s) {
         if (p.settings[s].name != row->setting) continue;
-        p.settings[s].selector = true;
         // Profile labels: the selector's options are (id, label).
         for (const auto& [name, label] : source.settings[s].options) {
-            if (name == row->automatic) p.profile.automatic_label = label;
+            if (name == row->automatic) f.automatic_label = label;
         }
     }
-    if (!row->mod_name.empty()) {
-        const std::string mod = row->mod_version.empty() ? row->mod_name : row->mod_name + " " + row->mod_version;
-        p.profile.reason = anvil::i18n::trf("Automatic chose it for the mod {0}.", {mod});
-    } else {
-        p.profile.reason = anvil::i18n::tr("No profile matches the enabled mods, so Automatic uses the default.");
-    }
-    const mui::SettingSnap* selector = mui::profile_selector(p);
-    const bool by_profile = selector != nullptr && selector->saved != p.profile.custom_value;
-    for (mui::SettingSnap& s : p.settings) s.by_profile = by_profile && !s.selector;
-    for (mui::ModuleSnap& m : p.modules) m.by_profile = by_profile;
+    p.profile = std::move(f);
 }
 
-std::vector<std::string> required(const ControlClient& control, const std::string& id) {
-    std::vector<std::string> ids;
-    for (const Requirement& r : control.requirements(id)) {
-        if (!r.optional && !listed(ids, r.id)) ids.push_back(r.id);
-    }
-    return ids;
+std::vector<mui::RequiredFacts> required(const ControlClient& control, const std::string& id) {
+    std::vector<mui::RequiredFacts> out;
+    for (const Requirement& r : control.requirements(id)) out.push_back({r.id, r.optional});
+    return out;
 }
 
 // The next start's plan of the plugin, as the core computes it (ADR 0014).
 mui::LoadState next_state(const NextStartRow& n) {
-    mui::LoadState s;
-    s.loads = n.loads;
-    using W = mui::LoadState::Why;
-    s.why = n.why == "off"             ? W::Off
-            : n.why == "needs"         ? W::NeedsPlugin
-            : n.why == "not-installed" ? W::NotInstalled
-            : n.why == "approval"      ? W::WaitsForApproval
-            : n.loads                  ? W::None
-                                       : W::CannotLoad;
-    s.missing = n.needs;
-    s.through = n.through;
-    if (s.why == W::CannotLoad) s.reason = n.reason_text();
-    return s;
+    return mui::load_state(n.loads, n.why, n.needs, n.through,
+                           n.why_message.empty() ? anvil::i18n::Message(n.reason) : n.why_message);
 }
 
-// A core before 1.24 has no plan of the next start: this start's outcome
-// stands in for it.
+// Without a plan of the next start (Anvil is off now, or a core before 1.24),
+// this start's outcome stands in for it.
 mui::LoadState next_state_of_row(const PluginRow& row, bool known) {
     mui::LoadState s;
     using W = mui::LoadState::Why;
@@ -171,8 +148,7 @@ mui::LoadState next_state_of_row(const PluginRow& row, bool known) {
     } else if (row.awaiting_approval) {
         s.why = W::WaitsForApproval;
     } else if (row.state == "skipped" && !row.disabled) {
-        s.why = W::CannotLoad;
-        s.reason = row.reason_text();
+        s = mui::cannot_load(mui::reason_text(row.why.empty() ? anvil::i18n::Message(row.reason) : row.why));
     } else {
         s.loads = true;
     }
@@ -180,7 +156,7 @@ mui::LoadState next_state_of_row(const PluginRow& row, bool known) {
 }
 
 // How this start ended for the plugin.
-void fill_outcome(mui::PluginSnap& p, const PluginRow& row) {
+void fill_outcome(mui::PluginFacts& p, const PluginRow& row) {
     p.runs = row.state == "loaded";
     if (row.state == "failed") {
         p.failed = true;
@@ -211,12 +187,13 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
     for (size_t r = 0; r < plugins.size(); ++r) {
         const PluginRow& row = plugins[r];
         if (!row.mod.empty()) continue;  // with its mod's entry below
-        mui::PluginSnap p;
+        mui::PluginFacts p;
         OverlaySource source;
         source.row = r;
         source.known = !row.name.empty();
+        p.in_game = true;
         p.id = row.id;
-        p.name = row.name.empty() ? row.id : control.plugin_text(row.id, row.name.c_str());
+        p.name = row.name;
         p.version = row.version;
         p.origin = listed(standard, row.id) ? mui::Origin::WithAnvil : mui::Origin::Own;
         // A local plugin's hash is known only when the list names its id (ListFacts).
@@ -230,37 +207,42 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
         p.in_effect = sw.in_effect;
         source.refusal = sw.refusal;
         p.needed_here = sw.refusal == "needed";
-        p.requires_ids = required(control, row.id);
-        fill_modules(control, p, row.modules);
+        p.required = required(control, row.id);
+        p.modules = modules_of(control, row.modules);
         fill_settings(control, p, source, row.modules);
         fill_profile(control, p, source);
         const auto next = control.next_start(row.id);
         p.next = next ? next_state(*next) : next_state_of_row(row, source.known);
         fill_outcome(p, row);
-        out.model.plugins.push_back(std::move(p));
+        out.model.plugins.push_back(mui::plugin_snap(std::move(p)));
         out.sources.push_back(std::move(source));
     }
     for (size_t k = 0; k < mods.size(); ++k) {
         const ModRow& m = mods[k];
         const auto row = std::find_if(plugins.begin(), plugins.end(),
                                       [&](const PluginRow& p) { return p.id == m.id && p.mod == m.mod; });
-        mui::PluginSnap p;
+        mui::PluginFacts p;
         OverlaySource source;
         source.mod = k;
         if (row != plugins.end()) source.row = static_cast<size_t>(row - plugins.begin());
+        p.in_game = true;
         p.id = m.id;
-        p.name = m.name.empty() ? m.id : m.name;
-        p.version = m.state == "update-pending" && !m.approved_version.empty() ? m.approved_version : m.version;
+        p.name = m.name;
         p.description = m.description;
         p.origin = mui::Origin::FromMod;
+        mui::ModFacts mod;
+        mod.state = mui::mod_state_named(m.state);
+        mod.version = m.version;
+        mod.approved_version = m.approved_version;
+        mod.approval = !m.approved_hash.empty();
+        mod.approval_by_list = m.approved_by == "list";
+        mod.approved_next = m.approved_next;
+        mod.approved_next_by_list = m.list_approved_next;
+        mod.revoked_next = m.revoked_next;
         // The card speaks of the files that wait; the warning, of the approved copy while an update waits.
         p.source = origin(m.hash, m.repository, false);
-        if (m.state == "update-pending" && !m.approved_hash.empty()) {
-            p.approved_source = origin(m.approved_hash, m.repository, false);
-            if (p.approved_source->level == mui::SourceLevel::Verified && p.source.level != mui::SourceLevel::Verified) {
-                p.source.update_not_listed = m.version;
-                p.source.keeps_running = m.approved_version;
-            }
+        if (mod.state == mui::ModState::UpdatePending && !m.approved_hash.empty()) {
+            mod.approved_source = origin(m.approved_hash, m.repository, false);
         }
         p.changes_game = m.gameplay;
         if (row != plugins.end()) {
@@ -270,36 +252,32 @@ OverlayPlugins build_overlay_plugins(const ControlClient& control, const AnvilCo
             p.saved = sw.saved;
             p.in_effect = sw.in_effect;
             source.refusal = sw.refusal;
-            p.requires_ids = required(control, m.id);
+            p.required = required(control, m.id);
             // A loaded plugin's modules carry their state; one waiting for approval has them as declared.
-            fill_modules(control, p, row->modules.empty() ? m.modules : row->modules);
+            p.modules = modules_of(control, row->modules.empty() ? m.modules : row->modules);
             fill_settings(control, p, source, row->modules);
             fill_profile(control, p, source);
         } else {
-            fill_modules(control, p, m.modules);
+            p.modules = modules_of(control, m.modules);
         }
-        p.approved_in_effect = !m.approved_hash.empty();
-        p.approved = m.approved_next || (p.approved_in_effect && !m.revoked_next);
-        // trust.toml's `by = "list"`: the list's approval in this game, or the one in effect.
-        p.approved_by_list = p.approved && (m.approved_next ? m.list_approved_next : m.approved_by == "list");
-        if (m.state == "update-pending" && !m.approved_next) p.update_waits = m.version;
-        // Without the next start's plan (an older core, or none now: Anvil is off,
-        // or a plugin the next start does not see), this start's state and the
+        // Without the next start's plan (Anvil is off now, a core before 1.24, or
+        // a plugin the next start does not see), this start's state and the
         // approvals made in this game decide.
         if (const auto next = control.mod_plugin_next_start(m.index)) {
             p.next = next_state(*next);
-        } else if (m.state == "pending" && m.approved_next) {
+        } else if (mod.state == mui::ModState::Pending && m.approved_next) {
             p.next.loads = true;  // approved in this game: it loads from the next start
-        } else if (m.state == "pending") {
+        } else if (mod.state == mui::ModState::Pending) {
             p.next.why = mui::LoadState::Why::WaitsForApproval;
-        } else if (m.state != "approved" && m.state != "update-pending") {
-            p.next.why = mui::LoadState::Why::CannotLoad;  // conflict, shadowed, invalid
-            p.next.reason = m.reason_text();
+        } else if (mod.state != mui::ModState::Approved && mod.state != mui::ModState::UpdatePending) {
+            // conflict, shadowed, invalid
+            p.next = mui::cannot_load(mui::reason_text(m.why.empty() ? anvil::i18n::Message(m.reason) : m.why));
         } else if (row != plugins.end()) {
             p.next = next_state_of_row(*row, true);
         }
         if (row != plugins.end()) fill_outcome(p, *row);
-        out.model.plugins.push_back(std::move(p));
+        p.mod = std::move(mod);
+        out.model.plugins.push_back(mui::plugin_snap(std::move(p)));
         out.sources.push_back(std::move(source));
     }
     return out;
