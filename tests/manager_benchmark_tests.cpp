@@ -798,9 +798,9 @@ int fake_benchmark_game() {
     r.definitions_changed = false;
     r.input_during_start = false;
     if (mode == "slow") Sleep(1500);
-    const fs::path record = start_record_file(dir);
-    write_file_atomic(record, benchmark_record_json(r), error);
-    if (mode == "stuck") Sleep(INFINITE);
+    // The game's window is there long before ready, as SDL makes it at the
+    // start: so is this one. Made after the record, a busy machine could hold
+    // it back past the runner's WM_CLOSE, which then found no window.
     if (mode == "window") {
         WNDCLASSW wc{};
         wc.lpfnWndProc = fake_window;
@@ -809,6 +809,11 @@ int fake_benchmark_game() {
         RegisterClassW(&wc);
         CreateWindowExW(0, wc.lpszClassName, L"fake game", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, nullptr, nullptr,
                         wc.hInstance, nullptr);
+    }
+    const fs::path record = start_record_file(dir);
+    write_file_atomic(record, benchmark_record_json(r), error);
+    if (mode == "stuck") Sleep(INFINITE);
+    if (mode == "window") {
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
         return 0;
@@ -917,6 +922,10 @@ void manager_runner_tests() {
             SeriesRunner runner(c);
             const RunProgress p = finish(runner);
             CHECK(p.series.complete() && p.series.rows().size() == 6 && !p.series.rows()[0].killed);
+            if (!p.series.complete()) {
+                std::printf("    stopped: %s after %zu starts, the last one %s\n", p.series.stop_reason().c_str(),
+                            p.series.rows().size(), !p.series.rows().empty() && p.series.rows().back().killed ? "killed" : "not killed");
+            }
         }
         FakeGame game("stuck");
         RunnerConfig c = fake_config(game, 3, Arm::Without);
