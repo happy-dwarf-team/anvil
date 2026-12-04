@@ -33,7 +33,7 @@ option(ANVIL_BUILD_BENCH "Build the microbenchmarks (anvil_bench, not a ctest)" 
 include(FetchContent)
 FetchContent_Declare(tomlplusplus
     GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
-    GIT_TAG 30172438cee64926dc41fdd9c11fb3ba5b2ba9de) # v3.4.0
+    GIT_TAG efd80e03356af65c7d4e61c56ffb326b34f8d0f4) # v3.5.1
 # SafetyHook fetches Zydis by its tag; the first declaration of a name wins,
 # so this one pins it (zycore is a submodule Zydis pins itself).
 set(SAFETYHOOK_FETCH_ZYDIS ON CACHE BOOL "" FORCE)
