@@ -139,6 +139,18 @@ It also uses `effect_read_block`, `scope_ctor`, `scope_dtor`, `country_tag_find`
 
 Rust (`anvil-sdk`): `triggers_compile_once_evaluate_on_a_scope_and_release_when_dropped`.
 
+**In the game** (Steam 1.37.5, the lab's Russia save of 17 March 1719 run to 24 March, single player, a private profile; a probe plugin of the lab's beside `anvil-map` and `player-cores`):
+
+- a compile in the probe's load, and a compile and an evaluation off the main thread, answer `WRONG_PHASE`;
+- at ready, eight texts compile: `owned_by = ROOT`, `owner = { tag = RUS }`, `ai = no`, `owns = 1`, `is_or_was_tag = { tag = RUS }`, the empty text, `is_core = ROOT NOT = { owned_by = ROOT }` and `owner = { is_core = }`, which the game's reader takes without a fault; `anvil_no_such_trigger = yes` is refused with `INVALID_ARGUMENT`, and `error.log` has the reader's `Unknown trigger type` under `File: ""`, `near line: 1`;
+- after a frame, on provinces 1 to 4941: `owner = { tag = RUS }` agrees with `anvil-game.world`'s owner on all of them (1423 true); `owned_by = ROOT` is true on each of the 3268 owned provinces with ROOT its owner and false with another ROOT; with ROOT RUS it is true on 1423, and the 4941 evaluations took 1.3 ms (0.26 µs each). The same at the session's first Day end on provinces 1 to 300, and after a save's load;
+- on countries: `ai = no` true for RUS (the player's) and false for SWE; `owns = 1` and `is_or_was_tag = { tag = RUS }` true for RUS and false for SWE; the empty text true on a country and a province; `is_core = ROOT NOT = { owned_by = ROOT }` true on Stockholm (province 1, a core of SWE owned by RUS) with ROOT SWE;
+- province 4942, country `XXX` and ROOT `XXX` are refused with `NOT_FOUND`, a scope with neither a province nor a country with `INVALID_ARGUMENT`;
+- the game's random draw counter is the same before and after each pass (3705 at the Day end, 7385 after a frame, 8761931 after the load);
+- `anvil.log` at the session's end: `triggers in session 1: 55821 evaluation(s); 16 compiled trigger(s) held`.
+
+Without the line break of section 3, step 1, `owned_by = ROOT` with ROOT the owner was true on none of the 3268 owned provinces. Not tried in the game: GOG, multiplayer and ironman.
+
 ## 9. Not in version 1
 
 A scope with FROM or saved event targets; a trigger by a scripted trigger's name alone (it is named inside the text); keeping a sub-scope between calls for a pass over the map (ADR 0020, "What it costs"); a tooltip of a trigger (the game's description of why it is false); text that is not ASCII.
