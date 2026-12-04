@@ -10,8 +10,9 @@
 namespace anvil {
 
 // Writes `bytes` to `file` through a temporary file next to it, replacing it
-// in one step; creates the folder. False with `error` (and `access_denied`
-// set when Windows refused access).
+// in one step; creates the folder. A reader that has `file` open blocks the
+// replace, which is tried again for up to 250 ms. False with `error` (and
+// `access_denied` set when Windows refused access).
 bool write_file_atomic(const std::filesystem::path& file, std::string_view bytes, std::string& error,
                        bool* access_denied = nullptr);
 
