@@ -5589,9 +5589,13 @@ int main(int argc, char** argv) {
         fake_wars = 0;
         game.set_date(date + kDay);
         frame(game.app, 1);
-        CHECK(campaign.size() == 3 && campaign[0].rfind("day 1 ", 0) == 0 &&
-              campaign[1] == "peace TUR RUS flags=2 terms=0 war=" + std::to_string(great) &&
-              campaign[2] == "war ended Great War RUS TUR");
+        const bool white = campaign.size() == 3 && campaign[0].rfind("day 1 ", 0) == 0 &&
+                           campaign[1] == "peace TUR RUS flags=2 terms=0 war=" + std::to_string(great) &&
+                           campaign[2] == "war ended Great War RUS TUR";
+        CHECK(white);
+        if (!white) {
+            for (const std::string& e : campaign) std::printf("    heard: %s\n", e.c_str());
+        }
         fake_wars = 1;
         game.set_date(date + 2 * kDay);
         frame(game.app, 1);  // the war's start again, as a new war
