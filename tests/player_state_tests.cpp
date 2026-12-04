@@ -336,8 +336,14 @@ bool said_stays(const Case& c, const std::vector<PlaysetMod>& mods) {
     }
     for (size_t i = 0; i < plugin().modules.size(); ++i) {
         const std::string key = module_key(plugin(), plugin().modules[i]);
-        const bool was_listed = in(before.anvil_toml.enabled_modules, key) || in(before.anvil_toml.disabled_modules, key);
-        if (now.effective.modules_on[i] != (was_listed ? before.modules[i] : under_modules[i])) {
+        // The lists said it, or a retired value of the file did: one in an `on` list leaves no entry behind
+        // for a module that is on by default, and is still the player's word against a profile that has it off.
+        bool was_said = in(before.anvil_toml.enabled_modules, key) || in(before.anvil_toml.disabled_modules, key);
+        for (const RetiredMove::Item& item : now.file.retired) {
+            const bool moved_before = std::find(c.recorded.begin(), c.recorded.end(), MovedRetired{item.name, item.value}) != c.recorded.end();
+            was_said = was_said || (item.module == plugin().modules[i].id && (item.turns_on || item.turns_off) && !moved_before);
+        }
+        if (now.effective.modules_on[i] != (was_said ? before.modules[i] : under_modules[i])) {
             std::printf("  %s: module %s is neither what the lists said nor the profile's\n", c.name, plugin().modules[i].id.c_str());
             ok = false;
         }
