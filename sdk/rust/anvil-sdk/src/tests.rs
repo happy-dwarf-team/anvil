@@ -248,8 +248,8 @@ unsafe extern "C" fn commands_post(
         || c.type_ == ANVIL_GAME_COMMAND_SUPPRESS_AREA
     {
         let line = format!(
-            "{:x} {} {} explore {} province {} units {} size {}",
-            plugin as usize, c.type_, c.flags, c.explore, c.province, c.count, c.size
+            "{:x} {} {} explore {} province {} region {} units {} size {}",
+            plugin as usize, c.type_, c.flags, c.explore, c.province, c.region, c.count, c.size
         );
         with(|r| r.commands.push(line));
         let out = unsafe { &mut *out };
@@ -301,7 +301,8 @@ static COMMANDS_ABSENT: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "C" fn commands_supports(capability: u32) -> core::ffi::c_int {
     core::ffi::c_int::from(
-        (1..=9).contains(&capability) && capability != COMMANDS_ABSENT.load(Ordering::SeqCst),
+        ((1..=9).contains(&capability) || capability == 0x100 || capability == 0x101)
+            && capability != COMMANDS_ABSENT.load(Ordering::SeqCst),
     )
 }
 
@@ -2578,6 +2579,19 @@ fn commands_post_for_this_plugin_with_the_units_as_given() {
         1
     );
     assert_eq!(c.move_to(&[army, navy], 1300, true).unwrap().posted, 2);
+    assert!(c.supports(commands::CAN_EXPLORE_SEA) && c.supports(commands::CAN_EXPLORE_COAST));
+    assert_eq!(
+        c.explore(&[navy], commands::Explore::Sea(82))
+            .unwrap()
+            .posted,
+        1
+    );
+    assert_eq!(
+        c.explore(&[navy], commands::Explore::Coast(85))
+            .unwrap()
+            .posted,
+        1
+    );
     assert_eq!(c.siege_area(&[army], 151).unwrap().posted, 1);
     assert_eq!(c.suppress_area(&[army], 151).unwrap().posted, 1);
     assert_eq!(c.merge(&[]).unwrap_err().code(), ErrorCode::InvalidArgument);
@@ -2588,10 +2602,12 @@ fn commands_post_for_this_plugin_with_the_units_as_given() {
             "5e1f 3 0 37/RUS/1",
             "5e1f event 41 2 size 48",
             "5e1f speed 5 size 48",
-            "5e1f 6 0 explore 1 province 0 units 1 size 48",
-            "5e1f 7 2 explore 0 province 1300 units 2 size 48",
-            "5e1f 8 0 explore 0 province 151 units 1 size 48",
-            "5e1f 9 0 explore 0 province 151 units 1 size 48"
+            "5e1f 6 0 explore 1 province 0 region 0 units 1 size 48",
+            "5e1f 7 2 explore 0 province 1300 region 0 units 2 size 48",
+            "5e1f 6 0 explore 2 province 0 region 82 units 1 size 48",
+            "5e1f 6 0 explore 3 province 0 region 85 units 1 size 48",
+            "5e1f 8 0 explore 0 province 151 region 0 units 1 size 48",
+            "5e1f 9 0 explore 0 province 151 region 0 units 1 size 48"
         ]
     );
     assert_eq!(commands::MAX_UNITS, 64);
@@ -3556,6 +3572,17 @@ fn supports_asks_the_provider_and_answers_for_an_older_one() {
     let c = commands::Commands::get(&host).unwrap();
     assert_eq!(c.version(), 3);
     assert!((1..=9).all(|t| c.supports(t)) && !c.supports(10));
+    // Sea and coast came with supports: an older anvil-game never posts them.
+    assert!(!c.supports(commands::CAN_EXPLORE_SEA) && !c.supports(commands::CAN_EXPLORE_COAST));
+    let navy = world::UnitRef {
+        id: 0x37,
+        country: Tag::new("RUS"),
+        kind: world::UnitKind::Navy,
+    };
+    let err = c
+        .explore(&[navy], commands::Explore::Coast(85))
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Unsupported);
     // Version 2 alone (anvil-game 1.17 to 1.21): the event option, not the speed.
     OLD_GAME.store(2, Ordering::Relaxed);
     let c = commands::Commands::get(&host).unwrap();

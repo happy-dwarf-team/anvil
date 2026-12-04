@@ -144,6 +144,8 @@ pub const ANVIL_GAME_COMMANDS_CAN_EXPLORE: u32 = 6;
 pub const ANVIL_GAME_COMMANDS_CAN_MOVE: u32 = 7;
 pub const ANVIL_GAME_COMMANDS_CAN_SIEGE_AREA: u32 = 8;
 pub const ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA: u32 = 9;
+pub const ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA: u32 = 256;
+pub const ANVIL_GAME_COMMANDS_CAN_EXPLORE_COAST: u32 = 257;
 pub const ANVIL_GAME_CAMERA_LOCKED: u32 = 1;
 pub const ANVIL_GAME_CAMERA_SERVICE: &[u8; 18] = b"anvil-game.camera\0";
 pub const ANVIL_GAME_CAMERA_SERVICE_VERSION: u32 = 1;
@@ -2173,6 +2175,7 @@ pub struct AnvilGameCommand {
     pub speed: i32,
     pub explore: i32,
     pub province: i32,
+    pub region: i32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -2210,6 +2213,9 @@ const _: () = {
     [
         "Offset of field: AnvilGameCommand::province",
     ][::core::mem::offset_of!(AnvilGameCommand, province) - 40usize];
+    [
+        "Offset of field: AnvilGameCommand::region",
+    ][::core::mem::offset_of!(AnvilGameCommand, region) - 44usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

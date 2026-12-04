@@ -89,6 +89,14 @@ public:
     // A click on the area in the siege (SIEGE_AREA) or rebel-suppression map mode:
     // the game checks it for the army and posts the command; true when it did.
     virtual bool toggle_area(std::uint32_t type, const CommandUnit& unit, std::uintptr_t area) = 0;
+
+    // Since 1.29.0: EXPLORE with SEA and COAST. Whether this build has
+    // anvil-game.world's exploration_regions() read, which they need.
+    virtual bool regions_declared() = 0;
+    // The regions the fleet may explore as `explore` (ANVIL_GAME_EXPLORE_SEA
+    // or _COAST), as exploration_regions() reads them for it.
+    virtual AnvilResult exploration_regions(const CommandUnit& fleet, std::int32_t explore,
+                                            std::vector<std::int32_t>& out) = 0;
 };
 
 // The regiments or ships the split button moves: half, rounded up.
@@ -109,7 +117,8 @@ private:
 };
 
 // What the service's `supports` answers (ADR 0024): a command type is a
-// capability under its own number, there when this build declares its symbols.
+// capability under its own number, there when this build declares its symbols;
+// EXPLORE's SEA and COAST also need the region read.
 bool command_supported(CommandBackend& backend, std::uint32_t capability);
 
 }  // namespace anvil_game
