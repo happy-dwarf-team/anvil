@@ -1221,47 +1221,51 @@ void PluginsTab::ask_turn_on(const Snapshot& model, const Chain& chain) {
 void PluginsTab::draw_warning(const Snapshot& model, size_t i, PluginsHost& host) {
     const PluginSnap& p = model.plugins[i];
     const OriginFacts* warned = warned_origin(p);
-    if (warned == nullptr) return;
-    const bool from_mod = p.origin == Origin::FromMod;
-    // Revoke (a plugin from a mod) or Disable (a local one), then Keep using it for a
-    // withdrawn version that is not kept: never for a blocked hash (#644 point 11).
-    // A plugin from a mod keeps only an approved copy; a first approval that waits has the prompt's "anyway".
-    const bool keep = warned->withdrawn && !warned->withdrawn->kept && !known_harmful(*warned) && !warned->hash.empty() &&
-                      (!from_mod || p.approved);
-    // A hold keeps it out (ADR 0016 A2), or the player chose to load it anyway (A4).
+    // A hold keeps it out (ADR 0016 A2), or the player chose to load it anyway (A4). A hold
+    // stays until the team's list clears its mark (A5), so it is told also when the copy of
+    // the list read now has no mark for this version.
     const bool held = p.next.why == LoadState::Why::Held;
     const bool overruled = p.hold && !p.hold->holds();
-    const bool can_revoke = from_mod && host.can_revoke(i);
+    if (warned == nullptr && !held && !overruled) return;
+    const bool from_mod = p.origin == Origin::FromMod;
+    const bool can_revoke = warned != nullptr && from_mod && host.can_revoke(i);
     ImGui::BeginDisabled(host.read_only());
     bool first = true;
     const auto next = [&] {
         if (!first) ImGui::SameLine();
         first = false;
     };
-    if (can_revoke) {
-        next();
-        if (danger_button(tr("Revoke..."))) host.ask_revoke(i);
-    }
-    if (!from_mod && p.saved.on) {
-        next();
-        const std::string refusal = host.switch_refusal(i);
-        ImGui::BeginDisabled(!refusal.empty() || !host.known(i));
-        if (ImGui::Button(host.disable_label().c_str())) host.apply(set_switch(p, "", Which::On, false), OnRefusal::Stop);
-        ImGui::EndDisabled();
-    }
-    if (!from_mod) {
-        if (!first) ImGui::SameLine();
-        host.draw_local_actions(i);
-        first = false;
-    }
-    if (keep) {
-        next();
-        if (warned->withdrawn->kind == WithdrawalKind::Security) {
-            if (ImGui::Button(tr("Keep using it..."))) {
-                ask(keep_confirm(p, i, warned->hash));
+    if (warned != nullptr) {
+        // Revoke (a plugin from a mod) or Disable (a local one), then Keep using it for a
+        // withdrawn version that is not kept: never for a blocked hash (#644 point 11).
+        // A plugin from a mod keeps only an approved copy; a first approval that waits has the prompt's "anyway".
+        const bool keep = warned->withdrawn && !warned->withdrawn->kept && !known_harmful(*warned) && !warned->hash.empty() &&
+                          (!from_mod || p.approved);
+        if (can_revoke) {
+            next();
+            if (danger_button(tr("Revoke..."))) host.ask_revoke(i);
+        }
+        if (!from_mod && p.saved.on) {
+            next();
+            const std::string refusal = host.switch_refusal(i);
+            ImGui::BeginDisabled(!refusal.empty() || !host.known(i));
+            if (ImGui::Button(host.disable_label().c_str())) host.apply(set_switch(p, "", Which::On, false), OnRefusal::Stop);
+            ImGui::EndDisabled();
+        }
+        if (!from_mod) {
+            if (!first) ImGui::SameLine();
+            host.draw_local_actions(i);
+            first = false;
+        }
+        if (keep) {
+            next();
+            if (warned->withdrawn->kind == WithdrawalKind::Security) {
+                if (ImGui::Button(tr("Keep using it..."))) {
+                    ask(keep_confirm(p, i, warned->hash));
+                }
+            } else if (ImGui::Button(tr("Keep using it"))) {
+                host.keep_withdrawn(i, warned->hash);
             }
-        } else if (ImGui::Button(tr("Keep using it"))) {
-            host.keep_withdrawn(i, warned->hash);
         }
     }
     if (p.hold && host.overrules_holds()) {
