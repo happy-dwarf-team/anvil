@@ -1072,7 +1072,11 @@ size_t draw_columns(const std::vector<AnvilPanel::Row>& rows, size_t from) {
         columns = std::max(columns, rows[end].cells.size() + 1);
         ++end;
     }
-    if (ImGui::BeginTable("columns", static_cast<int>(columns), ImGuiTableFlags_SizingFixedFit)) {
+    // As wide as its columns: without NoHostExtendX the table takes the
+    // window's width, and an auto-resizing window narrower than the table
+    // clips the last columns instead of growing.
+    if (ImGui::BeginTable("columns", static_cast<int>(columns),
+                          ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
         for (size_t i = from; i < end; ++i) {
             const AnvilPanel::Row& row = rows[i];
             ImGui::TableNextRow(row.state ? ImGuiTableRowFlags_Headers : ImGuiTableRowFlags_None);
