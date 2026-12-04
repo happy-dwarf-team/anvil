@@ -100,8 +100,9 @@ endif()
 # anvil-overlay share (ADR 0013, point 9): what loads, what waits, search,
 # filters, dependency chains and resets, and the one builder of its snapshot
 # from what an app knows of a plugin (plugin_facts.hpp). No ImGui, no files.
-add_library(anvil_ui_model STATIC src/ui/plugin_model.cpp src/ui/plugin_facts.cpp src/ui/list_origin.cpp)
-target_include_directories(anvil_ui_model PUBLIC src)
+add_library(anvil_ui_model STATIC src/ui/plugin_model.cpp src/ui/plugin_facts.cpp src/ui/list_origin.cpp
+    src/ui/team_list.cpp)
+target_include_directories(anvil_ui_model PUBLIC src include)
 # What the team's list says of a plugin, as the model's facts (list_origin.hpp);
 # the builder words a profile's reason and a plan's verdict in the player's language.
 target_link_libraries(anvil_ui_model PUBLIC anvil_trusted anvil_semver anvil_i18n)
@@ -585,6 +586,8 @@ if(ANVIL_BUILD_TESTS)
     # The Plugins tab's view model (tests/ui_model_tests.cpp).
     add_executable(anvil_ui_model_tests tests/ui_model_tests.cpp)
     target_link_libraries(anvil_ui_model_tests PRIVATE anvil_ui_model anvil_core)
+    # The team's list of the fixtures, for the request's state (src/ui/team_list.hpp).
+    target_compile_definitions(anvil_ui_model_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME anvil_ui_model_tests COMMAND anvil_ui_model_tests)
     # The shared widgets and the Plugins tab, drawn in a Dear ImGui context
     # without a window (tests/ui_widgets_tests.cpp). Its own Dear ImGui, built
