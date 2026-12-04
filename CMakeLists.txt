@@ -617,8 +617,9 @@ if(ANVIL_BUILD_TESTS)
     endif()
 
     # anvil-game end to end on a synthetic image laid out like eu4.exe, with
-    # the gameplay policy listening (tests/anvil_game_plugin_tests.cpp).
-    add_executable(anvil_game_plugin_tests tests/anvil_game_plugin_tests.cpp plugins/anvil-game/src/commands.cpp
+    # the gameplay policy listening (tests/anvil_game/).
+    add_executable(anvil_game_plugin_tests tests/anvil_game/trackers_tests.cpp tests/anvil_game/commands_tests.cpp tests/anvil_game/core_tests.cpp tests/anvil_game/world_tests.cpp tests/anvil_game/world_view_tests.cpp tests/anvil_game/campaign_tests.cpp
+        plugins/anvil-game/src/commands.cpp
         plugins/anvil-game/src/crash_hints.cpp
         plugins/anvil-game/src/primitives.cpp
         plugins/anvil-game/src/restart.cpp
