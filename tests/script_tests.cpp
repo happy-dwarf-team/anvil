@@ -14,6 +14,7 @@
 #include "../plugins/anvil-game/src/world_window.h"
 #include "../plugins/anvil-script/src/registry.hpp"
 #include "../plugins/anvil-script/src/scripted.hpp"
+#include "../plugins/anvil-script/src/triggers.hpp"
 #include "anvil_control.h"
 
 #include <anvil/anvil_game.h>
@@ -568,6 +569,166 @@ void* fake_base_get_desc(void*, void* out, void*, void* prefix, int, bool) {
 }
 void fake_slot() {}
 
+// ---- stand-ins for the game's triggers (docs/adr/0020-game-triggers.md)
+//
+// The file in memory keeps its data at +0x40 and the size at +0x50, as the
+// game's constructor does; the text lexer its file at +8; the reader its
+// fault flag at +0x20, its lexer at +0x28 and whether it owns the lexer at
+// +0x680. A root trigger's children are what the trigger member reader (the
+// readable part's slot 4) got; the AND block's evaluation reads three made-up
+// keys: `province = N`, `tag = XXX` (the scope's country) and `root = XXX`
+// (ROOT's, which the stand-ins keep at +0x60 of a scope).
+struct FakeRoot {
+    std::vector<std::pair<std::string, std::string>> children;
+};
+std::map<void*, FakeRoot> g_roots;
+// anvil-game as the trigger tests set it: the game ready, the thread its main
+// one, and the world's province limit (0 where it does not answer).
+int g_game_ready = 1;
+bool g_off_main_thread = false;
+std::int32_t g_province_limit = 5000;
+int g_root_ctors = 0, g_root_dtors = 0, g_file_dtors = 0, g_lexer_dtors = 0, g_reader_dtors = 0;
+int g_string_frees = 0, g_evaluated = 0, g_subscopes = 0, g_roots_validated = 0;
+std::vector<std::string> g_reader_names, g_file_texts;
+std::vector<unsigned> g_trigger_dtor_flags;
+std::uintptr_t g_root_vtable_address = 0, g_persistent_vtable_address = 0, g_file_vtable_address = 0,
+               g_lexer_vtable_address = 0;
+
+void* fake_memory_file_ctor(void* file, const void* data, int size, int type, int mode, bool own) {
+    CHECK(type == 1 && mode == 0 && !own);
+    auto* bytes = static_cast<std::uint8_t*>(file);
+    std::memcpy(bytes, &g_file_vtable_address, sizeof g_file_vtable_address);
+    std::memcpy(bytes + 0x40, &data, sizeof data);
+    std::memcpy(bytes + 0x50, &size, sizeof size);
+    g_file_texts.emplace_back(static_cast<const char*>(data), static_cast<std::size_t>(size));
+    return file;
+}
+void* fake_text_lexer_ctor(void* lexer, void* file, bool own_file) {
+    CHECK(!own_file);
+    std::memcpy(lexer, &g_lexer_vtable_address, sizeof g_lexer_vtable_address);
+    std::memcpy(static_cast<std::uint8_t*>(lexer) + 8, &file, sizeof file);
+    return lexer;
+}
+void* fake_reader_ctor(void* reader, void* lexer, const void* name, bool own_lexer) {
+    auto* bytes = static_cast<std::uint8_t*>(reader);
+    bytes[0x20] = 0;
+    std::memcpy(bytes + 0x28, &lexer, sizeof lexer);
+    const std::uint32_t own = own_lexer ? 1 : 0;
+    std::memcpy(bytes + 0x680, &own, sizeof own);
+    g_reader_names.push_back(static_cast<const GameString*>(name)->text());
+    return reader;
+}
+void fake_reader_dtor(void* reader) {
+    ++g_reader_dtors;
+    std::uint32_t own = 1;
+    std::memcpy(&own, static_cast<const std::uint8_t*>(reader) + 0x680, sizeof own);
+    CHECK(own == 0);
+}
+void fake_string_free(void* string) {
+    ++g_string_frees;
+    auto* s = static_cast<GameString*>(string);
+    if (s->capacity > 15) std::free(s->pointer);
+    std::memset(s, 0, sizeof(GameString));
+    s->capacity = 15;
+}
+void* fake_trigger_root_ctor(void* root) {
+    ++g_root_ctors;
+    std::memcpy(root, &g_root_vtable_address, sizeof g_root_vtable_address);
+    std::memcpy(static_cast<std::uint8_t*>(root) + 0x38, &g_persistent_vtable_address, sizeof g_persistent_vtable_address);
+    g_roots[root] = {};
+    return root;
+}
+void fake_trigger_member(void* persistent, void* reader, int) {
+    void* root = static_cast<std::uint8_t*>(persistent) - 0x38;
+    const auto* r = static_cast<const Reader*>(reader);
+    g_roots[root].children.emplace_back(r->lhs.text, r->rhs.text);
+}
+bool fake_root_validate(void* root) {
+    ++g_roots_validated;
+    for (const auto& child : g_roots[root].children) {
+        if (child.first == "refuse") return false;
+    }
+    return true;
+}
+void* fake_root_dtor(void* root, unsigned flags) {
+    ++g_root_dtors;
+    g_trigger_dtor_flags.push_back(flags);
+    g_roots.erase(root);
+    return root;
+}
+void* fake_file_dtor(void* file, unsigned flags) {
+    ++g_file_dtors;
+    g_trigger_dtor_flags.push_back(flags);
+    return file;
+}
+void* fake_lexer_dtor(void* lexer, unsigned flags) {
+    ++g_lexer_dtors;
+    g_trigger_dtor_flags.push_back(flags);
+    return lexer;
+}
+// subscope_ctor(scope, type, parent): no province, the tag --- and the parent's ROOT.
+void* fake_subscope_ctor(void* scope, int type, void* parent) {
+    CHECK(type == 0);
+    ++g_subscopes;
+    auto* bytes = static_cast<std::uint8_t*>(scope);
+    const int none = 0;
+    const char no_tag[8] = {'-', '-', '-'};
+    std::memcpy(bytes + 0x28, &none, sizeof none);
+    std::memcpy(bytes + 0x2C, no_tag, sizeof no_tag);
+    std::memcpy(bytes + 0x60, static_cast<const std::uint8_t*>(parent) + 0x60, 8);
+    return scope;
+}
+bool fake_and_evaluate(void* root, void* scope) {
+    ++g_evaluated;
+    const auto* bytes = static_cast<const std::uint8_t*>(scope);
+    int province = 0;
+    std::memcpy(&province, bytes + 0x28, sizeof province);
+    const auto tag_at = [&](std::size_t offset) {
+        char tag[8];
+        std::memcpy(tag, bytes + offset, sizeof tag);
+        return tag[7] != 0 ? std::string(tag, 3) : std::string("---");
+    };
+    for (const auto& [name, value] : g_roots[root].children) {
+        if (name == "province" && std::to_string(province) != value) return false;
+        if (name == "tag" && tag_at(0x2C) != value) return false;
+        if (name == "root" && tag_at(0x60) != value) return false;
+    }
+    return true;
+}
+
+// The statements of a trigger reader's file, `name = value` each; anything
+// else is a fault the reader reports (its flag at +0x20).
+std::vector<std::pair<std::string, std::string>> trigger_statements(Reader& reader) {
+    void* lexer = nullptr;
+    std::memcpy(&lexer, reader.head + 0x28, sizeof lexer);
+    void* file = nullptr;
+    std::memcpy(&file, static_cast<const std::uint8_t*>(lexer) + 8, sizeof file);
+    const char* data = nullptr;
+    int size = 0;
+    std::memcpy(&data, static_cast<const std::uint8_t*>(file) + 0x40, sizeof data);
+    std::memcpy(&size, static_cast<const std::uint8_t*>(file) + 0x50, sizeof size);
+    std::vector<std::string> words;
+    std::string word;
+    for (int i = 0; i <= size; ++i) {
+        const char c = i < size ? data[i] : ' ';
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if (!word.empty()) words.push_back(word);
+            word.clear();
+        } else {
+            word += c;
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> statements;
+    for (std::size_t i = 0; i < words.size(); i += 3) {
+        if (i + 2 >= words.size() || words[i + 1] != "=") {
+            reader.head[0x20] = 1;
+            break;
+        }
+        statements.emplace_back(words[i], words[i + 2]);
+    }
+    return statements;
+}
+
 // The game's block reader (the effect vtable's slot 3): it gives each
 // `name = value` of the block to the object's member reader (slot 4), with
 // the name and the value in the reader's tokens. A value "{" stands for a
@@ -577,7 +738,11 @@ int g_block_reads = 0, g_block_skips = 0;
 void fake_read_block(void* object, void* reader) {
     ++g_block_reads;
     auto* r = static_cast<Reader*>(reader);
-    for (const auto& [name, value] : g_block_script) {
+    // A reader of anvil-script.triggers has a lexer (+0x28): its file's statements.
+    void* lexer = nullptr;
+    std::memcpy(&lexer, r->head + 0x28, sizeof lexer);
+    const auto script = lexer != nullptr ? trigger_statements(*r) : g_block_script;
+    for (const auto& [name, value] : script) {
         std::snprintf(r->lhs.text, sizeof r->lhs.text, "%s", name.c_str());
         std::snprintf(r->rhs.text, sizeof r->rhs.text, "%s", value.c_str());
         r->rhs.id = value == "{" ? 3 : 0;
@@ -701,6 +866,7 @@ void* fake_scope_ctor(void* scope, unsigned long long tag, int province, int see
     std::memcpy(bytes + 0x28, &province, sizeof province);
     std::memcpy(bytes + 0x2C, &tag, sizeof tag);
     std::memcpy(bytes + 0x38, &seed, sizeof seed);
+    std::memcpy(bytes + 0x60, &tag, sizeof tag);  // ROOT is the scope itself
     char text[4] = {};
     if ((tag >> 56) != 0) std::memcpy(text, &tag, 3);
     g_scopes.push_back({text, province, seed});
@@ -737,6 +903,10 @@ struct FakeEu4 {
     static constexpr uint32_t kScriptedVtable = 0x1C9E700;  // a scripted effect's vtable
     static constexpr uint32_t kTemplateVtable = 0x1C9E800;  // a scripted effect template's
     static constexpr uint32_t kCountries = 0x1FB1000;       // the country database's instance pointer
+    static constexpr uint32_t kRootVtable = 0x1C9E900;      // the root trigger's
+    static constexpr uint32_t kPersistentVtable = 0x1C9EA00;  // its readable part's
+    static constexpr uint32_t kFileVtable = 0x1C9EB00;      // the file in memory's
+    static constexpr uint32_t kLexerVtable = 0x1C9EC00;     // the text lexer's
     uint8_t* base = nullptr;
 
     // `known_effect_vtable` false: the effect vtable's member reader slot is
@@ -749,7 +919,8 @@ struct FakeEu4 {
         for (uint32_t page :
              {0xC9000u, 0x5DE000u, 0x5E0000u, 0x5E4000u, 0x5ED000u, 0x5EF000u, 0x623000u, 0x758000u, 0x1703000u,
               0xBB4000u, 0xCC5000u, 0x756000u, 0x94000u, 0x286000u, 0xACB000u, 0xACC000u, 0xB9D000u, 0xDD3000u,
-              0xDD4000u, 0x1706000u, 0x170A000u})
+              0xDD4000u, 0x1706000u, 0x170A000u, 0x8B000u, 0xB98000u, 0x171E000u, 0x170D000u, 0x1709000u,
+              0x6F7000u, 0x95000u})
             commit(page, PAGE_EXECUTE_READWRITE);
         commit(0x1C9E000, PAGE_READWRITE);
         commit(0x1D17000, PAGE_READWRITE);
@@ -809,6 +980,43 @@ struct FakeEu4 {
         g_template = {reinterpret_cast<const void*>(address(kTemplateVtable)), true};
         g_null_template = {reinterpret_cast<const void*>(address(kTemplateVtable)), false};
         put_pointer(kCountries, reinterpret_cast<uintptr_t>(&g_countries_object));
+        // What a trigger's compile and evaluation call: the file in memory, the
+        // text lexer, the reader (its jump at its start: a value of the reader's
+        // constructor would not decode as a NOP), the root trigger, its
+        // validation and evaluation, a sub-scope, a string freed.
+        jump(0x171EB30 + 63, &fake_memory_file_ctor);
+        jump(0x170DED0 + 33, &fake_text_lexer_ctor);
+        jump(0x1709570, &fake_reader_ctor);
+        jump(0x1709950 + 97, &fake_reader_dtor);
+        jump(0x8B0F0 + 56, &fake_trigger_root_ctor);
+        jump(0xB98A50 + 82, &fake_root_validate);
+        jump(0xB98200 + 19, &fake_and_evaluate);
+        jump(0x6F7140 + 70, &fake_subscope_ctor);
+        jump(0x95660 + 94, &fake_string_free);
+        // The root trigger's vtable (slot 0 destroys, 6 evaluates, 13 validates),
+        // its readable part's (slot 3 the block reader, 4 the member reader), and
+        // the file's and the lexer's (slot 0 destroys).
+        jump(0x5ED600, &fake_root_dtor);
+        jump(0x5ED700, &fake_trigger_member);
+        jump(0x5ED800, &fake_file_dtor);
+        jump(0x5ED900, &fake_lexer_dtor);
+        for (int i = 0; i < 16; ++i) {
+            put_pointer(kRootVtable + 8 * i, address(0x5ED200));
+            put_pointer(kPersistentVtable + 8 * i, address(0x5ED200));
+            put_pointer(kFileVtable + 8 * i, address(0x5ED200));
+            put_pointer(kLexerVtable + 8 * i, address(0x5ED200));
+        }
+        put_pointer(kRootVtable, address(0x5ED600));
+        put_pointer(kRootVtable + 8 * 6, address(0xB98200));
+        put_pointer(kRootVtable + 8 * 13, address(0xB98A50));
+        put_pointer(kPersistentVtable + 8 * 3, address(0x17068B0));
+        put_pointer(kPersistentVtable + 8 * 4, address(0x5ED700));
+        put_pointer(kFileVtable, address(0x5ED800));
+        put_pointer(kLexerVtable, address(0x5ED900));
+        g_root_vtable_address = address(kRootVtable);
+        g_persistent_vtable_address = address(kPersistentVtable);
+        g_file_vtable_address = address(kFileVtable);
+        g_lexer_vtable_address = address(kLexerVtable);
     }
     ~FakeEu4() { VirtualFree(base, 0, MEM_RELEASE); }
 
@@ -1007,6 +1215,81 @@ uint32_t block_describe(void*, const AnvilScriptCall* call, char* utf8, uint32_t
     return static_cast<uint32_t>(std::snprintf(utf8, capacity, "%u member(s)", call->member_count));
 }
 
+// Game triggers (docs/adr/0020-game-triggers.md): the checks that need no game.
+void trigger_tests() {
+    using anvil_script::TriggerScope;
+    using anvil_script::TriggerTable;
+    run("triggers: a text is ASCII, at most 16 KiB, its braces balanced and its quotes closed", [] {
+        std::string why;
+        CHECK(anvil_script::valid_trigger_text("owner = { is_core = ROOT } NOT = { owned_by = ROOT }", why));
+        CHECK(anvil_script::valid_trigger_text("", why));
+        CHECK(anvil_script::valid_trigger_text("# a comment with } and \" in it\n\tprovince_id = 1\r\n", why));
+        CHECK(anvil_script::valid_trigger_text("has_country_flag = \"a } b # c\"", why));
+        CHECK(!anvil_script::valid_trigger_text("owner = { is_core = ROOT } }", why) &&
+              why == "a closing brace without its opening one");
+        CHECK(!anvil_script::valid_trigger_text("owner = { is_core = ROOT", why) &&
+              why == "an opening brace without its closing one");
+        CHECK(!anvil_script::valid_trigger_text("} owner = {", why));
+        CHECK(!anvil_script::valid_trigger_text("name = \"open", why) && why == "a quote that is not closed");
+        CHECK(!anvil_script::valid_trigger_text("culture = g\xC3\xB3ral", why) &&
+              why == "the text holds a byte that is not printable ASCII, a tab or a line break");
+        CHECK(!anvil_script::valid_trigger_text(std::string("a\0b", 3), why));
+        CHECK(anvil_script::valid_trigger_text(std::string(16384, ' '), why));
+        CHECK(!anvil_script::valid_trigger_text(std::string(16385, ' '), why) &&
+              why == "the text is longer than 16384 bytes");
+        CHECK(anvil_script::valid_trigger_source("map_modes/cores.txt") && anvil_script::valid_trigger_source("a b"));
+        CHECK(!anvil_script::valid_trigger_source("") && !anvil_script::valid_trigger_source(std::string(256, 'a')) &&
+              !anvil_script::valid_trigger_source("a\nb") && anvil_script::valid_trigger_source(std::string(255, 'a')));
+    });
+
+    run("triggers: a scope is one province or one country, with ROOT the scope or a country", [] {
+        TriggerScope out;
+        const auto check = [&out](int province, const char* country, const char* root) {
+            AnvilScriptTriggerScope s{};
+            s.size = sizeof s;
+            s.province = province;
+            std::memcpy(s.country, country, std::min<std::size_t>(std::strlen(country), 4));
+            std::memcpy(s.root, root, std::min<std::size_t>(std::strlen(root), 4));
+            std::string why;
+            return anvil_script::check_trigger_scope(s, out, why);
+        };
+        CHECK(check(295, "", "") == ANVIL_OK && out.province == 295 && out.country[0] == 0 && out.root[0] == 0);
+        CHECK(check(295, "", "RUS") == ANVIL_OK && std::string(out.root) == "RUS");
+        CHECK(check(0, "RUS", "") == ANVIL_OK && std::string(out.country) == "RUS" && out.province == 0);
+        CHECK(check(0, "RUS", "SWE") == ANVIL_OK && std::string(out.root) == "SWE");
+        CHECK(check(0, "", "") == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(check(295, "RUS", "") == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(check(-1, "", "") == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(check(0, "rus", "") == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(check(0, "RUSS", "") == ANVIL_ERROR_INVALID_ARGUMENT);  // four bytes, no NUL
+        CHECK(check(295, "", "R") == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(check(295, "", "R-S") == ANVIL_ERROR_INVALID_ARGUMENT);
+    });
+
+    run("triggers: each plugin holds its own; one released while evaluated goes when the evaluation ends", [] {
+        TriggerTable table(2);
+        int chisel = 0, stats = 0;
+        int a = 0, b = 0, c = 0;
+        CHECK(table.add(&chisel, &a) && table.add(&chisel, &b) && !table.room_for(&chisel));
+        CHECK(!table.add(&chisel, &c) && table.count(&chisel) == 2);
+        CHECK(table.room_for(&stats) && table.add(&stats, &c) && !table.add(&stats, &c));  // the same object twice
+        CHECK(table.acquire(&stats, &a) == nullptr);  // not its trigger
+        CHECK(table.acquire(&chisel, &a) == &a);
+        CHECK(table.release(&stats, &a) == nullptr && table.count(&chisel) == 2);
+        // Released during the evaluation: the place is free at once, the object goes at the end.
+        CHECK(table.release(&chisel, &a) == nullptr && table.count(&chisel) == 1 && table.room_for(&chisel));
+        CHECK(table.acquire(&chisel, &a) == nullptr && table.release(&chisel, &a) == nullptr);
+        CHECK(table.size() == 2);
+        CHECK(table.finish(&a) == &a && table.finish(&a) == nullptr);
+        // Two evaluations at once: the last one's end destroys it.
+        CHECK(table.acquire(&chisel, &b) == &b && table.acquire(&chisel, &b) == &b);
+        CHECK(table.release(&chisel, &b) == nullptr && table.finish(&b) == nullptr && table.finish(&b) == &b);
+        CHECK(table.count(&chisel) == 0 && table.size() == 1);
+        // Not in use: released at once.
+        CHECK(table.release(&stats, &c) == &c && table.release(&stats, &c) == nullptr && table.size() == 0);
+    });
+}
+
 // A build whose effect vtable is not the one the plugin knows: the plugin still
 // loads, without anvil-script.effects, and the Day end and has_dlc work. A
 // process of its own, since the plugin's DLL loads once.
@@ -1163,6 +1446,7 @@ int main(int argc, char** argv) {
     day_end_tests();
     gate_tests();
     scripted_tests();
+    trigger_tests();
 
     // As in the game, the image and the host outlive the plugin.
     FakeEu4& image = *new FakeEu4;
@@ -1195,7 +1479,7 @@ int main(int argc, char** argv) {
         CHECK(!laid_out.empty());
         if (laid_out.empty()) return;
         anvil::ResolvedPlugin* resolved = start.add(laid_out);
-        CHECK(resolved != nullptr && resolved->symbols.size() == 29);
+        CHECK(resolved != nullptr && resolved->symbols.size() == 39);
         if (resolved == nullptr) return;
         // After it, a stand-in for anvil-game: never loaded, it publishes the
         // session events through its handle below.
@@ -1601,7 +1885,7 @@ int main(int argc, char** argv) {
     // anvil-game's world, as far as a run asks it: how many provinces the game has.
     static AnvilGameWorldService world{};
     world.size = sizeof world;
-    world.province_limit = [] { return std::int32_t{5000}; };
+    world.province_limit = [] { return g_province_limit; };
     CHECK(bus.register_service("anvil-game", ANVIL_GAME_WORLD_SERVICE, ANVIL_GAME_WORLD_SERVICE_VERSION, &world) ==
           ANVIL_OK);
 
@@ -1640,6 +1924,217 @@ int main(int argc, char** argv) {
         reinterpret_cast<ExecuteFn*>(slots[15])(effect, &scope, 0);
         g_window_main_thread = true;
         CHECK(g_executed.size() == 3 && g_executed[2].window == 0 && g_window_depth == 0 && g_window_enters == 2);
+    });
+
+    // anvil-script.triggers (docs/adr/0020-game-triggers.md): anvil-game's game
+    // service as far as a compile asks it, registered in the first test.
+    static AnvilGameService game_service{};
+    game_service.size = sizeof game_service;
+    game_service.ready = [] { return g_game_ready; };
+    game_service.main_thread_id = [] {
+        return static_cast<std::uint32_t>(GetCurrentThreadId()) + (g_off_main_thread ? 1u : 0u);
+    };
+    const auto* triggers = static_cast<const AnvilScriptTriggersService*>(
+        bus.get_service(ANVIL_SCRIPT_TRIGGERS_SERVICE, ANVIL_SCRIPT_TRIGGERS_SERVICE_VERSION));
+    const auto trigger_scope = [](int province, const char* country, const char* root) {
+        AnvilScriptTriggerScope s{};
+        s.size = sizeof s;
+        s.province = province;
+        std::memcpy(s.country, country, std::strlen(country));
+        std::memcpy(s.root, root, std::strlen(root));
+        return s;
+    };
+    const auto evaluate_on = [&](AnvilPlugin* self, AnvilScriptTrigger* t, int province, const char* country,
+                                 const char* root) {
+        const AnvilScriptTriggerScope s = trigger_scope(province, country, root);
+        std::uint32_t answer = 7;
+        const AnvilResult r = triggers->evaluate(self, t, &s, &answer);
+        return r == ANVIL_OK ? static_cast<int>(answer) : -static_cast<int>(r);
+    };
+    const auto starts_with = [&](const std::string& prefix) {
+        return std::any_of(log.begin(), log.end(), [&](const std::string& l) { return l.rfind(prefix, 0) == 0; });
+    };
+
+    run("triggers: compile needs anvil-game.game, a game that is ready and its main thread, then a text as the "
+        "header says",
+        [&] {
+            CHECK(triggers != nullptr && triggers->size == sizeof(AnvilScriptTriggersService));
+            if (triggers == nullptr) return;
+            AnvilScriptTrigger* t = reinterpret_cast<AnvilScriptTrigger*>(0x1);
+            CHECK(triggers->compile(nullptr, "province = 1", nullptr, &t) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(contains(log, "anvil-script: an unknown plugin: a trigger's compile refused: NULL arguments, or a "
+                                "caller the core does not know (logged once per reason)"));
+            CHECK(triggers->compile(reader_only, nullptr, nullptr, &t) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(triggers->compile(reader_only, "province = 1", nullptr, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(triggers->compile(reader_only, "province = 1", nullptr, &t) == ANVIL_ERROR_UNSUPPORTED && t == nullptr);
+            CHECK(contains(log, "anvil-script: stats: a trigger's compile refused: anvil-game.game is not there (logged "
+                                "once per reason)"));
+            CHECK(bus.register_service("anvil-game", ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION, &game_service) ==
+                  ANVIL_OK);
+            g_game_ready = 0;
+            CHECK(triggers->compile(reader_only, "province = 1", nullptr, &t) == ANVIL_ERROR_WRONG_PHASE);
+            g_game_ready = 1;
+            g_off_main_thread = true;
+            CHECK(triggers->compile(reader_only, "province = 1", nullptr, &t) == ANVIL_ERROR_WRONG_PHASE);
+            g_off_main_thread = false;
+            // The text and the source are checked before the game reads anything.
+            const int roots = g_root_ctors;
+            CHECK(triggers->compile(reader_only, "province = { 1", nullptr, &t) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(triggers->compile(reader_only, "province = 1 }", nullptr, &t) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(triggers->compile(reader_only, "province = 1", "two\nlines", &t) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(triggers->compile(reader_only, "province = 1", "", &t) == ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(triggers->compile(reader_only, std::string(16385, ' ').c_str(), nullptr, &t) ==
+                  ANVIL_ERROR_INVALID_ARGUMENT);
+            CHECK(g_root_ctors == roots && t == nullptr);
+        });
+
+    run("triggers: the game's reader parses the text once into a root trigger, and every object goes", [&] {
+        g_reader_names.clear();
+        g_file_texts.clear();
+        g_trigger_dtor_flags.clear();
+        const int roots = g_root_ctors, root_dtors = g_root_dtors, files = g_file_dtors, lexers = g_lexer_dtors,
+                  readers = g_reader_dtors, frees = g_string_frees;
+        AnvilScriptTrigger* t = nullptr;
+        CHECK(triggers->compile(reader_only, "province = 295\nroot = RUS", "map_modes/cores.txt", &t) == ANVIL_OK &&
+              t != nullptr);
+        void* root = t;
+        CHECK(g_roots.count(root) == 1);
+        if (g_roots.count(root) == 1) {
+            CHECK((g_roots[root].children ==
+                   std::vector<std::pair<std::string, std::string>>{{"province", "295"}, {"root", "RUS"}}));
+        }
+        // The name went to the reader and was freed; the file, the lexer and the
+        // reader are destroyed (flags 0: our memory), the root is kept.
+        CHECK((g_reader_names == std::vector<std::string>{"map_modes/cores.txt"}));
+        // The file holds the text and a line break after it, so a keyword that
+        // ends the text (ROOT) is read as one.
+        CHECK((g_file_texts == std::vector<std::string>{"province = 295\nroot = RUS\n"}));
+        CHECK(g_root_ctors == roots + 1 && g_root_dtors == root_dtors && g_reader_dtors == readers + 1 &&
+              g_file_dtors == files + 1 && g_lexer_dtors == lexers + 1 && g_string_frees == frees + 1);
+        CHECK((g_trigger_dtor_flags == std::vector<unsigned>{0, 0}));
+        // A source left out names the caller in the reader's lines.
+        AnvilScriptTrigger* empty = nullptr;
+        CHECK(triggers->compile(reader_only, "", nullptr, &empty) == ANVIL_OK && empty != nullptr);
+        CHECK(g_reader_names.size() == 2 && g_reader_names[1] == "stats");
+        triggers->release(reader_only, t);
+        triggers->release(reader_only, empty);
+        CHECK(g_root_dtors == root_dtors + 2 && g_roots.count(root) == 0);
+        CHECK((g_trigger_dtor_flags == std::vector<unsigned>{0, 0, 0, 0, 0, 0}));
+        triggers->release(reader_only, nullptr);
+    });
+
+    run("triggers: any plugin evaluates on a province or a country, with ROOT the scope or a country", [&] {
+        AnvilScriptTrigger* core = nullptr;
+        AnvilScriptTrigger* country = nullptr;
+        CHECK(triggers->compile(reader_only, "province = 295 root = RUS", nullptr, &core) == ANVIL_OK);
+        CHECK(triggers->compile(reader_only, "tag = RUS root = RUS", nullptr, &country) == ANVIL_OK);
+        g_scopes.clear();
+        const int dtors = g_scope_dtors, subscopes = g_subscopes, scripted = g_scripted_ctors;
+        // A province with ROOT a country: ROOT's scope, then the game's sub-scope
+        // of it with the province, as the game's highlight makes them.
+        CHECK(evaluate_on(reader_only, core, 295, "", "RUS") == 1);
+        CHECK(g_scopes.size() == 1 && g_subscopes == subscopes + 1 && g_scope_dtors == dtors + 2);
+        if (g_scopes.size() == 1) CHECK(g_scopes[0].tag == "RUS" && g_scopes[0].province == 0 && g_scopes[0].seed == 0);
+        CHECK(evaluate_on(reader_only, core, 296, "", "RUS") == 0);
+        CHECK(evaluate_on(reader_only, core, 295, "", "SWE") == 0);
+        // The province as its own ROOT: one scope, no country.
+        g_scopes.clear();
+        CHECK(evaluate_on(reader_only, core, 295, "", "") == 0 && g_subscopes == subscopes + 3);
+        CHECK(g_scopes.size() == 1 && g_scopes[0].tag.empty() && g_scopes[0].province == 295);
+        // A country, its own ROOT or another's.
+        CHECK(evaluate_on(reader_only, country, 0, "RUS", "") == 1);
+        CHECK(evaluate_on(reader_only, country, 0, "SWE", "") == 0);
+        CHECK(evaluate_on(reader_only, country, 0, "RUS", "SWE") == 0);
+        CHECK(evaluate_on(reader_only, country, 0, "RUS", "RUS") == 1);
+        // Never a run: no scripted effect, no effect of a plugin.
+        CHECK(g_scripted_ctors == scripted);
+        triggers->release(reader_only, core);
+        triggers->release(reader_only, country);
+    });
+
+    run("triggers: evaluate checks the trigger's owner, the world and the scope, in the header's order", [&] {
+        AnvilScriptTrigger* t = nullptr;
+        CHECK(triggers->compile(reader_only, "province = 1", nullptr, &t) == ANVIL_OK);
+        const AnvilScriptTriggerScope s = trigger_scope(1, "", "");
+        std::uint32_t answer = 7;
+        CHECK(triggers->evaluate(reader_only, nullptr, &s, &answer) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(triggers->evaluate(reader_only, t, nullptr, &answer) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(triggers->evaluate(reader_only, t, &s, nullptr) == ANVIL_ERROR_INVALID_ARGUMENT);
+        AnvilScriptTriggerScope small = s;
+        small.size = offsetof(AnvilScriptTriggerScope, root);
+        CHECK(triggers->evaluate(reader_only, t, &small, &answer) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(evaluate_on(chisel, t, 1, "", "") == -ANVIL_ERROR_INVALID_ARGUMENT);  // not chisel's
+        // Where anvil-game.world does not answer (0), and off the main thread.
+        g_province_limit = 0;
+        CHECK(evaluate_on(reader_only, t, 1, "", "") == -ANVIL_ERROR_WRONG_PHASE);
+        CHECK(evaluate_on(reader_only, t, 0, "", "") == -ANVIL_ERROR_WRONG_PHASE);  // the phase before the scope
+        g_province_limit = 5000;
+        g_off_main_thread = true;
+        CHECK(evaluate_on(reader_only, t, 1, "", "") == -ANVIL_ERROR_WRONG_PHASE);
+        g_off_main_thread = false;
+        CHECK(evaluate_on(reader_only, t, 0, "", "") == -ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(evaluate_on(reader_only, t, 1, "RUS", "") == -ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(evaluate_on(reader_only, t, 0, "rus", "") == -ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(evaluate_on(reader_only, t, 5000, "", "") == -ANVIL_ERROR_NOT_FOUND);
+        CHECK(evaluate_on(reader_only, t, 0, "FRA", "") == -ANVIL_ERROR_NOT_FOUND);
+        CHECK(evaluate_on(reader_only, t, 1, "", "FRA") == -ANVIL_ERROR_NOT_FOUND);
+        CHECK(evaluate_on(reader_only, t, 1, "", "") == 1);
+        // Another plugin's release does nothing; the owner's ends it.
+        triggers->release(chisel, t);
+        CHECK(evaluate_on(reader_only, t, 1, "", "") == 1);
+        triggers->release(reader_only, t);
+        CHECK(evaluate_on(reader_only, t, 1, "", "") == -ANVIL_ERROR_INVALID_ARGUMENT);
+        // A session's evaluations, in one line at its end.
+        session(ANVIL_GAME_SESSION_ENDED, 0);
+        CHECK(starts_with("anvil-script: triggers in session 1: "));
+    });
+
+    run("triggers: a fault the game's reader reports, or a trigger the game refuses, is refused with its source", [&] {
+        const std::size_t live = g_roots.size();
+        const int roots = g_root_ctors, root_dtors = g_root_dtors;
+        AnvilScriptTrigger* t = nullptr;
+        CHECK(triggers->compile(reader_only, "province 295", "map_modes/broken.txt", &t) ==
+                  ANVIL_ERROR_INVALID_ARGUMENT &&
+              t == nullptr);
+        CHECK(contains(log, "anvil-script: stats: trigger map_modes/broken.txt refused: the game's reader reported a "
+                            "fault in the text; its lines are in error.log (at most 20 such lines)"));
+        CHECK(triggers->compile(reader_only, "refuse = yes", "x.txt", &t) == ANVIL_ERROR_INVALID_ARGUMENT);
+        CHECK(contains(log, "anvil-script: stats: trigger x.txt refused: the game refused the trigger it read (at most "
+                            "20 such lines)"));
+        CHECK(g_roots.size() == live && g_root_ctors == roots + 2 && g_root_dtors == root_dtors + 2);
+    });
+
+    run("triggers: a plugin holds at most 1024 compiled triggers; a release frees a place", [&] {
+        std::vector<AnvilScriptTrigger*> held;
+        AnvilScriptTrigger* t = nullptr;
+        for (int i = 0; i < 1024; ++i) {
+            t = nullptr;
+            if (triggers->compile(chisel, "province = 1", nullptr, &t) != ANVIL_OK) break;
+            held.push_back(t);
+        }
+        CHECK(held.size() == 1024);
+        CHECK(triggers->compile(chisel, "province = 1", nullptr, &t) == ANVIL_ERROR_LIMIT);
+        CHECK(triggers->compile(reader_only, "province = 1", nullptr, &t) == ANVIL_OK);  // another plugin's own
+        triggers->release(reader_only, t);
+        triggers->release(chisel, held.back());
+        held.pop_back();
+        CHECK(triggers->compile(chisel, "province = 1", nullptr, &t) == ANVIL_OK);
+        held.push_back(t);
+        for (AnvilScriptTrigger* h : held) triggers->release(chisel, h);
+        CHECK(g_roots.empty());
+    });
+
+    run("triggers: on a build whose root trigger this plugin does not know, compile answers UNSUPPORTED", [&] {
+        image.put_pointer(FakeEu4::kRootVtable + 8 * 6, image.address(0x5ED200));
+        CHECK(host.publish(&game_plugin, "anvil-game.ready", nullptr) == ANVIL_OK);
+        CHECK(contains(log, "anvil-script: the root trigger's vtable is not the one this plugin knows: "
+                            "anvil-script.triggers answers ANVIL_ERROR_UNSUPPORTED"));
+        AnvilScriptTrigger* t = nullptr;
+        CHECK(triggers->compile(reader_only, "province = 1", nullptr, &t) == ANVIL_ERROR_UNSUPPORTED && t == nullptr);
+        image.put_pointer(FakeEu4::kRootVtable + 8 * 6, image.address(0xB98200));
+        CHECK(host.publish(&game_plugin, "anvil-game.ready", nullptr) == ANVIL_OK);
+        CHECK(triggers->compile(reader_only, "province = 1", nullptr, &t) == ANVIL_OK);
+        triggers->release(reader_only, t);
     });
 
     run("script plugin: the description slot frees the prefix through the base and builds the game's string", [&] {

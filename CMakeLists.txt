@@ -715,7 +715,7 @@ if(ANVIL_BUILD_TESTS)
     # (tests/script_tests.cpp).
     add_executable(anvil_script_tests tests/script_tests.cpp plugins/anvil-script/src/registry.cpp
         plugins/anvil-script/src/day_end.cpp plugins/anvil-script/src/dlc_gate.cpp
-        plugins/anvil-script/src/scripted.cpp)
+        plugins/anvil-script/src/scripted.cpp plugins/anvil-script/src/triggers.cpp)
     target_include_directories(anvil_script_tests PRIVATE src/control)
     target_link_libraries(anvil_script_tests PRIVATE anvil_loader)
     add_dependencies(anvil_script_tests anvil_script)

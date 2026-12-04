@@ -390,3 +390,127 @@ note = "reads past a block value: when the value's token is an opening brace, ta
 build."eu4-1.37.5-steam-win64" = { rva = 0x170A4E0 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0x16F4100 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0x16F4100 }
+
+# --- game triggers on a scope (docs/adr/0020-game-triggers.md) ---
+# What the game does when it reads an event's trigger = { } from a file, with a
+# file in memory in place of the one on disk: the file, the text lexer, the
+# reader and the root trigger, the block reader (effect_read_block) and the
+# validation; then the evaluation on a scope the game's constructors make, a
+# sub-scope of a country's scope for a province with that country as ROOT, as the
+# game's interface does when it highlights a decision's provinces (Steam
+# 0xE1ADE0).
+
+[symbol.trigger_root_ctor]
+sha256 = "16E208F3B1872D172C07B5425E2CBA557D9D011CA74EBD4B12207E5915FFE00B"
+size = 56
+any = [10, 11, 12, 13, 17, 18, 19, 20, 27, 28, 29, 30]
+memory = "code"
+signature = "void* (void* trigger)"
+values.persistent = { at = 34, size = 1, is = 0x38 }
+values.last = { at = 48, size = 1, is = 0x70 }
+note = "the constructor of the root trigger an event, a mission or a subject type holds (an AND block): the trigger base, its vtable (slot 0 the deleting destructor, slot 6 the evaluation, slot 13 the validation), the readable part at +0x38 with its own vtable (slot 3 the block reader), no optimised copy (+0x68, +0x70, its last field)"
+build."eu4-1.37.5-steam-win64" = { rva = 0x8B0F0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x8B120 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x8B120 }
+
+[symbol.trigger_root_validate]
+sha256 = "3E61F95C7533F36408430866AC393BAE1018C468648036E7CA2C8EEF63EE7934"
+size = 82
+memory = "code"
+signature = "bool (void* trigger)"
+note = "the root trigger's validation after reading, slot 13 of its vtable: what the game runs on a root trigger it has read; false for a trigger it refuses"
+build."eu4-1.37.5-steam-win64" = { rva = 0xB98A50 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xB97200 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xB97200 }
+
+[symbol.and_trigger_evaluate]
+sha256 = "A6FB7DEFD6632D4E37454EFA400C335E387B5587464D050D0D2DAB242975E445"
+size = 19
+memory = "code"
+signature = "bool (void* trigger, void* scope)"
+note = "the evaluation of an AND block, slot 6 of the root trigger's vtable: its children in order, false at the first false"
+build."eu4-1.37.5-steam-win64" = { rva = 0xB98200 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0xB969B0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0xB969B0 }
+
+[symbol.memory_file_ctor]
+sha256 = "2EB4EE787B398C57892A54DB94768FF92A1722C96611D6AFBEFAEF30AB85C1CE"
+size = 63
+any = [40, 41, 42, 43, 47, 48, 49, 50]
+memory = "code"
+signature = "void* (void* file, const void* data, int size, int type, int mode, bool own)"
+note = "the game's file over bytes in memory (file, data, size, type: 1 text, mode: 0 read, own: whether it frees the data); slot 0 of its vtable is the deleting destructor"
+build."eu4-1.37.5-steam-win64" = { rva = 0x171EB30 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x17087B0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x17087B0 }
+
+[symbol.text_lexer_ctor]
+sha256 = "90E1D9BE7FACA6C5879B7E347A529DE795074D30BB267F96C46E5A91F178D974"
+size = 33
+any = [10, 11, 12, 13, 17, 18, 19, 20]
+memory = "code"
+signature = "void* (void* lexer, void* file, bool own_file)"
+note = "the game's text lexer over a file (lexer, file, whether it deletes the file): 0x220 bytes where the game allocates one, slot 0 of its vtable the deleting destructor"
+build."eu4-1.37.5-steam-win64" = { rva = 0x170DED0 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x16F7AF0 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x16F7AF0 }
+
+[symbol.reader_ctor]
+sha256 = "93DD4067BC02A9DF0E2862C51A7737BC2590BFB5307B7E550F3186A7E6D3FBA9"
+size = 254
+any = [38, 39, 40, 41, 86, 87, 88, 89, 119, 120, 121, 122, 152, 153, 154, 155, 222, 223, 224, 225]
+memory = "code"
+signature = "void* (void* reader, void* lexer, const void* name, bool own_lexer)"
+values.fault = { at = 65, size = 1, is = 0x20 }
+values.lexer = { at = 69, size = 1, is = 0x28 }
+values.own_lexer = { at = 250, size = 4, is = 0x680 }
+note = "the game's script reader over a lexer (reader, lexer, the name its error lines give, whether it deletes the lexer): the fault flag (+0x20) cleared, the lexer at +0x28, the flag at +0x680; its lists follow it"
+build."eu4-1.37.5-steam-win64" = { rva = 0x1709570 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x16F3190 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x16F3190 }
+
+[symbol.reader_dtor]
+sha256 = "D1EBA9961F2891D442BA503384095E6C5617B03DCE41D803DD77D2E20431ED21"
+size = 97
+any = [16, 17, 18, 19, 55, 56, 57, 58, 67, 68, 69, 70, 79, 80, 81, 82, 93, 94, 95, 96]
+memory = "code"
+signature = "void (void* reader)"
+values.own_lexer = { at = 8, size = 4, is = 0x680 }
+note = "the script reader's destructor: deletes the lexer only when the flag at +0x680 is set, then frees its own lists and name"
+build."eu4-1.37.5-steam-win64" = { rva = 0x1709950 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x16F3570 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x16F3570 }
+
+[symbol.reader_fault_site]
+sha256 = "B05CAFB91D23CAF00D10DFBD1FFD2E34AEF3649D1C1142F92D31C42E36E224E2"
+size = 4
+memory = "code"
+values.fault = { at = 2, size = 1, is = 0x20 }
+note = "+0x1C9 in the reader's report of an unexpected token: sets the fault flag at +0x20 of the reader"
+build."eu4-1.37.5-steam-win64" = { rva = 0x170A029 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x16F3C49 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x16F3C49 }
+
+[symbol.subscope_ctor]
+sha256 = "7F478BAD3BB8421D3D89D234E10E4370965E87FFD340CC08D08AEF95F5D71478"
+size = 70
+any = [36, 37, 38, 39]
+memory = "code"
+signature = "void* (void* scope, int type, void* parent)"
+values.province = { at = 56, size = 1, is = 0x28 }
+values.tag = { at = 60, size = 1, is = 0x2C }
+note = "the script scope's constructor from a parent (scope, type 0, parent): ROOT, FROM and the seed from the parent, the parent as the previous scope, no province (+0x28) and the tag --- (+0x2C); not kept by the parent"
+build."eu4-1.37.5-steam-win64" = { rva = 0x6F7140 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x6F6430 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x6F6430 }
+
+[symbol.string_free]
+sha256 = "C31C6988721EA9F9597B58254E0442FDEB11B275D82E7F75539DD4325F955C1C"
+size = 94
+any = [59, 60, 61, 62, 89, 90, 91, 92]
+memory = "code"
+signature = "void (void* string)"
+note = "frees a game string's memory (the heap block when its capacity at +0x18 is 16 or more) and leaves it empty"
+build."eu4-1.37.5-steam-win64" = { rva = 0x95660 }
+build."eu4-1.37.5.2-gog-win64" = { rva = 0x95690 }
+build."eu4-1.37.5.0-gog-win64" = { rva = 0x95690 }

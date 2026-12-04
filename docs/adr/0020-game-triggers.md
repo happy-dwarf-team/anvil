@@ -1,6 +1,6 @@
 # Game triggers on a scope: a plugin asks the game's script a question
 
-Status: **accepted** (2026-12-03). Not built yet: `anvil-script.triggers` and the `trigger` test of map mode files follow in changes of their own.
+Status: **accepted** (2026-12-03). `anvil-script.triggers` is built in 1.29 ([script-triggers-v1](../spec/script-triggers-v1.md)); the `trigger` test of map mode files follows in a change of its own.
 
 Anvil reaches the game's script in three ways today, and none of them asks the game a question. A mod's script calls a plugin through an effect key ([ADR 0008](0008-plugin-script-effects.md)) and asks whether a plugin acts with `has_dlc = "anvil:<id>"` ([has-dlc-v1](../spec/has-dlc-v1.md)); a gameplay plugin changes the world with a mod's scripted effect ([ADR 0018](0018-scripted-effect-runs.md)). anvil-map's files have a rule language of their own ([map-mode-files-v1](../spec/map-mode-files-v1.md)), whose 26 tests each read one thing through `anvil-game.world`. A condition that is one line of script for a modder, such as "a core of the player's country that another country holds", is a plugin of 150 lines: `examples/player-cores` is compiled code because its rule cannot be written in a map mode file. This ADR decides how a plugin evaluates one of the game's triggers on a province or a country: how the trigger is given, on which scopes, where and when, at what cost, what it must never do, what it means in ironman and multiplayer, and how the map mode files' language and `has_dlc` stand next to it.
 
@@ -15,7 +15,7 @@ How to read the evidence. **[code]**: read in this repository. **[static]**: the
 5. **Compile on the main thread from `anvil-game.ready` on; evaluate wherever `anvil-game.world` answers.** That is after an outer frame and inside `anvil-script`'s Day end, `execute` and `describe` ([ADR 0017](0017-world-window.md)), on the main thread, in a session. Elsewhere `evaluate` answers `ANVIL_ERROR_WRONG_PHASE`, and while a save loads too.
 6. **Any plugin may ask.** A question changes nothing, so there is no gameplay gate: `affects_gameplay = false` evaluates as a gameplay plugin does, in ironman and in multiplayer, as it reads `anvil-game.world`.
 7. **It never changes the game's state and never moves the game's random draw counter.** The service evaluates; it writes nothing of the world, posts nothing and draws nothing. The build's game test checks it (below).
-8. **A text the game's reader finds a fault in is refused.** The reader writes its lines to `error.log` with the source name the caller gives, and `compile` answers `ANVIL_ERROR_INVALID_ARGUMENT` with no trigger. A trigger that compiled evaluates as the game's own would.
+8. **A text the game's reader finds a fault in is refused.** The reader writes its lines to `error.log`, `anvil.log` names the text by the source name the caller gives, and `compile` answers `ANVIL_ERROR_INVALID_ARGUMENT` with no trigger. (Amended after the game test: the reader's lines name no file, so the source name is in `anvil.log` only.) A trigger that compiled evaluates as the game's own would.
 9. **A compiled trigger is the caller's until it releases it**, 1024 of them per plugin; a text is at most 16 KiB. The game's objects live in the service's memory and go through their own destructors.
 10. **Map mode files gain one test, `trigger`, and keep the other 26.** The rule `trigger = { ... }` is compiled when anvil-map reads the file and evaluated on each province with the local player's country as ROOT. Files that mods ship today keep working unchanged.
 
@@ -86,7 +86,7 @@ ADR 0018 chose a mod's scripted effect by name over script text from the plugin,
 
 ## Consequences
 
-- `include/anvil/anvil_script.h` gains the service, `AnvilScriptTrigger` (opaque) and `AnvilScriptScope`; `anvil-sdk` gets its Rust wrapper and `anvil.hpp` a C++ one (CONTRIBUTING, Rust parity). `docs/spec/script-triggers-v1.md` specifies it.
+- `include/anvil/anvil_script.h` gains the service, `AnvilScriptTrigger` (opaque) and `AnvilScriptTriggerScope` (the effects' `AnvilScriptScope` has neither a size nor ROOT, and stays as it is); `anvil-sdk` gets its Rust wrapper (CONTRIBUTING, Rust parity), and C++ takes the table through `Host::service_table`, as for every service. `docs/spec/script-triggers-v1.md` specifies it.
 - `anvil-script` declares the symbols above per build; a build without them has no `anvil-script.triggers`, and the other services and `has_dlc` still load.
 - `anvil-game` does not change: `anvil-script` asks `anvil-game.game` and `anvil-game.world` through their public tables, and without them `compile` and `evaluate` answer `ANVIL_ERROR_UNSUPPORTED`.
 - `docs/spec/map-mode-files-v1.md` gains `trigger`; its scope sentence "no scripted triggers" changes; `examples/player-cores` gets a map mode file that says its rule in five lines, and the compiled plugin stays as the example of `anvil-map.modes` for plugin authors.
