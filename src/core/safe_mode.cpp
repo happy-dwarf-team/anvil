@@ -30,7 +30,7 @@ constexpr std::array<StageName, 6> kStages{{
     {StartStage::in_game, "in_game", "a game running"},
 }};
 
-constexpr std::array<const char*, 5> kEnds{"running", "clean", "crash", "outside", "unknown"};
+constexpr std::array<const char*, 6> kEnds{"running", "clean", "crash", "outside", "unknown", "session_end"};
 constexpr std::array<const char*, 3> kSafes{"none", "plugins_off", "all_off"};
 
 template <typename E, size_t N>
@@ -218,9 +218,11 @@ StartVerdict judge_start(const JournalEntry& entry, const CrashSummary* report) 
         return at < StartStage::in_game ? StartVerdict::failed : StartVerdict::passed;
     }
     case StartEnd::unknown:
+    case StartEnd::outside:
+        // Killed, or hung and then killed: the two look the same (ADR 0022, A1).
         return entry.stage < StartStage::menu ? StartVerdict::failed : StartVerdict::passed;
     case StartEnd::clean:
-    case StartEnd::outside:
+    case StartEnd::session_end:
         return entry.stage < StartStage::menu ? StartVerdict::neutral : StartVerdict::passed;
     }
     return StartVerdict::neutral;

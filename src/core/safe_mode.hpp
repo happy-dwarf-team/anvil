@@ -24,11 +24,12 @@ namespace anvil {
 // whole each time, through a flushed temporary file that replaces it.
 //
 // A start failed when it crashed before a game was running (a crash report,
-// or a fatal-looking exception right before its exit), or ended unseen before
-// the main menu (killed, hung, or a crash no report caught). A start the
-// player closed, or one ended from outside, before the main menu neither
-// counts nor resets the count; a start that reached the main menu without
-// failing resets it. After kSafeModeAfter failed starts in a row:
+// or a fatal-looking exception right before its exit), or ended before the
+// main menu without its own exit: ended from outside (killed), or unseen
+// (hung, or a crash no report caught). A start the player closed, or one that
+// ended with the Windows session, before the main menu neither counts nor
+// resets the count; a start that reached the main menu without failing resets
+// it. After kSafeModeAfter failed starts in a row:
 //
 //  - when a crash of those starts was in a plugin's own code or change, only
 //    those plugins are left out (a safe start with plugins off);
@@ -50,11 +51,12 @@ enum class StartStage : uint8_t {
 };
 // How a start ended.
 enum class StartEnd : uint8_t {
-    running,  // not yet: the process runs, or ended unseen until the next start looked
-    clean,    // the process exited without a crash
-    crash,    // a crash report, or a fatal-looking exception right before the exit
-    outside,  // ended from outside the process (Task Manager, a launcher), without a crash
-    unknown,  // ended unseen: no exit, no report
+    running,      // not yet: the process runs, or ended unseen until the next start looked
+    clean,        // the process exited without a crash
+    crash,        // a crash report, or a fatal-looking exception right before the exit
+    outside,      // ended from outside the process (Task Manager, a launcher), without a crash
+    unknown,      // ended unseen: no exit, no report
+    session_end,  // ended from outside as Windows ended the session (shut down, restart, sign out)
 };
 // How a start was made safe.
 enum class SafeStart : uint8_t {

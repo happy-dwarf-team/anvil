@@ -488,6 +488,8 @@ int child(const std::string& mode, const fs::path& dir) {
     }
     // Ended from outside: no exit of its own, no crash.
     if (mode == "killed") TerminateProcess(GetCurrentProcess(), 1);
+    // The same with an exception's code as the exit code (STATUS_CONTROL_C_EXIT).
+    if (mode == "killed-code") TerminateProcess(GetCurrentProcess(), 0xC000013A);
     // Anvil's exit began but could not write the end (the journal's lock was held).
     if (mode == "exit-unwritten") {
         crash::set_exit(false);
@@ -1524,14 +1526,25 @@ int main(int argc, char** argv) {
             CHECK(r.unfinished == 0 && r.safe() == SafeStart::none);  // counting starts again after safe mode
         }
 
-        // Closed by the player or ended from outside before the menu: neither
-        // counted nor a reset. Reaching the menu resets.
+        // Closed by the player, or ended with the Windows session, before the
+        // menu: neither counted nor a reset. Ended from outside before the
+        // menu (killed, or hung and killed): counted. Reaching the menu resets.
         fresh();
         journal("start 1-A stage early_plugins end unknown safe none\nstart 1-B stage main_plugins end clean safe none\n"
-                "start 1-C stage loader end outside safe none\n");
+                "start 1-C stage main_plugins end session_end safe none\n");
         CHECK(read_start_record(dir).unfinished == 1);
+        journal("start 1-A stage early_plugins end outside safe none\nstart 1-B stage main_plugins end clean safe none\n"
+                "start 1-C stage loader end outside safe none\n");
+        const StartRecord killed_twice = read_start_record(dir);
+        CHECK(killed_twice.unfinished == 2 && killed_twice.safe_mode && killed_twice.crashes.empty());
         journal("start 1-A stage early_plugins end unknown safe none\nstart 1-B stage menu end unknown safe none\n");
         CHECK(read_start_record(dir).unfinished == 0);
+        journal("start 1-A stage early_plugins end outside safe none\nstart 1-B stage menu end outside safe none\n"
+                "start 1-C stage loading end session_end safe none\n");
+        CHECK(read_start_record(dir).unfinished == 0);
+        const std::vector<JournalEntry> ends = parse_journal("start 1-D stage loader end session_end safe none\n");
+        CHECK(ends.size() == 1 && ends[0].end == StartEnd::session_end &&
+              contains(journal_text(ends), "\nstart 1-D stage loader end session_end safe none\n"));
 
         // A crash while a game loads counts; one in a running game does not.
         // Two in a plugin's code leave that plugin out first.
@@ -1862,7 +1875,8 @@ int main(int argc, char** argv) {
         SetEnvironmentVariableW(L"ANVIL_TEST_HELPER_DUMP_MS", dump_ms);
         SetEnvironmentVariableW(L"ANVIL_CRASH_TEST_NO_ANSWER", no_answer ? L"1" : nullptr);
         ChildResult r = run_child(mode, dir);
-        for (const wchar_t* name : {L"ANVIL_TEST_CRASH_HELPER", L"ANVIL_TEST_HELPER_DUMP_MS", L"ANVIL_CRASH_TEST_NO_ANSWER"}) {
+        for (const wchar_t* name : {L"ANVIL_TEST_CRASH_HELPER", L"ANVIL_TEST_HELPER_DUMP_MS", L"ANVIL_CRASH_TEST_NO_ANSWER",
+                                    L"ANVIL_CRASH_TEST_SESSION_ENDING"}) {
             SetEnvironmentVariableW(name, nullptr);
         }
         return r;
@@ -1924,6 +1938,23 @@ int main(int argc, char** argv) {
         CHECK(unwritten.exit == 0 && unwritten.helper);
         CHECK(contains(unwritten.journal, " stage loader end clean safe none\n"));
         explain(unwritten);
+        // An exception's code as the exit code is a crash's, unless Windows
+        // was ending the session: then the end is the session's, whatever the code.
+        const ChildResult code = with_helper("killed-code", root / "helper-code");
+        CHECK(code.exit == 0xC000013A && code.helper && code.json.empty());
+        CHECK(contains(code.journal, " stage loader end crash safe none\n"));
+        explain(code);
+        for (const char* mode : {"killed", "killed-code"}) {
+            SetEnvironmentVariableW(L"ANVIL_CRASH_TEST_SESSION_ENDING", L"1");
+            const ChildResult session = with_helper(mode, root / (std::string("helper-session-") + mode));
+            CHECK(session.helper && session.json.empty());
+            CHECK(contains(session.journal, " stage loader end session_end safe none\n"));
+            explain(session);
+        }
+        SetEnvironmentVariableW(L"ANVIL_CRASH_TEST_SESSION_ENDING", L"1");
+        const ChildResult closing = with_helper("exit-unwritten", root / "helper-session-exit");
+        CHECK(closing.exit == 0 && contains(closing.journal, " stage loader end clean safe none\n"));
+        explain(closing);
         // Without the helper process an end from outside stays unseen.
         const ChildResult alone = run_child("killed", root / "no-helper-killed");
         CHECK(alone.exit == 1 && !alone.helper);

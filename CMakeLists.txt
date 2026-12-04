@@ -211,7 +211,7 @@ set_target_properties(version_dll PROPERTIES OUTPUT_NAME version)
 # capture starts it, it writes the minidump from outside the game and records
 # in the start journal how the game ended. In anvil/, next to anvil.toml.
 add_executable(anvil_crash WIN32 src/core/crash_helper_main.cpp)
-target_link_libraries(anvil_crash PRIVATE anvil_core shell32)
+target_link_libraries(anvil_crash PRIVATE anvil_core shell32 user32)
 set_target_properties(anvil_crash PROPERTIES OUTPUT_NAME anvil-crash)
 
 # anvil.exe = the command-line tool for plugin authors (design §16). Its

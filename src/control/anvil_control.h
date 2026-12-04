@@ -23,8 +23,8 @@
  *
  * A struct the caller passes for the core to fill starts with `size`: the
  * caller sets it to sizeof that struct as the header it was built with
- * declares it, and the core writes no further (AnvilControlCrash and
- * AnvilControlResult have not grown and are written whole). A call fills
+ * declares it, and the core writes no further (AnvilControlResult has not
+ * grown and is written whole). A call fills
  * nothing, and returns 0 where it returns a number, when `size` is smaller
  * than the field itself, 0 included. (v1's status and setting_info took 0 as
  * the size in the core's own header, for callers from before 1.23, and so
@@ -405,6 +405,13 @@ typedef struct AnvilControlCrash {
     /* Written since the last start that showed it: notify. The first call of
      * previous_crash in a process marks the report as shown for later starts. */
     int is_new;
+
+    /* --- appended in 1.29; check size before reading --- */
+    /* Written by one of the failed starts this start counted (the start
+     * journal, design §10): a safe start may name it as the crash before it.
+     * 0 for an older report, as after starts that failed without a report
+     * (ended before the main menu). */
+    int of_failed_starts;
 } AnvilControlCrash;
 
 /* A plugin's settings profile (appended in 1.28, ADR 0015). Strings are
@@ -594,7 +601,8 @@ typedef struct AnvilControlService {
     int (*setting_warning)(const char *plugin_id, uint32_t index, AnvilControlSink sink, void *context);
 
     /* --- crashes and the log --- */
-    /* The newest crash report written before this start; 0 when none. */
+    /* The newest crash report written before this start, as far as `size`
+     * says; 0 when none. */
     int (*previous_crash)(AnvilControlCrash *out);
     /* The last lines of anvil.log (at most max_lines, at most 64 KB), one
      * call of the sink with the whole text. Returns the number of lines. */

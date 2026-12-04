@@ -234,11 +234,12 @@ int svc_setting_warning(const char* plugin_id, uint32_t index, AnvilControlSink 
 }
 
 int svc_previous_crash(AnvilControlCrash* out) {
-    if (g_control == nullptr || out == nullptr) return 0;
-    const AnvilControlCrash* crash = g_control->previous_crash();
-    if (crash == nullptr) return 0;
-    *out = *crash;
-    return 1;
+    return fill_sized(out, [](AnvilControlCrash& full) {
+        const AnvilControlCrash* crash = g_control->previous_crash();
+        if (crash == nullptr) return false;
+        full = *crash;
+        return true;
+    });
 }
 
 uint32_t svc_log_tail(uint32_t max_lines, AnvilControlSink sink, void* context) {
@@ -928,6 +929,7 @@ const AnvilControlCrash* Control::previous_crash() {
     v.path = cache->path.c_str();
     v.before_game_ready = cache->summary.before_game_ready ? 1 : 0;
     v.is_new = is_new ? 1 : 0;
+    v.of_failed_starts = sources_.previous_crash_of_failed_starts ? 1 : 0;
     crash_ = std::move(cache);
     return &crash_->view;
 }

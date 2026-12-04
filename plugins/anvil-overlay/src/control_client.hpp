@@ -141,6 +141,7 @@ struct CrashInfo {
     std::wstring path;
     bool before_game_ready = false;
     bool is_new = false;
+    bool of_failed_starts = false;  // written by a failed start this start counted
 };
 
 class ControlClient {
