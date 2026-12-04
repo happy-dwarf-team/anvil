@@ -66,6 +66,8 @@ AnvilResult check_call(CommandBackend& b, const AnvilPlugin* self, const AnvilGa
         if (naval_region(c->explore)) {
             if (c->size < kRegionSize) return ANVIL_ERROR_INVALID_ARGUMENT;
             if (!b.regions_declared()) return ANVIL_ERROR_NOT_DECLARED;
+        } else if (c->explore == ANVIL_GAME_EXPLORE_STOP) {
+            if (!b.stop_declared()) return ANVIL_ERROR_NOT_DECLARED;
         } else if (c->explore != ANVIL_GAME_EXPLORE_STOP && c->explore != ANVIL_GAME_EXPLORE_LAND &&
                    c->explore != ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE) {
             return ANVIL_ERROR_INVALID_ARGUMENT;
@@ -298,6 +300,23 @@ AnvilResult CommandPoster::post(CommandBackend& b, const AnvilPlugin* self, cons
         break;
     case ANVIL_GAME_COMMAND_EXPLORE:
         for (const CommandUnit* u : drills) {
+            if (c.explore == ANVIL_GAME_EXPLORE_STOP) {
+                // The stop-mission command, asked first as a move is: the game
+                // refuses it for a fleet whose exploration cannot be cancelled.
+                void* made = b.make_stop(*u);
+                if (made == nullptr) {
+                    memory = false;
+                    break;
+                }
+                if (!b.valid(made)) {
+                    ++used_;
+                    b.destroy(made);
+                    ++result.refused;
+                    continue;
+                }
+                send(made);
+                continue;
+            }
             // The land button's target is the army's province, the dialog's
             // sea and coast entries' the region; the others take none.
             const std::int32_t target = c.explore == ANVIL_GAME_EXPLORE_LAND ? u->location

@@ -2472,6 +2472,11 @@ struct CommandsLayout {
     sym::Types::explore_command::Pointer explore = nullptr;
     std::uint32_t explore_size = 0;
     std::uint8_t explore_reason = 0;
+    // EXPLORE STOP: the stop-mission command, built as the panels' Cancel builds it.
+    sym::Types::stop_mission_command::Pointer stop = nullptr;
+    std::uint32_t stop_unit = 0;    // the command: pointer, the unit
+    std::uint32_t stop_id = 0;      // the command: 8 bytes, the unit's id
+    std::uint32_t stop_reason = 0;  // the command: byte, the stop reason
     sym::Types::move_command::Pointer move = nullptr;
     std::uint32_t move_size = 0;
     std::uint32_t move_is_valid = 0;  // the command's vtable: byte offset of IsValid
@@ -2791,6 +2796,17 @@ public:
         return g_commands.explore(command, reinterpret_cast<const void*>(unit.object), g_commands.explore_reason, target,
                                   mission);
     }
+    void* make_stop(const anvil_game::CommandUnit& unit) override {
+        void* command = g_commands.allocate(g_commands.explore_size);
+        if (command == nullptr) return nullptr;
+        auto* bytes = static_cast<std::uint8_t*>(g_commands.stop(command));
+        const std::uintptr_t object = unit.object;
+        std::memcpy(bytes + g_commands.stop_unit, &object, sizeof object);
+        std::memcpy(bytes + g_commands.stop_id, &unit.id, sizeof unit.id);
+        bytes[g_commands.stop_reason] = g_commands.explore_reason;
+        return bytes;
+    }
+    bool stop_declared() override { return g_commands.stop != nullptr; }
     void* make_move(const anvil_game::CommandUnit& unit, std::int32_t province, bool clear_previous) override {
         void* command = g_commands.allocate(g_commands.move_size);
         if (command == nullptr) return nullptr;
@@ -2811,6 +2827,9 @@ public:
                                                      : g_commands.suppress_area(u, a, nullptr, true);
     }
     bool valid(void* command) override {
+        // The slot comes with MOVE's symbol; without it a STOP goes unasked,
+        // and the game asks when it runs the command.
+        if (g_commands.move_is_valid == 0) return true;
         using IsValid = bool (*)(void*);
         const auto* vtable = *static_cast<const IsValid* const*>(command);
         return vtable[g_commands.move_is_valid / sizeof(void*)](command);
@@ -2930,6 +2949,14 @@ void load_commands(anvil::Host& host) {
             c.explore = host.function(sym::explore_command);
             c.explore_size = static_cast<std::uint32_t>(host.value(sym::explore_button, "size"));
             c.explore_reason = static_cast<std::uint8_t>(host.value(sym::explore_land_reason, "reason"));
+            // The stop-mission command is as large as the explore command (0x70).
+            if (host.present(sym::stop_mission_command) &&
+                host.value(sym::stop_mission_command, "agent") + 8 <= c.explore_size) {
+                c.stop = host.function(sym::stop_mission_command);
+                c.stop_unit = static_cast<std::uint32_t>(host.value(sym::stop_mission_command, "unit"));
+                c.stop_id = static_cast<std::uint32_t>(host.value(sym::stop_mission_command, "unit_id"));
+                c.stop_reason = static_cast<std::uint32_t>(host.value(sym::stop_mission_command, "reason"));
+            }
         } else {
             host.warn("the explore button reaches the session another way than the unit panel: no EXPLORE");
         }
@@ -2954,13 +2981,13 @@ void load_commands(anvil::Host& host) {
     host.register_service(ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION, kCommandsService);
     GameCommands probe;
     host.info("service {} v1 to v{}: drill {}, merge {}, split {}, event option {}, speed {}, explore {} (sea and "
-              "coast {}), move {}, areas {}",
+              "coast {}, stop {}), move {}, areas {}",
               ANVIL_GAME_COMMANDS_SERVICE, ANVIL_GAME_COMMANDS_SERVICE_VERSION, c.drill != nullptr ? "yes" : "absent",
               c.merge != nullptr ? "yes" : "absent", c.split != nullptr ? "yes" : "absent",
               c.option_selected != nullptr ? "yes" : "absent", c.speed_up != nullptr ? "yes" : "absent",
               c.explore != nullptr ? "yes" : "absent",
               anvil_game::command_supported(probe, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) ? "yes" : "absent",
-              c.move != nullptr ? "yes" : "absent", c.siege_area != nullptr ? "yes" : "absent");
+              c.stop != nullptr ? "yes" : "absent", c.move != nullptr ? "yes" : "absent", c.siege_area != nullptr ? "yes" : "absent");
 }
 
 // anvil-game.camera: registered only when a build has all of its symbols.

@@ -1283,7 +1283,12 @@ typedef struct AnvilGameWorldService {
  *   - ANVIL_GAME_EXPLORE_CIRCUMNAVIGATE: fleets start a circumnavigation;
  *     fleets on one already count as `skipped`.
  *   - ANVIL_GAME_EXPLORE_STOP: armies and fleets that explore (land, sea or a
- *     circumnavigation) stop; the others count as `skipped`.
+ *     circumnavigation) stop; the others count as `skipped`. Since anvil-game
+ *     1.29.0 it posts the game's stop-mission command, as a panel's Cancel
+ *     does, asked first with its own check: a fleet the game does not let
+ *     abort its exploration where it is counts as `refused`. Before 1.29.0
+ *     it posted the explore command with no mission, which the game drops
+ *     when it runs it: `posted`, and the unit went on exploring.
  *   - ANVIL_GAME_EXPLORE_SEA and ANVIL_GAME_EXPLORE_COAST (anvil-game 1.29.0;
  *     ask with ANVIL_GAME_COMMANDS_SUPPORTS for ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA
  *     and _COAST): fleets explore the sea zones or the coast of `region`, as

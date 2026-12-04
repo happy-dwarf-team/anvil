@@ -441,7 +441,9 @@ impl Commands {
 /// What [`Commands::explore`] asks of the units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Explore {
-    /// Units that explore (land, sea or a circumnavigation) stop.
+    /// Units that explore (land, sea or a circumnavigation) stop; a fleet the
+    /// game does not let abort its exploration where it is counts as
+    /// `refused`. Before anvil-game 1.29.0 the game dropped this command.
     Stop,
     /// Armies explore the land around them.
     Land,
