@@ -113,6 +113,7 @@ OriginCard origin_card(const OriginFacts& o, OriginPlace place) {
     OriginCard c;
     c.which = origin_case(o);
     const bool prompt = place == OriginPlace::Prompt, install = place == OriginPlace::Install;
+    const bool overrule = place == OriginPlace::Overrule;
     const auto code_links = [&] {
         std::vector<Run> links{Run{repository_name(o.repository), o.repository}};
         if (!o.commit.empty()) {
@@ -148,15 +149,19 @@ OriginCard origin_card(const OriginFacts& o, OriginPlace place) {
                           {}}};
             break;
         case OriginCase::Withdrawn:
-            c.icon = Icon::Withdrawn;
+            c.icon = o.withdrawn->harmful ? Icon::Harmful : Icon::Withdrawn;
             c.tone = o.withdrawn->kind == WithdrawalKind::Security ? kBad : kWarn;
-            c.title = withdrawn_title(o.withdrawn->kind);
+            // Withdrawn for malice (ADR 0016 A1): harmful, as a block is.
+            c.title = o.withdrawn->harmful ? tr("Known to be harmful") : withdrawn_title(o.withdrawn->kind);
             c.line = {Run{trf(prompt    ? N_("The Anvil team pulled this version on {0}. We don't recommend approving it.")
                               : install ? N_("The Anvil team pulled this version on {0}. We don't recommend installing it.")
                                         : N_("The Anvil team pulled this version on {0}."),
                               {o.withdrawn->date}),
                           {}}};
             c.reason = o.withdrawn->reason;
+            if (o.withdrawn->harmful && prompt) c.checkbox = tr("I know it's harmful and want to approve it anyway");
+            if (o.withdrawn->harmful && install) c.checkbox = tr("I know it's harmful and want to install it anyway");
+            if (o.withdrawn->harmful && overrule) c.checkbox = tr("I know it's harmful and want to load it anyway");
             break;
         case OriginCase::WithdrawnKept:
             c.icon = Icon::Withdrawn;
@@ -172,6 +177,7 @@ OriginCard origin_card(const OriginFacts& o, OriginPlace place) {
             c.reason = o.blocked->reason;
             if (prompt) c.checkbox = tr("I know it's harmful and want to approve it anyway");
             if (install) c.checkbox = tr("I know it's harmful and want to install it anyway");
+            if (overrule) c.checkbox = tr("I know it's harmful and want to load it anyway");
             break;
         case OriginCase::UpdateNotListed:
             c.icon = Icon::Clock;
@@ -295,12 +301,12 @@ std::string draw_prompt_top(const PluginPrompt& p, bool* ack) {
     return draw_origin_card("origin", p.origin, p.place, ack);
 }
 
-void footer_line() {
+void footer_line(const std::string& text) {
     const float line = ImGui::GetTextLineHeight();
     draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), line, Icon::Pc, ImGui::GetColorU32(kTextWeak));
     const float indent = line + ImGui::GetStyle().ItemInnerSpacing.x * 2;
     ImGui::Indent(indent);
-    weak_wrapped(tr("Plugins run inside the game with full access to your PC."));
+    weak_wrapped(text.empty() ? std::string(tr("Plugins run inside the game with full access to your PC.")) : text);
     ImGui::Unindent(indent);
 }
 
@@ -308,7 +314,7 @@ void draw_prompt_bottom(const PluginPrompt& p) {
     ImGui::Spacing();
     fact_chips(prompt_chips(p));
     ImGui::Spacing();
-    footer_line();
+    footer_line(p.footer);
     if (!p.details.empty() && begin_fold((std::string(tr("Details")) + "###details").c_str())) {
         if (begin_facts("details-facts")) {
             for (const auto& [name, value] : p.details) fact(name.c_str(), value);
@@ -318,10 +324,13 @@ void draw_prompt_bottom(const PluginPrompt& p) {
 }
 
 DialogAnswer prompt_buttons(const PluginPrompt& p, bool ack, bool enabled) {
-    const bool against = advises_against(p.origin);
+    const bool against = advises_against(p.origin) || p.place == OriginPlace::Overrule;
     const bool install = p.place == OriginPlace::Install;
-    const char* action = against ? (install ? tr("Install anyway") : tr("Approve anyway")) : (install ? tr("Install") : tr("Approve"));
-    return dialog_row(tr("Cancel"), action, against ? ActStyle::Danger : ActStyle::Primary, enabled && (!p.origin.blocked || ack));
+    const char* action = p.place == OriginPlace::Overrule ? tr("Load anyway")
+                         : against ? (install ? tr("Install anyway") : tr("Approve anyway"))
+                                   : (install ? tr("Install") : tr("Approve"));
+    return dialog_row(tr("Cancel"), action, against ? ActStyle::Danger : ActStyle::Primary,
+                      enabled && (!known_harmful(p.origin) || ack));
 }
 
 Icon look_icon(LookItem::Why why) {

@@ -102,11 +102,12 @@ struct LoadState {
         NeedsPlugin,        // `missing` does not load; `through` is the path to it
         NotInstalled,       // `missing` is required and not here at all
         CannotLoad,         // `reason` says why
-        WaitsForApproval    // from a mod, not approved
+        WaitsForApproval,   // from a mod, not approved
+        Held                // a hold keeps its hash out (ADR 0016 A2); `reason` says since when
     } why = Why::None;
     std::string missing;               // a plugin id
     std::vector<std::string> through;  // plugin ids from the plugin to `missing`, both excluded
-    std::string reason;                // CannotLoad: the app's words; "" for none
+    std::string reason;                // CannotLoad and Held: the app's words; "" for none
 };
 
 // Where a plugin's bytes come from and what the team's list says about its
@@ -123,6 +124,8 @@ struct Withdrawal {
     WithdrawalKind kind = WithdrawalKind::Other;
     std::string reason;  // the team's English words
     bool kept = false;   // the player chose "Keep using it" (withdrawn-kept.txt)
+    // ADR 0016 A1: a security withdrawal for malice, which holds the hash like a block.
+    bool harmful = false;
 };
 
 struct Blocked {
@@ -157,6 +160,9 @@ OriginCase origin_case(const OriginFacts& origin);
 // The team advises against approving or installing it (withdrawn, or known to
 // be harmful): Cancel is the dialog's primary and the action a danger "… anyway".
 bool advises_against(const OriginFacts& origin);
+// The team marks it harmful (ADR 0016 A1): blocked, or withdrawn for malice. The
+// row and the card say "Known to be harmful", and nothing offers Keep using it.
+bool known_harmful(const OriginFacts& origin);
 // The team stands behind what the plugin declares about itself (plugin.toml's
 // `affects_gameplay` and modules): a version on its list that is not withdrawn,
 // which the review checked (ADR 0016 point 11, "declared truthfully"), or a
@@ -167,6 +173,17 @@ bool team_backs_claims(const OriginFacts& origin);
 std::string repository_name(std::string_view repository);
 // The first 7 characters of a commit, as GitHub shows it.
 std::string short_commit(std::string_view commit);
+
+// A hold in trust.toml on the copy that loads (ADR 0016 A2 and A4): a copy of
+// the team's list that may hold marked its hash harmful, so it does not load
+// unless the player chose Load it anyway in the Manager.
+struct HoldSnap {
+    std::string hash;       // the folder hash it names
+    std::string why;        // "blocked" or "withdrawn"
+    std::string since;      // UTC, "2026-12-07T18:05:11Z"
+    std::string overruled;  // UTC, when the player chose Load it anyway; "" while it holds
+    bool holds() const { return overruled.empty(); }
+};
 
 struct PluginSnap {
     std::string id;
@@ -206,6 +223,9 @@ struct PluginSnap {
     // loads at the next start until the player approves the update (#644
     // point 3). Unset otherwise, and when its hash is the update's.
     std::optional<OriginFacts> approved_source;
+    // A hold names the copy that loads (ADR 0016 A2); its facts are in `source`
+    // (or `approved_source`) even when the copy of the list in hand does not mark it.
+    std::optional<HoldSnap> hold;
 };
 
 // What the team's list warns about in a plugin (#644 points 3-6): the facts of
@@ -282,7 +302,8 @@ struct EntryLine {
         KeptOutOfMultiplayer,
         Withdrawn,        // `withdrawal`: its kind
         WithdrawnKept,    // the player kept it
-        Harmful           // known to be harmful
+        Harmful,          // known to be harmful
+        Held              // known to be harmful, and a hold keeps it out (ADR 0016 A2)
     } kind = Kind::Summary;
     std::string name;
     WithdrawalKind withdrawal = WithdrawalKind::Other;

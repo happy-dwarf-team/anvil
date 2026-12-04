@@ -487,10 +487,10 @@ std::string_view built_in_json() {
 
 bool built_in_is_placeholder() { return !generated::kBuiltInListFromFile; }
 
-Copies::Copies() : freshest_(parsed_built_in()) {}
+Copies::Copies() : freshest_(parsed_built_in()), holding_(freshest_) {}
 
 Copies::Copies(List built_in, std::vector<PublicKey> keys)
-    : freshest_(std::make_shared<const List>(std::move(built_in))), keys_(std::move(keys)) {}
+    : freshest_(std::make_shared<const List>(std::move(built_in))), holding_(freshest_), keys_(std::move(keys)) {}
 
 std::shared_ptr<const List> Copies::freshest() const {
     std::lock_guard lock(mutex_);
@@ -507,7 +507,19 @@ std::shared_ptr<const List> Copies::approving() const {
     return approving_;
 }
 
-ParseResult Copies::offer_fetched(std::string_view json, Consent consent) {
+std::shared_ptr<const List> Copies::holding() const {
+    std::lock_guard lock(mutex_);
+    return holding_;
+}
+
+Copies::Kind Copies::holding_kind() const {
+    std::lock_guard lock(mutex_);
+    return holding_kind_;
+}
+
+ParseResult Copies::offer_fetched(std::string_view json, Consent consent) { return offer(json, consent, false); }
+
+ParseResult Copies::offer(std::string_view json, Consent consent, bool verified) {
     ParseResult result = parse_list(json);
     std::lock_guard lock(mutex_);
     if (!result.list) {
@@ -517,6 +529,10 @@ ParseResult Copies::offer_fetched(std::string_view json, Consent consent) {
     auto fetched = std::make_shared<const List>(*result.list);
     freshest_ = fetched;
     kind_ = Kind::Fetched;
+    if (verified) {
+        holding_ = fetched;
+        holding_kind_ = Kind::Fetched;
+    }
     if (consent == Consent::OptIn) approving_ = std::move(fetched);
     return result;
 }
@@ -534,7 +550,8 @@ ParseResult Copies::offer_download(std::string_view body, Consent consent, int64
         newer_schema_ = newer_schema_ || refused.newer_schema;
         return refused;
     }
-    ParseResult result = offer_fetched(checked.payload, consent);
+    // An envelope's sequence is above 0 once its signature verified; a plain file has none (ADR 0021).
+    ParseResult result = offer(checked.payload, consent, checked.sequence > 0);
     result.signature_log = checked.log;
     if (result.list && checked.sequence > 0) {
         note_accepted(CatalogFile::Trusted, checked.sequence);

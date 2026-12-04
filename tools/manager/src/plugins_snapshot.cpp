@@ -36,6 +36,12 @@ mui::LoadState verdict(const PlannedPlugin& p) {
                            p.why.empty() ? i18n::Message(p.reason) : p.why);
 }
 
+// A hold in trust.toml on the copy the plan loads (ADR 0016 A2), as the model takes it.
+std::optional<mui::HoldSnap> hold_of(const PlannedPlugin* p) {
+    if (p == nullptr || !p->hold) return std::nullopt;
+    return mui::HoldSnap{p->hold->hash, p->hold->why, p->hold->since, p->hold->overruled};
+}
+
 // What plugin.toml and anvil.toml say of a plugin. Each module's switch is the
 // plan's, which is anvil.toml's or the settings profile's (ADR 0015); an entry
 // the plan does not have (a shadowed one) shows anvil.toml's.
@@ -180,6 +186,7 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
             p.in_effect = p.saved;
         }
         if (planned != nullptr) p.next = verdict(*planned);
+        p.hold = hold_of(planned);
         add(std::move(p), std::move(source));
     }
     for (const cli::GameModPlugin& mod : report.mod_plugins) {
@@ -216,6 +223,7 @@ PluginsSnapshot build_plugins_snapshot(const fs::path& game_dir, const cli::Game
         // Without a verdict it is shadowed: a local plugin with its id loads instead.
         p.next = planned != nullptr ? verdict(*planned)
                                     : mui::cannot_load(mui::reason_text(mod.why.empty() ? i18n::Message(mod.reason) : mod.why));
+        p.hold = hold_of(planned);
         add(std::move(p), std::move(source));
     }
     return out;

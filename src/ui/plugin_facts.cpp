@@ -137,6 +137,20 @@ PluginSnap plugin_snap(PluginFacts facts) {
     p.needed_here = facts.needed_here;
     p.source = std::move(facts.source);
     if (facts.mod) apply_mod(p, std::move(*facts.mod));
+    if (facts.hold) {
+        // The hold names the copy that loads: while an update waits, the approved one.
+        OriginFacts& held = p.origin == Origin::FromMod && !p.update_waits.empty() && p.approved_source ? *p.approved_source : p.source;
+        if (!known_harmful(held)) {
+            // The copy of the list in hand does not mark it (an older one): the hold's own facts.
+            const std::string date = facts.hold->since.substr(0, 10);
+            if (facts.hold->why == "withdrawn") {
+                held.withdrawn = Withdrawal{date, WithdrawalKind::Security, "", false, true};
+            } else {
+                held.blocked = Blocked{date, ""};
+            }
+        }
+        p.hold = std::move(facts.hold);
+    }
     return p;
 }
 
@@ -149,11 +163,12 @@ LoadState load_state(bool loads, std::string_view why, std::string missing, std:
             : why == "needs"         ? W::NeedsPlugin
             : why == "not-installed" ? W::NotInstalled
             : why == "approval"      ? W::WaitsForApproval
+            : why == "held" && !loads ? W::Held
             : loads                  ? W::None
                                      : W::CannotLoad;
     s.missing = std::move(missing);
     s.through = std::move(through);
-    if (s.why == W::CannotLoad) s.reason = reason_text(reason);
+    if (s.why == W::CannotLoad || s.why == W::Held) s.reason = reason_text(reason);
     return s;
 }
 

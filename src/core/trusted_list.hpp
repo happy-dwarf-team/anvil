@@ -217,6 +217,12 @@ public:
     // The last list fetched in this run under the opt-in that validated;
     // null when there is none, and then nothing is approved automatically.
     std::shared_ptr<const List> approving() const;
+    // The copy that may hold (ADR 0016 A2): the last list fetched in this run
+    // whose signature verified (offer_download with an envelope), under either
+    // consent, else the built-in copy. A plain list, which a build without
+    // signing keys reads, shows and warns but sets and lifts no hold. Never null.
+    std::shared_ptr<const List> holding() const;
+    Kind holding_kind() const;
 
     // A list fetched in this run. One that does not validate or has a newer
     // `schema` replaces nothing: the result says why, and the copies in hand
@@ -237,9 +243,13 @@ public:
     bool newer_schema_seen() const;
 
 private:
+    ParseResult offer(std::string_view json, Consent consent, bool verified);
+
     mutable std::mutex mutex_;
     std::shared_ptr<const List> freshest_;
     std::shared_ptr<const List> approving_;
+    std::shared_ptr<const List> holding_;  // the built-in copy until a verified fetch
+    Kind holding_kind_ = Kind::BuiltIn;
     std::optional<std::vector<PublicKey>> keys_;  // a test's; the build's when empty
     Kind kind_ = Kind::BuiltIn;
     bool newer_schema_ = false;

@@ -32,7 +32,7 @@ OriginFacts origin_of(const trusted::HashFacts& facts, std::string_view hash, co
     if (facts.source.basis) o.basis = *facts.source.basis == trusted::Basis::Baseline ? ListBasis::Baseline : ListBasis::Reviewed;
     if (facts.withdrawn) {
         o.withdrawn = Withdrawal{facts.withdrawn->date, kind_of(facts.withdrawn->kind), facts.withdrawn->reason,
-                                 !o.hash.empty() && kept.contains(o.hash)};
+                                 !o.hash.empty() && kept.contains(o.hash), facts.withdrawn->harmful};
     }
     if (facts.blocked) o.blocked = Blocked{facts.blocked->date, facts.blocked->reason};
     return o;

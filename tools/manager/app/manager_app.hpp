@@ -311,6 +311,25 @@ private:
     // confirmation; while the game of the folder does not run.
     void set_list_opt_in(bool on);
 
+    // Holds of harmful versions (ADR 0016 A2, A4, A5). The copy of the list that
+    // may hold (trusted::Copies::holding) writes them into game_'s trust.toml
+    // once for each snapshot of the folder, so at the Manager's start, after a
+    // fetch and after a change, while no game of it runs. Load it anyway... and
+    // Stop loading it overrule a hold.
+    uint64_t holds_generation_ = 0;  // the snapshot the holds were last written for
+    std::map<std::string, std::string> holds_lifted_;  // plugin id: the team took back its mark (in game_, this run)
+    void holds_step();
+    struct OverruleQuestion {
+        std::string title, id, version, hash, why;
+        anvil::ui::PluginPrompt prompt;
+    };
+    std::optional<OverruleQuestion> overrule_;
+    bool overrule_ack_ = false;
+    bool open_overrule_ = false;
+    void ask_load_anyway(size_t i);
+    void stop_loading(size_t i);
+    void draw_overrule_modal();
+
     // The Manager's anvil.log lines (ADR 0016 point 30), written into game_'s
     // anvil/anvil.log only while no game of it runs.
     FolderLog folder_log_;

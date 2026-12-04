@@ -44,6 +44,8 @@ status = "checked"
 "Anvil is uninstalled. The game starts vanilla." = "Anvil jest odinstalowany. Gra uruchamia się bez modyfikacji."
 "Anvil knows this game version, but these plugins do not support it yet. Look for an update of each." = "Anvil zna tę wersję gry, ale te wtyczki jeszcze jej nie obsługują. Poszukaj aktualizacji każdej z nich."
 "Anvil never revokes a plugin by itself." = { text = "Anvil nigdy sam nie cofa zatwierdzenia wtyczki.", status = "draft" }
+"Anvil doesn't load it." = { text = "Anvil jej nie ładuje.", status = "draft" }
+"You chose to load it anyway on {0}." = { text = "{0} wybrano ładowanie jej mimo to.", status = "draft" }
 "Anvil on GitHub" = "Anvil na GitHubie"
 "Anvil safe mode" = "Tryb awaryjny Anvila"
 "Anvil started in safe mode after starts that did not reach the menu." = "Anvil uruchomił się w trybie awaryjnym po uruchomieniach, które nie doszły do menu."
@@ -64,6 +66,10 @@ status = "checked"
 "AnvilManager.exe in the game folder is another version than this one: installing replaces it." = "AnvilManager.exe w folderze gry to inna wersja niż ta: instalacja go zastąpi."
 "Approve" = "Zatwierdź"
 "Approve anyway" = { text = "Zatwierdź mimo to", status = "draft" }
+"Load anyway" = { text = "Ładuj mimo to", status = "draft" }
+"Load it anyway..." = { text = "Ładuj mimo to...", status = "draft" }
+"Load {0} {1} anyway?" = { text = "Ładować {0} {1} mimo to?", status = "draft" }
+"Stop loading it" = { text = "Przestań ją ładować", status = "draft" }
 "Approve from the team's list" = { text = "Zatwierdzaj z listy zespołu", status = "draft" }
 "Approve from the team's list was not changed: {0}" = { text = "Nie zmieniono zatwierdzania z listy zespołu: {0}", status = "draft" }
 "Approve from the team's list?" = { text = "Zatwierdzać z listy zespołu?", status = "draft" }
@@ -168,6 +174,7 @@ status = "checked"
 "GitHub's reply is not a release of Anvil" = "Odpowiedź GitHuba nie jest wydaniem Anvila"
 "Hide" = { text = "Ukryj", status = "draft" }
 "I know it's harmful and want to approve it anyway" = { text = "Wiem, że jest szkodliwa, i chcę ją mimo to zatwierdzić", status = "draft" }
+"I know it's harmful and want to load it anyway" = { text = "Wiem, że jest szkodliwa, i chcę ją mimo to ładować", status = "draft" }
 "I know it's harmful and want to install it anyway" = { text = "Wiem, że jest szkodliwa, i chcę ją mimo to zainstalować", status = "draft" }
 "ID" = { text = "ID", status = "draft" }
 "Ignored in your file: {0}" = "Pominięte w twoim pliku: {0}"
@@ -344,6 +351,7 @@ status = "checked"
 "Plugins of the Anvil team. Install puts one in anvil/plugins." = "Wtyczki zespołu Anvila. Instalacja umieszcza wtyczkę w anvil/plugins."
 "Plugins of the Anvil team. Install puts one in anvil/plugins; a plugin from the Steam Workshop comes with its mod instead." = "Wtyczki zespołu Anvila. Instalacja umieszcza wtyczkę w anvil/plugins; wtyczka z Warsztatu Steam przychodzi zamiast tego razem ze swoim modem."
 "Plugins run inside the game with full access to your PC." = { text = "Wtyczki działają w grze z pełnym dostępem do twojego komputera.", status = "draft" }
+"A plugin runs inside the game with full access to your PC. Anvil loads it at every start until you remove it, stop loading it, or the team takes its mark back." = { text = "Wtyczka działa w grze z pełnym dostępem do twojego komputera. Anvil ładuje ją przy każdym uruchomieniu, dopóki jej nie usuniesz, nie przestaniesz jej ładować albo zespół nie cofnie swojego oznaczenia.", status = "draft" }
 "Plugins · {0} needs a look|Plugins · {0} need a look" = { text = "Wtyczki · {0} wymaga uwagi|Wtyczki · {0} wymagają uwagi|Wtyczki · {0} wymaga uwagi", status = "draft" }
 "Plugins: {0} need approval, {1} withdrawn or harmful" = { text = "Wtyczki: {0} do zatwierdzenia, {1} wycofanych lub szkodliwych", status = "draft" }
 "Press a key (Esc cancels)" = "Naciśnij klawisz (Esc anuluje)"
@@ -435,6 +443,8 @@ status = "checked"
 "Switch to that folder" = "Przełącz na ten folder"
 "The Anvil team knows this plugin to be harmful." = { text = "Zespół Anvil wie, że ta wtyczka jest szkodliwa.", status = "draft" }
 "The Anvil team pulled this version on {0}." = { text = "Zespół Anvila wycofał tę wersję {0}.", status = "draft" }
+"The Anvil team took back its mark on {0}." = { text = "Zespół Anvila cofnął swoje oznaczenie {0}.", status = "draft" }
+"The Anvil team took back its mark on {0}: {1}" = { text = "Zespół Anvila cofnął swoje oznaczenie {0}: {1}", status = "draft" }
 "The Anvil team pulled this version on {0}. We don't recommend approving it." = { text = "Zespół Anvila wycofał tę wersję {0}. Nie zalecamy jej zatwierdzania.", status = "draft" }
 "The Anvil team pulled this version on {0}. We don't recommend installing it." = { text = "Zespół Anvila wycofał tę wersję {0}. Nie zalecamy jej instalowania.", status = "draft" }
 "The Anvil team withdrew this version (breaks the game). A newer list probably has a fixed one." = { text = "Zespół Anvil wycofał tę wersję (psuje grę). Nowsza lista prawdopodobnie ma poprawioną.", status = "draft" }
@@ -696,6 +706,7 @@ status = "checked"
 "kept out of this game: not allowed in ironman" = { text = "nie działa w tej grze: niedozwolone w trybie ironman", status = "draft" }
 "kept out of this game: not allowed in multiplayer" = { text = "nie działa w tej grze: niedozwolone w grze wieloosobowej", status = "draft" }
 "known to be harmful" = { text = "wiadomo, że szkodliwa", status = "draft" }
+"known to be harmful · not loaded" = { text = "wiadomo, że szkodliwa · nie ładuje się", status = "draft" }
 "left out by the start-up benchmark (ANVIL_BENCHMARK=without:{0})" = "pominięta przez benchmark uruchamiania (ANVIL_BENCHMARK=without:{0})"
 "loaded" = "załadowana"
 "loads at the next start" = { text = "wczyta się przy następnym uruchomieniu", status = "draft" }

@@ -402,6 +402,8 @@ int main() {
         CHECK(got.signature_log == "signature by key " + key.id() + " verified, sequence 7");
         CHECK(copies.freshest_kind() == trusted::Copies::Kind::Fetched && copies.approving() != nullptr);
         CHECK(sequence_floor(CatalogFile::Trusted, 0) >= 7);
+        // A verified copy may hold (ADR 0016 A2), under either consent.
+        CHECK(copies.holding_kind() == trusted::Copies::Kind::Fetched && copies.holding() == copies.freshest());
 
         // Refused: a plain list, a stranger's signature, an older sequence, a newer envelope format.
         trusted::Copies fresh{trusted::List{}, {known}};
@@ -429,9 +431,15 @@ int main() {
 
         // Without keys the plain file is read, as before the first signing.
         trusted::Copies plain{trusted::List{}};
+        const std::shared_ptr<const trusted::List> built_in = plain.holding();
         got = plain.offer_download(lf, trusted::Copies::Consent::ReleaseCheck, 0);
         CHECK(got.list.has_value() && got.sequence == 0 && plain.approving() == nullptr);
         CHECK(got.signature_log == "read without a signature check: this build carries no catalog signing key");
+        // ... and shows and warns, but only the built-in copy may hold (ADR 0016 A2).
+        CHECK(plain.freshest_kind() == trusted::Copies::Kind::Fetched && plain.holding_kind() == trusted::Copies::Kind::BuiltIn);
+        CHECK(plain.holding() == built_in && plain.freshest() != built_in);
+        got = plain.offer_download(lf, trusted::Copies::Consent::OptIn, 0);
+        CHECK(got.list.has_value() && plain.approving() != nullptr && plain.holding() == built_in);
     });
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
