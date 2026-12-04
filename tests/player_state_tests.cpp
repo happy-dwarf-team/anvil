@@ -5,13 +5,15 @@
 // The fixtures of format 1 are checked two ways: against what each must read
 // as, and against the path 1.28 takes for the same files (the retired move
 // into the lists, the lists, the profile's copy), which must give the same
-// values and switches.
+// values and switches. The retired move of 1.28 is kept for this in
+// retired_move_1_28.hpp; the core no longer has it.
 #include "core/last_start.hpp"
 #include "core/player_save.hpp"
 #include "core/player_state.hpp"
 #include "core/profiles.hpp"
 #include "core/retired_move.hpp"
 #include "core/settings.hpp"
+#include "retired_move_1_28.hpp"
 #include "test_support.hpp"
 
 #include <algorithm>
@@ -274,10 +276,17 @@ std::vector<Case> released_shapes() {
     add("plain: retired values of one module that disagree", plain(), "fast_switch = false\nfast_mode = \"on\"\n");
     add("plain: retired values that disagree, the other way round", plain(), "fast_mode = \"on\"\nfast_switch = false\n",
         lists({"fast"}, {}));
+    add("plain: retired values that disagree, off in the mode", plain(), "fast_switch = true\nfast_mode = \"off\"\n");
+    add("plain: retired values that agree on on, over a list entry", plain(), "fast_mode = \"on\"\nfast_switch = true\n",
+        lists({}, {"fast"}));
+    add("plain: retired values in none of their lists", plain(), "fast_mode = \"quick\"\ncalls_ironman = false\n",
+        lists({}, {"fast"}));
     add("plain: a retired value the record has as moved, switched since", plain(), "fast_mode = \"off\"\ncalls_ironman = true\n",
         lists({}, {}), {{"fast_mode", "\"off\""}, {"calls_ironman", "true"}});
     add("plain: a retired value whose text changed since the record", plain(), "fast_mode = \"off\"\n", lists({}, {}),
         {{"fast_mode", "\"verify\""}});
+    add("plain: a recorded off value beside a new on value of its module", plain(), "fast_mode = \"off\"\nfast_switch = true\n",
+        lists({}, {"fast"}), {{"fast_mode", "\"off\""}});
     // Names and values the plugin does not take, with the block main writes them back in.
     add("plain: names the plugin does not declare", plain(),
         "budget_mb = 2048\n\n# Not settings of this copy of the plugin; kept for the copy that wrote them.\nnewer = 3\n\n[table]\nx = 1\n");
@@ -626,32 +635,17 @@ void player_state_tests() {
         CHECK(r.file.read == PlayerFile::Read::Ok && r.file.format == 1 && value(plain(), r.effective, "budget_mb") == 4096);
     });
 
-    run("player state: the writer of format 1 does not rewrite a format 2 file", [&] {
+    run("player state: a format 2 file reads from disk as it does from text", [&] {
         namespace fs = std::filesystem;
         const fs::path dir = fs::temp_directory_path() / ("anvil_player_state_tests_" + std::to_string(GetCurrentProcessId()));
         fs::remove_all(dir);
         fs::create_directories(dir);
         const fs::path file = dir / "settings.toml";
-        const auto text_of = [&] {
-            std::ifstream in(file, std::ios::binary);
-            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        };
         const std::string layered = "anvil-format = 2\nbudget_mb = 4096\nmodule-switch.fast = false\n";
         std::ofstream(file, std::ios::binary) << layered;
-        std::vector<SettingValue> values;
-        for (const Setting& s : plain().settings) values.push_back(s.default_value);
-        values[plain().find("budget_mb")->id].integer = 512;
-        std::string error;
-        CHECK(!write_player_settings(plain(), values, file, error));
-        CHECK(has(error, "a format this Anvil reads and does not write") && text_of() == layered);
-        // From disk the file reads as it does from text.
         const PlayerFile loaded = load_player_file(plain(), plugin(), file);
         CHECK(loaded.read == PlayerFile::Read::Ok && loaded.format == 2 && loaded.own.modules[kFast] == std::optional<bool>(false));
         CHECK(load_player_file(plain(), plugin(), dir / "none.toml").read == PlayerFile::Read::Missing);
-        // A file marked format 1 is the old writer's as before.
-        std::ofstream(file, std::ios::binary | std::ios::trunc) << "budget_mb = 4096\n";
-        error.clear();
-        CHECK(write_player_settings(plain(), values, file, error) && has(text_of(), "budget_mb = 512") && error.empty());
         fs::remove_all(dir);
     });
 }

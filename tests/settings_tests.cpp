@@ -288,330 +288,18 @@ void module_settings_tests() {
         CHECK(move && move->items.empty());
     });
 
-    run("settings: the retire move on the files, before modules resolve", [] {
-        const SettingsFileResult r = parse_settings_text(kModuleSettings);
-        if (!r.file) {
-            CHECK(false);
-            return;
-        }
-        const Manifest m = manifest(kModular);
-        const auto dir = scratch("retire");
-        const auto player = dir / "data" / "lode" / "settings.toml";
-        const auto toml = dir / "anvil.toml";
-        write(toml, "# the player's\nenabled_modules = [\"other.thing\"]\n");
-        write(player, "flows_mode = \"off\"\ncooldown_months = 12\n");
-        AnvilSettings lists;
-        auto notes = move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(read(toml) == "# the player's\nenabled_modules = [\"other.thing\"]\ndisabled_modules = [\"lode.flows\"]\n");
-        CHECK(read(player) == "cooldown_months = 12\n");
-        CHECK(notes.size() == 2 && notes[0].level == ANVIL_LOG_INFO &&
-              notes[0].message == "retired setting flows_mode = \"off\" (settings.toml line 1) meant module lode.flows "
-                                  "off: added it to disabled_modules in anvil.toml, off from this start");
-        CHECK(notes.size() == 2 &&
-              notes[1].message == "removed the retired setting(s) flows_mode = \"off\" from settings.toml");
-        // Once: the next start finds nothing to move.
-        CHECK(move_retired_settings(m, *r.file, player, toml, lists).empty() && lists.disabled_modules.size() == 1);
-        // The module is off at this start through the list the loader reads.
-        CHECK(!module_enabled(lists, "lode.flows", true));
-
-        // A value not in `off`: removed, the module keeps its switch.
-        write(player, "flows_mode = \"on\"\n");
-        lists = {};
-        std::filesystem::remove(toml);
-        notes = move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.disabled_modules.empty() && !std::filesystem::exists(toml) && !std::filesystem::exists(player));
-        CHECK(notes.size() == 1 && contains(notes[0].message, "flows_mode = \"on\"") &&
-              contains(notes[0].message, "the file is removed"));
-
-        // Listed already: no second entry, the value still goes.
-        write(player, "flows_mode = false\n");
-        lists.disabled_modules = {"lode.flows"};
-        notes = move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.disabled_modules.size() == 1 && !std::filesystem::exists(player) && !std::filesystem::exists(toml));
-        CHECK(!notes.empty() && contains(notes[0].message, "meant module lode.flows off; anvil.toml has it so already"));
-
-        // A benchmark start: this start's lists only; neither file is written, so the next start moves it.
-        write(toml, "# the player's\n");
-        write(player, "flows_mode = \"off\"\n");
-        lists = {};
-        notes = move_retired_settings(m, *r.file, player, toml, lists, false);
-        CHECK(lists.disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(read(toml) == "# the player's\n" && read(player) == "flows_mode = \"off\"\n");
-        CHECK(notes.size() == 2 && contains(notes[0].message, "at this benchmark start; anvil.toml is not written") &&
-              contains(notes[1].message, "stay for the next start"));
-
-        // anvil.toml cannot be written (it does not parse): the module is off at this start all the
-        // same (ADR 0013 point 4), and the player's file stays for the next start.
-        write(toml, "disabled_modules = [\n");
-        write(player, "flows_mode = \"off\"\n");
-        lists = {};
-        notes = move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(read(toml) == "disabled_modules = [\n" && read(player) == "flows_mode = \"off\"\n" && notes.size() == 1 &&
-              notes[0].level == ANVIL_LOG_WARNING && contains(notes[0].message, "at this start only") &&
-              contains(notes[0].message, "the values stay for the next start"));
-
-        // A value that waits like this survives a rewrite of the player's file from the schema
-        // (the overlay or the Manager saving another setting), so the next start can still move it.
-        {
-            std::vector<SettingValue> values;
-            for (const auto& s : r.file->settings) values.push_back(s.default_value);
-            values[r.file->find("cooldown_months")->id].integer = 6;
-            std::string werror;
-            CHECK(write_player_settings(*r.file, values, player, werror));
-            const std::string kept = read(player);
-            CHECK(contains(kept, "cooldown_months = 6\n") && contains(kept, "flows_mode = \"off\"\n"));
-            std::filesystem::remove(toml);
-            lists = {};
-            notes = move_retired_settings(m, *r.file, player, toml, lists);
-            CHECK(lists.disabled_modules == std::vector<std::string>{"lode.flows"} && read(player).find("flows_mode") == std::string::npos);
-            CHECK(contains(read(player), "cooldown_months = 6"));
-            // Nothing retired left: the rewrite is the schema's alone again.
-            CHECK(write_player_settings(*r.file, values, player, werror) && read(player).find("Retired") == std::string::npos);
-            write(toml, "disabled_modules = [\n");
-            write(player, "flows_mode = \"off\"\n");
-        }
-
-        // A player's file that does not parse: a warning, nothing changes.
-        write(player, "flows_mode = \n");
-        notes = move_retired_settings(m, *r.file, player, dir / "none.toml", lists);
-        CHECK(notes.size() == 1 && notes[0].level == ANVIL_LOG_WARNING && read(player) == "flows_mode = \n");
-        // No player's file: nothing.
-        CHECK(move_retired_settings(m, *r.file, dir / "missing.toml", toml, lists).empty());
-    });
-
-    run("settings: a retired value its read-only file keeps is recorded, so a later start only removes it", [] {
-        const SettingsFileResult r = parse_settings_text(kModuleSettings);
-        if (!r.file) {
-            CHECK(false);
-            return;
-        }
-        const Manifest m = manifest(kModular);
-        const auto dir = scratch("retire-record");
-        const auto player = dir / "data" / "lode" / "settings.toml";
-        const auto toml = dir / "anvil.toml";
-        const auto record = moved_retired_file(dir);
-        const auto read_only = [&](bool on) {
-            SetFileAttributesW(player.c_str(), on ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL);
-        };
-        write(toml, "# the player's\n");
-        write(player, "flows_mode = \"off\"\ncooldown_months = 12\n");
-        read_only(true);
-
-        // anvil.toml gets the move, the player's file cannot lose it: the record holds it.
-        AnvilSettings lists = read_anvil_settings(toml);
-        bool written = false;
-        bool settled = false;
-        auto notes = move_retired_settings(m, *r.file, player, toml, lists, true, &written, record, &settled);
-        CHECK(written && settled && lists.disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(read_anvil_settings(toml).disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(read(player) == "flows_mode = \"off\"\ncooldown_months = 12\n");
-        CHECK(read_moved_retired(record) == (MovedRetiredRecord{{"lode", {{"flows_mode", "\"off\""}}}}));
-        CHECK(!notes.empty() && notes.back().level == ANVIL_LOG_WARNING &&
-              contains(notes.back().message, "cannot remove the retired settings from settings.toml") &&
-              contains(notes.back().message, "recorded in data/anvil/retired-moved.toml"));
-
-        // The player turns the module back on (the overlay or the Manager writes anvil.toml).
-        std::string error;
-        CHECK(set_listed(toml, module_switch_edits("lode.flows", true, true), error));
-        // The next start keeps the player's choice: the recorded value only waits for its removal.
-        lists = read_anvil_settings(toml);
-        notes = move_retired_settings(m, *r.file, player, toml, lists, true, &written, record, &settled);
-        CHECK(written && settled && lists.disabled_modules.empty() && read_anvil_settings(toml).disabled_modules.empty());
-        CHECK(module_enabled(lists, "lode.flows", true) && contains(read(player), "flows_mode"));
-        CHECK(!notes.empty() && notes[0].level == ANVIL_LOG_INFO &&
-              notes[0].message == "retired setting flows_mode = \"off\" (settings.toml line 1) was moved into anvil.toml "
-                                  "before, when settings.toml could not be written: module lode.flows stays as anvil.toml has it");
-        CHECK(read_moved_retired(record).size() == 1);
-        // The start plan's half sees the same: no edit of anvil.toml, only the removal.
-        AnvilSettings planned = lists;
-        const RetiredMovePlan plan =
-            plan_retired_settings(m, *r.file, read(player), planned, true, read_moved_retired(record)["lode"]);
-        CHECK(plan.edits.empty() && plan.writes_player_file && planned.disabled_modules.empty() &&
-              plan.moved == (std::vector<MovedRetired>{{"flows_mode", "\"off\""}}));
-
-        // A value that changed since is a new one and moves as usual (0 is in `off` too).
-        read_only(false);
-        write(player, "flows_mode = 0\ncooldown_months = 12\n");
-        read_only(true);
-        lists = read_anvil_settings(toml);
-        notes = move_retired_settings(m, *r.file, player, toml, lists, true, &written, record, &settled);
-        CHECK(written && settled && lists.disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(read_moved_retired(record) == (MovedRetiredRecord{{"lode", {{"flows_mode", "0"}}}}));
-
-        // Writable again: the removal succeeds and the record goes (the file with it).
-        read_only(false);
-        CHECK(set_listed(toml, module_switch_edits("lode.flows", true, true), error));
-        lists = read_anvil_settings(toml);
-        notes = move_retired_settings(m, *r.file, player, toml, lists, true, &written, record, &settled);
-        CHECK(written && settled && read(player) == "cooldown_months = 12\n" && lists.disabled_modules.empty());
-        CHECK(!std::filesystem::exists(record) && read_moved_retired(record).empty());
-        CHECK(!notes.empty() && contains(notes.back().message, "removed the retired setting(s) flows_mode = 0"));
-
-        // Without a record (or when it cannot be written) the move is not settled: a later start moves it again.
-        write(player, "flows_mode = \"off\"\ncooldown_months = 12\n");  // not only it: a removal ignores read-only
-        read_only(true);
-        lists = read_anvil_settings(toml);
-        notes = move_retired_settings(m, *r.file, player, toml, lists, true, &written, {}, &settled);
-        CHECK(written && !settled && !std::filesystem::exists(record));
-        std::filesystem::create_directories(record);  // a folder in the record's place: it cannot be written
-        lists = read_anvil_settings(toml);
-        notes = move_retired_settings(m, *r.file, player, toml, lists, true, &written, record, &settled);
-        CHECK(written && !settled && contains(notes.back().message, "cannot write data/anvil/retired-moved.toml"));
-        std::filesystem::remove(record);
-        read_only(false);
-
-        // The record's own text: read back as written; another format or a broken file is no record.
+    run("retired-moved.toml: read back as written; another format or a broken file is no record", [] {
         const MovedRetiredRecord sample{{"lode", {{"flows_level", "1.5"}, {"flows_mode", "\"off\""}}}, {"tongs", {}}};
         CHECK(parse_moved_retired(moved_retired_text(sample)) == (MovedRetiredRecord{{"lode", sample.at("lode")}}));
         CHECK(moved_retired_text({{"tongs", {}}}).empty());
         CHECK(!parse_moved_retired("format = 2\n") && !parse_moved_retired("format = \n"));
-        // A recorded plugin whose file holds no retired value any more leaves the record.
-        AnvilSettings none;
-        CHECK(plan_retired_settings(m, *r.file, std::string("cooldown_months = 3\n"), none, true, sample.at("lode")).forget_recorded);
-        CHECK(plan_retired_settings(m, *r.file, std::nullopt, none, true, sample.at("lode")).forget_recorded);
-        CHECK(!plan_retired_settings(m, *r.file, std::nullopt, none, false, sample.at("lode")).forget_recorded);
-    });
-
-    run("settings: retired values turn a module on and allow it, by the rule of the module switch", [] {
-        const std::string extra = std::string(kModular) +
-                                  "\n[[modules]]\nid = \"extra\"\nname = \"Extra\"\naffects_gameplay = true\n"
-                                  "allow_ironman = \"opt-in\"\nallow_multiplayer = \"opt-in\"\ndefault = false\n";
-        const Manifest m = manifest(extra);
-        const SettingsFileResult r = parse_settings_text(R"toml([retired.extra_mode]
-module = "extra"
-off = ["off"]
-on = ["on", "verify"]
-
-[retired.extra_ironman]
-module = "extra"
-ironman = [true]
-
-[retired.extra_multiplayer]
-module = "extra"
-multiplayer = [true]
-
-[retired.flows_switch]
-module = "flows"
-on = [true]
-off = [false]
-
-[retired.old_note]
-module = "extra"
-)toml");
-        uint32_t line = 0;
-        CHECK(r.file && settings_module_error(*r.file, m, line).empty());
-        if (!r.file) return;
-        const auto dir = scratch("retire-on");
-        const auto player = dir / "data" / "lode" / "settings.toml";
-        const auto toml = dir / "anvil.toml";
-
-        // On (off by default: into enabled_modules), allowed in ironman; false
-        // is in no list of extra_multiplayer and a name with no list goes too.
-        // flows was off by the player's anvil.toml: the retired value wins.
-        write(toml, "# mine\ndisabled_modules = [\"lode.flows\"]\n");
-        write(player, "extra_mode = \"verify\"\nextra_ironman = true\nextra_multiplayer = false\nold_note = \"x\"\nflows_switch = true\n");
-        AnvilSettings lists = read_anvil_settings(toml);
-        auto notes = move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.enabled_modules == std::vector<std::string>{"lode.extra"} &&
-              lists.allow_ironman == std::vector<std::string>{"lode.extra"} && lists.allow_multiplayer.empty() &&
-              lists.disabled_modules.empty());
-        const AnvilSettings written = read_anvil_settings(toml);
-        CHECK(written.enabled_modules == lists.enabled_modules && written.allow_ironman == lists.allow_ironman &&
-              written.disabled_modules.empty() && read(toml).starts_with("# mine\n"));
-        CHECK(module_enabled(lists, "lode.extra", false) && module_enabled(lists, "lode.flows", true));
-        CHECK(!std::filesystem::exists(player));
-        CHECK(notes.size() == 4 &&
-              notes[0].message == "retired setting extra_mode = \"verify\" (settings.toml line 1) meant module lode.extra on: "
-                                  "added it to enabled_modules in anvil.toml, on from this start" &&
-              notes[1].message == "retired setting extra_ironman = true (settings.toml line 2) meant module lode.extra "
-                                  "allowed in ironman: added it to allow_ironman in anvil.toml, allowed in ironman from this start" &&
-              notes[2].message == "retired setting flows_switch = true (settings.toml line 5) meant module lode.flows on: "
-                                  "took it out of disabled_modules in anvil.toml, on from this start" &&
-              contains(notes[3].message, "removed the retired setting(s) extra_mode = \"verify\", extra_ironman = true, "
-                                         "extra_multiplayer = false, old_note = \"x\", flows_switch = true"));
-
-        // Off again (off by default: out of enabled_modules, never into
-        // disabled_modules); a module on by default goes into disabled_modules.
-        write(player, "extra_mode = \"off\"\nflows_switch = false\n");
-        notes = move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.enabled_modules.empty() && lists.disabled_modules == std::vector<std::string>{"lode.flows"} &&
-              lists.allow_ironman == std::vector<std::string>{"lode.extra"});
-        const auto same_as_file = [&] {  // the file has what this start's lists say
-            const AnvilSettings file = read_anvil_settings(toml);
-            return file.enabled_modules == lists.enabled_modules && file.disabled_modules == lists.disabled_modules &&
-                   file.allow_ironman == lists.allow_ironman && file.allow_multiplayer == lists.allow_multiplayer;
-        };
-        CHECK(same_as_file() && read(toml).starts_with("# mine\n"));
-        CHECK(!notes.empty() && contains(notes[0].message, "meant module lode.extra off: took it out of enabled_modules"));
-        // As it is already: no write, an info line, the value still goes.
-        const std::string before = read(toml);
-        write(player, "extra_mode = \"off\"\nextra_ironman = true\n");
-        notes = move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(read(toml) == before && same_as_file() && !std::filesystem::exists(player) && notes.size() == 3 &&
-              contains(notes[0].message, "lode.extra off; anvil.toml has it so already") &&
-              contains(notes[1].message, "lode.extra allowed in ironman; anvil.toml has it so already"));
-        // On again: back into enabled_modules.
-        write(player, "extra_mode = \"on\"\n");
-        move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.enabled_modules == std::vector<std::string>{"lode.extra"} && same_as_file());
-    });
-
-    run("settings: two retired values of one module that disagree: off wins, whatever their order", [] {
-        const Manifest m = manifest(kModular);
-        const SettingsFileResult r = parse_settings_text(R"toml([retired.flows_mode]
-module = "flows"
-off = ["off"]
-on = ["on"]
-
-[retired.flows_switch]
-module = "flows"
-on = [true]
-off = [false]
-)toml");
-        if (!r.file) {
-            CHECK(false);
-            return;
-        }
-        const auto dir = scratch("retire-off-wins");
-        const auto player = dir / "data" / "lode" / "settings.toml";
-        const auto toml = dir / "anvil.toml";
-        for (const char* text : {"flows_mode = \"off\"\nflows_switch = true\n", "flows_switch = true\nflows_mode = \"off\"\n",
-                                 "flows_mode = \"on\"\nflows_switch = false\n", "flows_switch = false\nflows_mode = \"on\"\n"}) {
-            std::filesystem::remove(toml);
-            write(player, text);
-            AnvilSettings lists;
-            const auto notes = move_retired_settings(m, *r.file, player, toml, lists);
-            CHECK(lists.disabled_modules == std::vector<std::string>{"lode.flows"} && lists.enabled_modules.empty());
-            CHECK(read_anvil_settings(toml).disabled_modules == std::vector<std::string>{"lode.flows"});
-            CHECK(!module_enabled(lists, "lode.flows", true) && !std::filesystem::exists(player));
-            CHECK(std::any_of(notes.begin(), notes.end(), [](const RetiredMoveNote& n) {
-                return n.level == ANVIL_LOG_INFO &&
-                       contains(n.message, "meant module lode.flows on, but another retired setting of the module meant off, which wins");
-            }));
-        }
-        // Two values that agree on on: the module goes on.
-        write(toml, "disabled_modules = [\"lode.flows\"]\n");
-        write(player, "flows_mode = \"on\"\nflows_switch = true\n");
-        AnvilSettings lists = read_anvil_settings(toml);
-        move_retired_settings(m, *r.file, player, toml, lists);
-        CHECK(lists.disabled_modules.empty() && read_anvil_settings(toml).disabled_modules.empty());
-        // A value the record of moved retired settings holds does not move again, so it overrules
-        // nothing: the new "on" moves.
-        lists = {};
-        lists.disabled_modules = {"lode.flows"};
-        const RetiredMovePlan after_record = plan_retired_settings(m, *r.file, std::string("flows_mode = \"off\"\nflows_switch = true\n"),
-                                                                   lists, true, {{"flows_mode", "\"off\""}});
-        CHECK(lists.disabled_modules.empty() && after_record.edits.size() == 1);
-        // A benchmark start: the same rule for its lists.
-        write(player, "flows_switch = true\nflows_mode = \"off\"\n");
-        lists = {};
-        const auto notes = move_retired_settings(m, *r.file, player, toml, lists, false);
-        CHECK(lists.disabled_modules == std::vector<std::string>{"lode.flows"});
-        CHECK(std::any_of(notes.begin(), notes.end(), [](const RetiredMoveNote& n) {
-            return contains(n.message, "means module lode.flows on, but another retired setting of the module means off");
-        }));
+        // On disk: a missing file is no record, a written one is read back, and an empty record removes the file.
+        const auto record = moved_retired_file(scratch("retire-record"));
+        std::string error;
+        CHECK(read_moved_retired(record).empty());
+        CHECK(write_moved_retired(record, sample, error) && std::filesystem::exists(record));
+        CHECK(read_moved_retired(record) == (MovedRetiredRecord{{"lode", sample.at("lode")}}));
+        CHECK(write_moved_retired(record, {}, error) && !std::filesystem::exists(record) && read_moved_retired(record).empty());
     });
 
     run("last-start.toml: written, read back, unknown keys and other formats (ADR 0013, point 8)", [] {
@@ -774,7 +462,7 @@ void settings_tests() {
         CHECK(setting_environment_name("ram-prefetch", "budget_mb") == "ANVIL_RAM_PREFETCH_BUDGET_MB");
     });
 
-    run("settings: the player's file keeps only what differs, and invalid values fall back", [] {
+    run("settings: the player's file gives the values that fit, and invalid values fall back", [] {
         const SettingsFile f = schema();
         if (f.settings.size() != 6) return;
         const PlayerSettings p = parse_player_settings(f, "budget_mb = 99999\nscale = 2\nmode = \"on\"\ncolour = 3\n"
@@ -796,103 +484,29 @@ void settings_tests() {
         with_retired.retired.back().name = "colour";
         CHECK(parse_player_settings(with_retired, "colour = 3\n").warnings.empty());
 
-        std::vector<SettingValue> values;
-        for (const auto& s : f.settings) values.push_back(s.default_value);
-        CHECK(player_settings_text(f, values).empty());
-        values[1].integer = 2048;
-        values[3].integer = 0;
-        const std::string text = player_settings_text(f, values);
-        CHECK(text.starts_with("# ") && text.ends_with("\nbudget_mb = 2048\nmode = \"off\"\n"));
-        const PlayerSettings again = parse_player_settings(f, text);
-        CHECK(again.warnings.empty() && again.values[1]->integer == 2048 && again.values[3]->integer == 0 && !again.values[0]);
-
+        // From the file: a missing one is the defaults with no warning.
         const auto dir = scratch("player");
         const auto file = dir / "data" / "x" / "settings.toml";
-        std::string error;
-        CHECK(write_player_settings(f, values, file, error) && read(file) == text && error.empty());
-        CHECK(!std::filesystem::exists(file.string() + ".tmp") && !std::filesystem::exists(file.string() + ".anvil-new"));
-        CHECK(load_player_settings(f, file).values[1]->integer == 2048);
-        for (const auto& s : f.settings) values[s.id] = s.default_value;
-        CHECK(write_player_settings(f, values, file, error) && !std::filesystem::exists(file));
-        CHECK(load_player_settings(f, file).warnings.empty());  // a missing file: the defaults
-
-        // A file with a typo was ignored at the start; a change does not replace it,
-        // so the player's other values in it survive until the typo is fixed.
-        const std::string typo = "budget_mb = 2048\nmode = tru\n";
-        write(file, typo);
-        values[1].integer = 4096;
-        error.clear();
-        CHECK(!write_player_settings(f, values, file, error) && read(file) == typo);
-        CHECK(error.starts_with("settings.toml line 2: ") && error.find("not rewritten") != std::string::npos);
-        write(file, "budget_mb = 2048\n");
-        error.clear();
-        CHECK(write_player_settings(f, values, file, error) && error.empty() &&
-              load_player_settings(f, file).values[1]->integer == 4096);
+        const PlayerSettings none = load_player_settings(f, file);
+        CHECK(none.warnings.empty() && none.values.size() == 6 && !none.values[1]);
+        write(file, "# mine\nbudget_mb = 2048\nmode = \"off\"\n");
+        const PlayerSettings loaded = load_player_settings(f, file);
+        CHECK(loaded.warnings.empty() && loaded.values[1]->integer == 2048 && loaded.values[3]->integer == 0 && !loaded.values[0]);
     });
 
-    run("settings: a save with the text that was read refuses a file saved since", [] {
+    run("settings: an unreadable player's file is the defaults with a warning, and unknown names are warnings", [] {
         const SettingsFile f = schema();
         if (f.settings.size() != 6) return;
-        std::vector<SettingValue> values;
-        for (const auto& s : f.settings) values.push_back(s.default_value);
-        values[1].integer = 4096;
-        const auto dir = scratch("player-changed");
-        const auto file = dir / "settings.toml";
-        std::string error;
-
-        // Missing when read, missing now: written; the next save uses what this one left.
-        PlayerSettings read_then = load_player_settings(f, file);
-        CHECK(!read_then.file_text);
-        CHECK(write_player_settings(f, values, file, error, &read_then.file_text));
-        read_then = load_player_settings(f, file);
-        CHECK(read_then.file_text && read_then.values[1]->integer == 4096);
-
-        // Saved by another program since: refused, and its save stays.
-        write(file, "budget_mb = 1024\n");
-        values[1].integer = 8192;
-        CHECK(!write_player_settings(f, values, file, error, &read_then.file_text) &&
-              error.starts_with(kPlayerFileChanged));
-        CHECK(read(file) == "budget_mb = 1024\n");
-        // Read again, the save goes through.
-        read_then = load_player_settings(f, file);
-        CHECK(write_player_settings(f, values, file, error, &read_then.file_text) &&
-              load_player_settings(f, file).values[1]->integer == 8192);
-
-        // Created since a read that found no file, or removed since: refused too.
-        const std::optional<std::string> missing;
-        CHECK(!write_player_settings(f, values, file, error, &missing) && error.starts_with(kPlayerFileChanged));
-        read_then = load_player_settings(f, file);
-        std::filesystem::remove(file);
-        CHECK(!write_player_settings(f, values, file, error, &read_then.file_text) && !std::filesystem::exists(file));
-        // Without the text read, as before: the values are written.
-        CHECK(write_player_settings(f, values, file, error) && std::filesystem::exists(file));
-        std::filesystem::remove_all(dir);
-    });
-
-    run("settings: an unreadable player's file is not the defaults to save, and unknown names stay", [] {
-        const SettingsFile f = schema();
-        if (f.settings.size() != 6) return;
-        std::vector<SettingValue> values;
-        for (const auto& s : f.settings) values.push_back(s.default_value);
-        values[1].integer = 4096;
         const auto dir = scratch("player-unreadable");
         const auto file = dir / "settings.toml";
-        std::string error;
 
-        // Locked by another program: the defaults apply with a warning, and a
-        // change neither replaces nor removes the file.
+        // Locked by another program: the defaults apply with a warning.
         write(file, "budget_mb = 2048\n");
         {
             const HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
             CHECK(lock != INVALID_HANDLE_VALUE);
             const PlayerSettings locked = load_player_settings(f, file);
             CHECK(!locked.values[1] && locked.warnings == std::vector<std::string>{kUnreadablePlayerFile});
-            CHECK(!write_player_settings(f, values, file, error) &&
-                  error == "settings.toml cannot be read; not rewritten, so the values in it are kept");
-            std::vector<SettingValue> defaults;
-            for (const auto& s : f.settings) defaults.push_back(s.default_value);
-            error.clear();
-            CHECK(!write_player_settings(f, defaults, file, error) && !error.empty());
             CloseHandle(lock);
         }
         CHECK(read(file) == "budget_mb = 2048\n" && load_player_settings(f, file).values[1]->integer == 2048);
@@ -900,28 +514,12 @@ void settings_tests() {
         const auto folder = dir / "folder.toml";
         std::filesystem::create_directories(folder);
         CHECK(load_player_settings(f, folder).warnings.size() == 1);
-        error.clear();
-        CHECK(!write_player_settings(f, values, folder, error) && std::filesystem::is_directory(folder));
 
-        // Names this copy of the plugin does not know (a newer copy saved
-        // them) stay, after the values, also a table; a retired one is not
-        // kept twice.
-        write(file, "budget_mb = 2048\nnew_mode = \"fast\"\nlimits = [1, 2]\n\n[new_table]\nx = 1\n");
-        error.clear();
-        CHECK(write_player_settings(f, values, file, error) && error.empty());
-        const std::string kept = read(file);
-        CHECK(kept.find("budget_mb = 4096\n") != std::string::npos);
-        CHECK(kept.find("new_mode = ") != std::string::npos && kept.find("fast") != std::string::npos &&
-              kept.find("limits = [") != std::string::npos);
-        CHECK(kept.find("[new_table]") > kept.find("budget_mb") && kept.find("[new_table]") != std::string::npos);
-        const PlayerSettings again = parse_player_settings(f, kept);
-        CHECK(again.values[1]->integer == 4096 && again.warnings.size() == 3);
-        // Back to the defaults: the unknown names keep the file.
-        std::vector<SettingValue> defaults;
-        for (const auto& s : f.settings) defaults.push_back(s.default_value);
-        CHECK(write_player_settings(f, defaults, file, error) && std::filesystem::exists(file));
-        const std::string only = read(file);
-        CHECK(only.find("budget_mb") == std::string::npos && only.find("new_mode = ") != std::string::npos);
+        // Names this copy of the plugin does not know (a newer copy saved them), also a table: a warning
+        // each, and the values it knows are used.
+        const PlayerSettings newer =
+            parse_player_settings(f, "budget_mb = 4096\nnew_mode = \"fast\"\nlimits = [1, 2]\n\n[new_table]\nx = 1\n");
+        CHECK(newer.values[1]->integer == 4096 && newer.warnings.size() == 3);
         // A missing file is still the defaults, with no warning.
         std::filesystem::remove(file);
         CHECK(load_player_settings(f, file).warnings.empty());
