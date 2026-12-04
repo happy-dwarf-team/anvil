@@ -3221,11 +3221,14 @@ int main(int argc, char** argv) {
         frame(game.app, 1);
 
         // With the flag: the in-game loop's resign flag (+0x12E9) after the next frame, the application's flags untouched.
+        AnvilGameSession closed{};
+        CHECK(service->session(&closed) == 1);
         CHECK(service->restart(nullptr, kClose) == ANVIL_OK);
         CHECK(game.session[0x12E9] == 0);  // only queued
         frame(game.app, 1);
         CHECK(game.session[0x12E9] == 1 && flags(0));
-        CHECK(contains(log, "anvil-game: restart asked by an unknown caller: the game's Exit to Menu (session 11)"));
+        CHECK(contains(log, "anvil-game: restart asked by an unknown caller: the game's Exit to Menu (session " +
+                                std::to_string(closed.number) + ")"));
 
         // A plugin that turns Exit to Menu into a return: the main menu, then after
         // 30 frames of it the application's flags, and the main loop stops.
