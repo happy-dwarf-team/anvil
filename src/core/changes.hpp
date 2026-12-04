@@ -306,7 +306,14 @@ private:
     ChangeStatus code_site(OwnerId owner, const ChangeTarget& target, ChangeKind kind, size_t span,
                            const std::string& label, Site*& out);
     ChangeStatus check_stolen(OwnerId owner, const ChangeTarget& target, size_t stolen, const std::string& label);
-    bool add_call_stub(Site& code, const Site* call);
+    // How a code site makes a call that is its last stolen instruction (§8.3).
+    enum class CallEnd : uint8_t {
+        Stub,      // through its call stub, with the game's own return address
+        Copy,      // by the trampoline's copy, which returns into the trampoline
+        NoMemory,  // no memory for the stub
+    };
+    CallEnd add_call_stub(Site& code, const Site* call, size_t at);
+    void notice(OwnerId owner, const std::string& message);
     ChangeStatus add_link(OwnerId owner, Site& site, ChangeKind kind, uintptr_t detour,
                           std::unique_ptr<uint8_t[]> bytes, const std::string& label, void** next, ChangeId* out,
                           void* user = nullptr, uintptr_t resume = 0, size_t span = 0, const char* symbol = nullptr,

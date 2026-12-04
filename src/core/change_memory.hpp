@@ -74,7 +74,9 @@ struct WriteResult {
 
 // What a trampoline holds: the copy of the instructions a hook's jump
 // overwrites, followed by the jump back and by a jump to the site's entry
-// stub. A trampoline lives as long as the process.
+// stub. Where the last of those instructions is a call, the registry writes
+// a jump to the site's call stub over its copy (fill_trampoline). A
+// trampoline lives as long as the process.
 struct Trampoline {
     const uint8_t* code = nullptr;
     size_t size = 0;
@@ -114,6 +116,11 @@ public:
     // What the trampoline `made` holds. For the crash writer too: it neither
     // allocates nor waits.
     virtual Trampoline trampoline(const void* made) const = 0;
+    // Writes `size` bytes at offset `at` of the trampoline `made`: for a fresh
+    // one only, before any plan leads a thread to it. The registry ends the
+    // copy of a call there with a jump to the site's call stub (design §8.3).
+    // False when the bytes do not lie inside the trampoline.
+    virtual bool fill_trampoline(const void* made, size_t at, const uint8_t* bytes, size_t size) = 0;
 
     // Makes every write of the plan, or none. With stop_threads false the
     // caller found that the threads cannot be stopped: a plan of stores alone

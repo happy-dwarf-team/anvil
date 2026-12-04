@@ -27,11 +27,19 @@ struct StolenBytes {
                         // longer after it, so a thread moved to the copy would land inside an
                         // instruction (anvil#535)
     };
+    static constexpr size_t kNoCall = static_cast<size_t>(-1);
     Problem problem = Problem::None;
     size_t at = 0;
     size_t target = 0;           // BranchInside
     const char* name = nullptr;  // Unrelocatable: "jrcxz", "jecxz", "loop", "loope", "loopne"
     size_t length = 0;           // with Problem::None: how many bytes are stolen
+    // With Problem::None, the near calls among the stolen instructions (`call
+    // rel32`, `call r/m64`). Neither is a problem: a hook is made over both.
+    size_t last_call = kNoCall;     // the last stolen instruction is a call, at this offset: a hook
+                                    // makes it with the game's own return address (design §8.3)
+    size_t earlier_call = kNoCall;  // the first call that is not the last stolen instruction: its
+                                    // return address lies inside the hook's jump, so its copy
+                                    // returns into the trampoline
 };
 
 // `code` holds `available` bytes from the site on. Problems are reported in this

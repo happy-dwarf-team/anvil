@@ -57,6 +57,8 @@ StolenBytes stolen_bytes(const uint8_t* code, size_t available, size_t jump) {
     };
     std::vector<Short> shorts;
     size_t at = 0;
+    size_t last_at = 0;
+    bool last_calls = false;
     while (at < jump) {
         ZydisDecodedInstruction instruction;
         if (at >= available ||
@@ -75,8 +77,14 @@ StolenBytes stolen_bytes(const uint8_t* code, size_t available, size_t jump) {
         if (widened_branch(instruction)) {
             shorts.push_back({at, end, static_cast<int64_t>(end) + static_cast<int64_t>(instruction.raw.imm[0].value.s)});
         }
+        // The call before this instruction was not the last one.
+        if (last_calls && result.earlier_call == StolenBytes::kNoCall) result.earlier_call = last_at;
+        last_calls = instruction.meta.category == ZYDIS_CATEGORY_CALL &&
+                     instruction.meta.branch_type == ZYDIS_BRANCH_TYPE_NEAR;
+        last_at = at;
         at = end;
     }
+    if (last_calls) result.last_call = last_at;
     // SafetyHook widens a short branch and keeps its old rel8 when the target is
     // inside the stolen bytes, which is right only for a forward target with no
     // other widened branch between: a loop head (dec ecx; jnz back) would jump
