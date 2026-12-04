@@ -8,6 +8,24 @@ directly. A pull request needs the `build` check (build, tests, package) and the
 becomes the single commit on `main` and, through it, the changelog entry. Keep
 one topic per pull request; split unrelated changes.
 
+## The design and the test journal
+
+A change to what Anvil does is written into the design in the same pull request.
+The design is one file per area in [docs/design/](docs/design/).
+[docs/design.md](docs/design.md) is its index: a table of the files, and every
+section's heading with the file that holds it. Edit the file of the section the
+change belongs to. A new section gets its heading in the index, and a new file
+its line in the table.
+
+What the change was tried on in the game goes to
+[docs/design/test-journal.md](docs/design/test-journal.md), not into the
+specification. The entry has the form it always had,
+`Tried in the game (lab run, <date>, <builds>): ... Not tried: ...`, and goes
+under the heading of the item it is about, after the entries already there. An
+item's first entry adds that heading with its `Specification:` line, and under
+the item in the specification the one line that links the heading. Copy both
+from an item that has them.
+
 ## Commit and pull request titles
 
 Titles follow [Conventional Commits](https://www.conventionalcommits.org/):
@@ -203,7 +221,7 @@ plugin is on the trusted list, the same command also lists the release there
 
 `catalog/trusted.json` lists the plugin versions the team reviewed, by folder
 hash ([ADR 0016](docs/adr/0016-team-reviewed-plugin-list.md); the format in
-[design §14.2](docs/design.md#142-the-teams-list), the review in
+[design §14.2](docs/design/14.2-team-list.md#142-the-teams-list), the review in
 [catalog/REVIEW.md](catalog/REVIEW.md)). Its pull requests are
 `chore(catalog)`, so no Anvil release starts.
 
@@ -492,7 +510,7 @@ ctest --test-dir build -C Release --output-on-failure
 Configure fetches toml++ 3.5.1 and SafetyHook 0.7.0 with Zydis 4.1.1 (and Dear ImGui and
 miniz for the overlay and the Manager); see [Fetched dependencies](#fetched-dependencies). The Rust crates
 (`sdk/rust/anvil-sys`, `sdk/rust/anvil-sdk`) and the Rust examples are a Cargo workspace at
-the root ([design §9](docs/design.md#9-plugin-api-2)). They need Rust 1.82 or newer (CI uses
+the root ([design §9](docs/design/09-plugin-api.md#9-plugin-api-2)). They need Rust 1.82 or newer (CI uses
 1.99.1) and the `anvil.exe` built above, which the examples' `build.rs` runs:
 
 ```powershell
@@ -501,7 +519,7 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-[docs/design.md §16](docs/design.md#16-tooling-for-authors) describes `anvil.exe`'s checks,
+[docs/design.md §16](docs/design/16-tooling.md#16-tooling-for-authors) describes `anvil.exe`'s checks,
 the instruction-boundary rule and the `symbols.lock` format.
 
 A change that touches game memory or the loader should also be tried on a copy

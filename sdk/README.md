@@ -101,7 +101,7 @@ a `build.rs`) and `examples/panel-rust` (the world service and an overlay panel,
 no game addresses) are in the repository and in the release package, under
 `anvil/docs/examples`; link the C runtime statically
 (`-C target-feature=+crt-static`). See
-[docs/design.md §9](../docs/design.md#9-plugin-api-2).
+[docs/design.md §9](../docs/design/09-plugin-api.md#9-plugin-api-2).
 
 Release assets come with `SHA256SUMS.txt` and a build attestation
 (`gh attestation verify anvil-sdk-windows-x64.zip -R happy-dwarf-team/anvil`).
