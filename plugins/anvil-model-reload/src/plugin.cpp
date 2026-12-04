@@ -2,9 +2,11 @@
 // saved, in the running game (docs/model-reload.md; anvil#470).
 //
 // Off by default: with the `window` setting off there is no thread and nothing
-// runs. On, one thread of the plugin looks at the enabled mods' files (first
-// when it starts, then every two seconds while the window is shown) and lists
-// the ones saved since the last reload. "Reload the changed files" runs one
+// runs. On, the plugin looks at the enabled mods' files once when it starts,
+// then while the window is shown: at the panel's SHOWN and at each REFRESH,
+// every two seconds (anvil-overlay 1.29's events). A look runs on a short
+// thread of its own, one at a time, so the disk stays off the main thread; a
+// hidden window costs nothing. It lists the files saved since the last reload. "Reload the changed files" runs one
 // piece of main-thread work (anvil-game's run_on_main_thread) with the steps
 // of plan(): the game's console for textures, animations, particles and
 // entities, and the plugin's own reload of mesh types for .mesh and .gfx files
@@ -21,7 +23,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -53,22 +54,22 @@ std::string utf8(const fs::path& path) {
 
 const AnvilGameService* g_game = nullptr;
 const AnvilPanelService* g_panels = nullptr;
-AnvilPanel* g_panel = nullptr;  // the thread's
+std::atomic<AnvilPanel*> g_panel{nullptr};  // set once, on the main thread
 mr::GameAddresses g_addresses;
 bool g_has_addresses = false;
 fs::path g_game_dir;
 
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_show{false};
-std::atomic<bool> g_started{false};
+std::atomic<bool> g_visible{false};  // between the panel's SHOWN and HIDDEN
 std::atomic<bool> g_reload_asked{false};
 std::atomic<bool> g_look_asked{false};
 
-std::mutex g_wake_mutex;
-std::condition_variable g_wake_cv;
-bool g_wake = false;
+// The worker: at most one thread at a time, started for work and gone after it.
+std::atomic<bool> g_working{false};
+std::atomic<bool> g_again{false};
 
-// The state the thread, the main thread and the clicks share.
+// The state the worker, the main thread and the clicks share.
 std::mutex g_mutex;
 bool g_mods_read = false;
 mr::Mods g_mods;
@@ -80,13 +81,7 @@ bool g_control_reload = false;    // that command is a reload: only the reload a
 
 fs::path g_control;
 
-void wake() {
-    {
-        std::lock_guard lock(g_wake_mutex);
-        g_wake = true;
-    }
-    g_wake_cv.notify_one();
-}
+void wake();
 
 mr::Texts texts() {
     return mr::Texts{mr::lang_of(g_panels != nullptr && g_panels->language != nullptr ? g_panels->language() : "en")};
@@ -140,7 +135,8 @@ void on_session(const void* payload) {
     if (s == nullptr) return;
     g_mode.store(static_cast<int>(s->change == ANVIL_GAME_SESSION_ENDED ? mr::Mode::menu : mode_of(*s)),
                  std::memory_order_release);
-    wake();
+    // The window shows the session's kind; off and without the lab's file nothing runs.
+    if (g_on.load() || !g_control.empty()) wake();
 }
 
 bool write_file(const fs::path& path, const std::string& text) {
@@ -167,7 +163,7 @@ std::string changed_text_locked() {
     return out;
 }
 
-// The thread: a look at the files. Not under g_mutex.
+// The worker: a look at the files. Not under g_mutex.
 void look() {
     mr::Mods mods;
     bool read_mods = false;
@@ -289,7 +285,7 @@ void reload_work(void* context) {
     wake();
 }
 
-// The thread: a fresh look, then the work for the main thread.
+// The worker: a fresh look, then the work for the main thread.
 void start_reload() {
     look();
     auto work = std::make_unique<Work>();
@@ -365,66 +361,101 @@ void on_click(void*, std::uint64_t id) {
     }
 }
 
-void run() {
-    auto last_look = std::chrono::steady_clock::now() - std::chrono::hours(1);
+// One round of the worker: a reload asked for, or a look, then the rows while
+// the window is shown.
+void work_once() {
+    if (!g_on.load(std::memory_order_acquire) && g_control.empty()) return;
+    bool first = false;
+    {
+        std::lock_guard lock(g_mutex);
+        first = !g_state.looked;
+        g_state.mode = mode_now();
+    }
+    if (g_reload_asked.exchange(false)) {
+        start_reload();
+    } else if (first || g_look_asked.exchange(false)) {
+        look();
+        std::lock_guard lock(g_mutex);
+        if (g_control_seq != 0 && !g_control_reload) answer_control_locked(changed_text_locked());
+    }
+    if (g_panels != nullptr && g_panel.load() != nullptr && g_visible.load()) publish();
+}
+
+void worker() {
     for (;;) {
-        {
-            std::unique_lock lock(g_wake_mutex);
-            g_wake_cv.wait_for(lock, std::chrono::seconds(1), [] { return g_wake; });
-            g_wake = false;
+        while (g_again.exchange(false)) {
+            try {
+                work_once();
+            } catch (...) {
+                // A failed allocation or a file system error: the next request tries again.
+            }
         }
-        try {
-            const bool on = g_on.load(std::memory_order_acquire);
-            bool shown = false;
-            if (g_panels != nullptr) {
-                if (!on) {
-                    if (g_panel != nullptr && g_panels->shown(g_panel)) g_panels->show(g_panel, 0);
-                } else {
-                    if (g_panel == nullptr) {
-                        if (g_panels->create(texts()("Model reload"), &g_panel) != ANVIL_OK) {
-                            anvil::Host{}.warn("the overlay has no room for another panel");
-                            g_panels = nullptr;
-                        } else {
-                            g_panels->on_click(g_panel, &on_click, nullptr);
-                        }
-                    }
-                    if (g_panel != nullptr) {
-                        if (g_show.exchange(false)) g_panels->show(g_panel, 1);
-                        shown = g_panels->shown(g_panel) != 0;
-                    }
-                }
-            }
-            if (!on && g_control.empty()) continue;
-            bool first = false;
-            {
-                std::lock_guard lock(g_mutex);
-                first = !g_state.looked;
-                g_state.mode = mode_now();
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (g_reload_asked.exchange(false)) {
-                start_reload();
-                last_look = now;
-            } else if (first || g_look_asked.exchange(false) || (shown && now - last_look >= std::chrono::seconds(2))) {
-                look();
-                last_look = now;
-                std::lock_guard lock(g_mutex);
-                if (g_control_seq != 0 && !g_control_reload) answer_control_locked(changed_text_locked());
-            }
-            if (shown) publish();
-        } catch (...) {
-            // A failed allocation or a file system error: the next wake-up tries again.
-        }
+        g_working.store(false);
+        // A request that came after the last round and found the worker still here.
+        if (!g_again.load() || g_working.exchange(true)) return;
     }
 }
 
-void start_thread() {
-    if (g_started.exchange(true)) return;
+// Asks the worker for a round, starting it when none runs. Any thread.
+void wake() {
+    g_again.store(true);
+    if (g_working.exchange(true)) return;
     try {
-        std::thread(run).detach();
+        std::thread(worker).detach();
     } catch (const std::exception&) {
-        g_started.store(false);
+        g_working.store(false);
         anvil::Host{}.warn("cannot start its thread");
+    }
+}
+
+// The panel's events, on the main thread like clicks: they only ask the worker.
+void on_panel_event(void*, const AnvilPanelEvent* e) {
+    try {
+        switch (e->kind) {
+        case ANVIL_PANEL_EVENT_SHOWN:
+            g_visible.store(true);
+            g_look_asked.store(true);
+            wake();
+            break;
+        case ANVIL_PANEL_EVENT_HIDDEN: g_visible.store(false); break;
+        case ANVIL_PANEL_EVENT_REFRESH:
+            g_look_asked.store(true);
+            wake();
+            break;
+        default: break;
+        }
+    } catch (...) {
+    }
+}
+
+// On the main thread: creates, shows or hides the window as the setting says.
+void apply_window(void*) {
+    try {
+        if (g_panels == nullptr) return;
+        AnvilPanel* panel = g_panel.load();
+        if (!g_on.load()) {
+            if (panel != nullptr && g_panels->shown(panel)) g_panels->show(panel, 0);
+            return;
+        }
+        if (panel == nullptr) {
+            if (g_panels->create(texts()("Model reload"), &panel) != ANVIL_OK) {
+                anvil::Host{}.warn("the overlay has no room for another panel");
+                g_panels = nullptr;
+                return;
+            }
+            g_panels->on_click(panel, &on_click, nullptr);
+            g_panels->on_event(panel, &on_panel_event, nullptr);
+            g_panels->set_refresh(panel, 2000);
+            g_panel.store(panel);
+        }
+        if (g_show.exchange(false)) g_panels->show(panel, 1);
+    } catch (...) {
+    }
+}
+
+void queue_apply_window() {
+    if (g_panels != nullptr && g_game->run_on_main_thread(&apply_window, nullptr) != ANVIL_OK) {
+        anvil::Host{}.warn("cannot queue the window's main-thread work");
     }
 }
 
@@ -503,28 +534,29 @@ struct ModelReload : anvil::Plugin {
         }
         wchar_t exe[MAX_PATH] = {};
         if (GetModuleFileNameW(nullptr, exe, MAX_PATH) > 0) g_game_dir = fs::path(exe).parent_path();
+        // The window needs the panel's events (anvil-overlay 1.29), which tell when it is looked at.
         g_panels = host.service<AnvilPanelService>(ANVIL_PANEL_SERVICE, ANVIL_PANEL_SERVICE_VERSION);
-        if (g_panels != nullptr && g_panels->size < sizeof(AnvilPanelService)) g_panels = nullptr;
+        if (g_panels != nullptr && !ANVIL_PANEL_HAS(g_panels, set_refresh)) g_panels = nullptr;
         wchar_t control[MAX_PATH] = {};
         if (GetEnvironmentVariableW(L"ANVIL_MODEL_RELOAD_CONTROL", control, MAX_PATH) > 0) {
             g_control = control;
             host.info("ANVIL_MODEL_RELOAD_CONTROL: commands from {}", utf8(g_control));
             try {
                 std::thread(control_loop).detach();
-                start_thread();
+                wake();
             } catch (const std::exception&) {
                 host.warn("ANVIL_MODEL_RELOAD_CONTROL: cannot start its thread");
             }
         }
-        // A setting's callback runs inside the overlay's drawing: the thread
-        // shows the window after the frame.
+        // A setting's callback runs inside the overlay's drawing: the window
+        // is shown or hidden by main-thread work after the frame.
         host.subscribe_setting(cfg::window, [](bool on) {
             g_on.store(on);
             if (on) {
                 g_show.store(true);
-                start_thread();
+                wake();
             }
-            wake();
+            queue_apply_window();
         });
         if (!cfg::window.get()) {
             host.info("off: the window setting is off");
@@ -532,8 +564,9 @@ struct ModelReload : anvil::Plugin {
         }
         g_on.store(true);
         g_show.store(true);
-        start_thread();
-        host.info("on{}", g_panels == nullptr ? ", without a window (no anvil-overlay.panel)" : "");
+        wake();  // the first look, the files' state to compare with
+        queue_apply_window();
+        host.info("on{}", g_panels == nullptr ? ", without a window (no anvil-overlay.panel with events)" : "");
     }
 };
 
