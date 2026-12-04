@@ -397,20 +397,51 @@ struct RecordingMemory final : ChangeMemory {
     // making it. A plan of stores alone cannot fail, here as in the game.
     WriteFailure refuse = WriteFailure::None;
     int trampolines = 0, allocations = 0;
-    // What the registry wrote into a fresh trampoline, and how many plans it had asked for by then.
+    // What allocate_near() gave out, in its order.
+    struct Given {
+        uintptr_t address;
+        size_t size;
+    };
+    std::vector<Given> given;
+    // The next allocation of remote_size bytes is `remote`, memory out of rel32
+    // reach of the image, instead of near memory.
+    uint8_t* remote = nullptr;
+    size_t remote_size = 0;
+    // What the registry wrote into a fresh trampoline, how many plans it had
+    // asked for by then, and where a jump it wrote leads.
     struct Fill {
         size_t at;
         std::vector<uint8_t> bytes;
         size_t plans;
+        uintptr_t jump_to;
     };
     std::vector<Fill> filled;
+    bool refuse_fill = false;  // fill_trampoline() writes nothing and answers false
 
     explicit RecordingMemory(const Scratch& s) : real(make_process_memory(s.at(0), s.size)) {}
     bool readable(uintptr_t address, size_t size) const override { return real->readable(address, size); }
     bool executable(uintptr_t address) const override { return real->executable(address); }
     void* allocate_near(size_t size) override {
         ++allocations;
-        return real->allocate_near(size);
+        void* memory = remote;
+        if (remote_size != 0 && size == remote_size) {
+            remote_size = 0;
+        } else {
+            memory = real->allocate_near(size);
+        }
+        given.push_back({reinterpret_cast<uintptr_t>(memory), size});
+        return memory;
+    }
+    size_t size_of(uintptr_t address) const {
+        for (const Given& g : given) {
+            if (g.address == address) return g.size;
+        }
+        return 0;
+    }
+    size_t given_of(size_t size) const {
+        size_t n = 0;
+        for (const Given& g : given) n += g.size == size ? 1 : 0;
+        return n;
     }
     bool allocated_near(uintptr_t address) const override { return real->allocated_near(address); }
     void flush(const void* code, size_t size) override { real->flush(code, size); }
@@ -420,8 +451,14 @@ struct RecordingMemory final : ChangeMemory {
     }
     Trampoline trampoline(const void* made) const override { return real->trampoline(made); }
     bool fill_trampoline(const void* made, size_t at, const uint8_t* bytes, size_t size) override {
-        filled.push_back({at, std::vector<uint8_t>(bytes, bytes + size), plans.size()});
-        return real->fill_trampoline(made, at, bytes, size);
+        Fill fill{at, std::vector<uint8_t>(bytes, bytes + size), plans.size(), 0};
+        if (size >= 5 && bytes[0] == 0xE9) {
+            int32_t rel = 0;
+            std::memcpy(&rel, bytes + 1, sizeof(rel));
+            fill.jump_to = reinterpret_cast<uintptr_t>(real->trampoline(made).code) + at + 5 + rel;
+        }
+        filled.push_back(std::move(fill));
+        return !refuse_fill && real->fill_trampoline(made, at, bytes, size);
     }
     WriteResult apply(const WritePlan& plan, bool stop_threads) override {
         Seen seen;
@@ -2427,6 +2464,96 @@ void change_tests() {
         CHECK(reg.mid_hook(a, in_image(s.at(prefixed)), &probe, &pm) == ChangeStatus::Ok);
         CHECK(memory.trampolines == 2 && memory.filled.size() == 1);
         CHECK(reg.rollback(a) == 3 && caught(f_prefixed, 1) == 3 && g_trace == "s");
+    });
+
+    run("memory: a call stub its site could not use serves the next site in reach", [] {
+        CallingGame game;
+        Scratch& s = game.s;
+        // Five functions of one shape: lea ecx,[rcx+1]; call.
+        size_t site[5] = {};
+        Fn f[5] = {};
+        for (size_t i = 0; i < 5; ++i) f[i] = game.add({}, {0x8D, 0x49, 0x01, 0xE8, 0, 0, 0, 0}, site[i], 4, 0x800);
+        CHECK(game.registered());
+        // Memory more than 4 GB from the image: no trampoline's jump reaches it.
+        struct Remote {
+            uint8_t* code = nullptr;
+            explicit Remote(const uint8_t* from) {
+                const uintptr_t start = reinterpret_cast<uintptr_t>(from) & ~uintptr_t{0xFFFF};
+                for (uintptr_t step = 0x180000000; code == nullptr && step < 0x400000000; step += 0x10000000) {
+                    for (const uintptr_t at : {start + step, start - step}) {
+                        if (code == nullptr && at > 0x10000 && at < 0x7FFF00000000) {
+                            void* const wanted = reinterpret_cast<void*>(at);
+                            code = static_cast<uint8_t*>(
+                                VirtualAlloc(wanted, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+                        }
+                    }
+                }
+            }
+            ~Remote() {
+                if (code != nullptr) VirtualFree(code, 0, MEM_RELEASE);
+            }
+        } remote(s.base);
+        CHECK(remote.code != nullptr);
+        RecordingMemory memory(s);
+        ChangeRegistry reg(s.at(0), 0x2000, memory);
+        std::vector<std::string> notices;
+        reg.set_notice_sink([&](OwnerId, const std::string& message) { notices.push_back(message); });
+        const OwnerId a = reg.add_owner("a");
+        Probe pm{'m'};
+        g_call_throws = false;
+        const auto hook = [&](size_t i) {
+            return reg.mid_hook(a, in_image(s.at(site[i])), &probe, &pm) == ChangeStatus::Ok;
+        };
+        // The game's result under the hook, and where the callee returned: after
+        // the site, as through a stub, or outside the game, as from the copy.
+        const auto through_stub = [&](size_t i) {
+            return caught(f[i], 1) == 3 && g_trace == "ms" && g_call_seen.return_address == s.base + site[i] + 8;
+        };
+        const auto through_copy = [&](size_t i) {
+            const bool same = caught(f[i], 1) == 3 && g_trace == "ms";
+            const auto* returned = static_cast<const uint8_t*>(g_call_seen.return_address);
+            return same && returned != nullptr && (returned < s.base || returned >= s.base + s.size);
+        };
+        // A site as the memory gives it. Its stub is the allocation its trampoline's jump leads to.
+        CHECK(hook(0) && memory.filled.size() == 1 && through_stub(0) && notices.empty());
+        const uintptr_t stub0 = memory.filled.empty() ? 0 : memory.filled[0].jump_to;
+        const size_t stub_size = memory.size_of(stub0);
+        CHECK(stub_size != 0);
+
+        // The memory refuses the write into the second site's trampoline: the
+        // call keeps its copy, and the stub made for it is left over.
+        size_t before = memory.given_of(stub_size);
+        memory.refuse_fill = true;
+        CHECK(hook(1));
+        memory.refuse_fill = false;
+        const size_t with_stub = memory.given_of(stub_size) - before;
+        CHECK(memory.filled.size() == 2 && notices.size() == 1 && through_copy(1));
+        CHECK(!notices.empty() && notices[0].find("the call at +0x3 runs from Anvil's copy") != std::string::npos);
+        const uintptr_t stub1 = memory.filled.size() == 2 ? memory.filled[1].jump_to : 0;
+        CHECK(stub1 != 0 && stub1 != stub0 && memory.size_of(stub1) == stub_size);
+        // The third site takes that stub: one allocation of its size fewer, and
+        // the trampoline's jump leads to it.
+        before = memory.given_of(stub_size);
+        CHECK(hook(2) && memory.given_of(stub_size) - before + 1 == with_stub);
+        CHECK(memory.filled.size() == 3 && memory.filled.back().jump_to == stub1 && through_stub(2));
+
+        // A stub out of reach of the fourth site's trampoline: the copy is kept
+        // and nothing is written into the trampoline.
+        memory.remote = remote.code;
+        memory.remote_size = stub_size;
+        CHECK(hook(3) && memory.remote_size == 0 && memory.filled.size() == 3);
+        CHECK(notices.size() == 2 && through_copy(3));
+        // The fifth site cannot reach it either, so it gets a stub of its own.
+        before = memory.given_of(stub_size);
+        CHECK(hook(4) && memory.given_of(stub_size) - before == with_stub && memory.filled.size() == 4);
+        const uintptr_t stub4 = memory.filled.size() == 4 ? memory.filled[3].jump_to : 0;
+        CHECK(stub4 != reinterpret_cast<uintptr_t>(remote.code) && stub4 != stub1 && stub4 != stub0 &&
+              memory.size_of(stub4) == stub_size);
+        CHECK(through_stub(4) && notices.size() == 2);
+        // The sites made before still run as they did.
+        CHECK(through_stub(0) && through_copy(1) && through_stub(2) && through_copy(3));
+        CHECK(reg.rollback(a) == 5);
+        for (size_t i = 0; i < 5; ++i) CHECK(caught(f[i], 1) == 3 && g_trace == "s");
     });
 
     run("memory: a plan the memory refuses leaves the registry and the game as they were", [] {
