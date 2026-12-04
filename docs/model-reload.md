@@ -36,7 +36,9 @@ names), each read from its descriptor's `path`. In each mod's folder it looks at
 
 The window shows the mods watched, the files changed since the last reload (by size and write time, at
 most 40 listed and then **N more**) and the **Reload the changed files** button. It looks at the files
-when it opens, every 2 seconds while it is shown and right before a reload. A mod packed as a zip, a
+once when the game is up (after its first frame), when the window is shown, every 2 seconds while it is shown (the panel's
+events, anvil-overlay 1.29) and right before a reload; a hidden window costs no work. Each look runs on a
+short thread of its own, never on the game's main thread. A mod packed as a zip, a
 missing folder or an unreadable descriptor is named in `anvil.log` and counted in the window. The game's
 own folder is not watched, and neither are the other mods' unchanged files.
 
