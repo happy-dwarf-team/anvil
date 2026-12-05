@@ -18,7 +18,9 @@
 
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -1241,6 +1243,39 @@ TEST_CASE("control client: the core's service through the overlay's client", "[o
     CHECK((!ControlClient().status().loading_done && ControlClient().plugins().empty()));
     CHECK((client.mod_plugins().empty() && ControlClient().mod_plugins().empty()));
     fs::remove_all(dir, ignored);
+}
+
+TEST_CASE("control client: a CJK name in a warning or a plugin row merges the fonts of Windows", "[overlay_tests]") {
+    // Mei's mod name in the start's warnings drew "?" until a panel or a plugin
+    // translation held CJK (Anvil 1.29's final run): any text from anvil.control counts.
+    static const char* warning = nullptr;
+    static const char* name = nullptr;
+    // A core before 1.20 (no plugin texts, no modules): only the two calls below are reached.
+    AnvilControlService service{};
+    service.size = offsetof(AnvilControlService, plugin_text);
+    service.warning = [](uint32_t index, AnvilControlSink sink, void* context) -> int {
+        if (index != 0 || warning == nullptr) return 0;
+        sink(context, warning, std::strlen(warning));
+        return 1;
+    };
+    service.plugin = [](uint32_t index, AnvilControlPlugin* out) -> int {
+        if (index != 0 || name == nullptr) return 0;
+        out->id = "mei";
+        out->name = name;
+        return 1;
+    };
+    const ControlClient client(&service, nullptr);
+    ControlClient::forget_cjk_text();
+    warning = "mod 'Mei - Chinese, Japanese & Korean Text Support': 1 plugin waits for approval";
+    name = "Mei";
+    CHECK((client.warnings().size() == 1 && client.plugins().size() == 1 && !ControlClient::cjk_text()));
+    warning = "mod 'Mei \xE9\x8A\x98 - Chinese, Japanese & Korean Text Support': 1 plugin waits for approval";
+    CHECK((client.warnings().size() == 1 && ControlClient::cjk_text()));
+    ControlClient::forget_cjk_text();
+    warning = nullptr;
+    name = "\xE9\x8A\x98";
+    CHECK((client.warnings().empty() && client.plugins().size() == 1 && ControlClient::cjk_text()));
+    ControlClient::forget_cjk_text();
 }
 
 TEST_CASE("control client: plugins from mods, approved and revoked", "[overlay_tests]") {

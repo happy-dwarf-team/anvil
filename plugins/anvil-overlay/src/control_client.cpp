@@ -8,13 +8,27 @@
 namespace overlay {
 namespace {
 
-void to_string(void* context, const char* text, size_t size) {
-    static_cast<std::string*>(context)->assign(text, size);
+// Some text from the core or a plugin holds Chinese, Japanese or Korean: a
+// plugin's translation, and as well a mod's or plugin's name, a warning of
+// the start, a crash summary or a log line. Every text the overlay takes from
+// anvil.control passes here, so a notice or a warning that names such a mod
+// draws it whole, not only a panel or a translation.
+std::atomic<bool> g_cjk_text{false};
+
+void note_cjk(std::string_view text) {
+    if (!g_cjk_text.load(std::memory_order_relaxed) && has_cjk(text)) g_cjk_text.store(true, std::memory_order_release);
 }
 
-std::string text_or_empty(const char* text) { return text != nullptr ? std::string(text) : std::string(); }
+void to_string(void* context, const char* text, size_t size) {
+    static_cast<std::string*>(context)->assign(text, size);
+    if (text != nullptr) note_cjk(std::string_view(text, size));
+}
 
-std::atomic<bool> g_translated_cjk{false};
+std::string text_or_empty(const char* text) {
+    if (text == nullptr) return {};
+    note_cjk(text);
+    return std::string(text);
+}
 
 // The core has the functions of 1.22 (modules, appended to the table).
 bool has_modules(const AnvilControlService* service) {
@@ -28,9 +42,7 @@ bool has_plugin_text(const AnvilControlService* service) {
 
 const char* noted(const char* english, const char* text) {
     if (text == nullptr) return english;
-    if (text != english && !g_translated_cjk.load(std::memory_order_relaxed) && has_cjk(text)) {
-        g_translated_cjk.store(true, std::memory_order_release);
-    }
+    note_cjk(text);
     return text;
 }
 
@@ -190,7 +202,9 @@ const char* ControlClient::plugin_text(const std::string& plugin, const char* en
     return noted(english, service_->plugin_text(plugin.c_str(), english));
 }
 
-bool ControlClient::translated_cjk() { return g_translated_cjk.load(std::memory_order_acquire); }
+bool ControlClient::cjk_text() { return g_cjk_text.load(std::memory_order_acquire); }
+
+void ControlClient::forget_cjk_text() { g_cjk_text.store(false, std::memory_order_release); }
 
 std::vector<std::pair<std::string, std::string>> ControlClient::setting_options(const std::string& plugin,
                                                                                 AnvilSetting setting) const {

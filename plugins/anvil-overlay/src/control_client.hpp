@@ -185,9 +185,12 @@ public:
     // A text of the plugin in the player's language from its translations/
     // (design §5.4), or `english` from a core before 1.20 or without one.
     const char* plugin_text(const std::string& plugin, const char* english) const;
-    // Some plugin text came back in Chinese, Japanese or Korean, which Anvil's
-    // own font subsets do not cover: the overlay merges the fonts of Windows.
-    static bool translated_cjk();
+    // Some text from anvil.control (a translation, a mod's or plugin's name, a
+    // warning, a crash summary, a log line) holds Chinese, Japanese or Korean,
+    // which Anvil's own font subsets do not cover: the overlay merges the
+    // fonts of Windows. forget_cjk_text is for the tests.
+    static bool cjk_text();
+    static void forget_cjk_text();
 
     // Plugins in mods; none from a core without them. The description is
     // translated as plugin_text does.
