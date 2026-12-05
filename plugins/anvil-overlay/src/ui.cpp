@@ -238,9 +238,18 @@ void refresh_lists() {
         u.hashing.insert(row.id);
         try {
             std::thread([id = row.id] {
+                const auto started = std::chrono::steady_clock::now();
                 std::string hash;
                 try {
                     hash = shared().control.plugin_hash(id);
+                } catch (...) {
+                }
+                try {
+                    const long long ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+                    log_info(("team's list: " + std::string(hash.empty() ? "could not hash " : "hashed ") + id + " in " +
+                              std::to_string(ms) + " ms")
+                                 .c_str());
                 } catch (...) {
                 }
                 try {
