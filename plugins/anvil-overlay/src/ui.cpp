@@ -918,12 +918,13 @@ void map_font(MappedFont& font) {
     CloseHandle(file);
 }
 
-// Plugins' text in Chinese, Japanese or Korean, past what Anvil's own subset
-// has: the fonts of Windows, the player's language's first, so that a shared
+// Text in Chinese, Japanese or Korean past what Anvil's own subset has (a
+// panel's, or any text from anvil.control: a translation, a mod's name in a
+// warning or a notice): the fonts of Windows, the player's language's first, so that a shared
 // ideograph takes that language's form. Between frames only.
 void merge_system_fonts() {
     Ui& u = ui();
-    if (u.system_fonts || !(shared().panels.wants_cjk() || ControlClient::translated_cjk())) return;
+    if (u.system_fonts || !(shared().panels.wants_cjk() || ControlClient::cjk_text())) return;
     u.system_fonts = true;
     SystemFont order[] = {kYaHei, kJhengHei, kYuGothic, kMalgun};
     switch (anvil::i18n::language()) {
