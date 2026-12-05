@@ -2,6 +2,8 @@
 
 #include "panels.hpp"
 
+#include "i18n/message.hpp"
+
 #include <atomic>
 #include <cstddef>
 
@@ -39,6 +41,15 @@ bool has_modules(const AnvilControlService* service) {
 bool has_plugin_text(const AnvilControlService* service) {
     return service != nullptr && service->size >= offsetof(AnvilControlService, mod_plugin_text) + sizeof(void*);
 }
+
+// The core gives a plugin's texts in a language the caller names (1.29).
+bool has_plugin_text_in(const AnvilControlService* service) {
+    return service != nullptr && service->size >= offsetof(AnvilControlService, mod_plugin_text_in) + sizeof(void*);
+}
+
+// The language the overlay draws its own words in (its `language` setting,
+// else the core's choice, apply_language), which the plugins' texts follow.
+const char* overlay_code() { return anvil::i18n::language_code(anvil::i18n::language()); }
 
 const char* noted(const char* english, const char* text) {
     if (text == nullptr) return english;
@@ -199,7 +210,14 @@ std::optional<AnvilControlSetting> ControlClient::setting_info(const std::string
 
 const char* ControlClient::plugin_text(const std::string& plugin, const char* english) const {
     if (english == nullptr || english[0] == '\0' || !has_plugin_text(service_)) return english;
+    if (has_plugin_text_in(service_)) return noted(english, service_->plugin_text_in(plugin.c_str(), english, overlay_code()));
     return noted(english, service_->plugin_text(plugin.c_str(), english));
+}
+
+const char* ControlClient::mod_plugin_text(uint32_t index, const char* english) const {
+    if (english == nullptr || english[0] == '\0' || !has_plugin_text(service_)) return english;
+    if (has_plugin_text_in(service_)) return noted(english, service_->mod_plugin_text_in(index, english, overlay_code()));
+    return noted(english, service_->mod_plugin_text(index, english));
 }
 
 bool ControlClient::cjk_text() { return g_cjk_text.load(std::memory_order_acquire); }
@@ -289,9 +307,7 @@ std::vector<ModRow> ControlClient::mod_plugins() const {
         row.name = text_or_empty(m.name);
         row.version = text_or_empty(m.version);
         row.authors = text_or_empty(m.authors);
-        row.description = text_or_empty(m.description != nullptr && m.description[0] != '\0' && has_plugin_text(service_)
-                                             ? noted(m.description, service_->mod_plugin_text(i, m.description))
-                                             : m.description);
+        row.description = text_or_empty(mod_plugin_text(i, m.description));
         row.repository = text_or_empty(m.repository);
         row.issues = text_or_empty(m.issues);
         row.mod = text_or_empty(m.mod);
@@ -323,11 +339,7 @@ std::vector<ModRow> ControlClient::mod_plugins() const {
                 AnvilControlModule mod{};
                 mod.size = sizeof(mod);
                 if (service_->mod_plugin_module(i, k, &mod) == 0) break;
-                row.modules.push_back(module_row(mod, [&](const char* english) {
-                    return english != nullptr && english[0] != '\0' && has_plugin_text(service_)
-                               ? noted(english, service_->mod_plugin_text(i, english))
-                               : english;
-                }));
+                row.modules.push_back(module_row(mod, [&](const char* english) { return mod_plugin_text(i, english); }));
             }
         }
         rows.push_back(std::move(row));

@@ -331,6 +331,15 @@ const char* svc_mod_plugin_text(uint32_t index, const char* english) {
     return g_control != nullptr ? g_control->mod_plugin_text(index, english) : english;
 }
 
+const char* svc_plugin_text_in(const char* plugin_id, const char* english, const char* code) {
+    if (g_control == nullptr || plugin_id == nullptr) return english;
+    return g_control->plugin_text_in(plugin_id, english, code);
+}
+
+const char* svc_mod_plugin_text_in(uint32_t index, const char* english, const char* code) {
+    return g_control != nullptr ? g_control->mod_plugin_text_in(index, english, code) : english;
+}
+
 uint32_t svc_module_count(const char* plugin_id) {
     return g_control != nullptr && plugin_id != nullptr ? g_control->module_count(plugin_id) : 0;
 }
@@ -545,6 +554,8 @@ const AnvilControlService kService{
     c_api<svc_trusted_list>,
     c_api<svc_writes>,
     c_api<svc_generation>,
+    c_api<svc_plugin_text_in>,
+    c_api<svc_mod_plugin_text_in>,
 };
 
 }  // namespace
@@ -570,6 +581,48 @@ const char* Control::plugin_text(std::string_view plugin_id, const char* english
 const char* Control::mod_plugin_text(uint32_t index, const char* english) const {
     const auto it = sources_.mod_translations.find(index);
     return it != sources_.mod_translations.end() ? translated(it->second, english) : english;
+}
+
+std::optional<PluginTranslation> read_plugin_translation(const TranslationFolder& plugin, std::string_view code) {
+    PluginTranslationResult t = load_plugin_translation(plugin.folder, code);
+    if (!t.error.empty()) {
+        log_warning(plugin.id + ": " + kTranslationsFolder + "/" + std::string(code) + ".toml" +
+                    (t.line != 0 ? ":" + std::to_string(t.line) : std::string()) + " ignored: " + t.error);
+    }
+    return std::move(t.translation);
+}
+
+const Control::OtherLanguage* Control::other_language(std::string_view code) const {
+    const std::vector<std::string>& codes = translation_codes();
+    if (std::find(codes.begin(), codes.end(), code) == codes.end()) return nullptr;
+    std::lock_guard lock(other_mutex_);
+    if (const auto it = other_languages_.find(code); it != other_languages_.end()) return &it->second;
+    // The first call that names the language reads every plugin's file of it,
+    // as the start read the player's (design §5.4).
+    OtherLanguage l;
+    for (const TranslationFolder& f : sources_.translation_folders) {
+        if (auto t = read_plugin_translation(f, code)) l.translations.emplace(f.id, std::move(*t));
+    }
+    for (const auto& [index, f] : sources_.mod_translation_folders) {
+        if (auto t = read_plugin_translation(f, code)) l.mod_translations.emplace(index, std::move(*t));
+    }
+    return &other_languages_.emplace(std::string(code), std::move(l)).first->second;
+}
+
+const char* Control::plugin_text_in(std::string_view plugin_id, const char* english, const char* code) const {
+    if (code == nullptr || sources_.language == code) return plugin_text(plugin_id, english);
+    const OtherLanguage* l = english != nullptr ? other_language(code) : nullptr;
+    if (l == nullptr) return english;
+    const auto it = l->translations.find(plugin_id);
+    return it != l->translations.end() ? translated(it->second, english) : english;
+}
+
+const char* Control::mod_plugin_text_in(uint32_t index, const char* english, const char* code) const {
+    if (code == nullptr || sources_.language == code) return mod_plugin_text(index, english);
+    const OtherLanguage* l = english != nullptr ? other_language(code) : nullptr;
+    if (l == nullptr) return english;
+    const auto it = l->mod_translations.find(index);
+    return it != l->mod_translations.end() ? translated(it->second, english) : english;
 }
 
 Control::Control(ControlSources sources) : sources_(std::move(sources)) {

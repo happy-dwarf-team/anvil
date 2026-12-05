@@ -846,25 +846,23 @@ void register_core_services(const ControlStart& start) {
     sources.language = start.language;
     // The plugins' own texts in that language (design §5.4). A file that
     // does not parse is left out with a warning; the plugin loads as before.
-    const auto translation = [&](const std::filesystem::path& folder, const std::string& id) {
-        PluginTranslationResult t = load_plugin_translation(folder, start.language);
-        if (!t.error.empty()) {
-            log_warning(id + ": " + kTranslationsFolder + "/" + start.language + ".toml" +
-                        (t.line != 0 ? ":" + std::to_string(t.line) : std::string()) + " ignored: " + t.error);
-        }
-        return t.translation;
-    };
+    // Also of a plugin that is off, whose plugin.toml parses (ADR 0013). The
+    // folders stay for another language the overlay may name (§15).
+    for (const PluginRecord& p : *g_runtime->plugins) {
+        if (!p.declared()) continue;
+        const Manifest& m = p.manifest();
+        sources.translation_folders.push_back(TranslationFolder{m.id, m.folder});
+    }
+    for (uint32_t i = 0; i < g_runtime->mods.plugins.size(); ++i) {
+        const ModPlugin& p = g_runtime->mods.plugins[i];
+        if (p.manifest) sources.mod_translation_folders.emplace(i, TranslationFolder{p.id, p.folder});
+    }
     if (start.language != "en") {
-        // Also of a plugin that is off, whose plugin.toml parses (ADR 0013).
-        for (const PluginRecord& p : *g_runtime->plugins) {
-            if (!p.declared()) continue;
-            const Manifest& m = p.manifest();
-            if (auto t = translation(m.folder, m.id)) sources.translations.emplace(m.id, std::move(*t));
+        for (const TranslationFolder& f : sources.translation_folders) {
+            if (auto t = read_plugin_translation(f, start.language)) sources.translations.emplace(f.id, std::move(*t));
         }
-        for (uint32_t i = 0; i < g_runtime->mods.plugins.size(); ++i) {
-            const ModPlugin& p = g_runtime->mods.plugins[i];
-            if (!p.manifest) continue;
-            if (auto t = translation(p.folder, p.id)) sources.mod_translations.emplace(i, std::move(*t));
+        for (const auto& [i, f] : sources.mod_translation_folders) {
+            if (auto t = read_plugin_translation(f, start.language)) sources.mod_translations.emplace(i, std::move(*t));
         }
     }
     g_runtime->control = std::make_unique<Control>(std::move(sources));

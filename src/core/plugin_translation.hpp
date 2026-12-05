@@ -40,6 +40,13 @@ struct PluginTranslation {
     std::string_view translate(std::string_view english) const;
 };
 
+// A plugin whose texts the core translates: its id and its folder (the one
+// translations/ is in).
+struct TranslationFolder {
+    std::string id;
+    std::filesystem::path folder;
+};
+
 struct PluginTranslationResult {
     std::optional<PluginTranslation> translation;
     std::string error;  // set when translation is empty and the file exists

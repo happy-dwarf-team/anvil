@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdio>
 #include <mutex>
 #include <string>
@@ -612,7 +613,9 @@ struct AnvilOverlay : anvil::Plugin {
     void load(anvil::Host& host) override {
         overlay::Shared& s = shared();
         const auto* control = host.service<AnvilControlService>(ANVIL_CONTROL_SERVICE, ANVIL_CONTROL_VERSION);
-        if (control == nullptr || control->size < sizeof(AnvilControlService)) {
+        // v2 as far as generation(); the calls appended after it are checked
+        // where they are used (plugin_text_in).
+        if (control == nullptr || control->size < offsetof(AnvilControlService, generation) + sizeof(void*)) {
             throw anvil::Error(ANVIL_ERROR_UNSUPPORTED,
                                "needs the core service " ANVIL_CONTROL_SERVICE " v2, which this Anvil does not offer");
         }

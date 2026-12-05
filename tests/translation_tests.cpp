@@ -240,3 +240,49 @@ TEST_CASE("translations: anvil.control's plugin_text and mod_plugin_text", "[tra
     CHECK(svc.plugin_text("hello", english) == svc.plugin_text("hello", "Mode"));
 }
 
+TEST_CASE("translations: plugin_text_in reads another language on its first call (F2)", "[translation_tests]") {
+    const fs::path hello = scratch("in_hello"), in_mod = scratch("in_mod"), broken = scratch("in_broken");
+    write(hello / "translations" / "de.toml", "status = \"draft\"\n[text]\n\"Mode\" = \"Modus\"\n");
+    write(hello / "translations" / "pl.toml", "status = \"draft\"\n[text]\n\"Mode\" = \"Tryb\"\n");
+    write(in_mod / "translations" / "pl.toml", "status = \"draft\"\n[text]\n\"A plugin.\" = \"Wtyczka.\"\n");
+    write(broken / "translations" / "pl.toml", "status = \"maybe\"\n");
+    // As the runtime fills them: the folders, and the player's language read at start.
+    ControlSources sources;
+    sources.language = "de";
+    sources.translation_folders = {{"hello", hello}, {"broken", broken}};
+    sources.mod_translation_folders.emplace(0u, TranslationFolder{"in-mod", in_mod});
+    for (const TranslationFolder& f : sources.translation_folders) {
+        if (auto t = read_plugin_translation(f, "de")) sources.translations.emplace(f.id, std::move(*t));
+    }
+    Control control(sources);
+    const AnvilControlService& svc = *control.service();
+    CHECK(svc.size >= offsetof(AnvilControlService, mod_plugin_text_in) + sizeof(void*));
+    const char* english = "Mode";
+    // The player's language, and null, are plugin_text's.
+    CHECK(std::string(svc.plugin_text_in("hello", english, "de")) == "Modus");
+    CHECK(svc.plugin_text_in("hello", english, nullptr) == svc.plugin_text("hello", english));
+    // Another language: its files are read on the first call, and the words stay.
+    const char* polish = svc.plugin_text_in("hello", english, "pl");
+    CHECK(std::string(polish) == "Tryb");
+    CHECK(svc.plugin_text_in("hello", "Mode", "pl") == polish);
+    CHECK(std::string(svc.mod_plugin_text_in(0, "A plugin.", "pl")) == "Wtyczka.");
+    CHECK(std::string(svc.mod_plugin_text_in(0, "A plugin.", nullptr)) == "A plugin.");  // it has no German file
+    // English, a language without files, a code Anvil does not show, a file
+    // that does not parse, an unknown plugin or mod plugin: the English words.
+    CHECK(svc.plugin_text_in("hello", english, "en") == english);
+    CHECK(svc.plugin_text_in("hello", english, "fr") == english);
+    CHECK(svc.plugin_text_in("hello", english, "pt-BR") == english);
+    CHECK(svc.plugin_text_in("broken", english, "pl") == english);
+    CHECK(svc.plugin_text_in("other", english, "pl") == english);
+    CHECK(svc.mod_plugin_text_in(1, english, "pl") == english);
+    CHECK((svc.plugin_text_in("hello", nullptr, "pl") == nullptr && svc.plugin_text_in(nullptr, english, "pl") == english));
+
+    // A core in English reads no translation at start, and still gives another.
+    ControlSources in_english;
+    in_english.translation_folders = {{"hello", hello}};
+    Control english_core(in_english);
+    const AnvilControlService& en = *english_core.service();
+    CHECK(en.plugin_text("hello", english) == english);
+    CHECK(std::string(en.plugin_text_in("hello", english, "pl")) == "Tryb");
+}
+

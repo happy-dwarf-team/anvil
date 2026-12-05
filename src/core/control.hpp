@@ -68,6 +68,11 @@ struct ControlSources {
     // plugin without one is not listed.
     std::map<std::string, PluginTranslation, std::less<>> translations;
     std::map<uint32_t, PluginTranslation> mod_translations;
+    // Where those come from, for another language (plugin_text_in): every
+    // plugin of the set whose plugin.toml parses, and the plugins in mods
+    // with one by their index. Filled whatever the player's language.
+    std::vector<TranslationFolder> translation_folders;
+    std::map<uint32_t, TranslationFolder> mod_translation_folders;
     // This start's plugin inventory (ADR 0014), which the next start's plan
     // is made from; may be null (then there is none).
     const PluginInventory* inventory = nullptr;
@@ -133,6 +138,10 @@ public:
     // `english` itself. The result lives as long as this object.
     const char* plugin_text(std::string_view plugin_id, const char* english) const;
     const char* mod_plugin_text(uint32_t index, const char* english) const;
+    // The same in the language `code` names (null: the player's), whose
+    // translations are read on the first call that names it.
+    const char* plugin_text_in(std::string_view plugin_id, const char* english, const char* code) const;
+    const char* mod_plugin_text_in(uint32_t index, const char* english, const char* code) const;
 
     // The writes. `by` names the caller in the line each one gives anvil.log
     // ("(by anvil-overlay)"); the service checks the caller first (writer).
@@ -292,7 +301,23 @@ private:
     const char* intern(std::string text) const;                                 // mutex_ held
     mutable std::unique_ptr<StartPlan> next_plan_;                              // under mutex_
     mutable std::set<std::string, std::less<>> strings_;                        // under mutex_, never shrinks
+
+    // The plugins' translations into a language other than the player's, read
+    // on the first plugin_text_in that names it and kept for the process: an
+    // entry never changes once made, so its words outlive the lock.
+    struct OtherLanguage {
+        std::map<std::string, PluginTranslation, std::less<>> translations;
+        std::map<uint32_t, PluginTranslation> mod_translations;
+    };
+    // null for "en" and a code no translation file may have.
+    const OtherLanguage* other_language(std::string_view code) const;
+    mutable std::mutex other_mutex_;  // not mutex_: the first read of a language reads files
+    mutable std::map<std::string, OtherLanguage, std::less<>> other_languages_;  // under other_mutex_
 };
+
+// One plugin's translation into `code` as the core reads it (design §5.4):
+// a file that does not parse is left out with a warning in anvil.log.
+std::optional<PluginTranslation> read_plugin_translation(const TranslationFolder& plugin, std::string_view code);
 
 // The value as text, as parse_setting_text reads it back: true/false, a
 // decimal int, a number, an option's name, the string, a key name.
