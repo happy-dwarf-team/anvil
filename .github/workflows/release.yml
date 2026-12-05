@@ -35,8 +35,26 @@ jobs:
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
 
-  build:
+  # ADR 0021, "Order": a release's Manager and overlay require the signed catalog files, so no
+  # release is built whose keys.json lacks the maintainer's primary or recovery key or whose
+  # envelopes do not verify. The draft release-please made stays without files until a commit
+  # that passes is released.
+  signed-catalog:
     needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
+      - name: The keys and the envelopes the release builds in
+        run: python3 -X utf8 -I catalog/update.py --release
+
+  build:
+    needs: [release-please, signed-catalog]
     if: needs.release-please.outputs.release_created == 'true'
     # The commit release-please released, not github.sha: when two pushes come close
     # together it releases a later commit than the one that started this run
