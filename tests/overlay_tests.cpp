@@ -1209,6 +1209,10 @@ TEST_CASE("control client: the core's service through the overlay's client", "[o
     control.loading_done();
     ControlClient client(control.service(), test_overlay());
     CHECK((static_cast<bool>(client) && client.status().plugins == 3));
+    // The plugins' texts come in the overlay's language (§15), which
+    // apply_language sets to the core's while the `language` setting is on
+    // Automatic: German here.
+    anvil::i18n::set_language(anvil::i18n::Language::German);
     {
         // A local plugin's description, in the player's language, and its authors reach the Plugins
         // page (design §15); a skipped plugin whose plugin.toml is not known has neither.
@@ -1236,6 +1240,7 @@ TEST_CASE("control client: the core's service through the overlay's client", "[o
         CHECK((untold.size() == 3 && untold[0].id == "anvil-overlay" && untold[0].repository.empty() &&
               untold[0].description.empty() && untold[0].authors.empty()));
     }
+    anvil::i18n::set_language(anvil::i18n::Language::English);
     CHECK((client.language() == anvil::i18n::Language::German && ControlClient().language() == anvil::i18n::Language::English));
     const auto rows = client.plugins();
     CHECK((rows.size() == 3 && rows[0].id == "anvil-overlay" && rows[0].early && rows[0].settings == 1));
