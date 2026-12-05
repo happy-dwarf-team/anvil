@@ -73,6 +73,17 @@
       "workshop": "3826695093",
       "versions": [
         {
+          "version": "0.38.0",
+          "hash": "75d68df6423b2afa4ee5fe4346192b177bc71b797ad27f74f5843cb63d124ad2",
+          "commit": "f5c109d06da90653743ed8d58ddde231c0911892",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/tongs/releases/download/v0.38.0/tongs-windows-x64.zip",
+            "sha256": "4050eff1cd0a75ee8ec050579c706266903e9846deb2279da73206d5592e2f1a"
+          },
+          "listed": "2026-12-04",
+          "basis": "reviewed"
+        },
+        {
           "version": "0.37.0",
           "hash": "642ba0506ced9c19ea37d5b9df63e4346e0f0a7f344a729c8b2f460a7526d865",
           "commit": "b549c52010b55f80b27b5e99a85a80ebced38995",
