@@ -1489,9 +1489,10 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         // Out of the game, back to the menu and loading another save: a crash
         // report says where it is, the journal keeps that a game ran.
         j.stage(StartStage::loading);
-        CHECK(j.current() == StartStage::loading);
+        CHECK((j.current() == StartStage::loading && j.furthest() == StartStage::in_game));
         j.stage(StartStage::menu);
-        CHECK((j.current() == StartStage::menu && contains(read_file(file), "stage in_game end running")));
+        CHECK((j.current() == StartStage::menu && j.furthest() == StartStage::in_game &&
+               contains(read_file(file), "stage in_game end running")));
         j.stage(StartStage::in_game);
         j.end(StartEnd::clean);
         j.end(StartEnd::crash);  // once
@@ -1620,21 +1621,15 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK((live[1].end == StartEnd::running && judge_start(live[1], nullptr) == StartVerdict::neutral));
         CHECK(decide_start(live, none).unfinished == 1);
 
-        // A crash after a game ran, back in the menu or loading another save,
-        // does not fail the start; one before it does, and a report past a
-        // lost journal write counts as far as it says.
+        // The report's stage decides: the furthest stage when it crashed. A
+        // game that went on after a crash while loading does not clear it
+        // (#82), and a report past a lost journal write counts as far as it says.
         {
-            JournalEntry ran = parse_journal("start 5-A stage in_game end crash\n").front();
             CrashSummary at;
-            at.stage = "menu";
-            CHECK(judge_start(ran, &at) == StartVerdict::passed);
             at.stage = "loading";
-            CHECK(judge_start(ran, &at) == StartVerdict::passed);
-            JournalEntry loaded = parse_journal("start 5-B stage menu end crash\n").front();
-            CHECK(judge_start(loaded, &at) == StartVerdict::failed);
-            JournalEntry lagging = parse_journal("start 5-C stage main_plugins end crash\n").front();
+            CHECK(judge_start(parse_journal("start 5-A stage in_game end crash\n").front(), &at) == StartVerdict::failed);
             at.stage = "in_game";
-            CHECK(judge_start(lagging, &at) == StartVerdict::passed);
+            CHECK(judge_start(parse_journal("start 5-B stage main_plugins end crash\n").front(), &at) == StartVerdict::passed);
         }
 
         // The count before the journal (unfinished-starts.txt) counts as that many failed starts, once.

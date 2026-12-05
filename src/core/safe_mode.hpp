@@ -183,6 +183,8 @@ public:
     bool active() const { return active_.load(); }
     // The stage in effect: what stage() last took.
     StartStage current() const { return current_.load(); }
+    // The furthest stage this start reached, as the journal has it.
+    StartStage furthest() const { return furthest_.load(); }
 
 private:
     void write();
@@ -193,6 +195,7 @@ private:
     SRWLOCK lock_ = SRWLOCK_INIT;
     std::atomic<bool> active_{false};  // added, not yet ended
     std::atomic<StartStage> current_{StartStage::loader};
+    std::atomic<StartStage> furthest_{StartStage::loader};
 };
 
 }  // namespace anvil

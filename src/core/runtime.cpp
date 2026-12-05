@@ -257,16 +257,22 @@ void benchmark_ready() {
 
 // How far this start came: in the start journal, and in a crash report
 // written from now on (design §10, §12).
+// A report names the furthest stage by its key, which safe mode judges, and
+// the stage in effect by its words: after a game ran, a crash back in the menu
+// reads "in_game" for the judgement and "in the main menu" for the reader.
 void at_stage(StartStage stage) {
-    static const std::array<crash::StageText, 6> texts = [] {
-        std::array<crash::StageText, 6> t{};
-        for (size_t i = 0; i < t.size(); ++i) {
-            t[i] = {stage_key(static_cast<StartStage>(i)), stage_words(static_cast<StartStage>(i))};
+    static const std::array<std::array<crash::StageText, 6>, 6> texts = [] {
+        std::array<std::array<crash::StageText, 6>, 6> t{};
+        for (size_t furthest = 0; furthest < t.size(); ++furthest) {
+            for (size_t now = 0; now < t[furthest].size(); ++now) {
+                t[furthest][now] = {stage_key(static_cast<StartStage>(furthest)), stage_words(static_cast<StartStage>(now))};
+            }
         }
         return t;
     }();
     g_runtime->journal.stage(stage);
-    crash::set_stage(&texts[static_cast<size_t>(g_runtime->journal.current())]);
+    crash::set_stage(&texts[static_cast<size_t>(g_runtime->journal.furthest())]
+                           [static_cast<size_t>(g_runtime->journal.current())]);
 }
 
 // The game is ready (anvil-game.ready): the main menu is up. A start that

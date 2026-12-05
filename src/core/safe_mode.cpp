@@ -212,10 +212,12 @@ StartVerdict judge_start(const JournalEntry& entry, const CrashSummary* report) 
     case StartEnd::running:
         return StartVerdict::neutral;  // its process still runs
     case StartEnd::crash: {
-        // How far it came: the journal's furthest stage, or the report's when
-        // a journal write was lost. A crash after a game ran never fails it.
+        // How far it had come when it crashed: the report says (the furthest
+        // stage then, so a crash after a game ran passes); without one, as far
+        // as the journal says. The journal's stage may be past the crash: the
+        // game can go on after a crash on another thread.
         StartStage at = entry.stage;
-        if (report != nullptr) at = std::max(at, parse_stage(report->stage).value_or(at));
+        if (report != nullptr) at = parse_stage(report->stage).value_or(at);
         return at < StartStage::in_game ? StartVerdict::failed : StartVerdict::passed;
     }
     case StartEnd::unknown:
@@ -374,16 +376,17 @@ StartRecord StartJournal::begin(const fs::path& anvil_dir, const std::string& st
 void StartJournal::stage(StartStage stage) {
     AcquireSRWLockExclusive(&lock_);
     // Stages up to the menu only go forward. Past it the stage in effect
-    // follows the game, as a crash report says where it was, while the entry
-    // keeps the furthest stage: a start that ran a game does not become a
-    // failed one by a crash after it, back in the menu or loading another
-    // save (design §10).
+    // follows the game (a crash report's words say where it was), while the
+    // entry and furthest() keep the furthest stage (a report's stage key): a
+    // start that ran a game does not become a failed one by a crash after
+    // it, back in the menu or loading another save (design §10).
     const StartStage now = current_.load();
     const bool back = stage < StartStage::menu && stage < now;
     if (active_ && stage != now && !back) {
         current_.store(stage);
         if (stage > entry_.stage) {
             entry_.stage = stage;
+            furthest_.store(stage);
             write();
         }
     }
