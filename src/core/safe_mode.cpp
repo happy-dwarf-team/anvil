@@ -212,9 +212,10 @@ StartVerdict judge_start(const JournalEntry& entry, const CrashSummary* report) 
     case StartEnd::running:
         return StartVerdict::neutral;  // its process still runs
     case StartEnd::crash: {
-        // Where it crashed: the report says; without one, as far as it came.
+        // How far it came: the journal's furthest stage, or the report's when
+        // a journal write was lost. A crash after a game ran never fails it.
         StartStage at = entry.stage;
-        if (report != nullptr) at = parse_stage(report->stage).value_or(at);
+        if (report != nullptr) at = std::max(at, parse_stage(report->stage).value_or(at));
         return at < StartStage::in_game ? StartVerdict::failed : StartVerdict::passed;
     }
     case StartEnd::unknown:
@@ -372,11 +373,19 @@ StartRecord StartJournal::begin(const fs::path& anvil_dir, const std::string& st
 
 void StartJournal::stage(StartStage stage) {
     AcquireSRWLockExclusive(&lock_);
-    const bool back = stage < StartStage::menu && stage < entry_.stage;
-    if (active_ && stage != entry_.stage && !back) {
-        entry_.stage = stage;
+    // Stages up to the menu only go forward. Past it the stage in effect
+    // follows the game, as a crash report says where it was, while the entry
+    // keeps the furthest stage: a start that ran a game does not become a
+    // failed one by a crash after it, back in the menu or loading another
+    // save (design §10).
+    const StartStage now = current_.load();
+    const bool back = stage < StartStage::menu && stage < now;
+    if (active_ && stage != now && !back) {
         current_.store(stage);
-        write();
+        if (stage > entry_.stage) {
+            entry_.stage = stage;
+            write();
+        }
     }
     ReleaseSRWLockExclusive(&lock_);
 }
@@ -408,8 +417,23 @@ void StartJournal::write() {
     ok = ok && WriteFile(out, line, static_cast<DWORD>(n), &written, nullptr) && written == n;
     ok = ok && FlushFileBuffers(out);
     CloseHandle(out);
-    if (!ok || !MoveFileExW(temporary_.c_str(), file_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!ok) {
         DeleteFileW(temporary_.c_str());
+        return;
+    }
+    // A reader (the Manager, anvil check --game, a virus scanner) holding the
+    // journal makes the replace fail for a moment: tried again for up to
+    // 250 ms, as write_file_atomic does. A lost stage or end would count this
+    // start as failed.
+    const ULONGLONG until = GetTickCount64() + 250;
+    while (!MoveFileExW(temporary_.c_str(), file_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD code = GetLastError();
+        if ((code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION) && GetTickCount64() < until) {
+            Sleep(1);
+            continue;
+        }
+        DeleteFileW(temporary_.c_str());
+        return;
     }
 }
 
