@@ -38,15 +38,12 @@ OriginFacts origin_of(const trusted::HashFacts& facts, std::string_view hash, co
     return o;
 }
 
-bool list_warns_about_id(const trusted::List& list, std::string_view id) {
+bool list_names_id(const trusted::List& list, std::string_view id) {
     for (const trusted::BlockedHash& b : list.blocked) {
         if (b.game == trusted::kGame && b.id == id) return true;
     }
     for (const trusted::ListedPlugin& p : list.plugins) {
-        if (p.game != trusted::kGame || p.id != id) continue;
-        for (const trusted::ListedVersion& v : p.versions) {
-            if (v.withdrawn) return true;
-        }
+        if (p.game == trusted::kGame && p.id == id) return true;
     }
     return false;
 }

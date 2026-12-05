@@ -992,7 +992,14 @@ TEST_CASE("warnings: the team's list as the model's facts", "[ui_model_tests]") 
     anvil::trusted::ListedVersion v10{"1.0.0", withdrawn, std::string(40, 'a'), "", "", "2026-11-20", anvil::trusted::Basis::Baseline,
                                       anvil::trusted::Withdrawal{"2026-12-01", anvil::trusted::WithdrawalKind::Crash, "Crashes."}};
     demo.versions = {v11, v10};
-    list.plugins = {demo};
+    // A plugin the list names with a listed version only, nothing withdrawn.
+    anvil::trusted::ListedPlugin clean;
+    clean.game = "eu4";
+    clean.id = "clean";
+    clean.repository = "https://github.com/example/clean";
+    clean.versions = {anvil::trusted::ListedVersion{"2.0.0", std::string(64, 'd'), std::string(40, 'c'), "", "", "2026-12-02",
+                                                    anvil::trusted::Basis::Baseline, {}}};
+    list.plugins = {demo, clean};
     list.blocked = {anvil::trusted::BlockedHash{"eu4", "bad", blocked, "", "2026-12-03", "Sends files away."}};
 
     const OriginFacts listed = origin_of(anvil::trusted::facts_of(fixed, "", list), fixed, {});
@@ -1004,7 +1011,10 @@ TEST_CASE("warnings: the team's list as the model's facts", "[ui_model_tests]") 
     const OriginFacts harmful = origin_of(anvil::trusted::facts_of(blocked, "", list), blocked, {});
     CHECK((harmful.blocked && origin_case(harmful) == OriginCase::Blocked));
 
-    CHECK((list_warns_about_id(list, "demo") && list_warns_about_id(list, "bad") && !list_warns_about_id(list, "other")));
+    // The overlay hashes every local plugin the list names, a listed one too,
+    // so that its card says "On the Anvil team's list" rather than the declared source.
+    CHECK((list_names_id(list, "demo") && list_names_id(list, "bad") && list_names_id(list, "clean") &&
+           !list_names_id(list, "other")));
     CHECK((newer_listed(list, "demo", "1.0.0") == "1.1.0" && newer_listed(list, "demo", "1.1.0").empty()));
     CHECK(newer_listed(list, "other", "1.0.0").empty());
     CHECK(newest_date(list) == "2026-12-03");

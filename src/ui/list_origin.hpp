@@ -18,8 +18,10 @@ using KeptHashes = std::set<std::string, std::less<>>;
 OriginFacts origin_of(const trusted::HashFacts& facts, std::string_view hash, const KeptHashes& kept);
 
 // The overlay's lazy hashing (design §14.2, "Source levels"): a local plugin is
-// hashed only when the list names its id in a withdrawn version or a block.
-bool list_warns_about_id(const trusted::List& list, std::string_view id);
+// hashed only when the list names its id, in a version (listed or withdrawn) or
+// in a block. Without its hash the card has only the declared source, which
+// would call a listed plugin "Not on the team's list".
+bool list_names_id(const trusted::List& list, std::string_view id);
 
 // A version of `id` on the list that is newer than `version` and not
 // withdrawn; "" for none (the overlay's "Update it in Anvil Manager").
