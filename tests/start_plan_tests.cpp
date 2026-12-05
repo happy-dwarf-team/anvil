@@ -466,7 +466,9 @@ TEST_CASE("start plan: a retired setting turns its module off in the plan, as th
 
 
 TEST_CASE("start plan: an Anvil before 1.29 reads no approvals by the team's list, so the Manager writes none", "[start_plan_tests]") {
-    CHECK(!reads_list_approvals(*Version::parse("1.28.0")));
+    // A build between two releases carries the last one's version (1.28.0 until 1.29.0 is out) and reads them.
+    CHECK(reads_list_approvals(*Version::parse("1.28.0")) == (std::string(ANVIL_VERSION) == "1.28.0"));
+    CHECK(!reads_list_approvals(*Version::parse("1.27.0")));
     CHECK(!reads_list_approvals(*Version::parse("1.20.3")));
     CHECK(reads_list_approvals(*Version::parse("1.29.0")));
     CHECK(reads_list_approvals(*Version::parse("1.30.1")));
