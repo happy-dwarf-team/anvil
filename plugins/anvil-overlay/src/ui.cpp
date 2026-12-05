@@ -223,8 +223,8 @@ bool local_hashes_ready() {
 }
 
 // The facts of the team's list for this refresh (design §14.2): the freshest
-// copy, the versions kept, and the folder hashes of the local plugins it warns
-// about. A hash reads the whole folder, so a thread of its own computes it,
+// copy, the versions kept, and the folder hashes of the local plugins it names.
+// A hash reads the whole folder, so a thread of its own computes it,
 // once per start; until it is done, the plugin's card has its declared source.
 void refresh_lists() {
     Ui& u = ui();
@@ -234,13 +234,22 @@ void refresh_lists() {
     if (!shared().control.has_list_calls()) return;
     for (const PluginRow& row : u.plugins) {
         if (!row.mod.empty() || u.hashing.contains(row.id)) continue;
-        if (!anvil::ui::list_warns_about_id(*u.lists.list, row.id)) continue;
+        if (!anvil::ui::list_names_id(*u.lists.list, row.id)) continue;
         u.hashing.insert(row.id);
         try {
             std::thread([id = row.id] {
+                const auto started = std::chrono::steady_clock::now();
                 std::string hash;
                 try {
                     hash = shared().control.plugin_hash(id);
+                } catch (...) {
+                }
+                try {
+                    const long long ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+                    log_info(("team's list: " + std::string(hash.empty() ? "could not hash " : "hashed ") + id + " in " +
+                              std::to_string(ms) + " ms")
+                                 .c_str());
                 } catch (...) {
                 }
                 try {
