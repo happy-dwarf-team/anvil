@@ -11,8 +11,9 @@
  * modules, settings and dependencies of plugins that are off (ADR 0013);
  * since 1.24 the next start's plan of each plugin (ADR 0014); since 1.25 the
  * plugins' notes in crash reports (anvil#426); since 1.29 the opt-in Approve
- * from the team's list and who approved a plugin from a mod (ADR 0016), and
- * a plugin's description and authors.
+ * from the team's list and who approved a plugin from a mod (ADR 0016), a
+ * plugin's description and authors, and the plugins' texts in a language
+ * the caller names.
  *
  * anvil.control v2 (Anvil 1.29) keeps reads and writes apart: the table
  * below reads, and every call that changes the player's choices or files is
@@ -721,6 +722,19 @@ typedef struct AnvilControlService {
      * did, except log_tail and plugin_hash, which read files. Compare it only
      * for equality; it never moves back. */
     uint64_t (*generation)(void);
+
+    /* --- plugin translations in a named language (since 1.29, design §15) --- */
+    /* plugin_text and mod_plugin_text in the language `code` names (a code
+     * language() may give) instead of the player's: for the overlay, whose
+     * own `language` setting may name another, so that the plugins' texts
+     * come in the language of its own words. The core reads that language's
+     * translations/<code>.toml of every plugin on the first call that names
+     * it, as it read the player's at start (a file that does not parse is
+     * left out with a warning in anvil.log), and keeps them for the process.
+     * NULL or the player's language: as plugin_text; "en" or a code without
+     * translations: `english`. The result is valid for the process. */
+    const char *(*plugin_text_in)(const char *plugin_id, const char *english, const char *code);
+    const char *(*mod_plugin_text_in)(uint32_t index, const char *english, const char *code);
 } AnvilControlService;
 
 #ifdef __cplusplus

@@ -346,6 +346,36 @@ TEST_CASE("overlay: plugins' panels send their events on the main thread (ADR 00
     CHECK((heard.size() == 2 && heard[1].first == ANVIL_PANEL_EVENT_HIDDEN));
 }
 
+TEST_CASE("control client: plugins' texts in the overlay's language, the core's from an older core (F2)", "[overlay_tests]") {
+    const fs::path dir = fs::temp_directory_path() / ("anvil_overlay_text_in_" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(dir / "translations");
+    std::ofstream(dir / "translations" / "de.toml", std::ios::binary) << "status = \"draft\"\n[text]\n\"Mode\" = \"Modus\"\n";
+    std::ofstream(dir / "translations" / "pl.toml", std::ios::binary) << "status = \"draft\"\n[text]\n\"Mode\" = \"Tryb\"\n";
+    // The core's language (EU4's or Steam's) is German; the overlay's own
+    // `language` setting may name another (apply_language).
+    anvil::ControlSources sources;
+    sources.language = "de";
+    sources.translation_folders = {{"hello", dir}};
+    if (auto t = anvil::read_plugin_translation(sources.translation_folders[0], "de")) sources.translations.emplace("hello", std::move(*t));
+    anvil::Control control(sources);
+    const ControlClient client(control.service(), nullptr);
+    anvil::i18n::set_language(anvil::i18n::Language::Polish);
+    CHECK(std::string(client.plugin_text("hello", "Mode")) == "Tryb");
+    anvil::i18n::set_language(anvil::i18n::Language::German);
+    CHECK(std::string(client.plugin_text("hello", "Mode")) == "Modus");
+    anvil::i18n::set_language(anvil::i18n::Language::English);
+    CHECK(std::string(client.plugin_text("hello", "Mode")) == "Mode");
+    // A core without plugin_text_in: the core's language, as before.
+    AnvilControlService older = *control.service();
+    older.size = offsetof(AnvilControlService, plugin_text_in);
+    const ControlClient old_client(&older, nullptr);
+    anvil::i18n::set_language(anvil::i18n::Language::Polish);
+    CHECK(std::string(old_client.plugin_text("hello", "Mode")) == "Modus");
+    anvil::i18n::set_language(anvil::i18n::Language::English);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST_CASE("notices: a clean start shows none", "[overlay_tests]") {
     StartFacts facts;
     facts.plugins = {row("anvil-game", "loaded"), row("anvil-overlay", "loaded"), row("off", "skipped", "disabled", true)};
@@ -1179,6 +1209,10 @@ TEST_CASE("control client: the core's service through the overlay's client", "[o
     control.loading_done();
     ControlClient client(control.service(), test_overlay());
     CHECK((static_cast<bool>(client) && client.status().plugins == 3));
+    // The plugins' texts come in the overlay's language (§15), which
+    // apply_language sets to the core's while the `language` setting is on
+    // Automatic: German here.
+    anvil::i18n::set_language(anvil::i18n::Language::German);
     {
         // A local plugin's description, in the player's language, and its authors reach the Plugins
         // page (design §15); a skipped plugin whose plugin.toml is not known has neither.
@@ -1206,6 +1240,7 @@ TEST_CASE("control client: the core's service through the overlay's client", "[o
         CHECK((untold.size() == 3 && untold[0].id == "anvil-overlay" && untold[0].repository.empty() &&
               untold[0].description.empty() && untold[0].authors.empty()));
     }
+    anvil::i18n::set_language(anvil::i18n::Language::English);
     CHECK((client.language() == anvil::i18n::Language::German && ControlClient().language() == anvil::i18n::Language::English));
     const auto rows = client.plugins();
     CHECK((rows.size() == 3 && rows[0].id == "anvil-overlay" && rows[0].early && rows[0].settings == 1));
