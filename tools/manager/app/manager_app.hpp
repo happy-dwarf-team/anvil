@@ -181,6 +181,7 @@ private:
     void apply_edits(const std::vector<anvil::ui::Edit>& edits, anvil::ui::OnRefusal on_refusal);
     bool save_choices(size_t i, PlayerState state, bool values_only, bool& reread);
     std::string choices_locked() const;  // ADR 0023, point 17: "" when a plugin's choices can be changed here
+    std::string list_locked() const;     // "" when the team's list may approve into this folder's trust.toml
     void ask_remove(const std::string& folder);
     void show_message(std::string title, std::string text);
     // "Retry as administrator" (design §15): the step Windows refused, run again

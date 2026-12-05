@@ -464,3 +464,12 @@ TEST_CASE("start plan: a retired setting turns its module off in the plan, as th
     CHECK((plan.writes.empty() && entry(plan, "lode").choices && !entry(plan, "lode").choices->usable));
 }
 
+
+TEST_CASE("start plan: an Anvil before 1.29 reads no approvals by the team's list, so the Manager writes none", "[start_plan_tests]") {
+    CHECK(!reads_list_approvals(*Version::parse("1.28.0")));
+    CHECK(!reads_list_approvals(*Version::parse("1.20.3")));
+    CHECK(reads_list_approvals(*Version::parse("1.29.0")));
+    CHECK(reads_list_approvals(*Version::parse("1.30.1")));
+    // This build's own version, between two releases, reads them as this build does.
+    CHECK(reads_list_approvals(*Version::parse(ANVIL_VERSION)));
+}
