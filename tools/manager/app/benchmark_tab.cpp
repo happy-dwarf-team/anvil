@@ -254,7 +254,7 @@ void BenchmarkTab::draw_setup(const BenchmarkContext& context) {
     // The checks as states: each problem with its glyph and what fixes it, then
     // the checks that pass in one line, which unfolds (ui-guidelines §2: the usual is quiet).
     ImGui::Spacing();
-    ImGui::SeparatorText(tr("Before the series"));
+    ::anvil::ui::section(tr("Before the series"));
     size_t passing = 0;
     for (const SetupCheck& c : checks_) {
         if (c.ok) {
@@ -293,7 +293,7 @@ void BenchmarkTab::draw_setup(const BenchmarkContext& context) {
 void BenchmarkTab::draw_kept(const BenchmarkContext& context) {
     if (!kept_) kept_ = kept_reports(benchmarks_dir(context.game));
     ImGui::Spacing();
-    ImGui::SeparatorText(trf("Kept reports ({0})", {std::to_string(kept_->size())}).c_str());
+    ::anvil::ui::section(trf("Kept reports ({0})", {std::to_string(kept_->size())}).c_str());
     if (text_button(tr("Open the folder"))) open_folder(benchmarks_dir(context.game));
     if (kept_->empty()) {
         weak_wrapped(tr("No reports yet. Each series keeps its report here; the last 10 are kept."));
@@ -593,7 +593,7 @@ void BenchmarkTab::draw_result() {
               std::to_string(result["extra_starts_used"].as_integer()), std::to_string(kMaxExtraStarts),
               std::to_string(series["target"].as_integer())}));
 
-    ImGui::SeparatorText(tr("Warm starts"));
+    ::anvil::ui::section(tr("Warm starts"));
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
     if (ImGui::BeginTable("warm", 5, flags)) {
         ImGui::TableSetupColumn(tr("Arm"));
@@ -638,7 +638,7 @@ void BenchmarkTab::draw_result() {
         weak(tr("No difference: it needs a valid warm start in both arms."));
     }
 
-    ImGui::SeparatorText(tr("Cold starts"));
+    ::anvil::ui::section(tr("Cold starts"));
     const Json& cold = result["cold"];
     if (cold["starts"].items().empty()) {
         weak(tr("No cold start in this series."));
@@ -670,7 +670,7 @@ void BenchmarkTab::draw_result() {
         weak(tr("A cold difference needs a cold start in both arms."));
     }
 
-    ImGui::SeparatorText(tr("Starts that do not count"));
+    ::anvil::ui::section(tr("Starts that do not count"));
     if (result["not_counted"].items().empty()) weak(tr("None."));
     for (const Json& n : result["not_counted"].items()) {
         const int64_t position = n["position"].as_integer();
@@ -711,7 +711,7 @@ void BenchmarkTab::draw_preview() {
     ImGui::SameLine();
     ImGui::TextUnformatted(tr("The report, exactly as it is sent"));
 
-    ImGui::SeparatorText(tr("Result"));
+    ::anvil::ui::section(tr("Result"));
     const Json& w = result["warm"];
     std::string line;
     for (const char* arm : {"without", "with"}) {
@@ -729,7 +729,7 @@ void BenchmarkTab::draw_preview() {
          plural(static_cast<int64_t>(result["not_counted"].items().size()), N_("{0} start that does not count|{0} starts that do not count")) +
          ".");
 
-    ImGui::SeparatorText(tr("Your computer"));
+    ::anvil::ui::section(tr("Your computer"));
     const Json& s = r["system"];
     wrapped(trf("{0}, {1} logical cores, {2} GB of memory", {s["cpu"].as_string(), std::to_string(s["logical_cores"].as_integer()),
                                                             std::to_string(s["ram_gb"].as_integer())}));
@@ -740,7 +740,7 @@ void BenchmarkTab::draw_preview() {
     wrapped(trf("Windows build {0}; antivirus: {1}",
                 {std::to_string(s["windows_build"].as_integer()), av.empty() ? std::string(tr("none reported")) : join(av)}));
 
-    ImGui::SeparatorText(tr("Mods"));
+    ::anvil::ui::section(tr("Mods"));
     const Json& m = r["mods"];
     wrapped(trf("{0} enabled ({1} local, counted only), about {2} files and {3} MB",
                 {std::to_string(m["enabled"].as_integer()), std::to_string(m["local"].as_integer()),
@@ -755,7 +755,7 @@ void BenchmarkTab::draw_preview() {
         weak(ids.empty() ? std::string(tr("No Workshop mods.")) : join(ids));
     }
 
-    ImGui::SeparatorText(tr("Versions"));
+    ::anvil::ui::section(tr("Versions"));
     const Json& v = r["versions"];
     wrapped(trf("EU4: {0}; Anvil {1}", {v["game"]["build"].is_string()
                                             ? v["game"]["build"].as_string()
@@ -783,7 +783,7 @@ void BenchmarkTab::draw_preview() {
         ImGui::EndTable();
     }
 
-    ImGui::SeparatorText(tr("Plugin state in each start"));
+    ::anvil::ui::section(tr("Plugin state in each start"));
     std::vector<std::string> ids;
     for (const Json& start : r["starts"].items()) {
         for (const auto& [id, state] : start["plugins"].members()) {
@@ -828,7 +828,7 @@ void BenchmarkTab::draw_preview() {
     }
 
     for (const auto& [plugin, schema] : r["plugin_schemas"].members()) {
-        ImGui::SeparatorText(trf("Fields reported by {0}", {plugin}).c_str());
+        ::anvil::ui::section(trf("Fields reported by {0}", {plugin}).c_str());
         std::vector<int> starts;
         for (const Json& start : r["starts"].items()) {
             if (start["plugins"][plugin]["participant"].as_bool()) starts.push_back(static_cast<int>(start["position"].as_integer()));
