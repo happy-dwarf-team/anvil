@@ -1,4 +1,5 @@
 #include "manager_app.hpp"
+#include "window_chrome.hpp"
 
 #include "core/anvil_toml_edit.hpp"
 #include "core/crash_history.hpp"
@@ -626,8 +627,21 @@ bool ManagerApp::anvil_installed() const {
     return snapshot_ && snapshot_->installation && snapshot_->installation->dll == Installation::Dll::Anvil;
 }
 
+void ManagerApp::show_work() {
+    // The window's title and its taskbar button show the running work (Forge 2, §6.1).
+    if (screenshot_) return;
+    if (const std::optional<double> series = benchmark_.series_progress()) {
+        ui::set_window_work(window_, tr("Benchmark series running"));
+        ui::set_taskbar_progress(window_, ui::TaskbarState::Normal, *series);
+    } else {
+        ui::set_window_work(window_, "");
+        ui::set_taskbar_progress(window_, ui::TaskbarState::None);
+    }
+}
+
 void ManagerApp::draw() {
     poll();
+    show_work();
     if (shot_dialog_.starts_with("send-") && settled()) {
         // send-<status>[-tomorrow]: the receiver's answer under the Send button;
         // send-unreadable: post_report's error for an answer whose status it cannot read.

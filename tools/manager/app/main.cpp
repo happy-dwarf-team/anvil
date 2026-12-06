@@ -31,6 +31,7 @@
 #include "platform.hpp"
 #include "ui.hpp"
 #include "ui/imgui_colors.hpp"
+#include "window_chrome.hpp"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -283,6 +284,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                      suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    case WM_NCACTIVATE:
+        // The border and the caption's text follow the window's activity (Forge 2, §6.1).
+        anvil::manager::ui::caption_activity(window, wparam != FALSE);
+        break;
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
         info->ptMinTrackSize = {static_cast<LONG>(720 * g_scale), static_cast<LONG>(480 * g_scale)};
@@ -410,24 +415,6 @@ struct ShotOptions {
     int height = 840;  // its height at 100 %: a taller one shows a long list whole
 };
 
-// The system's caption in Forge's colours (docs/ui-design-system.md, "Shell"):
-// its dark mode on Windows 10 20H1 and later, and on Windows 11 22000 and
-// later the caption in the client's own background, so the title bar and the
-// window read as one surface. Older builds ignore the attributes they lack.
-void style_caption(HWND window) {
-    constexpr DWORD kDarkMode = 20, kCorners = 33, kBorder = 34, kCaption = 35, kText = 36;
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(window, kDarkMode, &dark, sizeof(dark));
-    const COLORREF caption = RGB(0x12, 0x11, 0x10);  // Forge `window`, the client's own background
-    const COLORREF text = RGB(0xec, 0xe8, 0xe1);     // Forge `text`
-    const COLORREF border = RGB(0x2c, 0x29, 0x26);   // Forge `line`
-    const int round = 2;                             // DWMWCP_ROUND
-    DwmSetWindowAttribute(window, kCaption, &caption, sizeof(caption));
-    DwmSetWindowAttribute(window, kText, &text, sizeof(text));
-    DwmSetWindowAttribute(window, kBorder, &border, sizeof(border));
-    DwmSetWindowAttribute(window, kCorners, &round, sizeof(round));
-}
-
 // The tabs in their order, by the English names their ids use.
 constexpr const char* kShotTabs[] = {"Anvil", "Catalog", "Plugins", "Benchmark", "Crashes", "Log", "About"};
 
@@ -541,7 +528,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
     g_graphics = &graphics;
     if (!shot) {
-        style_caption(window);
+        anvil::manager::ui::style_caption(window);
         DragAcceptFiles(window, TRUE);
         ShowWindow(window, show);
         UpdateWindow(window);
@@ -591,6 +578,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         if (done) break;
         if (graphics.occluded && graphics.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
+            // Minimized or covered: no frame, but the taskbar button still follows a series.
+            app->show_work();
             Sleep(10);
             continue;
         }

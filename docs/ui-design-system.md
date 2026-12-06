@@ -241,8 +241,14 @@ Decided on 2026-11-14 as variant B1 of the throwaway page
 - **The system's title bar, in Forge's colours.** The Manager keeps the Windows caption,
   so snapping, the system menu and the caption buttons behave as everywhere else. It asks
   for the caption's dark mode (Windows 10 20H1 and later) and, on Windows 11, for the
-  caption in `window` with `text` and a `line` border (`DwmSetWindowAttribute` 35, 36, 34)
-  and round corners, so the title bar and the window read as one surface. The window class
+  caption in `bg0`, the sidebar's colour, so the title bar and the sidebar make one frame
+  around the page (`DwmSetWindowAttribute` 35), and round corners. Its border and title follow
+  the window's activity, set again on `WM_NCACTIVATE`: `border` and `text` while it is
+  active, `line` and `text_dim` while it is not (34, 36). Windows 10 ignores these, so the bar
+  keeps the system's dark colour there. The window's title puts the running work first
+  ("Benchmark series running - Anvil Manager"), and its taskbar button shows the work's
+  progress (`ITaskbarList3`): a benchmark series today, an install with the update card.
+  `tools/manager/app/window_chrome.cpp` holds these for the later steps. The window class
   carries the anvil icon (`app/anvil.ico`, the mark of anvil-website's favicon) for the
   caption, the taskbar and Alt+Tab, and a `window` background, so no white shows before the
   first frame or while resizing. A caption drawn by the app (borderless, its own buttons)

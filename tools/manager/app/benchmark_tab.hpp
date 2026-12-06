@@ -41,6 +41,9 @@ public:
     // A series runs or its report is being made: the other tabs, Play EU4 and
     // Change... are locked until it ends.
     bool busy() const { return runner_ != nullptr || prepared_.valid() || sending_.valid(); }
+    // While a series runs: the share of its starts done, for the window's title and
+    // its taskbar button (Forge 2, docs/ui-forge-2.md §6.1).
+    std::optional<double> series_progress() const;
     // The game folder changed: back to the setup screen.
     void reset();
     // For the screenshot mode: the newest kept report of `game` on its preview,

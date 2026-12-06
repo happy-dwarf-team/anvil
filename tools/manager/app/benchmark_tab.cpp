@@ -500,6 +500,15 @@ void BenchmarkTab::switch_workshop_ids(bool include) {
     copy_outcome_.clear();
 }
 
+std::optional<double> BenchmarkTab::series_progress() const {
+    if (runner_ == nullptr) return std::nullopt;
+    // From the runner, not from progress_: the page refreshes progress_ only while it is shown,
+    // and the title and the taskbar button matter most while it is not.
+    const RunProgress now = runner_->progress();
+    const int expected = std::max(1, now.series.expected_starts());
+    return std::min(1.0, static_cast<double>(now.series.rows().size()) / static_cast<double>(expected));
+}
+
 void BenchmarkTab::draw_running() {
     const RunProgress& p = progress_;
     const Series& s = p.series;
