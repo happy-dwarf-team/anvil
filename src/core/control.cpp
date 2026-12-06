@@ -634,6 +634,7 @@ Control::Control(ControlSources sources) : sources_(std::move(sources)) {
                 for (const std::string& a : p.manifest().authors) authors += (authors.empty() ? "" : ", ") + a;
             }
             authors_.push_back(std::move(authors));
+            folders_.push_back(narrow(p.plugin_dir()));
         }
     }
     disabled_next_.insert(sources_.disabled.begin(), sources_.disabled.end());
@@ -903,6 +904,7 @@ bool Control::plugin(uint32_t index, AnvilControlPlugin& out) const {
     out.repository = p.declared() ? p.manifest().repository.c_str() : "";
     out.description = p.declared() ? p.manifest().description.c_str() : "";
     out.authors = authors_[index].c_str();
+    out.folder = folders_[index].c_str();
     return true;
 }
 

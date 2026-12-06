@@ -316,7 +316,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         }
         // Then the "What's new" notice, the one notice Esc closes (design §15):
         // the game gets the next Esc.
-        if (vk == VK_ESCAPE && !repeat && s.whats_new_shown.exchange(false, std::memory_order_acq_rel)) {
+        if (vk == VK_ESCAPE && !repeat && !s.panel_open.load(std::memory_order_acquire) &&
+            s.whats_new_shown.exchange(false, std::memory_order_acq_rel)) {
             s.close_whats_new.store(true, std::memory_order_release);
             s.mark_dirty();
             return 0;
@@ -637,6 +638,7 @@ struct AnvilOverlay : anvil::Plugin {
         s.scale.store(cfg::scale.get());
         s.data_dir = host.data_dir();
         s.plugin_dir = host.plugin_dir();
+        overlay::whats_new_at_load();
         s.release_check.store(static_cast<int64_t>(cfg::release_check.get()));
         s.release_check_setting = cfg::release_check.id;
         host.subscribe_setting(cfg::release_check, [](cfg::Types::release_check_value value) {

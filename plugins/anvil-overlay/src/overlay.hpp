@@ -101,4 +101,10 @@ void ui_capture_clipboard();
 void log_info(const char* text);
 void log_warning(const char* text);
 
+// At load: on a new install (no record of what the player was told, no
+// earlier start in the start journal) records the running Anvil version, so
+// that a start that never gets to the menu does not make the next one look
+// like an update (design §15, "What's new after an update").
+void whats_new_at_load();
+
 }  // namespace overlay

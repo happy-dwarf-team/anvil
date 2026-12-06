@@ -67,13 +67,15 @@ TEST_CASE("whats-new.json: the pin's limits, 20 lines of 300 characters, one lin
     REQUIRE(many.size() == 1);
     CHECK(many[0].notes.size() == kMaxNotes);
     const auto cut = parse_whats_new(R"({"schema":1,"releases":[{"version":"1.0.0","notes":[")" + long_line + "\",\"" +
-                                         polish_line + R"(","two\nlines","  "]}]})",
+                                         polish_line + R"(","two\nlines","a\tb","c)" + "\xE2\x80\xA8" + R"(d","  "]}]})",
                                      "en", error);
     REQUIRE(cut.size() == 1);
-    REQUIRE(cut[0].notes.size() == 3);
+    REQUIRE(cut[0].notes.size() == 5);
     CHECK(cut[0].notes[0] == std::string(299, 'x') + "\xE2\x80\xA6");
     CHECK(cut[0].notes[1] == polish_line);  // exactly at the limit: whole
     CHECK(cut[0].notes[2] == "two lines");
+    CHECK(cut[0].notes[3] == "a b");  // a tab
+    CHECK(cut[0].notes[4] == "c d");  // U+2028, the line separator
 }
 
 TEST_CASE("notes_between: the releases after the last one told, newest first", "[ui_model_tests]") {

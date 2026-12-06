@@ -479,9 +479,42 @@ std::filesystem::path seen_file() {
 void write_seen(const anvil::ui::SeenVersions& seen) {
     const std::filesystem::path file = seen_file();
     if (file.empty()) return;
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out << anvil::ui::seen_text(seen);
-    if (!out) log_warning("what's new: cannot write whats-new-seen.json; the notice may show again at the next start");
+    // Through a temporary file replaced in one step: a crash while writing leaves the old record.
+    std::filesystem::path temp = file;
+    temp += L".tmp";
+    bool ok = false;
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out << anvil::ui::seen_text(seen);
+        out.flush();
+        ok = static_cast<bool>(out);
+    }
+    ok = ok && MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) {
+        std::error_code ec;
+        std::filesystem::remove(temp, ec);
+        log_warning("what's new: cannot write whats-new-seen.json; the notice may show again at the next start");
+    }
+}
+
+// Whether the overlay's font has every character of `text`. Anvil's CJK fonts
+// hold the characters of Anvil's own texts only, so a plugin's lines in
+// Chinese, Japanese or Korean may need some it lacks.
+bool font_draws(const std::string& text) {
+    const ImGuiIO& io = ImGui::GetIO();
+    ImFont* font = io.FontDefault != nullptr ? io.FontDefault : (io.Fonts->Fonts.Size > 0 ? io.Fonts->Fonts[0] : nullptr);
+    if (font == nullptr) return true;
+    const char* at = text.c_str();
+    const char* end = at + text.size();
+    while (at < end) {
+        unsigned int c = 0;
+        const int n = ImTextCharFromUtf8(&c, at, end);
+        if (n <= 0) break;
+        at += n;
+        if (c < 0x80) continue;
+        if (c > IM_UNICODE_CODEPOINT_MAX || !font->IsGlyphInFont(static_cast<ImWchar>(c))) return false;
+    }
+    return true;
 }
 
 // whats-new.json in `folder`, in the player's language; none when there is no
@@ -491,9 +524,21 @@ std::vector<anvil::ui::ReleaseNotes> read_notes(const std::filesystem::path& fol
     const std::filesystem::path file = folder.empty() ? folder : folder / "whats-new.json";
     if (file.empty() || !std::filesystem::is_regular_file(file, ec)) return {};
     std::string error;
-    std::vector<anvil::ui::ReleaseNotes> notes = anvil::ui::parse_whats_new(
-        read_small_file(file, 1024 * 1024), anvil::i18n::language_code(anvil::i18n::language()), error);
+    const std::string text = read_small_file(file, 1024 * 1024);
+    const std::string language = anvil::i18n::language_code(anvil::i18n::language());
+    std::vector<anvil::ui::ReleaseNotes> notes = anvil::ui::parse_whats_new(text, language, error);
     if (!error.empty()) log_warning((plugin + ": whats-new.json is not used: " + error).c_str());
+    // A release in the player's language with a character the font lacks shows its English lines.
+    bool fell_back = false;
+    for (anvil::ui::ReleaseNotes& release : notes) {
+        if (std::all_of(release.notes.begin(), release.notes.end(), font_draws)) continue;
+        std::string ignored;
+        for (anvil::ui::ReleaseNotes& english : anvil::ui::parse_whats_new(text, "en", ignored)) {
+            if (english.version == release.version) release.notes = std::move(english.notes);
+        }
+        fell_back = true;
+    }
+    if (fell_back) log_info((plugin + ": whats-new.json has characters the font lacks; English lines shown").c_str());
     return notes;
 }
 
@@ -512,8 +557,13 @@ void build_whats_new() {
     for (const PluginRow& row : s.control.plugins()) {
         if (row.version.empty() || std::find(standard.begin(), standard.end(), row.id) != standard.end()) continue;
         anvil::ui::InstalledPlugin plugin{row.id, row.name, row.version, {}};
-        // A local plugin's folder is anvil/plugins/<id>; a plugin from a mod shows its versions only.
-        if (row.mod.empty()) plugin.releases = read_notes(anvil_dir / "plugins" / row.id, row.id);
+        // From the plugin's folder (a core before 1.29 does not say it: anvil/plugins/<id>); a plugin
+        // from a mod shows its versions only.
+        const std::filesystem::path folder =
+            row.folder.empty() ? anvil_dir / "plugins" / row.id
+                               : std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(row.folder.data()),
+                                                                     row.folder.size()));
+        if (row.mod.empty()) plugin.releases = read_notes(folder, row.id);
         u.installed.push_back(std::move(plugin));
     }
     const std::string seen_text = read_small_file(seen_file());
@@ -540,6 +590,22 @@ void build_whats_new() {
 }
 
 bool notice_alive(const ShownNotice& n);
+
+}  // namespace
+
+void whats_new_at_load() {
+    Shared& s = shared();
+    if (s.data_dir.empty() || benchmark_start()) return;
+    std::error_code ec;
+    const std::filesystem::path file = seen_file();
+    if (file.empty() || std::filesystem::exists(file, ec) || ec) return;
+    const std::filesystem::path anvil_dir = s.data_dir.parent_path().parent_path();
+    if (anvil::ui::journal_has_earlier_start(read_small_file(anvil_dir / "data" / "anvil" / "start-journal.txt"))) return;
+    const std::string running = running_version();
+    if (!running.empty()) write_seen(anvil::ui::seen_now(std::nullopt, running, {}));
+}
+
+namespace {
 
 // Each frame, drawn or not: Esc closes the notice, and once it is gone (closed,
 // its time ran out, notifications are off) the record is written, so it does
@@ -584,6 +650,7 @@ std::vector<anvil::ui::WhatsNewSection> whats_new_sections() {
     if (!running_listed && !running.empty()) {
         out.insert(out.begin(),
                    anvil::ui::WhatsNewSection{trf("Anvil {0}", {running}), {}, tr("No notes for this version."), anvil_changed});
+        if (out.size() > kAnvilReleases) out.pop_back();
     }
     for (const anvil::ui::PluginChange& p : u.whats_new.plugins) {
         out.push_back({(p.name.empty() ? p.id : p.name) + " " + p.from + " \xE2\x86\x92 " + p.to, p.notes,

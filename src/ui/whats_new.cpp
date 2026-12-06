@@ -32,9 +32,16 @@ std::vector<std::string> lines_of(const Json* array) {
         if (out.size() == kMaxNotes) break;
         if (!item.is_string()) continue;
         std::string line = item.as_string();
-        // One line each: a line break would make one note look like two.
-        std::replace(line.begin(), line.end(), '\n', ' ');
-        std::replace(line.begin(), line.end(), '\r', ' ');
+        // One line each: a line break would make one note look like two. Control
+        // characters (tab, CR, LF) and U+2028/U+2029 become spaces.
+        for (char& c : line) {
+            if (static_cast<unsigned char>(c) < 0x20 || c == '\x7F') c = ' ';
+        }
+        for (const char* separator : {"\xE2\x80\xA8", "\xE2\x80\xA9"}) {
+            for (std::size_t at = line.find(separator); at != std::string::npos; at = line.find(separator, at)) {
+                line.replace(at, 3, " ");
+            }
+        }
         if (line.find_first_not_of(' ') == std::string::npos) continue;
         out.push_back(limited(line));
     }

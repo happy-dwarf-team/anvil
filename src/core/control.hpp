@@ -260,6 +260,7 @@ private:
     ControlSources sources_;
     std::vector<std::string> versions_;  // by plugin index; "" for one whose plugin.toml is not known
     std::vector<std::string> authors_;   // likewise: plugin.toml's authors, ", " between them
+    std::vector<std::string> folders_;   // by plugin index: its folder, UTF-8
     std::atomic<bool> loading_done_{false};
     std::atomic<uint64_t> changes_{0};  // generation(): what changed() counted
     mutable std::mutex mutex_;
