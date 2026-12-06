@@ -479,7 +479,11 @@ std::vector<Notice> session_notices(const SessionFacts& facts) {
     return notices;
 }
 
-BadgeRect menu_badge_rect(float screen_height, float badge_width, float badge_height) {
+// Both menus take the same place: in the in-game menu, whose frame is centred,
+// the left edge halfway down is far from it (tests/overlay_tests.cpp, measured
+// in the game at 1280x720 and 3440x1440), and the player finds the badge where
+// the main menu showed it.
+BadgeRect menu_badge_rect(MenuKind, float, float screen_height, float badge_width, float badge_height) {
     constexpr float kMargin = 12.0f;
     BadgeRect r;
     r.w = badge_width;
@@ -525,6 +529,54 @@ int64_t key_code(unsigned vk, bool shift, bool ctrl, bool alt) {
 
 bool key_matches(int64_t code, unsigned vk, bool shift, bool ctrl, bool alt) {
     return code != 0 && key_code(vk, shift, ctrl, alt) == code;
+}
+
+std::string release_page(std::string_view version) {
+    return "https://github.com/happy-dwarf-team/anvil/releases/tag/v" + std::string(version);
+}
+
+Notice whats_new_notice(const anvil::ui::WhatsNew& change) {
+    Notice n;
+    n.id = "whats-new";
+    n.kind = NoticeKind::Info;
+    const size_t plugins = change.plugins.size();
+    if (!change.anvil_to.empty()) {
+        n.title = trf("What's new in Anvil {0}", {change.anvil_to});
+    } else {
+        n.title = trn(N_("{0} plugin was updated|{0} plugins were updated"), static_cast<long long>(plugins),
+                      {std::to_string(plugins)});
+    }
+    const size_t shown = std::min(change.anvil_notes.size(), kWhatsNewLines);
+    for (size_t i = 0; i < shown; ++i) n.lines.push_back(change.anvil_notes[i]);
+    const bool no_lines = !change.anvil_to.empty() && change.anvil_notes.empty();
+    if (no_lines) {
+        n.lines.push_back(change.anvil_from.empty() ? trf("Anvil was updated to {0}; its changes are on the release page.",
+                                                          {change.anvil_to})
+                                                    : trf("Anvil was updated from {0} to {1}; its changes are on the "
+                                                          "release page.",
+                                                          {change.anvil_from, change.anvil_to}));
+    }
+    for (size_t i = 0; i < plugins && i < kWhatsNewPlugins; ++i) {
+        const anvil::ui::PluginChange& p = change.plugins[i];
+        NoticeRow row;
+        row.icon = NoticeRow::Icon::None;
+        row.strong = p.name.empty() ? p.id : p.name;
+        row.weak = p.from + " \xE2\x86\x92 " + p.to;
+        n.rows.push_back(std::move(row));
+    }
+    const size_t more_lines = change.anvil_notes.size() - shown;
+    const size_t more_plugins = plugins > kWhatsNewPlugins ? plugins - kWhatsNewPlugins : 0;
+    if (more_lines > 0) {
+        n.weak_lines.push_back(trn(N_("{0} more change in the panel|{0} more changes in the panel"),
+                                   static_cast<long long>(more_lines), {std::to_string(more_lines)}));
+    }
+    if (more_plugins > 0) {
+        n.weak_lines.push_back(trn(N_("{0} more plugin was updated|{0} more plugins were updated"),
+                                   static_cast<long long>(more_plugins), {std::to_string(more_plugins)}));
+    }
+    if (no_lines) n.actions.push_back({NoticeAction::Type::OpenLink, {}, tr("Open its page"), release_page(change.anvil_to)});
+    n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("All changes"), {}});
+    return n;
 }
 
 }  // namespace overlay

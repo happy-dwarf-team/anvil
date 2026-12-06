@@ -28,10 +28,14 @@ status = "draft"
 "Acting because you allowed it: {0}" = "許可したため動作中：{0}"
 "Add to the Start menu" = "スタートメニューに追加"
 "Advanced ({0})" = "詳細 ({0})"
+"All changes" = { text = "すべての変更", status = "draft" }
 "Also next to eu4.exe, not from EU4 or Anvil: {0}. If one of them came with a patch or another mod loader, remove it too." = "eu4.exe の隣に EU4 と Anvil 以外のファイルもあります：{0}。パッチや別の MOD ローダーに付属していたものがあれば、それも削除してください。"
 "An enabled mod carries it (see From mods on the Plugins page). A copy installed here would load instead." = "有効な MOD に含まれています（「プラグイン」ページの「MOD から」を参照）。ここでインストールしたコピーが代わりに読み込まれます。"
 "An enabled mod carries it too; the copy in anvil/plugins loads." = "有効な MOD にも含まれています。読み込まれるのは anvil/plugins のコピーです。"
 "An update to {0} waits for your approval; the approved {1} loads." = "{0} への更新が承認待ちです。承認済みの {1} が読み込まれます。"
+"Anvil was updated from {0} to {1}; its changes are on the release page." = { text = "Anvil は {0} から {1} に更新されました。変更内容はリリースページにあります。", status = "draft" }
+"Anvil was updated to {0}; its changes are on the release page." = { text = "Anvil は {0} に更新されました。変更内容はリリースページにあります。", status = "draft" }
+"Anvil {0}" = { text = "Anvil {0}", status = "draft" }
 "Anvil" = "Anvil"
 "Anvil Manager is in the Start menu." = "Anvil Manager はスタートメニューにあります。"
 "Anvil Manager is still reading the game folder. Try again in a moment." = "Anvil Manager はまだゲームフォルダーを読み込んでいます。少し待ってからもう一度お試しください。"
@@ -51,7 +55,11 @@ status = "draft"
 "Anvil knows this game version, but these plugins do not support it yet. Look for an update of each." = "Anvil はこのゲームバージョンに対応していますが、これらのプラグインはまだ対応していません。プラグインごとの更新を確認してください。"
 "Anvil never revokes a plugin by itself." = "Anvil がプラグインを自動で取り消すことはありません。"
 "Anvil doesn't load it." = "Anvil はこれを読み込みません。"
+"New" = { text = "新規", status = "draft" }
+"No notes for this version." = { text = "このバージョンの更新情報はありません。", status = "draft" }
 "To load it anyway, use Anvil Manager." = "それでも読み込むには Anvil Manager を使ってください。"
+"What's new in Anvil {0}" = { text = "Anvil {0} の更新情報", status = "draft" }
+"What's new" = { text = "更新情報", status = "draft" }
 "{0} didn't load: the Anvil team's list marks this version as harmful." = "{0} は読み込まれませんでした：Anvil チームのリストがこのバージョンを有害と指定しています。"
 "{0} is known to be harmful. Anvil stops loading it at the next start." = "{0} は有害と判明しています。Anvil は次回の起動から読み込みを停止します。"
 "Anvil stopped loading it. It can't undo what the plugin did while it ran." = "Anvil はこれの読み込みを停止しました。プラグインが動作中に行ったことは元に戻せません。"
@@ -485,6 +493,8 @@ status = "draft"
 "The game restarts." = "ゲームを再起動します。"
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "インストール済みの Anvil の方が新しいため、これをインストールすると {0} に戻ります。新しいリリースのマネージャーを使ってください。"
 "The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "直近 {0} 回の起動が失敗したため、今回は Anvil の標準プラグインだけを読み込みます。次回の起動ではすべてのプラグインを再び読み込みます。"
+"{0} more change in the panel|{0} more changes in the panel" = { text = "ほかに {0} 件の変更がパネルにあります", status = "draft" }
+"{0} more plugin was updated|{0} more plugins were updated" = { text = "ほかに {0} 個のプラグインが更新されました", status = "draft" }
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "失敗した起動のあと {0} 個のプラグインを外しました"
 "The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "直近 {0} 回の起動が失敗し、クラッシュがこれらのプラグインで起きたため、今回はそれらだけを外します。ほかのプラグインは読み込まれ、次回の起動ではすべてのプラグインを再び読み込みます。"
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "GitHub のリストは Anvil の署名チェックに通らなかったため、使用していません。"
@@ -894,6 +904,7 @@ status = "draft"
 "{0} plugin that changes the game acts in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "ゲームを変更するプラグイン {0} 個が、あなたの許可によりこのアイアンマンのゲームで動作しています。実績は有効なままですが、こうしたプラグインは実績に関する Paradox の規則に反するおそれがあります。"
 "{0} plugin waits for this game version" = "{0} 個のプラグインがこのゲームバージョンへの対応を待っています"
 "{0} plugin was not loaded" = "{0} 個のプラグインが読み込まれませんでした"
+"{0} plugin was updated|{0} plugins were updated" = { text = "{0} 個のプラグインが更新されました", status = "draft" }
 "{0} plugins that change the game act in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "ゲームを変更するプラグイン {0} 個が、あなたの許可によりこのアイアンマンのゲームで動作しています。実績は有効なままですが、こうしたプラグインは実績に関する Paradox の規則に反するおそれがあります。"
 "{0} plugins wait for this game version" = "{0} 個のプラグインがこのゲームバージョンへの対応を待っています"
 "{0} plugins were not loaded" = "{0} 個のプラグインが読み込まれませんでした"

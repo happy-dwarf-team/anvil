@@ -884,6 +884,49 @@ TEST_CASE("notices: the notification time counts frames the player could see", "
     CHECK((seen_ms(16, false) == 0 && seen_ms(30'000, true) == kMaxSeenFrameMs));
 }
 
+TEST_CASE("notices: What's new is short, names the plugins that changed, and leads to the panel", "[overlay_tests]") {
+    anvil::ui::WhatsNew change;
+    change.anvil_from = "1.29.0";
+    change.anvil_to = "1.30.0";
+    change.anvil_notes = {"One.", "Two.", "Three.", "Four.", "Five.", "Six."};
+    for (const char* id : {"a", "b", "c", "d", "e"}) change.plugins.push_back({id, std::string(id) + " name", "1.0.0", "1.1.0", {}});
+    const Notice n = whats_new_notice(change);
+    CHECK(n.id == "whats-new");
+    CHECK(n.kind == NoticeKind::Info);
+    CHECK(n.title == "What's new in Anvil 1.30.0");
+    CHECK(!n.lasting);
+    CHECK(!n.until_closed);  // it closes by itself, after the notification time
+    CHECK(n.lines == std::vector<std::string>{"One.", "Two.", "Three.", "Four."});
+    REQUIRE(n.rows.size() == kWhatsNewPlugins);
+    CHECK(n.rows[0].icon == NoticeRow::Icon::None);
+    CHECK(n.rows[0].strong == "a name");
+    CHECK(n.rows[0].weak == "1.0.0 \xE2\x86\x92 1.1.0");
+    CHECK(n.weak_lines == std::vector<std::string>{"2 more changes in the panel", "2 more plugins were updated"});
+    REQUIRE(n.actions.size() == 1);
+    CHECK(n.actions[0].type == NoticeAction::Type::OpenPanel);
+    CHECK(n.actions[0].label == "All changes");
+
+    // Plugins only.
+    anvil::ui::WhatsNew plugins;
+    plugins.plugins.push_back({"bellows", "Bellows", "2.2.0", "3.0.0", {"Faster months."}});
+    const Notice p = whats_new_notice(plugins);
+    CHECK(p.title == "1 plugin was updated");
+    CHECK(p.lines.empty());
+    CHECK(p.weak_lines.empty());
+
+    // A version without lines: the release page.
+    anvil::ui::WhatsNew bare;
+    bare.anvil_to = "1.30.1";
+    const Notice b = whats_new_notice(bare);
+    CHECK(b.lines == std::vector<std::string>{"Anvil was updated to 1.30.1; its changes are on the release page."});
+    REQUIRE(b.actions.size() == 2);
+    CHECK(b.actions[0].type == NoticeAction::Type::OpenLink);
+    CHECK(b.actions[0].url == "https://github.com/happy-dwarf-team/anvil/releases/tag/v1.30.1");
+    bare.anvil_from = "1.29.0";
+    CHECK(whats_new_notice(bare).lines ==
+          std::vector<std::string>{"Anvil was updated from 1.29.0 to 1.30.1; its changes are on the release page."});
+}
+
 TEST_CASE("notices: the list's warnings from the overlay's model", "[overlay_tests]") {
     OverlayPlugins plugins;
     anvil::ui::PluginSnap crash;
@@ -977,7 +1020,7 @@ TEST_CASE("menu badge: clear of the main menu's widgets at the usual resolutions
         for (float s = 1.0f; s <= size[1] / 720.0f + 0.001f; s += 0.25f) {
             for (float k = 0.75f; k <= 2.5f; k += 0.25f) {
                 // At most "Anvil 10.10.10" in Segoe UI 17 px, a dot and the window's padding.
-                const BadgeRect r = menu_badge_rect(size[1], 150.0f * k, 40.0f * k);
+                const BadgeRect r = menu_badge_rect(MenuKind::Main, size[0], size[1], 150.0f * k, 40.0f * k);
                 bool ok = r.x >= 0 && r.y >= 0 && r.x + r.w <= size[0] && r.y + r.h <= size[1];
                 for (const BadgeRect& w : widgets(size[0], size[1], s)) ok = ok && !overlap(r, w);
                 if (!ok) std::printf("  covers the menu at %gx%g, game scale %g, overlay scale %g\n", size[0], size[1], s, k);
@@ -988,9 +1031,43 @@ TEST_CASE("menu badge: clear of the main menu's widgets at the usual resolutions
     }
     CHECK((clear == cases && cases > 7 * 8));
     // 12 px from the left edge, halfway down.
-    const BadgeRect r = menu_badge_rect(1440, 100, 30);
+    const BadgeRect r = menu_badge_rect(MenuKind::Main, 2560, 1440, 100, 30);
     CHECK((r.x == 12 && r.y == 705 && r.w == 100 && r.h == 30));
-    CHECK(menu_badge_rect(20, 100, 30).y == 12);  // never above the top
+    CHECK(menu_badge_rect(MenuKind::Main, 40, 20, 100, 30).y == 12);  // never above the top
+}
+
+TEST_CASE("menu badge: clear of the in-game menu", "[overlay_tests]") {
+    // The in-game menu's frame (menu/menu, GFX_menu with its lions and crown),
+    // measured with Tongs on Steam 1.37.5 (6.12.2026): 473x524 at (406, 92) in
+    // 1280x720 at game scale 1, and 568x629 at (1434, 398) in 3440x1440, whose
+    // scale is 1.2. It is centred, give or take 8 px; the rect below is wider by
+    // that. The game caps its interface scale at height/720.
+    const auto menu_frame = [](float w, float h, float s) {
+        return BadgeRect{w / 2 - 245 * s, h / 2 - 275 * s, 490 * s, 550 * s};
+    };
+    const auto overlap = [](const BadgeRect& a, const BadgeRect& b) {
+        return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    };
+    const float sizes[][2] = {{1280, 720},  {1366, 768},  {1600, 900},  {1920, 1080}, {1920, 1200},
+                              {2560, 1080}, {2560, 1440}, {2560, 1600}, {3440, 1440}, {3840, 2160}};
+    int clear = 0, cases = 0;
+    for (const auto& size : sizes) {
+        for (float s = 1.0f; s <= size[1] / 720.0f + 0.001f; s += 0.25f) {
+            for (float k = 0.75f; k <= 2.5f; k += 0.25f) {
+                const BadgeRect r = menu_badge_rect(MenuKind::InGame, size[0], size[1], 150.0f * k, 40.0f * k);
+                const bool ok = r.x >= 0 && r.y >= 0 && r.x + r.w <= size[0] && r.y + r.h <= size[1] &&
+                                !overlap(r, menu_frame(size[0], size[1], s));
+                if (!ok) std::printf("  covers the in-game menu at %gx%g, game scale %g, overlay scale %g\n", size[0], size[1], s, k);
+                clear += ok ? 1 : 0;
+                ++cases;
+            }
+        }
+    }
+    CHECK((clear == cases && cases > 10 * 8));
+    // Where the main menu has it, as measured in the game (12, 345 at 1280x720).
+    const BadgeRect in_game = menu_badge_rect(MenuKind::InGame, 1280, 720, 108, 30);
+    const BadgeRect main = menu_badge_rect(MenuKind::Main, 1280, 720, 108, 30);
+    CHECK((in_game.x == main.x && in_game.y == main.y && in_game.x == 12 && in_game.y == 345));
 }
 
 TEST_CASE("menu badge: the tooltip", "[overlay_tests]") {

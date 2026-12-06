@@ -793,6 +793,8 @@ inline void listen(const char* event, const void* payload, void* context) {
                             " mp=" + std::to_string(s->multiplayer));
     } else if (name == ANVIL_GAME_EVENT_MAIN_MENU) {
         h->events.push_back("main menu " + std::to_string(g_service->main_menu()));
+    } else if (name == ANVIL_GAME_EVENT_IN_GAME_MENU) {
+        h->events.push_back("in-game menu " + std::to_string(g_service->in_game_menu()));
     } else if (name == ANVIL_GAME_EVENT_OOS) {
         const auto* o = static_cast<const AnvilGameOosChange*>(payload);
         h->events.push_back("oos " + std::to_string(o->previous) + " to " + std::to_string(o->flags) + " in " +

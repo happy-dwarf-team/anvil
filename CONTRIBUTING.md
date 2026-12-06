@@ -357,15 +357,15 @@ the network.
 
 ### The signatures
 
-`catalog/trusted.signed.json` and `catalog/plugins.signed.json` carry the two
-files' exact bytes with ECDSA P-256 signatures by the maintainer's offline keys
+`catalog/trusted.signed.json`, `catalog/plugins.signed.json` and
+`catalog/anvil.signed.json` carry their files' exact bytes with ECDSA P-256 signatures by the maintainer's offline keys
 ([ADR 0021](docs/adr/0021-signed-catalog-and-checked-mirror.md));
 `catalog/keys.json` lists the public keys that a release's readers know. No
 private key is in a repository, a secret, a runner or an agent's environment:
 an agent prepares a catalog pull request, and the maintainer signs it as its
 last commit before merging it.
 
-Until `keys.json` lists a key, as in 1.29.0, neither envelope exists and CI
+Until `keys.json` lists a key, as in 1.29.0, no envelope exists and CI
 asks for none. The Manager and the overlay then read `trusted.json` and
 `plugins.json` as 1.28 did, without a signature check, and say so in
 `anvil.log`: release notes and site text say that the check is built, not that
@@ -374,12 +374,12 @@ turn it on, from the first release whose `keys.json` holds the keys.
 
 ```powershell
 $env:ANVIL_CATALOG_SIGNER = '<a command that signs standard input>'
-python -X utf8 -I catalog/update.py --sign                  # both envelopes, the next sequence
+python -X utf8 -I catalog/update.py --sign                  # every envelope, the next sequence
 python -X utf8 -I catalog/update.py --add-key <pem> --role primary   # a public key, for keys.json
 ```
 
-`--sign` fetches `origin/main` and takes the higher sequence of its two
-envelopes plus one, so both envelopes carry one number. It runs the signer once
+`--sign` fetches `origin/main` and takes the highest sequence of its
+envelopes plus one, so all three envelopes carry one number. It runs the signer once
 per file with the message of ADR 0021 point 1 on standard input, reads a DER
 ECDSA signature from its standard output (`openssl dgst -sha256 -sign <key
 file>` for the recovery key; the token's tool for the primary), and verifies it
@@ -395,10 +395,10 @@ checks with the runner's openssl:
 1. `keys.json` validates: each `id` is the first 16 hex digits of the SHA-256
    of its point, each `p256` an uncompressed point on P-256, each `role`
    `primary` or `recovery`, each id once;
-2. once it holds a key, both envelopes exist with `schema` 1, their `file`, one
-   positive `sequence` for both and their file's exact bytes, and every
+2. once it holds a key, the three envelopes exist with `schema` 1, their `file`, one
+   positive `sequence` for all and their file's exact bytes, and every
    signature is by a key in `keys.json` and verifies;
-3. when `trusted.json` or `plugins.json` changed against the base, the sequence
+3. when `trusted.json`, `plugins.json` or `anvil.json` changed against the base, the sequence
    is above the base's, and no envelope's goes below it;
 4. a key that signs the base's envelopes is not removed.
 
@@ -408,6 +408,95 @@ checkout (`.gitattributes`), since a payload is compared with its file byte for
 byte. `tests/tools/catalog_update_tests.py` makes its own keys with openssl and
 covers each refusal; `anvil_catalog_signature_tests` checks the readers' side
 with CNG.
+
+### The Anvil pin
+
+`catalog/anvil.json` pins the stable Anvil release that Anvil's updater and the
+Manager's "Update Anvil" install
+([ADR 0026](docs/adr/0026-versioned-install-and-updates.md) point 11; the
+format in [the versioned install spec](docs/spec/versioned-install-v1.md) §5).
+Until the first release in the versioned layout it is
+`{"schema": 1, "anvil": null}`: nothing is pinned, and nothing updates. A
+release becomes what players update to only when the maintainer moves the pin;
+"latest" never does. **Only the maintainer merges a pull request that changes
+`anvil.json`** (`.github/CODEOWNERS`), and once `keys.json` lists a key its
+signed envelope, `catalog/anvil.signed.json`, is the go-ahead for automatic
+updates (`updates = auto`).
+
+**A pin may go back.** Pinning a lower version withdraws a bad release: updaters
+stop offering the newer one, and an install already on it stays on it, since an
+updater never downgrades an install by itself. Players who want the older
+version back install it with its Manager. Neither `--anvil-pin` nor CI refuses
+a lower version; the pull request body says that the pin goes back.
+
+The maintainer's steps, after a release is published and `mirror.yml` has
+copied it (its run in the release workflow passed):
+
+1. On a branch from `main`, pin it:
+
+   ```powershell
+   python -X utf8 -I catalog/update.py --anvil-pin 1.29.0 [--notes notes.json]
+   ```
+
+   It reads the release's assets with `gh`, downloads `anvil-windows-x64.zip`
+   and `AnvilManager.exe`, writes their mirror `url`
+   (`https://dl.happydwarf.dev/anvil/<version>/`), GitHub `fallback_url`,
+   `size` and SHA-256, `min_loader_abi` from the package's `manifest.txt`
+   (`core_min_loader_abi`), `published` from the release, and `notes`. The
+   notes are what players read in "What's new", by language:
+   `{"en": [...], "de": [...]}`, with `"en"` required and the other codes
+   those of `src/i18n/translations/` (`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`,
+   `ja`, `ko`, `pl`); a missing language shows English. They come from the
+   entry for the version in `plugins/anvil-overlay/whats-new.json` at the
+   release's tag, so they are written once: its `notes` become `"en"` and its
+   `translations.<code>` the other languages. Without such an entry (a release
+   from before the file) it writes `"en"` only, from the release's
+   `CHANGELOG.md` section without its links. `--notes` overrides both with a
+   JSON file of that object. It verifies the pin as CI
+   does before it writes anything, and refuses a pre-release or build
+   metadata, the version already pinned and a package without the versioned
+   layout.
+2. Read the notes in the body it writes, open the pull request titled
+   `chore(catalog): pin Anvil <version>` with that body, and let CI pass.
+3. Once `keys.json` lists a key, sign it (`update.py --sign`, above) as the
+   last commit; until then there is no envelope, and only "Update now" and
+   the Manager's button use the pin (ADR 0026 point 13).
+4. Merge it. Players' updaters read the pin from `main`.
+
+The `Catalog` step (`update.py --check`) checks the form on every run, and
+downloads the files only when `anvil.json` or `anvil.signed.json` differs from
+the base, so that a mirror outage does not fail unrelated pull requests; the
+weekly check (`--check --all`) always downloads them:
+
+- the form, strictly: `schema` 1; `anvil` `null` or an object with `version`
+  (SemVer, without a pre-release or build metadata), `tag` (`v<version>`),
+  `package` and `manager` (each `url` exactly
+  `https://dl.happydwarf.dev/anvil/<version>/<file>`, `fallback_url` exactly
+  `https://github.com/happy-dwarf-team/anvil/releases/download/<tag>/<file>`,
+  `size` from 1 byte to 256 MB, `sha256` of 64 lower-case hex digits),
+  `min_loader_abi` (a positive whole number), `notes` (an object of
+  languages, `"en"` required, an unknown code refused, each at most 20 lines of
+  1 to 300 characters without a C0 or C1 control, DEL, U+2028 or U+2029) and
+  `published` (a date); an unknown key fails;
+- with a release pinned, both files are downloaded from the mirror and from
+  GitHub and have the pin's size and SHA-256;
+- the GitHub copies pass
+  `gh attestation verify <file> --repo happy-dwarf-team/anvil --signer-workflow happy-dwarf-team/anvil/.github/workflows/release.yml --deny-self-hosted-runners --source-digest <the tag's commit> --format json`,
+  and every attestation names Anvil's repository id, that commit, a
+  GitHub-hosted runner and `release.yml` as its signer;
+- the package holds `version.dll` and `anvil/versions/<version>/manifest.txt`
+  (spec §2), whose `version` is the pin's, whose `core_min_loader_abi` is
+  `min_loader_abi` and at most its `loader_abi`, and whose files are exactly
+  the version folder's, sorted, with their sizes and SHA-256, `anvil_core.dll`
+  among them; besides the version folder it holds only `version.dll`,
+  `anvil/anvil.toml` and `anvil/plugins/README.txt` (spec §6), so no
+  `anvil/versions/current.toml` and no second version folder; paths compare
+  without case, as Windows unpacks them; the zip passes the plugin zip's name
+  checks, at most 4096 entries and 256 MB.
+
+`anvil.json` is signed with `trusted.json` and `plugins.json`: `--sign` writes
+the three envelopes with one sequence, and a change to any of the three needs
+a sequence above the base's.
 
 ### The weekly check
 
@@ -462,10 +551,11 @@ Releases are automated with
    (`website.yml`, which can also be run by hand). If the build or the upload
    fails, the draft stays a draft: rerun the failed jobs, or publish it by hand
    once its files are attached.
-4. Once the release is public, `mirror.yml` copies `AnvilManager.exe` and
-   `SHA256SUMS.txt` from it to the download mirror on Cloudflare R2,
-   `https://dl.happydwarf.dev/anvil/<x.y.z>/` and `…/anvil/latest/`, for
-   players who cannot reach GitHub Releases. It downloads the copies back
+4. Once the release is public, `mirror.yml` copies `AnvilManager.exe`,
+   `anvil-windows-x64.zip` and `SHA256SUMS.txt` from it to the download mirror
+   on Cloudflare R2, `https://dl.happydwarf.dev/anvil/<x.y.z>/` and
+   `…/anvil/latest/` (the zip only to the version folder, where the Anvil pin
+   points), for players who cannot reach GitHub Releases. It downloads the copies back
    through `dl.happydwarf.dev` and fails unless their SHA-256 matches the
    release. It needs the `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`
    repository secrets (an R2 token with Object Read & Write on the
@@ -474,9 +564,10 @@ Releases are automated with
    A version already on the mirror is compared and never written again: the
    same bytes are left as they are, other bytes fail the job (the bucket's
    lock rules keep the version paths write-once, ADR 0021 point 10). Every
-   Monday its `check` job downloads both files of every mirrored release and
+   Monday its `check` job downloads the files of every mirrored release and
    of `latest/` through `dl.happydwarf.dev` and compares them with the GitHub
-   release, not with the mirror's own `SHA256SUMS.txt`; a difference comments
+   release, not with the mirror's own `SHA256SUMS.txt` (a version mirrored
+   before the zip was has no zip there, which passes); a difference comments
    on the open issue labelled `mirror-check`, or opens one. It reads public
    URLs only and needs no secret.
 
@@ -491,6 +582,17 @@ cargo publish -p anvil-sdk                          # at the release tag, once a
 ```
 
 After that, the token needs `publish-update` for `anvil-sdk` too.
+
+**What's new.** The overlay tells players what changed after an update from
+`plugins/anvil-overlay/whats-new.json` (design §15), which ships in the
+package. Before the release pull request is merged, a commit on `main` adds
+the release's entry under the version that pull request names, newest first:
+the release notes for players, at most 20 lines of at most 300 characters, and
+their translations as drafts for the eight languages (`anvil_i18n_tests` checks
+that the CJK fonts have their characters; `tools/i18n/cjk-fonts.py` writes the
+fonts again when they do not). The same lines are the pin's `notes`
+(`catalog/anvil.json`, ADR 0026). A release without an entry still shows its
+notice, with a link to the release page.
 
 `version.txt` is the only place the version is written by hand. CMake, the
 `anvil.log` line and the DLL version resource all read it, and release-please

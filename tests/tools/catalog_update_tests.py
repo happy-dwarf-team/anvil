@@ -30,6 +30,7 @@ update = importlib.util.module_from_spec(spec)
 sys.modules["catalog_update"] = update
 spec.loader.exec_module(update)
 
+ANVIL_JSON = TOOL.with_name("anvil.json")  # the committed pin: {"schema": 1, "anvil": null} until a release
 REPO = "https://github.com/happy-dwarf-team/demo"
 REPO_ID = 4242
 COMMITS = {"1.0.0": "a" * 40, "1.1.0": "b" * 40, "1.2.0": "d" * 40}
@@ -95,6 +96,9 @@ class Network:
         self.attestation_error = None
         self.immutable = set(self.tags)
         self.calls = []
+        self.attested = []  # (repo, workflow, commit) of each attestation check
+        self.changelog = ""
+        self.whats_new = None  # plugins/anvil-overlay/whats-new.json at the tag; None: the tag has none
 
     def download(self, address, limit):
         self.calls.append(address)
@@ -105,10 +109,18 @@ class Network:
     def attestations(self, file, repo, workflow, commit):
         if self.attestation_error:
             raise update.Problem(self.attestation_error)
-        certificate = {"sourceRepositoryIdentifier": self.attested_id,
+        self.attested.append((repo, workflow, commit))
+        attested_id = str(update.ANVIL_REPOSITORY_ID) if repo == update.ANVIL_REPO else self.attested_id
+        certificate = {"sourceRepositoryIdentifier": attested_id,
                        "sourceRepositoryDigest": self.attested_commit or commit, "runnerEnvironment": self.runner,
                        "buildSignerURI": self.signer or f"https://github.com/{repo}/{workflow}@refs/heads/main"}
         return [{"verificationResult": {"signature": {"certificate": certificate}}}]
+
+    def changelog_at(self, repo, tag):
+        return self.changelog
+
+    def whats_new_at(self, repo, tag):
+        return self.whats_new
 
     def tag_commit(self, repo, tag):
         if tag not in self.tags:
@@ -129,7 +141,7 @@ class Network:
     def installed(self):
         with contextlib.ExitStack() as stack:
             for attribute in ("download", "attestations", "tag_commit", "release_verify", "provenance",
-                              "repository_url"):
+                              "repository_url", "changelog_at", "whats_new_at"):
                 stack.enter_context(mock.patch.object(update, attribute, getattr(self, attribute)))
             yield self
 
@@ -958,15 +970,17 @@ class Signatures(unittest.TestCase):
         self.trusted = self.folder / "trusted.json"
         self.plugins = self.folder / "plugins.json"
         self.keys = self.folder / "keys.json"
+        self.anvil = self.folder / "anvil.json"
         self.trusted.write_bytes((FIXTURES / "trusted.json").read_bytes())
         self.plugins.write_bytes((FIXTURES / "plugins.json").read_bytes())
+        self.anvil.write_bytes(ANVIL_JSON.read_bytes())
         self.keys.write_text('{"keys": []}\n', encoding="utf-8")
         self.base_sequence = 0
 
     def args(self, **kwargs):
         import argparse
-        values = {"keys": self.keys, "trusted": self.trusted, "catalog": self.plugins, "key": None, "pr_body":
-                  self.folder / "body.md", "add_key": None, "role": None}
+        values = {"keys": self.keys, "trusted": self.trusted, "catalog": self.plugins, "anvil": self.anvil,
+                  "key": None, "pr_body": self.folder / "body.md", "add_key": None, "role": None}
         values.update(kwargs)
         return argparse.Namespace(**values)
 
@@ -989,8 +1003,7 @@ class Signatures(unittest.TestCase):
     def check(self, base=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            ok = update.check_signatures({"trusted.json": self.trusted, "plugins.json": self.plugins}, self.keys,
-                                         base)
+            ok = update.check_signatures(update.signed_paths(self.args()), self.keys, base)
         return ok, out.getvalue()
 
     def envelope(self, file):
@@ -1067,6 +1080,10 @@ class Signatures(unittest.TestCase):
         ok, out = self.check()
         self.assertTrue(ok, out)
         self.assertIn("keys.json holds no key yet", out)
+        (self.folder / "anvil.signed.json").write_text("{}", encoding="utf-8")
+        ok, out = self.check()
+        self.assertFalse(ok)
+        self.assertIn("anvil.signed.json: an envelope, but keys.json holds no key", out)
         (self.folder / "trusted.signed.json").write_text("{}", encoding="utf-8")
         ok, out = self.check()
         self.assertFalse(ok)
@@ -1087,7 +1104,7 @@ class Signatures(unittest.TestCase):
         self.base_sequence = 4
         code, out = self.sign(self.primary)
         self.assertEqual(code, 0, out)
-        for file, path in (("trusted.json", self.trusted), ("plugins.json", self.plugins)):
+        for file, path in (("trusted.json", self.trusted), ("plugins.json", self.plugins), ("anvil.json", self.anvil)):
             envelope = self.envelope(file)
             self.assertEqual((envelope["schema"], envelope["file"], envelope["sequence"]), (1, file, 5))
             self.assertEqual(base64.b64decode(envelope["payload"]), path.read_bytes())
@@ -1203,6 +1220,447 @@ class Signatures(unittest.TestCase):
         ok, out = self.check(base)
         self.assertFalse(ok)
         self.assertIn(f"the key {self.primary['id']} signs the base's envelopes and cannot be removed", out)
+
+    def test_a_changed_anvil_pin_needs_a_new_sequence_for_every_envelope(self):
+        self.add(self.primary, "primary")
+        self.base_sequence = 3
+        self.sign(self.primary)  # sequence 4
+        base = self.snapshot()
+        self.anvil.write_text(json.dumps({"schema": 1, "anvil": None, "x": 1}) + "\n", encoding="utf-8")
+        ok, out = self.check(base)
+        self.assertFalse(ok)
+        self.assertIn("anvil.signed.json: the payload is not anvil.json's bytes", out)
+        self.sign(self.primary)  # an origin/main that was not fetched: 4 again
+        ok, out = self.check(base)
+        self.assertFalse(ok)
+        self.assertIn("the sequence must be above the base's 4", out)
+        self.base_sequence = 4
+        self.sign(self.primary)
+        self.assertEqual({self.envelope(f)["sequence"] for f in update.SIGNED_FILES}, {5})
+        ok, out = self.check(base)
+        self.assertTrue(ok, out)
+        # The pin's envelope is required like the others once a key is listed.
+        (self.folder / "anvil.signed.json").unlink()
+        ok, out = self.check(base)
+        self.assertFalse(ok)
+        self.assertIn("anvil.signed.json: missing; every change to anvil.json is signed", out)
+
+
+ANVIL_VERSION = "1.29.0"
+ANVIL_COMMIT = "c" * 40
+
+
+def anvil_version_files(version=ANVIL_VERSION):
+    return {"anvil_core.dll": b"core", "anvil-crash.exe": b"crash", "docs/README.txt": b"Read me.\n",
+            "plugins/anvil-game/plugin.toml": b'id = "anvil-game"\n'}
+
+
+def anvil_manifest(files, version=ANVIL_VERSION, loader_abi=1, core_min=1, order=None):
+    paths = order or sorted(files, key=lambda p: p.encode())
+    lines = ["anvil-manifest 1", f"version {version}", f"loader_abi {loader_abi}", f"core_min_loader_abi {core_min}"]
+    lines += [f"file {hashlib.sha256(files[p]).hexdigest()} {len(files[p])} {p}" for p in paths]
+    return "\n".join(lines) + "\n"
+
+
+def anvil_package(version=ANVIL_VERSION, files=None, manifest=None, top=None):
+    """An anvil-windows-x64.zip in the versioned layout (spec §6)."""
+    files = anvil_version_files(version) if files is None else files
+    folder = f"anvil/versions/{version}/"
+    entries = {"version.dll": b"loader", "anvil/anvil.toml": b"", "anvil/plugins/README.txt": b"Plugins.\n"}
+    if top is not None:
+        entries = top
+    entries.update({folder + p: c for p, c in files.items()})
+    entries[folder + "manifest.txt"] = anvil_manifest(files, version) if manifest is None else manifest
+    return make_zip(entries)
+
+
+class AnvilPin(unittest.TestCase):
+    """catalog/anvil.json (ADR 0026 point 11, the versioned install spec §5): the form, the files and --anvil-pin."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.net = Network()
+        self.net.tags[f"v{ANVIL_VERSION}"] = ANVIL_COMMIT
+        self.package = anvil_package()
+        self.manager = b"MZ the Manager"
+        self.serve(ANVIL_VERSION, self.package, self.manager)
+
+    def serve(self, version, package, manager):
+        for asset, data in (("anvil-windows-x64.zip", package), ("AnvilManager.exe", manager)):
+            for address in update.anvil_urls(version, f"v{version}", asset):
+                self.net.zips[address] = data
+
+    def pin(self, version=ANVIL_VERSION):
+        result = {"version": version, "tag": f"v{version}", "min_loader_abi": 1,
+                  "notes": {"en": ["One line for players."]}, "published": "2026-12-08"}
+        for key, data in (("package", self.package), ("manager", self.manager)):
+            url, fallback = update.anvil_urls(version, f"v{version}", update.ANVIL_ASSETS[key])
+            result[key] = {"url": url, "fallback_url": fallback, "size": len(data),
+                           "sha256": hashlib.sha256(data).hexdigest()}
+        return result
+
+    def test_the_committed_file_pins_nothing_and_validates(self):
+        document = json.loads(ANVIL_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(update.anvil_pin_problems(document), [])
+        if document["anvil"] is None:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertTrue(update.check_anvil_pin(ANVIL_JSON))
+            self.assertIn("anvil.json (no release pinned): ok", out.getvalue())
+
+    def test_the_form(self):
+        good = self.pin()
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": good}), [])
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": None}), [])
+        package, manager = good["package"], good["manager"]
+        github = "https://github.com/happy-dwarf-team/anvil/releases/download/v1.29.0/"
+        cases = {
+            "schema is not 1": {"schema": 2, "anvil": None},
+            "anvil is missing": {"schema": 1},
+            "unknown key 'pins'": {"schema": 1, "anvil": None, "pins": []},
+            "anvil: unknown key 'channel'": dict(good, channel="beta"),
+            "anvil: notes is missing": {k: v for k, v in good.items() if k != "notes"},
+            "is not a SemVer version": dict(good, version="1.29"),
+            "tag is 'v1.28.0'": dict(good, tag="v1.28.0"),
+            "anvil.package: url is not https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip":
+                dict(good, package=dict(package, url="https://example.com/anvil/1.29.0/anvil-windows-x64.zip")),
+            "anvil.manager: url is not": dict(good, manager=dict(manager, url=package["url"])),
+            "anvil.package: fallback_url is not": dict(good, package=dict(
+                package, fallback_url=github.replace("happy-dwarf-team/anvil", "someone/anvil")
+                + "anvil-windows-x64.zip")),
+            "anvil.manager: fallback_url is not": dict(good, manager=dict(
+                manager, fallback_url=github.replace("v1.29.0", "v1.28.0") + "AnvilManager.exe")),
+            "anvil.package: size is not a whole number from 1 to": dict(good, package=dict(package,
+                                                                                         size=(256 << 20) + 1)),
+            "anvil.manager: size is not": dict(good, manager=dict(manager, size=0)),
+            "anvil.package: size is not a": dict(good, package=dict(package, size=True)),
+            "anvil.package: sha256 is not 64": dict(good, package=dict(package, sha256="A" * 64)),
+            "anvil.manager: sha256 is missing": dict(good, manager={k: v for k, v in manager.items()
+                                                                    if k != "sha256"}),
+            "min_loader_abi is not a positive": dict(good, min_loader_abi=0),
+            "version 1.30.0-rc.1 is a pre-release or has build metadata": dict(good, version="1.30.0-rc.1"),
+            "version 1.29.0+build.5 is a pre-release or has build metadata": dict(good, version="1.29.0+build.5"),
+            "notes is not an object of languages": dict(good, notes=["One line for players."]),
+            "notes.en is missing; English is required": dict(good, notes={"de": ["Eine Zeile."]}),
+            "notes.xx: not a language of Anvil": dict(good, notes={"en": [], "xx": []}),
+            "notes.zh-hans: not a language": dict(good, notes={"en": [], "zh-hans": []}),
+            "notes.en is not a list of at most 20": dict(good, notes={"en": ["x"] * 21}),
+            "notes.de is not a list of at most 20": dict(good, notes={"en": [], "de": "Eine Zeile."}),
+            "notes.en: note 1 is not one line of 1 to 300": dict(good, notes={"en": ["x" * 301]}),
+            "notes.pl: note 2 is not one line": dict(good, notes={"en": [], "pl": ["fine", "two\nlines"]}),
+            "notes.en: note 1 is not one line ": dict(good, notes={"en": [""]}),
+            "published is not a date": dict(good, published="2026-12-32"),
+        }
+        for expected, pin in cases.items():
+            document = pin if "schema" in pin else {"schema": 1, "anvil": pin}
+            problems = update.anvil_pin_problems(document)
+            self.assertTrue(any(expected in p for p in problems), (expected, problems))
+        every = {code: ["x" * 300] * 20 for code in update.NOTE_LANGUAGES}
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": dict(good, notes=every)}), [])
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": dict(good, notes={"en": []})}), [])
+        # A note is one line: no control (C0, DEL, C1) and no Unicode line or paragraph separator.
+        for character in ("\n", "\t", "\x7f", "\x85", "\x9b", "\u2028", "\u2029"):
+            with self.subTest(character=hex(ord(character))):
+                problems = update.anvil_pin_problems(
+                    {"schema": 1, "anvil": dict(good, notes={"en": [f"one{character}two"]})})
+                self.assertTrue(any("note 1 is not one line" in p for p in problems), problems)
+        self.assertTrue(update.valid_note("Ünïcode, 中文 and a — dash are fine"))
+
+    def test_a_pin_may_go_back(self):
+        """Withdrawing a bad release: a lower version validates and, against a base that pins a newer one, passes."""
+        base = Path(tempfile.mkdtemp())
+        newer = dict(self.pin(), version="1.30.0", tag="v1.30.0")
+        for key, asset in update.ANVIL_ASSETS.items():
+            url, fallback = update.anvil_urls("1.30.0", "v1.30.0", asset)
+            newer[key] = dict(newer[key], url=url, fallback_url=fallback)
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": newer}), [])
+        update.write_json(base / "anvil.json", {"schema": 1, "anvil": newer})
+        head = self.folder / "anvil.json"
+        update.write_json(head, {"schema": 1, "anvil": self.pin()})
+        self.assertTrue(update.anvil_pin_changed(head, base))
+        out = io.StringIO()
+        with self.net.installed(), contextlib.redirect_stdout(out):
+            self.assertTrue(update.check_anvil_pin(head, update.anvil_pin_changed(head, base)))
+        self.assertIn("anvil.json (Anvil 1.29.0): ok", out.getvalue())
+
+    def test_the_pull_request_check_downloads_only_a_changed_pin(self):
+        head = self.folder / "anvil.json"
+        update.write_json(head, {"schema": 1, "anvil": self.pin()})
+        base = Path(tempfile.mkdtemp())
+        (base / "anvil.json").write_bytes(head.read_bytes())
+        self.assertFalse(update.anvil_pin_changed(head, base))
+        out = io.StringIO()
+        with self.net.installed(), contextlib.redirect_stdout(out):
+            self.assertTrue(update.check_anvil_pin(head, update.anvil_pin_changed(head, base)))
+        self.assertIn("unchanged against the base: its files are not downloaded here", out.getvalue())
+        self.assertEqual(self.net.calls, [])
+        # An envelope that appears or changes counts as a change; no base (--all, the weekly check) always downloads.
+        (self.folder / "anvil.signed.json").write_text("{}", encoding="utf-8")
+        self.assertTrue(update.anvil_pin_changed(head, base))
+        (base / "anvil.signed.json").write_text("{}", encoding="utf-8")
+        self.assertFalse(update.anvil_pin_changed(head, base))
+        self.assertTrue(update.anvil_pin_changed(head, None))
+        (base / "anvil.json").write_text('{"schema": 1, "anvil": null}\n', encoding="utf-8")
+        self.assertTrue(update.anvil_pin_changed(head, base))
+
+    def test_a_valid_pin_is_downloaded_from_both_hosts_and_attested(self):
+        pin = self.pin()
+        with self.net.installed():
+            self.assertEqual(update.verify_anvil_pin(pin), [])
+        self.assertEqual(sorted(self.net.calls), sorted(
+            [pin[k][w] for k in ("package", "manager") for w in ("url", "fallback_url")]))
+        self.assertEqual(self.net.attested, [(update.ANVIL_REPO, ".github/workflows/release.yml", ANVIL_COMMIT)] * 2)
+
+    def test_the_files_refused(self):
+        def refused(expected, pin=None, change=None):
+            net = Network()
+            net.tags[f"v{ANVIL_VERSION}"] = ANVIL_COMMIT
+            self.net = net
+            self.serve(ANVIL_VERSION, self.package, self.manager)
+            if change:
+                change(net)
+            with net.installed():
+                problems = update.verify_anvil_pin(pin or self.pin())
+            self.assertTrue(any(expected in p for p in problems), (expected, problems))
+
+        pin = self.pin()
+        refused("package: cannot download https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip",
+                change=lambda net: net.zips.pop(pin["package"]["url"]))
+        refused("manager: https://dl.happydwarf.dev/anvil/1.29.0/AnvilManager.exe has 5 bytes",
+                change=lambda net: net.zips.__setitem__(pin["manager"]["url"], b"other"))
+        refused("manager: cannot download https://github.com/",
+                change=lambda net: net.zips.pop(pin["manager"]["fallback_url"]))
+        refused("tag v1.29.0 of happy-dwarf-team/anvil: not found", change=lambda net: net.tags.pop("v1.29.0"))
+        refused("package: no provenance", change=lambda net: setattr(net, "attestation_error", "no provenance"))
+        refused("the attestation's commit is " + "e" * 40,
+                change=lambda net: setattr(net, "attested_commit", "e" * 40))
+        refused("the attestation's runner is 'self-hosted'", change=lambda net: setattr(net, "runner", "self-hosted"))
+        refused("the attestation's signer is",
+                change=lambda net: setattr(net, "signer", "https://github.com/happy-dwarf-team/anvil/"
+                                                          ".github/workflows/build.yml@refs/heads/main"))
+        refused("min_loader_abi is 2, the package's manifest.txt says core_min_loader_abi 1",
+                pin=dict(pin, min_loader_abi=2))
+
+    def test_the_package_and_its_manifest(self):
+        files = anvil_version_files()
+        folder = f"anvil/versions/{ANVIL_VERSION}/"
+        self.assertEqual(update.package_problems(anvil_package(), ANVIL_VERSION), ([], 1))
+        self.assertEqual(update.package_problems(anvil_package(manifest=anvil_manifest(files, core_min=2,
+                                                                                       loader_abi=3)),
+                                                 ANVIL_VERSION), ([], 2))
+        crlf = anvil_manifest(files).replace("\n", "\r\n")
+        self.assertEqual(update.package_problems(anvil_package(manifest=crlf), ANVIL_VERSION), ([], 1))
+        extra = dict(files, **{"plugins/stray.dll": b"stray"})
+        no_core = {k: v for k, v in files.items() if k != "anvil_core.dll"}
+        changed = dict(files, **{"anvil-crash.exe": b"other"})
+        cases = {
+            "not a zip that can be read": b"not a zip",
+            "has no version.dll": anvil_package(top={"anvil/anvil.toml": b""}),
+            f"has no {folder}manifest.txt": make_zip({"version.dll": b"x", folder + "anvil_core.dll": b"core"}),
+            "the version folder holds plugins/stray.dll, which manifest.txt does not list":
+                anvil_package(files=extra, manifest=anvil_manifest(files)),
+            "manifest.txt lists anvil-crash.exe, which the version folder does not hold":
+                anvil_package(files={k: v for k, v in files.items() if k != "anvil-crash.exe"},
+                              manifest=anvil_manifest(files)),
+            "anvil-crash.exe has another size or SHA-256": anvil_package(files=changed,
+                                                                          manifest=anvil_manifest(files)),
+            "does not list anvil_core.dll": anvil_package(files=no_core),
+            "the paths are not sorted bytewise": anvil_package(manifest=anvil_manifest(
+                files, order=sorted(files, reverse=True))),
+            "line 2 is not 'version 1.29.0'": anvil_package(manifest=anvil_manifest(files, version="1.28.0")),
+            "line 4 is not 'core_min_loader_abi": anvil_package(manifest=anvil_manifest(files).replace(
+                "core_min_loader_abi 1", "core_min_loader_abi one")),
+            "core_min_loader_abi 2 is above the package's own loader_abi 1":
+                anvil_package(manifest=anvil_manifest(files, core_min=2)),
+            "is not 'file <sha256> <size> <path>'": anvil_package(manifest=anvil_manifest(files) + "file x\n"),
+            "is not a relative path": anvil_package(manifest=anvil_manifest(files).replace(
+                " docs/README.txt", " docs/../README.txt")),
+            "listed twice": anvil_package(manifest=anvil_manifest(
+                files, order=sorted(files) + ["plugins/anvil-game/plugin.toml"])),
+            "has an empty, '.' or '..' part": make_zip({"version.dll": b"x", "anvil/AA/evil.txt": b""},
+                                                       renames={"anvil/AA/evil.txt": b"anvil/../evil.txt"}),
+            # Windows unpacks a case variant into the version folder: it is part of it, and unlisted.
+            "the version folder holds extra.dll, which manifest.txt does not list": anvil_package(
+                top={"version.dll": b"x", f"anvil/Versions/{ANVIL_VERSION}/extra.dll": b"extra"}),
+            "anvil_core.dll twice (or in two cases)": anvil_package(
+                top={"version.dll": b"x", f"anvil/versions/{ANVIL_VERSION}/ANVIL_CORE.DLL": b"core"}),
+            "manifest.txt: ANVIL_CORE.DLL is listed twice (or in two cases)": anvil_package(manifest=anvil_manifest(
+                files, order=sorted(files)) + f"file {hashlib.sha256(b'core').hexdigest()} 4 ANVIL_CORE.DLL\n"),
+            # Only version.dll, the version folder, anvil/anvil.toml and anvil/plugins/README.txt (spec §6).
+            "the package holds anvil/versions/9.9.9/anvil_core.dll, outside": anvil_package(
+                top={"version.dll": b"x", "anvil/versions/9.9.9/anvil_core.dll": b"core"}),
+            "the package holds anvil/versions/current.toml, outside": anvil_package(
+                top={"version.dll": b"x", "anvil/versions/current.toml": b'current = "1.29.0"\n'}),
+            "the package holds anvil/plugins/anvil-game/plugin.toml, outside": anvil_package(
+                top={"version.dll": b"x", "anvil/plugins/anvil-game/plugin.toml": b""}),
+            "the package holds readme.md, outside": anvil_package(top={"version.dll": b"x", "readme.md": b""}),
+        }
+        for expected, data in cases.items():
+            problems, _ = update.package_problems(data, ANVIL_VERSION)
+            self.assertTrue(any(expected in p for p in problems), (expected, problems))
+        # Case differences that land on the same files pass, and folder entries are allowed.
+        mixed = {("Anvil_Core.dll" if p == "anvil_core.dll" else p): c for p, c in files.items()}
+        self.assertEqual(update.package_problems(anvil_package(
+            files=mixed, manifest=anvil_manifest(files),
+            top={"Version.dll": b"x", "anvil/": b"", "anvil/versions/": b"", "anvil/plugins/": b"",
+                 "Anvil/Plugins/ReadMe.txt": b"", "anvil/anvil.toml": b""}), ANVIL_VERSION), ([], 1))
+
+    def test_notes_from_the_changelog(self):
+        text = ("# Changelog\n\n## [1.29.0](https://github.com/happy-dwarf-team/anvil/compare/v1.28.0...v1.29.0) "
+                "(2026-12-08)\n\n\n### Features\n\n"
+                "* **overlay:** `updates` asks once ([#801](https://x/issues/801)) ([abc1234](https://x/commit/abc))\n"
+                "* **Anvil Manager:** see [the guide](https://x/guide) for more. "
+                "([#802](https://x/pull/802), [#803](https://x/pull/803))\n\n### Bug Fixes\n\n"
+                "* **core:** a fix ([#804](https://x/issues/804)) ([def5678](https://x/commit/def)), closes "
+                "[#700](https://x/issues/700) [#701](https://x/issues/701)\n\n"
+                "## [1.28.0](https://x) (2026-12-01)\n\n* older\n")
+        self.assertEqual(update.notes_from_changelog(text, "1.29.0"),
+                         ["overlay: updates asks once", "Anvil Manager: see the guide for more.", "core: a fix"])
+        with self.assertRaisesRegex(update.Problem, "no section for 1.30.0"):
+            update.notes_from_changelog(text, "1.30.0")
+
+    def run_tool(self, *argv, release=None):
+        out = io.StringIO()
+        anvil = self.folder / "anvil.json"
+        if not anvil.exists():
+            anvil.write_bytes(ANVIL_JSON.read_bytes())
+        release = release or {
+            "tagName": f"v{ANVIL_VERSION}",
+            "url": f"https://github.com/happy-dwarf-team/anvil/releases/tag/v{ANVIL_VERSION}",
+            "isDraft": False, "publishedAt": "2026-12-08T18:00:00Z",
+            "assets": [{"name": a, "url": update.anvil_urls(ANVIL_VERSION, f"v{ANVIL_VERSION}", a)[1]}
+                       for a in ("anvil-windows-x64.zip", "AnvilManager.exe", "SHA256SUMS.txt")]}
+        argv = ["update.py", *argv, "--anvil", str(anvil), "--pr-body", str(self.folder / "body.md")]
+        with self.net.installed(), mock.patch.object(update, "release_of", lambda repo, tag: release), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+            code = update.main()
+        return code, out.getvalue()
+
+    def test_the_pin_command(self):
+        self.net.changelog = f"## [{ANVIL_VERSION}](https://x) (2026-12-08)\n\n* **core:** versioned install\n"
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"pull request title: chore(catalog): pin Anvil {ANVIL_VERSION}", out)
+        written = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))
+        self.assertEqual(written, {"schema": 1, "anvil": dict(self.pin(), notes={"en": ["core: versioned install"]})})
+        body = (self.folder / "body.md").read_text(encoding="utf-8")
+        for expected in ("Only the maintainer merges this pull request", "none → 1.29.0", "- core: versioned install",
+                         "`.github/workflows/release.yml`", "en (1)"):
+            self.assertIn(expected, body)
+        with self.assertRaisesRegex(SystemExit, "1.29.0 is pinned already"):
+            self.run_tool("--anvil-pin", ANVIL_VERSION)
+
+    def test_the_notes_come_from_whats_new(self):
+        """whats-new.json's entry (anvil#833's shape): its notes become "en", its translations the other codes."""
+        self.net.changelog = f"## [{ANVIL_VERSION}](https://x)\n\n* **core:** from the changelog\n"
+        self.net.whats_new = json.dumps({"schema": 1, "releases": [
+            {"version": "1.30.0", "notes": ["Later."]},
+            {"version": ANVIL_VERSION,
+             "notes": ["Anvil installs each version in a folder of its own.", "It can update itself."],
+             "translations": {"de": ["Anvil installiert jede Version in einen eigenen Ordner.",
+                                     "Es kann sich selbst aktualisieren."],
+                              "zh-Hans": ["Anvil 将每个版本安装到单独的文件夹中。", "它可以自行更新。"]}},
+        ]}, ensure_ascii=False)
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 0, out)
+        notes = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"]["notes"]
+        self.assertEqual(notes, {"en": ["Anvil installs each version in a folder of its own.", "It can update itself."],
+                                 "de": ["Anvil installiert jede Version in einen eigenen Ordner.",
+                                        "Es kann sich selbst aktualisieren."],
+                                 "zh-Hans": ["Anvil 将每个版本安装到单独的文件夹中。", "它可以自行更新。"]})
+        body = (self.folder / "body.md").read_text(encoding="utf-8")
+        self.assertIn("en (2), de (2), zh-Hans (2), from the 1.29.0 entry of `plugins/anvil-overlay/whats-new.json`",
+                      body)
+        # No entry for the version: the changelog, English only.
+        (self.folder / "anvil.json").unlink()
+        self.net.whats_new = json.dumps({"schema": 1, "releases": [{"version": "1.30.0", "notes": ["Later."]}]})
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 0, out)
+        notes = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"]["notes"]
+        self.assertEqual(notes, {"en": ["core: from the changelog"]})
+        self.assertIn("has no entry for 1.29.0", (self.folder / "body.md").read_text(encoding="utf-8"))
+        # A translation in a language Anvil does not have fails the pin's check; nothing is written.
+        (self.folder / "anvil.json").unlink()
+        self.net.whats_new = json.dumps({"schema": 1, "releases": [
+            {"version": ANVIL_VERSION, "notes": ["Fine."], "translations": {"it": ["Bene."]}}]})
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 1)
+        self.assertIn("notes.it: not a language of Anvil", out)
+        self.assertIsNone(json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"])
+        for text, expected in (("{", "does not parse"), ('{"schema": 1}', "has no list of releases"),
+                               (json.dumps({"releases": [{"version": ANVIL_VERSION}] * 2}), "has 1.29.0 twice")):
+            with self.subTest(text=text), self.assertRaisesRegex(update.Problem, expected):
+                update.notes_from_whats_new(text, ANVIL_VERSION)
+
+    def test_the_pin_command_goes_back(self):
+        """A lower release withdraws a bad one: allowed, and the body says what players see."""
+        older = "1.28.5"
+        self.net.tags[f"v{older}"] = "d" * 40
+        self.serve(older, anvil_package(older), self.manager)
+        update.write_json(self.folder / "anvil.json", {"schema": 1, "anvil": self.pin()})
+        self.net.changelog = f"## [{older}](https://x)\n\n* fine\n"
+        release = {"tagName": f"v{older}", "url": "u", "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z",
+                   "assets": [{"name": a, "url": update.anvil_urls(older, f"v{older}", a)[1]}
+                              for a in ("anvil-windows-x64.zip", "AnvilManager.exe")]}
+        code, out = self.run_tool("--anvil-pin", older, release=release)
+        self.assertEqual(code, 0, out)
+        self.assertIn("(was 1.29.0, going back)", out)
+        self.assertEqual(json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"]["version"],
+                         older)
+        self.assertIn("**going back**: updaters stop offering 1.29.0; an install on 1.29.0 stays on it",
+                      (self.folder / "body.md").read_text(encoding="utf-8"))
+
+    def test_notes_from_a_file_and_refusals(self):
+        notes = self.folder / "notes.json"
+        given = {"en": ["Anvil installs each version in a folder of its own.", "It can update itself."],
+                 "de": ["Anvil installiert jede Version in einen eigenen Ordner."]}
+        notes.write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
+        code, out = self.run_tool("--anvil-pin", f"v{ANVIL_VERSION}", "--notes", str(notes))
+        self.assertEqual(code, 0, out)
+        written = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))
+        self.assertEqual(written["anvil"]["notes"], given)
+        self.assertIn("en (2), de (1)", (self.folder / "body.md").read_text(encoding="utf-8"))
+        (self.folder / "anvil.json").unlink()
+        # A notes file without English, or as plain lines: nothing is written.
+        for text, expected in ((json.dumps({"de": ["Eine Zeile."]}), "notes.en is missing"),
+                               ("One line.\nAnother.\n", "--notes: cannot read")):
+            notes.write_text(text, encoding="utf-8")
+            with self.subTest(text=text):
+                try:
+                    code, out = self.run_tool("--anvil-pin", ANVIL_VERSION, "--notes", str(notes))
+                except SystemExit as error:
+                    code, out = 1, str(error)
+                self.assertEqual(code, 1)
+                self.assertIn(expected, out)
+            (self.folder / "anvil.json").unlink()
+        # A changelog section too long for players: nothing is written, and --notes is named.
+        self.net.changelog = f"## [{ANVIL_VERSION}](https://x)\n\n* " + "x" * 301 + "\n"
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 1)
+        self.assertIn("pass it with --notes", out)
+        self.assertEqual(json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"], None)
+        # A package without the versioned layout.
+        self.net.changelog = f"## [{ANVIL_VERSION}](https://x)\n\n* fine\n"
+        self.serve(ANVIL_VERSION, make_zip({"version.dll": b"x", "anvil/plugins/README.txt": b""}), self.manager)
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 1)
+        self.assertIn("it is not in the versioned layout", out)
+        # The mirror does not have it yet.
+        self.serve(ANVIL_VERSION, self.package, self.manager)
+        self.net.zips.pop(update.anvil_urls(ANVIL_VERSION, f"v{ANVIL_VERSION}", "anvil-windows-x64.zip")[0])
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 1)
+        self.assertIn("cannot download https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip", out)
+        for argv, expected in ((("--anvil-pin", "1.29.0-rc.1"), "is a pre-release"),
+                               (("--anvil-pin", "1.29.0+build.5"), "has build metadata"),
+                               (("--anvil-pin", "latest"), "is not a SemVer version")):
+            with self.subTest(argv=argv), self.assertRaisesRegex(SystemExit, expected):
+                self.run_tool(*argv)
+        release = {"tagName": "v1.29.0", "url": "u", "isDraft": False, "assets": []}
+        with self.assertRaisesRegex(SystemExit, "no asset anvil-windows-x64.zip"):
+            self.run_tool("--anvil-pin", ANVIL_VERSION, release=release)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_tool("--check", "--notes", str(notes))
 
 
 class History(unittest.TestCase):

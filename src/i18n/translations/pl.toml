@@ -29,10 +29,14 @@ status = "checked"
 "Acting because you allowed it: {0}" = { text = "Działają za twoją zgodą: {0}", status = "draft" }
 "Add to the Start menu" = "Dodaj do menu Start"
 "Advanced ({0})" = { text = "Zaawansowane ({0})", status = "draft" }
+"All changes" = { text = "Wszystkie zmiany", status = "draft" }
 "Also next to eu4.exe, not from EU4 or Anvil: {0}. If one of them came with a patch or another mod loader, remove it too." = { text = "Obok eu4.exe leżą też pliki spoza EU4 i Anvila: {0}. Jeśli któryś przyszedł z łatką albo innym loaderem modów, usuń go też.", status = "draft" }
 "An enabled mod carries it (see From mods on the Plugins page). A copy installed here would load instead." = { text = "Ma ją włączony mod (zobacz Z modów na stronie Wtyczki). Kopia zainstalowana tutaj załadowałaby się zamiast niej.", status = "draft" }
 "An enabled mod carries it too; the copy in anvil/plugins loads." = "Ma ją też włączony mod; ładuje się kopia z anvil/plugins."
 "An update to {0} waits for your approval; the approved {1} loads." = { text = "Aktualizacja do {0} czeka na twoje zatwierdzenie; ładuje się zatwierdzona wersja {1}.", status = "draft" }
+"Anvil was updated from {0} to {1}; its changes are on the release page." = { text = "Anvil został zaktualizowany z {0} do {1}; zmiany są na stronie wydania.", status = "draft" }
+"Anvil was updated to {0}; its changes are on the release page." = { text = "Anvil został zaktualizowany do {0}; zmiany są na stronie wydania.", status = "draft" }
+"Anvil {0}" = { text = "Anvil {0}", status = "draft" }
 "Anvil" = "Anvil"
 "Anvil Manager is in the Start menu." = "Anvil Manager jest w menu Start."
 "Anvil Manager is still reading the game folder. Try again in a moment." = { text = "Anvil Manager wciąż czyta folder gry. Spróbuj ponownie za chwilę.", status = "draft" }
@@ -52,7 +56,11 @@ status = "checked"
 "Anvil knows this game version, but these plugins do not support it yet. Look for an update of each." = "Anvil zna tę wersję gry, ale te wtyczki jeszcze jej nie obsługują. Poszukaj aktualizacji każdej z nich."
 "Anvil never revokes a plugin by itself." = { text = "Anvil nigdy sam nie cofa zatwierdzenia wtyczki.", status = "draft" }
 "Anvil doesn't load it." = { text = "Anvil jej nie ładuje.", status = "draft" }
+"New" = { text = "Nowe", status = "draft" }
+"No notes for this version." = { text = "Brak informacji o tej wersji.", status = "draft" }
 "To load it anyway, use Anvil Manager." = { text = "Aby ją mimo to ładować, użyj Anvil Managera.", status = "draft" }
+"What's new in Anvil {0}" = { text = "Co nowego w Anvilu {0}", status = "draft" }
+"What's new" = { text = "Co nowego", status = "draft" }
 "{0} didn't load: the Anvil team's list marks this version as harmful." = { text = "{0} nie załadowała się: lista zespołu Anvila oznacza tę wersję jako szkodliwą.", status = "draft" }
 "{0} is known to be harmful. Anvil stops loading it at the next start." = { text = "Wiadomo, że {0} jest szkodliwa. Anvil przestanie ją ładować od następnego uruchomienia.", status = "draft" }
 "Anvil stopped loading it. It can't undo what the plugin did while it ran." = { text = "Anvil przestał ją ładować. Nie cofnie tego, co wtyczka zrobiła, gdy działała.", status = "draft" }
@@ -486,6 +494,8 @@ status = "checked"
 "The game restarts." = { text = "Gra uruchamia się ponownie.", status = "draft" }
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "Zainstalowany Anvil jest nowszy: instalacja tego cofnęłaby go do {0}. Użyj zamiast tego Managera z nowszego wydania."
 "The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "Ostatnie uruchomienia ({0}) się nie powiodły, więc to uruchomienie ładuje tylko standardowe wtyczki Anvila. Następne znowu załaduje wszystkie wtyczki.", status = "draft" }
+"{0} more change in the panel|{0} more changes in the panel" = { text = "Jeszcze {0} zmiana w panelu|Jeszcze {0} zmiany w panelu|Jeszcze {0} zmian w panelu", status = "draft" }
+"{0} more plugin was updated|{0} more plugins were updated" = { text = "Zaktualizowano jeszcze {0} wtyczkę|Zaktualizowano jeszcze {0} wtyczki|Zaktualizowano jeszcze {0} wtyczek", status = "draft" }
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = { text = "{0} wtyczka pominięta po nieudanych uruchomieniach|{0} wtyczki pominięte po nieudanych uruchomieniach|{0} wtyczek pominiętych po nieudanych uruchomieniach", status = "draft" }
 "The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "Ostatnie uruchomienia ({0}) się nie powiodły, a awaria nastąpiła w tych wtyczkach, więc to uruchomienie pomija tylko je. Pozostałe wtyczki się ładują, a następne uruchomienie znowu załaduje wszystkie.", status = "draft" }
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = { text = "Lista z GitHuba nie przeszła sprawdzenia podpisu przez Anvila, więc nie została użyta.", status = "draft" }
@@ -895,6 +905,7 @@ status = "checked"
 "{0} plugin that changes the game acts in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "Wtyczki zmieniające rozgrywkę, które za twoją zgodą działają w tej grze ironman: {0}. Osiągnięcia pozostają włączone, ale takie wtyczki mogą łamać zasady Paradoxu dotyczące osiągnięć."
 "{0} plugin waits for this game version" = "Wtyczki czekające na tę wersję gry: {0}"
 "{0} plugin was not loaded" = "Niezaładowane wtyczki: {0}"
+"{0} plugin was updated|{0} plugins were updated" = { text = "Zaktualizowano {0} wtyczkę|Zaktualizowano {0} wtyczki|Zaktualizowano {0} wtyczek", status = "draft" }
 "{0} plugins that change the game act in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "Wtyczki zmieniające rozgrywkę, które za twoją zgodą działają w tej grze ironman: {0}. Osiągnięcia pozostają włączone, ale takie wtyczki mogą łamać zasady Paradoxu dotyczące osiągnięć."
 "{0} plugins wait for this game version" = "Wtyczki czekające na tę wersję gry: {0}"
 "{0} plugins were not loaded" = "Niezaładowane wtyczki: {0}"
