@@ -894,7 +894,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         zip = zip_of({{"sym/plugin.toml", plugin_toml("sym", "symbols = \"symbols.toml\"\n")}, {"sym/sym.dll", "MZ"},
                       {"sym/symbols.toml", "build = \"eu4-1.37.5-steam-win64\"\n\n[symbol.f]\nrva = 0x1000\nbytes = \"48 8B\"\nmemory = \"code\"\n"}});
         check = check_plugin_zip(*zip, game, temp.dir / "tmp", standard);
-        CHECK((check.error.empty() && check.would_skip && contains(check.report.skip_reason, "game build unknown")));
+        CHECK((check.error.empty() && check.would_skip && contains(check.report.skip_reason, "Anvil doesn't know this eu4.exe")));
         CHECK(!contains(check.report.skip_reason, "anvil-manager-check"));  // no temporary paths shown
 
         std::string error;

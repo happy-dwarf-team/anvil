@@ -496,8 +496,9 @@ TEST_CASE("notices: an unknown game build gives one notice that stays", "[overla
     StartFacts older;
     older.plugins = {row("anvil-game", "skipped", "This is EU4 1.36.2.0, ...")};
     older.plugins[0].why = anvil::i18n::Message("build_older", {"1.36.2.0"});
-    const Notice* o = find(start_notices(older), "unknown-build");
-    CHECK((o != nullptr && o->lines.size() == 1 && o->lines[0].find("Properties → Betas, and choose None.") != std::string::npos));
+    const std::vector<Notice> older_notices = start_notices(older);
+    const Notice* o = find(older_notices, "unknown-build");
+    CHECK((o != nullptr && o->lines.size() == 1 && o->lines[0].find("Properties > Betas, and choose None.") != std::string::npos));
 
     // A changed eu4.exe with other programs' DLLs next to it: each sentence on its own line.
     StartFacts dlls;

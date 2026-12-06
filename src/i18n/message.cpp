@@ -39,25 +39,25 @@ const std::vector<Pattern> kPatterns = {
     // the cause and the one step that fixes it, with the store's menu path.
     {"build_unknown",
      "Anvil doesn't know this eu4.exe; it runs on EU4 1.37.5 from Steam or GOG. To restore the Steam file: right-click "
-     "Europa Universalis IV → Properties → Installed Files → Verify integrity of game files."},
+     "Europa Universalis IV > Properties > Installed Files > Verify integrity of game files."},
     {"build_modified",
      "eu4.exe was changed: it isn't the 1.37.5 file Steam installs. To restore it, in Steam: right-click Europa "
-     "Universalis IV → Properties → Installed Files → Verify integrity of game files."},
+     "Universalis IV > Properties > Installed Files > Verify integrity of game files."},
     {"build_older",
-     "This is EU4 {0}, and Anvil runs on 1.37.5. To update, in Steam: right-click Europa Universalis IV → Properties → "
+     "This is EU4 {0}, and Anvil runs on 1.37.5. To update, in Steam: right-click Europa Universalis IV > Properties > "
      "Betas, and choose None."},
     {"build_newer",
      "Anvil doesn't run on EU4 {0} yet: wait for an Anvil update. To play with Anvil now, in Steam: right-click Europa "
-     "Universalis IV → Properties → Betas, and choose 1.37.5."},
+     "Universalis IV > Properties > Betas, and choose 1.37.5."},
     {"build_unknown_gog",
-     "This eu4.exe isn't a GOG build Anvil knows (Anvil runs on {0}). If it was changed, in GOG Galaxy: EU4 → Customize → "
-     "Manage installation → Verify / Repair. If GOG updated EU4, wait for an Anvil update."},
+     "This eu4.exe isn't a GOG build Anvil knows (Anvil runs on {0}). If it was changed, in GOG Galaxy: EU4 > Customize > "
+     "Manage installation > Verify / Repair. If GOG updated EU4, wait for an Anvil update."},
     {"build_older_gog",
-     "This is EU4 {0}, and Anvil runs on {1}. To update, in GOG Galaxy: EU4 → Customize → Manage installation → "
+     "This is EU4 {0}, and Anvil runs on {1}. To update, in GOG Galaxy: EU4 > Customize > Manage installation > "
      "Configure, and choose {1}."},
     {"build_newer_gog",
-     "Anvil doesn't run on EU4 {0} yet: wait for an Anvil update. To play with Anvil now, in GOG Galaxy: EU4 → Customize → "
-     "Manage installation → Configure, and choose {1}."},
+     "Anvil doesn't run on EU4 {0} yet: wait for an Anvil update. To play with Anvil now, in GOG Galaxy: EU4 > Customize > "
+     "Manage installation > Configure, and choose {1}."},
     {"build_other_store", "This copy of EU4 is from {0}. Anvil runs on EU4 1.37.5 from Steam or GOG only."},
     {"build_dlls", "{0} {1}"},
     {"foreign_dlls",

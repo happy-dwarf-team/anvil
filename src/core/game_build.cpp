@@ -90,9 +90,11 @@ std::string known_gog_version() {
 namespace {
 
 // The DLLs EU4 1.37.5 ships next to eu4.exe, on Steam and on GOG (Galaxy64.dll),
-// and Anvil's proxy, in lower case.
-constexpr std::string_view kStockDlls[] = {"dbghelp.dll", "eossdk-win64-shipping.dll", "galaxy64.dll", "nakama-cpp.dll",
-                                           "pops_api.dll", "steam_api64.dll",          "tbb.dll",      "version.dll"};
+// Anvil's proxy, and d3dx9_43.dll, which eu4.exe imports and players often copy
+// next to it when Windows lacks it (the reason must not tell them to remove it), in lower case.
+constexpr std::string_view kStockDlls[] = {"d3dx9_43.dll",   "dbghelp.dll",     "eossdk-win64-shipping.dll",
+                                           "galaxy64.dll",   "nakama-cpp.dll",  "pops_api.dll",
+                                           "steam_api64.dll", "tbb.dll",        "version.dll"};
 
 std::string lower(std::string_view text) {
     std::string out(text);
@@ -180,9 +182,13 @@ BuildEvidence read_build_evidence(const std::filesystem::path& game_dir) {
     std::error_code ec;
     for (std::filesystem::directory_iterator it(game_dir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code type_ec;
-        if (it->is_regular_file(type_ec)) {
+        if (!it->is_regular_file(type_ec)) continue;
+        // A name that is not valid UTF-16 throws on conversion; it is no DLL the
+        // reason could name, and the start must not end here.
+        try {
             const std::u8string name = it->path().filename().u8string();
             files.emplace_back(name.begin(), name.end());
+        } catch (const std::exception&) {
         }
     }
     evidence.foreign_dlls = foreign_dlls(files);

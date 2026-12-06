@@ -1094,11 +1094,11 @@ TEST_CASE("unknown build: another version says which way to switch, per store", 
     const anvil::i18n::Message older = diagnose_unknown_build(steam_evidence("1.36.2.0"));
     CHECK((older.code == "build_older" && older.args.size() == 1 && older.args[0].text == "1.36.2.0"));
     CHECK(english(older) == "This is EU4 1.36.2.0, and Anvil runs on 1.37.5. To update, in Steam: right-click Europa "
-                            "Universalis IV → Properties → Betas, and choose None.");
+                            "Universalis IV > Properties > Betas, and choose None.");
     const anvil::i18n::Message newer = diagnose_unknown_build(steam_evidence("1.38.0.0"));
     CHECK(newer.code == "build_newer");
     CHECK(english(newer).find("Anvil doesn't run on EU4 1.38.0.0 yet: wait for an Anvil update.") == 0);
-    CHECK(english(newer).find("Properties → Betas, and choose 1.37.5.") != std::string::npos);
+    CHECK(english(newer).find("Properties > Betas, and choose 1.37.5.") != std::string::npos);
 
     anvil::BuildEvidence gog = steam_evidence("1.36.2.0");
     gog.store = "gog";
@@ -1106,7 +1106,7 @@ TEST_CASE("unknown build: another version says which way to switch, per store", 
     const anvil::i18n::Message older_gog = diagnose_unknown_build(gog);
     CHECK(older_gog.code == "build_older_gog");
     CHECK(english(older_gog) == "This is EU4 1.36.2.0, and Anvil runs on " + anvil::known_gog_version() +
-                                    ". To update, in GOG Galaxy: EU4 → Customize → Manage installation → Configure, and "
+                                    ". To update, in GOG Galaxy: EU4 > Customize > Manage installation > Configure, and "
                                     "choose " + anvil::known_gog_version() + ".");
     gog.version = "1.38.1.0";
     CHECK(diagnose_unknown_build(gog).code == "build_newer_gog");
@@ -1123,7 +1123,7 @@ TEST_CASE("unknown build: 1.37.5 by the launcher's word means a changed eu4.exe"
     CHECK(modified.code == "build_modified");
     CHECK(anvil::i18n::english(modified) ==
           "eu4.exe was changed: it isn't the 1.37.5 file Steam installs. To restore it, in Steam: right-click Europa "
-          "Universalis IV → Properties → Installed Files → Verify integrity of game files.");
+          "Universalis IV > Properties > Installed Files > Verify integrity of game files.");
     // On GOG the launcher writes 1.37.5.0 for every build of 1.37.5, so a changed file and a
     // newer GOG build look the same: the GOG reason names both ways out.
     anvil::BuildEvidence gog = steam_evidence("1.37.5.0");
@@ -1141,7 +1141,7 @@ TEST_CASE("unknown build: 1.37.5 by the launcher's word means a changed eu4.exe"
 
 TEST_CASE("unknown build: other programs' DLLs next to eu4.exe are named", "[test_symbols]") {
     using anvil::diagnose_unknown_build;
-    CHECK((anvil::foreign_dlls({"eu4.exe", "dbghelp.dll", "EOSSDK-Win64-Shipping.dll", "Galaxy64.dll", "nakama-cpp.dll",
+    CHECK((anvil::foreign_dlls({"eu4.exe", "d3dx9_43.dll", "dbghelp.dll", "EOSSDK-Win64-Shipping.dll", "Galaxy64.dll", "nakama-cpp.dll",
                                 "pops_api.dll", "steam_api64.dll", "tbb.dll", "version.dll", "VERSION.DLL", "readme.txt",
                                 "winmm.dll", "D3D9.dll", "dinput8.dll"}) ==
            std::vector<std::string>{"D3D9.dll", "dinput8.dll", "winmm.dll"}));
