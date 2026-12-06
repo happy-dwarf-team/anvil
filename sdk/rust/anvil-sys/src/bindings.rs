@@ -2611,12 +2611,23 @@ pub struct AnvilGamePrimitivesService {
             success: *mut i32,
         ) -> AnvilResult,
     >,
+    pub console_as: ::core::option::Option<
+        unsafe extern "C" fn(
+            self_: *mut AnvilPlugin,
+            tokens: *const *const core::ffi::c_char,
+            count: u32,
+            utf8: *mut core::ffi::c_char,
+            capacity: u32,
+            length: *mut u32,
+            success: *mut i32,
+        ) -> AnvilResult,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of AnvilGamePrimitivesService",
-    ][::core::mem::size_of::<AnvilGamePrimitivesService>() - 64usize];
+    ][::core::mem::size_of::<AnvilGamePrimitivesService>() - 72usize];
     [
         "Alignment of AnvilGamePrimitivesService",
     ][::core::mem::align_of::<AnvilGamePrimitivesService>() - 8usize];
@@ -2644,6 +2655,9 @@ const _: () = {
     [
         "Offset of field: AnvilGamePrimitivesService::console",
     ][::core::mem::offset_of!(AnvilGamePrimitivesService, console) - 56usize];
+    [
+        "Offset of field: AnvilGamePrimitivesService::console_as",
+    ][::core::mem::offset_of!(AnvilGamePrimitivesService, console_as) - 64usize];
 };
 #[repr(C)]
 #[derive(Debug)]

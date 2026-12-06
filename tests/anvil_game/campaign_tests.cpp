@@ -674,6 +674,63 @@ anvil_test::Sequence campaign_sequence() {
         FakeWorld::set(game.root, 0x1E60, game_tag("TUR", 1));
     });
 
+    co_yield "anvil-game.primitives: console_as runs a line for a gameplay plugin that is not suspended, and names it";
+    anvil_test::guarded([&] {
+        const auto* prim = static_cast<const AnvilGamePrimitivesService*>(
+            bus.get_service(ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION));
+        CHECK((prim != nullptr && ANVIL_GAME_PRIMITIVES_HAS(prim, console_as)));
+        if (prim == nullptr || !ANVIL_GAME_PRIMITIVES_HAS(prim, console_as) || g_command_caller == nullptr) return;
+        constexpr uint32_t kManagerGlobal = 0x2357B58;  // the console's manager, as the primitives' case made it
+        image.put_pointer(kManagerGlobal, reinterpret_cast<uintptr_t>(FakePrimitives::manager));
+        const char* help[] = {"help"};
+        char answer[64] = {};
+        uint32_t length = 0;
+        int32_t success = -1;
+        AnvilPlugin stranger{};
+        // Between frames, for a caller that may: the moment, as console answers it.
+        CHECK(prim->console_as(g_command_caller, help, 1, answer, sizeof answer, &length, &success) ==
+              ANVIL_ERROR_WRONG_PHASE);
+        bool ran = false;
+        g_in_frame_handler = [&] {
+            ran = true;
+            FakePrimitives::line.clear();
+            // No plugin, one anvil.control does not know, one with affects_gameplay = false
+            // (anvil-script, as the fake anvil.control answers it) and a suspended one:
+            // refused, and nothing reaches the game.
+            CHECK(prim->console_as(nullptr, help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_UNSUPPORTED);
+            CHECK(prim->console_as(&stranger, help, 1, answer, sizeof answer, &length, &success) ==
+                  ANVIL_ERROR_UNSUPPORTED);
+            CHECK(g_script_plugin != nullptr);
+            CHECK(prim->console_as(g_script_plugin, help, 1, answer, sizeof answer, &length, &success) ==
+                  ANVIL_ERROR_UNSUPPORTED);
+            g_command_caller_suspended = 1;
+            CHECK(prim->console_as(g_command_caller, help, 1, answer, sizeof answer, &length, &success) ==
+                  ANVIL_ERROR_SUSPENDED);
+            g_command_caller_suspended = 0;
+            CHECK((FakePrimitives::line.empty() && success == -1));
+            CHECK(prim->console_as(g_command_caller, help, 0, answer, sizeof answer, &length, &success) ==
+                  ANVIL_ERROR_INVALID_ARGUMENT);
+            // The gameplay plugin: the line runs as console runs it.
+            CHECK(prim->console_as(g_command_caller, help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
+            CHECK((success == 1 && std::string(answer) == "Commands: help, echo" && FakePrimitives::line == "help"));
+            CHECK(prim->console_as(g_command_caller, help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
+            // The first console still runs a line without a caller.
+            const char* echo[] = {"echo", "still", "here"};
+            CHECK((prim->console(echo, 3, answer, sizeof answer, &length, &success) == ANVIL_OK &&
+                   std::string(answer) == "still here"));
+        };
+        frame(game.app, 1);
+        g_in_frame_handler = nullptr;
+        CHECK(ran);
+        // The first line of a command is an info line; the later ones are debug lines.
+        CHECK(std::count(log.begin(), log.end(),
+                         "anvil-game: console: 'help' running for gp (its later lines are debug lines)") == 1);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.starts_with("anvil-game: console: '") && !l.starts_with("anvil-game: console: 'help' running for gp");
+              }) == 0);
+        image.put_pointer(kManagerGlobal, 0);
+    });
+
     co_yield "anvil-game: a benchmark start quits on the core's event, on the main thread";
     anvil_test::guarded([&] {
         CHECK(contains(log, "anvil-game: benchmark start: the game quits after ready once every participant is done"));
@@ -707,12 +764,14 @@ ANVIL_SEQUENCE(campaign_steps, campaign_sequence(),
     "anvil-game.commands: the unit panel's commands, posted to the session",
     "anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game",
     "anvil-game: anvil-script's world window opens the simulation's reads inside the game's update",
+    "anvil-game.primitives: console_as runs a line for a gameplay plugin that is not suspended, and names it",
     "anvil-game: a benchmark start quits on the core's event, on the main thread");
 TEST_CASE("anvil-game: the campaign's events after outer frames", "[anvil_game_plugin_tests]") { campaign_steps.step("anvil-game: the campaign's events after outer frames"); }
 TEST_CASE("anvil-game.peace: the game's peace treaty, told after the outer frame before the wars", "[anvil_game_plugin_tests]") { campaign_steps.step("anvil-game.peace: the game's peace treaty, told after the outer frame before the wars"); }
 TEST_CASE("anvil-game.commands: the unit panel's commands, posted to the session", "[anvil_game_plugin_tests]") { campaign_steps.step("anvil-game.commands: the unit panel's commands, posted to the session"); }
 TEST_CASE("anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game", "[anvil_game_plugin_tests]") { campaign_steps.step("anvil-game: the world and the commands are closed while a session ends, also by a save loaded in the game"); }
 TEST_CASE("anvil-game: anvil-script's world window opens the simulation's reads inside the game's update", "[anvil_game_plugin_tests]") { campaign_steps.step("anvil-game: anvil-script's world window opens the simulation's reads inside the game's update"); }
+TEST_CASE("anvil-game.primitives: console_as runs a line for a gameplay plugin that is not suspended, and names it", "[anvil_game_plugin_tests]") { campaign_steps.step("anvil-game.primitives: console_as runs a line for a gameplay plugin that is not suspended, and names it"); }
 TEST_CASE("anvil-game: a benchmark start quits on the core's event, on the main thread", "[anvil_game_plugin_tests]") { campaign_steps.step("anvil-game: a benchmark start quits on the core's event, on the main thread"); }
 
 }  // namespace anvil_game_tests

@@ -332,6 +332,7 @@ inline int fake_plugin_of(const AnvilPlugin* plugin, AnvilControlPlugin* out) {
         return 1;
     }
     if (plugin == nullptr || plugin != g_command_caller) return 0;
+    out->id = "gp";
     out->affects_gameplay = 1;
     out->suspended = g_command_caller_suspended;
     return 1;
