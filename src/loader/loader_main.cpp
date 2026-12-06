@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -75,39 +76,24 @@ void write_own_log(const fs::path& anvil_dir, const std::vector<std::string>& li
     for (const std::string& line : lines) out << "[anvil] loader: " << line << "\n";
 }
 
-// The start, at the game's entry point.
-void start_anvil(const fs::path& game_dir) {
-    const fs::path anvil_dir = game_dir / "anvil";
-    std::error_code ec;
-    if (!fs::is_directory(anvil_dir, ec)) return;  // no anvil/: a pure proxy, no files
-    const fs::path current = versions::current_file(anvil_dir);
-    const std::optional<versions::CurrentFile> file = versions::read_current(current);
-    versions::Choice choice = versions::choose_version(file, versions::version_folders(anvil_dir),
-        [&](const std::string& v) { return versions::check_at_start(versions::version_dir(anvil_dir, v), v); });
-    if (choice.write) {
-        std::string error;
-        if (!versions::write_current(current, choice.updated, error)) {
-            choice.log.push_back("cannot write anvil/versions/current.toml: " + error);
-        }
-    }
-    if (choice.version.empty()) {
-        write_own_log(anvil_dir, choice.log);
-        return;
-    }
-    const fs::path folder = versions::version_dir(anvil_dir, choice.version);
-    const fs::path dll = folder / versions::kCoreDll;
+// Loads `dll`, checks it is a core this loader can start and calls it with
+// the loader's choice. `folder` is the version folder, "" in the development
+// layout. When it cannot, the loader writes anvil.log itself.
+void start_core(const fs::path& game_dir, const fs::path& anvil_dir, const fs::path& dll, versions::Choice choice,
+                const std::wstring& folder) {
+    const std::string name = folder.empty() ? std::string(versions::kCoreDllName)
+                                            : "anvil/versions/" + choice.version + "/" + versions::kCoreDllName;
     // By full path; its own imports are system DLLs, found from System32.
     HMODULE core = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (core == nullptr) {
-        choice.log.push_back("cannot load anvil/versions/" + choice.version + "/anvil_core.dll (error " +
-                             std::to_string(GetLastError()) + ")");
+        choice.log.push_back("cannot load " + name + " (error " + std::to_string(GetLastError()) + ")");
         write_own_log(anvil_dir, choice.log);
         return;
     }
     const auto* min_abi = reinterpret_cast<const uint32_t*>(GetProcAddress(core, ANVIL_CORE_MIN_LOADER_ABI_EXPORT));
     const auto start = reinterpret_cast<anvil_core_start_fn>(GetProcAddress(core, ANVIL_CORE_START_EXPORT));
     if (min_abi == nullptr || start == nullptr) {
-        choice.log.push_back("anvil/versions/" + choice.version + "/anvil_core.dll is not an Anvil core");
+        choice.log.push_back(name + " is not an Anvil core");
         write_own_log(anvil_dir, choice.log);
         return;
     }
@@ -122,7 +108,7 @@ void start_anvil(const fs::path& game_dir) {
     static std::wstring game_w, folder_w;
     static std::string version, from, log;
     game_w = game_dir.wstring();
-    folder_w = folder.wstring();
+    folder_w = folder;
     version = choice.version;
     from = choice.rolled_back_from;
     log = join(choice.log);
@@ -138,6 +124,36 @@ void start_anvil(const fs::path& game_dir) {
     info.rolled_back_from = from.c_str();
     info.loader_log = log.c_str();
     start(&info);
+}
+
+// The start, at the game's entry point.
+void start_anvil(const fs::path& game_dir) {
+    const fs::path anvil_dir = game_dir / "anvil";
+    std::error_code ec;
+    if (!fs::is_directory(anvil_dir, ec)) return;  // no anvil/: a pure proxy, no files
+    // The development layout: no anvil/versions, anvil_core.dll next to version.dll (a build's
+    // Release folder copied as it is). The core starts in the layout before ADR 0026, with
+    // the standard plugins in anvil/plugins and no version checks. The Manager never installs it.
+    if (!fs::exists(anvil_dir / "versions", ec) && fs::is_regular_file(game_dir / versions::kCoreDll, ec)) {
+        start_core(game_dir, anvil_dir, game_dir / versions::kCoreDll, versions::Choice{}, L"");
+        return;
+    }
+    const fs::path current = versions::current_file(anvil_dir);
+    const std::optional<versions::CurrentFile> file = versions::read_current(current);
+    versions::Choice choice = versions::choose_version(file, versions::version_folders(anvil_dir),
+        [&](const std::string& v) { return versions::check_at_start(versions::version_dir(anvil_dir, v), v); });
+    if (choice.write) {
+        std::string error;
+        if (!versions::write_current(current, choice.updated, error)) {
+            choice.log.push_back("cannot write anvil/versions/current.toml: " + error);
+        }
+    }
+    if (choice.version.empty()) {
+        write_own_log(anvil_dir, choice.log);
+        return;
+    }
+    const fs::path folder = versions::version_dir(anvil_dir, choice.version);
+    start_core(game_dir, anvil_dir, folder / versions::kCoreDll, std::move(choice), folder.wstring());
 }
 
 }  // namespace

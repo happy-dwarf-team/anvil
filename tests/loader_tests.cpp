@@ -170,3 +170,21 @@ TEST_CASE("loader: without anvil/ it is a pure proxy and writes nothing", "[load
     CHECK(contains(out, "version_info_size"));
     CHECK_FALSE(fs::exists(g.anvil));
 }
+
+TEST_CASE("loader: the development layout starts anvil_core.dll next to version.dll, in the layout before", "[loader]") {
+    Game g;
+    fs::create_directories(g.anvil / "plugins");
+    fs::copy_file(arg(2), g.dir / "anvil_core.dll");
+    const std::string out = g.run();
+    INFO(out << g.log());
+    CHECK(contains(out, "version_info_size"));
+    CHECK(contains(out, "\\anvil_core.dll"));
+    CHECK_FALSE(contains(out, "core (none)"));
+    CHECK_FALSE(contains(g.log(), "version folder:"));
+    CHECK_FALSE(fs::exists(g.anvil / "versions"));
+    // With anvil/versions there, the version folders decide: the copy next to version.dll is not used.
+    fs::create_directories(g.anvil / "versions");
+    const std::string none = g.run();
+    CHECK(contains(none, "core (none)"));
+    CHECK(contains(g.log(), "Anvil did not start"));
+}
