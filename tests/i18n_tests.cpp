@@ -510,6 +510,36 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         }
     });
 
+    // The panel's What's new tab and its notice draw the lines of Anvil's own
+    // plugins' whats-new.json (anvil-overlay's holds Anvil's) in the player's
+    // language: tools/i18n/cjk-fonts.py takes their characters too.
+    co_yield "CJK fonts: the What's new lines of Anvil's own plugins";
+    anvil_test::guarded([&] {
+        size_t files = 0;
+        for (const auto& entry : fs::directory_iterator(root / "plugins")) {
+            const fs::path file = entry.path() / "whats-new.json";
+            if (!fs::is_regular_file(file)) continue;
+            ++files;
+            const std::string json = read_file(file);
+            for (const Language l : kLanguages) {
+                if (!is_cjk(l)) continue;
+                const TrueType font(cjk_font(l));
+                const std::string key = "\"" + std::string(language_code(l)) + "\": [";
+                for (size_t at = json.find(key); at != std::string::npos; at = json.find(key, at + 1)) {
+                    const size_t end = json.find(']', at);
+                    for (const uint32_t cp : code_points(std::string_view(json).substr(at, end - at))) {
+                        if (cp >= 0x80 && !in_fonts(cp) && !font.has(cp)) {
+                            std::printf("  %s: U+%04X of %s is not in the font\n", name_of(l), cp,
+                                        file.lexically_relative(root).generic_string().c_str());
+                            CHECK(false);
+                        }
+                    }
+                }
+            }
+        }
+        CHECK(files > 0);
+    });
+
     // The overlay and the Manager draw Anvil's own plugins in the player's
     // language with the same fonts: their descriptions and settings
     // (plugins/<id>/translations/<code>.toml) and the words of their panels
@@ -789,6 +819,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "tr and text: the player's language, English as the fallback",
     "plural forms follow each language's rules",
     "CJK fonts: the plugin catalog's texts",
+    "CJK fonts: the What's new lines of Anvil's own plugins",
     "fonts: the texts of Anvil's own plugins, translations/ and the panels' words",
     "About quotes the overlay's release setting in the overlay's words",
     "the sources mark their texts",
@@ -810,6 +841,7 @@ TEST_CASE("force_process_language: the Manager's --lang, not in the environment 
 TEST_CASE("tr and text: the player's language, English as the fallback", "[i18n_tests]") { main_steps.step("tr and text: the player's language, English as the fallback"); }
 TEST_CASE("plural forms follow each language's rules", "[i18n_tests]") { main_steps.step("plural forms follow each language's rules"); }
 TEST_CASE("CJK fonts: the plugin catalog's texts", "[i18n_tests]") { main_steps.step("CJK fonts: the plugin catalog's texts"); }
+TEST_CASE("CJK fonts: the What's new lines of Anvil's own plugins", "[i18n_tests]") { main_steps.step("CJK fonts: the What's new lines of Anvil's own plugins"); }
 TEST_CASE("fonts: the texts of Anvil's own plugins, translations/ and the panels' words", "[i18n_tests]") { main_steps.step("fonts: the texts of Anvil's own plugins, translations/ and the panels' words"); }
 TEST_CASE("About quotes the overlay's release setting in the overlay's words", "[i18n_tests]") { main_steps.step("About quotes the overlay's release setting in the overlay's words"); }
 TEST_CASE("the sources mark their texts", "[i18n_tests]") { main_steps.step("the sources mark their texts"); }
