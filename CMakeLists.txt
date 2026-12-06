@@ -645,7 +645,7 @@ if(ANVIL_BUILD_TESTS)
     # The Manager's own update (ADR 0026 point 14).
     add_executable(anvil_self_update_tests tests/self_update_tests.cpp)
     anvil_catch_test(anvil_self_update_tests)
-    target_link_libraries(anvil_self_update_tests PRIVATE anvil_manager_core)
+    target_link_libraries(anvil_self_update_tests PRIVATE anvil_manager_core shell32)
     add_dependencies(anvil_self_update_tests anvil_manager)
     add_test(NAME anvil_self_update_tests COMMAND anvil_self_update_tests $<TARGET_FILE:anvil_manager>)
 
