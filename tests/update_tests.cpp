@@ -1209,12 +1209,15 @@ TEST_CASE("update: staged catalog plugins are swapped in", "[update][plugins]") 
     write(staged / "odd" / "plugin.toml", "id = \"odd\"\nversion = \"2.0.0\"\n");
 
     const SwapResult r = swap_staged_plugins(temp.anvil());
-    CHECK(r.swapped == std::vector<std::string>{"fresh", "map-tools", "odd"});
+    CHECK(r.swapped == std::vector<std::string>{"map-tools", "odd"});
     CHECK(r.failed.empty());
+    CHECK(r.lost.empty());
     CHECK(read(plugins / "map-tools" / "map_tools.dll") == "new");
     CHECK(read(replaced / "map-tools-1.0.0" / "map_tools.dll") == "old");
     CHECK_FALSE(on_disk(replaced / "map-tools-1.0.0" / "stale.txt"));
-    CHECK(on_disk(plugins / "fresh" / "plugin.toml"));
+    // Staged for a plugin the player removed since: it goes, and the plugin does not come back.
+    CHECK(r.dropped == std::vector<std::string>{"fresh"});
+    CHECK_FALSE(on_disk(plugins / "fresh"));
     CHECK(on_disk(replaced / "odd-unknown" / "plugin.toml"));
     CHECK_FALSE(on_disk(staged));
     CHECK(r.log.size() == 5);
@@ -1230,9 +1233,12 @@ TEST_CASE("update: a staged plugin that cannot move leaves both as they were", "
     write(staged / "loose.txt", "a file, passed by");
     write(plugins / "held" / "plugin.toml", "version = \"1.0.0\"\n");
     write(plugins / "held" / "held.dll", "old");
-    write(staged / "held" / "plugin.toml", "version = \"1.1.0\"\n");
+    write(staged / "held" / "plugin.toml", "id = \"held\"\nversion = \"1.1.0\"\n");
     write(plugins / "busy" / "plugin.toml", "version = \"1.0.0\"\n");
-    write(staged / "busy" / "plugin.toml", "version = \"1.1.0\"\n");
+    write(staged / "busy" / "plugin.toml", "id = \"busy\"\nversion = \"1.1.0\"\n");
+    // A folder must hold the plugin it is named after: the inventory takes the id from plugin.toml.
+    write(plugins / "named" / "plugin.toml", "id = \"named\"\n");
+    write(staged / "named" / "plugin.toml", "id = \"other\"\n");
     write(staged / "busy" / "busy.dll", "new");
     {
         Held old_dll(plugins / "held" / "held.dll");     // the installed one cannot move aside
@@ -1240,8 +1246,11 @@ TEST_CASE("update: a staged plugin that cannot move leaves both as they were", "
         const SwapResult r = swap_staged_plugins(temp.anvil());
         INFO(r.log.size());
         CHECK(r.swapped.empty());
-        CHECK(r.failed == std::vector<std::string>{"anvil", "Bad_Id", "busy", "held", "no-toml"});
+        CHECK(r.failed == std::vector<std::string>{"anvil", "Bad_Id", "busy", "held", "named", "no-toml"});
+        CHECK(r.dropped.empty());
+        CHECK(r.lost.empty());
     }
+    CHECK(read(plugins / "named" / "plugin.toml") == "id = \"named\"\n");
     CHECK(read(plugins / "held" / "held.dll") == "old");
     CHECK(on_disk(staged / "held" / "plugin.toml"));
     CHECK(read(plugins / "busy" / "plugin.toml") == "version = \"1.0.0\"\n");

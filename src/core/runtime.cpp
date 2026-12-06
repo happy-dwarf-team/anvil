@@ -675,13 +675,24 @@ std::filesystem::path take_plugin_inventory(const GameExe& exe, const i18n::Mess
     const StartUserDir start_dir = start_user_dir(g_runtime->game_dir, GetCommandLineW());
     if (!start_dir.line.empty()) log_info(start_dir.line);
     // Catalog plugins updated while the game ran come in now, before the
-    // inventory sees anvil/plugins (ADR 0026 point 10, spec §7).
-    {
+    // inventory sees anvil/plugins (ADR 0026 point 10, spec §7). Not in a
+    // benchmark start: a series never changes what it measures (point 18).
+    if (g_runtime->arm || GetEnvironmentVariableW(kBenchmarkVariable, nullptr, 0) != 0) {
+        if (std::filesystem::exists(update::staged_plugins_dir(g_runtime->anvil_dir))) {
+            log_info("benchmark start: staged plugin updates in anvil/plugins/.staged wait for a start without "
+                     "ANVIL_BENCHMARK");
+        }
+    } else {
         const update::SwapResult swapped = update::swap_staged_plugins(g_runtime->anvil_dir);
         for (const std::string& line : swapped.log) log_info(line);
         for (const std::string& id : swapped.failed) {
             log_warning("the update of plugin " + id + " waits in anvil/plugins/.staged: it could not be swapped in "
                         "(the lines above say why); the installed copy loads");
+        }
+        for (const update::LostPlugin& lost : swapped.lost) {
+            log_warning("plugin " + lost.id + " is missing for this start: its update could not be moved in and its "
+                        "installed copy could not be moved back (the lines above say why); the installed copy is in " +
+                        narrow(lost.old_copy.wstring()) + ", and Anvil Manager can install the plugin again");
         }
     }
     {
