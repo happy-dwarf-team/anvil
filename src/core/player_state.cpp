@@ -333,11 +333,13 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
     if (!s.usable) {
         // A file that is not read leaves the layers underneath it in effect
         // (ADR 0023, point 7); pins are above it (point 1) and stay, also for
-        // a plugin with a selector (#820). Except where the list entries may
-        // be 1.28's copy of a custom set: the plugin had its selector at the
-        // last start, of an Anvil before 1.29 (point 12), and 1.28 was on its
-        // profile then, which did not look at the lists.
-        if (selector == nullptr || !inputs.earlier_selector) s.pins = in_lists;
+        // a plugin with a selector (#820). That holds too where the entries
+        // may be 1.28's copy of a custom set (point 12): nothing is migrated
+        // while the file cannot be read, and the next start, whose record is
+        // 1.29's, would read them as pins anyway (as the ADR's limits say of
+        // a file that parses again), so an exception would only move the
+        // change to a start where the player did nothing.
+        s.pins = in_lists;
         return s;
     }
 

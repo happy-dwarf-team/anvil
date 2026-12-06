@@ -640,19 +640,29 @@ anvil_test::Sequence player_state_tests_sequence() {
         CHECK((value(plain(), r.effective, "budget_mb") == 1024 && r.effective.modules_on[kBig]));  // without a selector the lists hold
         // With a selector the pins hold too: they are above the file (points 1
         // and 7, #820). Automatic gives mt3 (big on, fast off) underneath.
+        // Also where the last start was an Anvil before 1.29 with the plugin's
+        // selector: the next start would read the entries as pins anyway, so
+        // they hold from this one on, not one start later.
         for (const char* text : {"budget_mb = = 4\n", "anvil-format = 3\nbudget_mb = 4096\n"}) {
-            r = read({"", &chooser(), text, lists({"fast"}, {"big"}), {}}, with_mt3, false);
-            CHECK((!r.state.usable && r.state.pins[kFast] == std::optional<bool>(true) &&
-                   r.state.pins[kBig] == std::optional<bool>(false) && r.state.dropped_pins.empty()));
-            CHECK((r.effective.modules_on[kFast] && !r.effective.modules_on[kBig] && r.effective.profile->resolved == "custom" &&
-                   value(chooser(), r.effective, "budget_mb") == 2048));
-            // Unless the last start was an Anvil before 1.29 with the plugin's
-            // selector: then the entries may be 1.28's copy of a custom set,
-            // which waited for Custom, and the profile applies as in 1.28.
-            r = read({"", &chooser(), text, lists({"fast"}, {"big"}), {}}, with_mt3, true);
-            CHECK((!r.state.usable && !r.state.pins[kFast] && !r.state.pins[kBig] && !r.effective.modules_on[kFast] &&
-                   r.effective.modules_on[kBig] && r.effective.profile->resolved == "mt3"));
+            for (const bool earlier_selector : {false, true}) {
+                r = read({"", &chooser(), text, lists({"fast"}, {"big"}), {}}, with_mt3, earlier_selector);
+                CHECK((!r.state.usable && r.state.pins[kFast] == std::optional<bool>(true) &&
+                       r.state.pins[kBig] == std::optional<bool>(false) && r.state.dropped_pins.empty()));
+                CHECK((r.effective.modules_on[kFast] && !r.effective.modules_on[kBig] &&
+                       r.effective.profile->resolved == "custom" && value(chooser(), r.effective, "budget_mb") == 2048));
+            }
         }
+        // A file that exists and cannot be read (locked, no access): the same.
+        PlayerFileText locked;
+        locked.unreadable = true;
+        const PlayerFile unread = player_file_of(chooser(), plugin(), locked);
+        PlayerInputs locked_inputs;
+        const AnvilSettings pinned = lists({"fast"}, {"big"});
+        locked_inputs.lists = &pinned;
+        locked_inputs.mods = &with_mt3;
+        const PlayerState locked_state = read_player_state(chooser(), plugin(), unread, locked_inputs);
+        CHECK((unread.read == PlayerFile::Read::Unreadable && !locked_state.usable && locked_state.pins[kFast] == std::optional<bool>(true) &&
+               locked_state.pins[kBig] == std::optional<bool>(false)));
         // A marker that is not a format.
         r = read({"", &plain(), "anvil-format = \"two\"\n", {}, {}}, no_mods);
         CHECK((r.file.read == PlayerFile::Read::Invalid && warns(r.file.warnings, "anvil-format must be 1 or 2")));
@@ -736,7 +746,7 @@ struct Folder {
     // The state as a start reads it from the files.
     PlayerState state(const SettingsFile& schema, const std::vector<PlaysetMod>& mods, bool earlier_selector = false) const {
         const AnvilSettings lists = read_anvil_settings(toml());
-        PlayerInputs inputs;
+        PlayerInputs locked_inputs;
         inputs.lists = &lists;
         inputs.earlier_selector = earlier_selector;
         inputs.mods = &mods;
