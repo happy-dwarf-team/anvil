@@ -98,6 +98,7 @@ class Network:
         self.calls = []
         self.attested = []  # (repo, workflow, commit) of each attestation check
         self.changelog = ""
+        self.whats_new = None  # plugins/anvil-overlay/whats-new.json at the tag; None: the tag has none
 
     def download(self, address, limit):
         self.calls.append(address)
@@ -118,6 +119,9 @@ class Network:
     def changelog_at(self, repo, tag):
         return self.changelog
 
+    def whats_new_at(self, repo, tag):
+        return self.whats_new
+
     def tag_commit(self, repo, tag):
         if tag not in self.tags:
             raise update.Problem(f"tag {tag} of {repo}: not found")
@@ -137,7 +141,7 @@ class Network:
     def installed(self):
         with contextlib.ExitStack() as stack:
             for attribute in ("download", "attestations", "tag_commit", "release_verify", "provenance",
-                              "repository_url", "changelog_at"):
+                              "repository_url", "changelog_at", "whats_new_at"):
                 stack.enter_context(mock.patch.object(update, attribute, getattr(self, attribute)))
             yield self
 
@@ -1545,6 +1549,48 @@ class AnvilPin(unittest.TestCase):
             self.assertIn(expected, body)
         with self.assertRaisesRegex(SystemExit, "1.29.0 is pinned already"):
             self.run_tool("--anvil-pin", ANVIL_VERSION)
+
+    def test_the_notes_come_from_whats_new(self):
+        """whats-new.json's entry (anvil#833's shape): its notes become "en", its translations the other codes."""
+        self.net.changelog = f"## [{ANVIL_VERSION}](https://x)\n\n* **core:** from the changelog\n"
+        self.net.whats_new = json.dumps({"schema": 1, "releases": [
+            {"version": "1.30.0", "notes": ["Later."]},
+            {"version": ANVIL_VERSION,
+             "notes": ["Anvil installs each version in a folder of its own.", "It can update itself."],
+             "translations": {"de": ["Anvil installiert jede Version in einen eigenen Ordner.",
+                                     "Es kann sich selbst aktualisieren."],
+                              "zh-Hans": ["Anvil 将每个版本安装到单独的文件夹中。", "它可以自行更新。"]}},
+        ]}, ensure_ascii=False)
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 0, out)
+        notes = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"]["notes"]
+        self.assertEqual(notes, {"en": ["Anvil installs each version in a folder of its own.", "It can update itself."],
+                                 "de": ["Anvil installiert jede Version in einen eigenen Ordner.",
+                                        "Es kann sich selbst aktualisieren."],
+                                 "zh-Hans": ["Anvil 将每个版本安装到单独的文件夹中。", "它可以自行更新。"]})
+        body = (self.folder / "body.md").read_text(encoding="utf-8")
+        self.assertIn("en (2), de (2), zh-Hans (2), from the 1.29.0 entry of `plugins/anvil-overlay/whats-new.json`",
+                      body)
+        # No entry for the version: the changelog, English only.
+        (self.folder / "anvil.json").unlink()
+        self.net.whats_new = json.dumps({"schema": 1, "releases": [{"version": "1.30.0", "notes": ["Later."]}]})
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 0, out)
+        notes = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"]["notes"]
+        self.assertEqual(notes, {"en": ["core: from the changelog"]})
+        self.assertIn("has no entry for 1.29.0", (self.folder / "body.md").read_text(encoding="utf-8"))
+        # A translation in a language Anvil does not have fails the pin's check; nothing is written.
+        (self.folder / "anvil.json").unlink()
+        self.net.whats_new = json.dumps({"schema": 1, "releases": [
+            {"version": ANVIL_VERSION, "notes": ["Fine."], "translations": {"it": ["Bene."]}}]})
+        code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
+        self.assertEqual(code, 1)
+        self.assertIn("notes.it: not a language of Anvil", out)
+        self.assertIsNone(json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"])
+        for text, expected in (("{", "does not parse"), ('{"schema": 1}', "has no list of releases"),
+                               (json.dumps({"releases": [{"version": ANVIL_VERSION}] * 2}), "has 1.29.0 twice")):
+            with self.subTest(text=text), self.assertRaisesRegex(update.Problem, expected):
+                update.notes_from_whats_new(text, ANVIL_VERSION)
 
     def test_the_pin_command_goes_back(self):
         """A lower release withdraws a bad one: allowed, and the body says what players see."""

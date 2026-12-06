@@ -101,6 +101,7 @@ import zipfile
 import zlib
 
 CATALOG = pathlib.Path(__file__).with_name("plugins.json")
+WHATS_NEW = "plugins/anvil-overlay/whats-new.json"  # the overlay's "What's new", by release (anvil#833)
 TRUSTED = pathlib.Path(__file__).with_name("trusted.json")
 OWNER = "happy-dwarf-team"
 DOWNLOAD_PREFIX = f"https://github.com/{OWNER}/"
@@ -244,10 +245,22 @@ def historic_entry(plugin_id: str, catalog: pathlib.Path) -> tuple[dict, int] | 
 def changelog_at(repo: str, tag: str) -> str:
     """CHANGELOG.md of the repository at a tag."""
     result = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
-                             f"repos/{repo}/contents/CHANGELOG.md?ref={urllib.parse.quote(tag, safe='')}"],
+                             f"repos/{repo}/contents/CHANGELOG.md?ref={urllib.parse.quote(tag, safe='/')}"],
                             capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         raise Problem(f"CHANGELOG.md of {repo} at {tag}: {(result.stderr or result.stdout).strip()}")
+    return result.stdout
+
+
+def whats_new_at(repo: str, tag: str) -> str | None:
+    """plugins/anvil-overlay/whats-new.json of the repository at a tag; None when the tag has none."""
+    result = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
+                             f"repos/{repo}/contents/{WHATS_NEW}?ref={urllib.parse.quote(tag, safe='/')}"],
+                            capture_output=True, text=True, encoding="utf-8")
+    if result.returncode != 0:
+        if "HTTP 404" in result.stderr:
+            return None
+        raise Problem(f"{WHATS_NEW} of {repo} at {tag}: {(result.stderr or result.stdout).strip()}")
     return result.stdout
 
 
@@ -1696,6 +1709,28 @@ def notes_from_changelog(text: str, version: str) -> list[str]:
     return notes
 
 
+def notes_from_whats_new(text: str, version: str) -> dict | None:
+    """The pin's `notes` from whats-new.json's entry for the version: its `notes` as "en", its `translations.<code>`
+    as "<code>"; None when the file has no entry for it. The pin's own check then validates the map."""
+    try:
+        document = json.loads(text, object_pairs_hook=unique_keys)
+    except ValueError as error:
+        raise Problem(f"{WHATS_NEW} does not parse: {error}") from None
+    releases = document.get("releases") if isinstance(document, dict) else None
+    if not isinstance(releases, list):
+        raise Problem(f"{WHATS_NEW} has no list of releases")
+    entries = [r for r in releases if isinstance(r, dict) and r.get("version") == version]
+    if not entries:
+        return None
+    if len(entries) > 1:
+        raise Problem(f"{WHATS_NEW} has {version} twice")
+    entry = entries[0]
+    translations = entry.get("translations", {})
+    if not isinstance(translations, dict):
+        raise Problem(f"{WHATS_NEW}: the translations of {version} are not an object of languages")
+    return {"en": entry.get("notes"), **translations}
+
+
 def anvil_pin(args: argparse.Namespace) -> int:
     """--anvil-pin <version>: pin a published Anvil release in catalog/anvil.json."""
     version = args.anvil_pin.removeprefix("v")
@@ -1737,8 +1772,14 @@ def anvil_pin(args: argparse.Namespace) -> int:
         notes = load_json(args.notes, "--notes")
         source = f"`{args.notes.name}`, written for players"
     else:
-        notes = {"en": notes_from_changelog(changelog_at(ANVIL_REPO, tag), version)}
-        source = f"the {version} section of CHANGELOG.md, without its links (English only)"
+        whats_new = whats_new_at(ANVIL_REPO, tag)
+        notes = notes_from_whats_new(whats_new, version) if whats_new is not None else None
+        if notes is not None:
+            source = f"the {version} entry of `{WHATS_NEW}` at {tag}"
+        else:
+            notes = {"en": notes_from_changelog(changelog_at(ANVIL_REPO, tag), version)}
+            source = (f"the {version} section of CHANGELOG.md, without its links (English only: `{WHATS_NEW}` at "
+                      f"{tag} has no entry for {version})")
     pin["notes"] = notes
     pin["published"] = str(release.get("publishedAt") or today())[:10]
     document = {"schema": ANVIL_PIN_SCHEMA, "anvil": pin}
@@ -2347,8 +2388,8 @@ def main() -> int:
     parser.add_argument("--anvil-pin", metavar="VERSION",
                         help="pin a published Anvil release in catalog/anvil.json (ADR 0026)")
     parser.add_argument("--notes", type=pathlib.Path,
-                        help="with --anvil-pin: the players' notes, one per line (default: the release's "
-                             "CHANGELOG.md section)")
+                        help="with --anvil-pin: a JSON object of the players' notes by language (default: "
+                             "the release's whats-new.json entry, else its CHANGELOG.md section)")
     parser.add_argument("--pr-body", type=pathlib.Path, help="where to write the pull request's body")
     parser.add_argument("--catalog", type=pathlib.Path, default=CATALOG, help=argparse.SUPPRESS)
     parser.add_argument("--trusted", type=pathlib.Path, default=TRUSTED, help=argparse.SUPPRESS)

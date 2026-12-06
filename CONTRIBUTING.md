@@ -446,10 +446,13 @@ copied it (its run in the release workflow passed):
    notes are what players read in "What's new", by language:
    `{"en": [...], "de": [...]}`, with `"en"` required and the other codes
    those of `src/i18n/translations/` (`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`,
-   `ja`, `ko`, `pl`); a missing language shows English. Without `--notes` it
-   writes `"en"` from the release's `CHANGELOG.md` section without its links;
-   `--notes` takes a JSON file of that object, for translations or a section
-   longer than 20 lines of at most 300 characters. It verifies the pin as CI
+   `ja`, `ko`, `pl`); a missing language shows English. They come from the
+   entry for the version in `plugins/anvil-overlay/whats-new.json` at the
+   release's tag, so they are written once: its `notes` become `"en"` and its
+   `translations.<code>` the other languages. Without such an entry (a release
+   from before the file) it writes `"en"` only, from the release's
+   `CHANGELOG.md` section without its links. `--notes` overrides both with a
+   JSON file of that object. It verifies the pin as CI
    does before it writes anything, and refuses a pre-release or build
    metadata, the version already pinned and a package without the versioned
    layout.
