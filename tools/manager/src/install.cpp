@@ -2,6 +2,7 @@
 
 #include "core/game_build.hpp"
 #include "core/log.hpp"
+#include "core/versions.hpp"
 #include "files.hpp"
 #include "game.hpp"
 #include "i18n/translate.hpp"
@@ -26,8 +27,14 @@ fs::path below(const fs::path& game_dir, std::string_view relative) {
     return game_dir / fs::path(widen(relative)).make_preferred();
 }
 
+// The standard plugin a package path belongs to: the folder below
+// <version folder>/plugins/ (ADR 0026), "" for any other path.
 std::string plugin_folder_of(std::string_view path) {
-    constexpr std::string_view prefix = "anvil/plugins/";
+    constexpr std::string_view versions = "anvil/versions/";
+    if (!path.starts_with(versions)) return {};
+    const size_t folder_end = path.find('/', versions.size());
+    if (folder_end == std::string_view::npos) return {};
+    const std::string prefix = std::string(path.substr(0, folder_end)) + "/plugins/";
     if (!path.starts_with(prefix)) return {};
     const size_t slash = path.find('/', prefix.size());
     return slash == std::string_view::npos ? std::string() : std::string(path.substr(prefix.size(), slash - prefix.size()));
@@ -161,6 +168,15 @@ enum class HelperWait {
     Running,  // one still runs after the wait
 };
 
+// Whether `path` is below `folder` (any case, either slash).
+bool below_folder(const fs::path& path, const fs::path& folder) {
+    std::wstring p = path.lexically_normal().wstring(), f = folder.lexically_normal().wstring();
+    for (auto& c : p) c = c == L'/' ? L'\\' : static_cast<wchar_t>(towlower(c));
+    for (auto& c : f) c = c == L'/' ? L'\\' : static_cast<wchar_t>(towlower(c));
+    if (!f.empty() && f.back() != L'\\') f += L'\\';
+    return p.size() > f.size() && p.compare(0, f.size(), f) == 0;
+}
+
 // Waits up to `wait_ms` for the crash helper processes running from
 // <game>/anvil/anvil-crash.exe (ADR 0022). One that cannot be opened is not
 // waited for.
@@ -172,12 +188,13 @@ HelperWait wait_for_crash_helpers(const fs::path& game_dir, uint32_t wait_ms) {
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
     for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
-        if (_wcsicmp(entry.szExeFile, L"anvil-crash.exe") != 0) continue;
+        if (_wcsicmp(entry.szExeFile, L"anvil-crash.exe") != 0) continue;  // anywhere below <EU4>/anvil (ADR 0026)
         const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, entry.th32ProcessID);
         if (process == nullptr) continue;
         wchar_t path[MAX_PATH * 4] = {};
         DWORD size = static_cast<DWORD>(std::size(path));
-        if (QueryFullProcessImageNameW(process, 0, path, &size) != 0 && same_file(path, exe)) {
+        if (QueryFullProcessImageNameW(process, 0, path, &size) != 0 &&
+            (same_file(path, exe) || below_folder(path, game_dir / "anvil"))) {
             helpers.push_back(process);
         } else {
             CloseHandle(process);
@@ -231,7 +248,8 @@ std::string Installation::legacy_name() const {
 }
 
 std::optional<Package> load_package(ZipArchive zip, std::string version, std::string& error) {
-    Package package{std::move(zip), std::move(version), {}, {}};
+    Package package{std::move(zip), std::move(version), {}, {}, {}};
+    package.version_folder = "anvil/versions/" + package.version;
     std::set<std::string> plugins;
     for (const ZipEntry& entry : package.zip.entries()) {
         const auto bytes = package.zip.read(entry, error);
@@ -239,16 +257,26 @@ std::optional<Package> load_package(ZipArchive zip, std::string version, std::st
         package.files.push_back({entry.path, sha256_bytes(bytes->data(), bytes->size())});
         if (const std::string folder = plugin_folder_of(entry.path); !folder.empty()) plugins.insert(folder);
     }
-    if (package.zip.find("version.dll") == nullptr || package.zip.find(kPlayerToml) == nullptr || plugins.empty()) {
-        error = "the package has no version.dll, anvil/anvil.toml or standard plugins";
+    if (package.zip.find("version.dll") == nullptr || package.zip.find(kPlayerToml) == nullptr || plugins.empty() ||
+        package.zip.find(package.version_folder + "/manifest.txt") == nullptr) {
+        error = "the package has no version.dll, anvil/anvil.toml, " + package.version_folder +
+                "/manifest.txt or standard plugins";
         return std::nullopt;
+    }
+    for (const Package::File& file : package.files) {
+        if (file.path == "version.dll" || file.path == kPlayerToml || file.path == "anvil/plugins/README.txt") continue;
+        if (!file.path.starts_with(package.version_folder + "/")) {
+            error = "the package has a file outside its version folder: " + file.path;
+            return std::nullopt;
+        }
     }
     package.standard_plugins.assign(plugins.begin(), plugins.end());
     return package;
 }
 
 bool Installation::intact() const {
-    return dll == Dll::Anvil && differing.empty() && extra.empty() && (unfinished.empty() || legacy.empty()) &&
+    return dll == Dll::Anvil && differing.empty() && extra.empty() && old_layout.empty() && !switch_needed &&
+           (unfinished.empty() || legacy.empty()) &&
            std::all_of(missing.begin(), missing.end(), [](const std::string& path) { return path == kPlayerToml; });
 }
 
@@ -259,6 +287,7 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
         const auto product = read_dll_product(dll);
         if (product && product->name == "Anvil") {
             out.dll = Installation::Dll::Anvil;
+            out.loader_version = product->version;
             out.dll_version = product->version;
         } else {
             out.dll = Installation::Dll::Foreign;
@@ -314,6 +343,17 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
         if (!backup.files.empty()) out.backup = std::move(backup);
     }
     out.anvil_folder = is_dir(game_dir / "anvil");
+    if (const auto current = versions::read_current(versions::current_file(game_dir / "anvil"))) {
+        out.current_version = current->current;
+        out.previous_version = current->previous;
+        if (out.dll == Installation::Dll::Anvil) out.dll_version = current->current;
+    }
+    out.switch_needed = out.current_version != package.version;
+    for (const std::string& plugin : package.standard_plugins) {
+        if (present(below(game_dir, "anvil/plugins/" + plugin))) out.old_layout.push_back("anvil/plugins/" + plugin);
+    }
+    if (is_file(game_dir / "anvil" / "anvil-crash.exe")) out.old_layout.push_back("anvil/anvil-crash.exe");
+    if (is_dir(game_dir / "anvil" / "docs")) out.old_layout.push_back("anvil/docs");
     out.manager_copy = is_file(game_dir / kManagerExe);
     out.manager_current = out.manager_copy && !manager_exe.empty() &&
                           (same_file(manager_exe, game_dir / kManagerExe) ||
@@ -323,7 +363,7 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
     // (remove_tree removes only the link) and the folder is written anew.
     std::set<std::string> linked;
     for (const std::string& plugin : package.standard_plugins) {
-        const std::string folder = "anvil/plugins/" + plugin;
+        const std::string folder = package.version_folder + "/plugins/" + plugin;
         const DWORD a = GetFileAttributesW(below(game_dir, folder).c_str());
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0) linked.insert(plugin);
     }
@@ -346,17 +386,20 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
         }
     }
     for (const std::string& plugin : package.standard_plugins) {
-        if (linked.contains(plugin)) {
-            out.extra.push_back("anvil/plugins/" + plugin);
-            continue;
-        }
-        const fs::path folder = below(game_dir, "anvil/plugins/" + plugin);
-        if (!is_dir(folder)) continue;
+        if (linked.contains(plugin)) out.extra.push_back(package.version_folder + "/plugins/" + plugin);
+    }
+    // Every file of the package's version folder that the package does not
+    // have (ADR 0026: the folder is the package's alone). The updater's
+    // version.dll.next and .retired are its own.
+    if (const fs::path folder = below(game_dir, package.version_folder); is_dir(folder)) {
         std::vector<fs::path> files;
         list_files(folder, files);
         for (const fs::path& file : files) {
             const auto relative = file.lexically_relative(game_dir).generic_u8string();
             const std::string path(relative.begin(), relative.end());
+            const std::wstring name = file.filename().wstring();
+            if (_wcsicmp(name.c_str(), L"version.dll.next") == 0 || _wcsicmp(name.c_str(), L"version.dll.retired") == 0) continue;
+            if (linked.contains(plugin_folder_of(path))) continue;
             if (!known.contains(folded(path))) out.extra.push_back(path);
         }
     }
@@ -413,6 +456,10 @@ Plan plan_install(const Package& package, const Installation& installation, cons
     if (installation.dll == Installation::Dll::Anvil && installation.dll_version != package.version) {
         plan.notes.push_back(i18n::trf("Anvil {0} is updated to {1}.", {installation.dll_version, package.version}));
     }
+    if (!installation.old_layout.empty()) {
+        plan.notes.push_back(i18n::trf("Anvil's own files move into {0}; your plugins and settings stay where they are.",
+                                       {package.version_folder}));
+    }
     const auto listed = [](const std::vector<std::string>& list, const std::string& path) {
         return std::find(list.begin(), list.end(), path) != list.end();
     };
@@ -430,10 +477,18 @@ Plan plan_install(const Package& package, const Installation& installation, cons
         }
     }
     if (installation.dll == Installation::Dll::Foreign) dll = true;
+    // The version that starts (ADR 0026), once its folder is whole.
+    if (installation.current_version != package.version) {
+        plan.steps.push_back({Step::Kind::Switch, package.version});
+    }
     if (!manager_exe.empty() && !installation.manager_current && !same_file(manager_exe, game_dir / kManagerExe)) {
         plan.steps.push_back({Step::Kind::CopyManager, kManagerExe});
     }
     if (dll) plan.steps.push_back({Step::Kind::Write, "version.dll"});
+    // What the layout before ADR 0026 left, once the loader that ignores it is in place.
+    for (const std::string& path : installation.old_layout) {
+        plan.steps.push_back({path == "anvil/anvil-crash.exe" ? Step::Kind::Remove : Step::Kind::RemoveTree, path});
+    }
     if (!listed(installation.missing, kPlayerToml)) plan.notes.push_back(i18n::tr("anvil/anvil.toml is yours and stays as it is."));
     return plan;
 }
@@ -450,17 +505,16 @@ Plan plan_uninstall(const Package& package, const Installation& installation, bo
         plan.notes.push_back(i18n::tr("Everything in the anvil folder goes: your plugins, their settings and data, "
                                       "crash reports and logs."));
     } else {
-        for (const std::string& plugin : package.standard_plugins) {
-            plan.steps.push_back({Step::Kind::RemoveTree, "anvil/plugins/" + plugin});
+        plan.steps.push_back({Step::Kind::RemoveTree, "anvil/versions"});
+        for (const std::string& path : installation.old_layout) {
+            plan.steps.push_back({path == "anvil/anvil-crash.exe" ? Step::Kind::Remove : Step::Kind::RemoveTree, path});
         }
         for (const Package::File& file : package.files) {
-            if (file.path == "version.dll" || file.path == kPlayerToml || !plugin_folder_of(file.path).empty() ||
-                file.path.starts_with("anvil/docs/")) {
+            if (file.path == "version.dll" || file.path == kPlayerToml || file.path.starts_with("anvil/versions/")) {
                 continue;
             }
             plan.steps.push_back({Step::Kind::Remove, file.path});
         }
-        plan.steps.push_back({Step::Kind::RemoveTree, "anvil/docs"});
         plan.steps.push_back({Step::Kind::RemoveIfEmpty, "anvil/plugins"});
         // Crash capture creates anvil/crashes at every start (issue #108); only
         // a folder without reports goes.
@@ -563,6 +617,22 @@ ApplyResult apply_plan(const Package& package, const Plan& plan, const fs::path&
             std::string error;
             bool denied = false;
             if (!write_file_atomic(target, std::string_view(), error, &denied)) return {error, 0, denied};
+            break;
+        }
+        case Step::Kind::Switch: {
+            // current.toml names the package's version (ADR 0026): pending until a start reaches the
+            // main menu, with the version it named until now as the one a failed start goes back to.
+            const fs::path anvil_dir = game_dir / "anvil";
+            const fs::path file = versions::current_file(anvil_dir);
+            const auto before = versions::read_current(file);
+            versions::CurrentFile next{step.path, "", true, 0, ""};
+            if (before && before->current != step.path && is_dir(versions::version_dir(anvil_dir, before->current))) {
+                next.previous = before->current;
+            } else if (before && before->previous != step.path) {
+                next.previous = before->previous;
+            }
+            std::string error;
+            if (!versions::write_current(file, next, error)) return {error, GetLastError()};
             break;
         }
         case Step::Kind::RemoveManager:

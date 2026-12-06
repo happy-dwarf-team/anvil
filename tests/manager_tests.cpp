@@ -8,6 +8,7 @@
 #include "crash_summaries.hpp"
 #include "elevated_step.hpp"
 #include "core/game_build.hpp"
+#include "core/versions.hpp"
 #include "files.hpp"
 #include "game.hpp"
 #include "install.hpp"
@@ -97,6 +98,12 @@ fs::path make_game(const fs::path& dir) {
     return dir;
 }
 
+// The package's version folder and its standard plugins (ADR 0026), as
+// package paths and below a game folder.
+const std::string kVersionFolder = std::string("anvil/versions/") + ANVIL_VERSION;
+const std::string kStd = kVersionFolder + "/plugins/";
+fs::path std_plugins(const fs::path& game) { return game / "anvil" / "versions" / ANVIL_VERSION / "plugins"; }
+
 // A package like the one the Manager carries, with the real version.dll.
 std::optional<Package> make_package(const std::string& version_dll) {
     std::string error;
@@ -104,12 +111,14 @@ std::optional<Package> make_package(const std::string& version_dll) {
                                     {"version.dll", version_dll},
                                     {"anvil/anvil.toml", "enabled = true\ndisabled_plugins = []\n"},
                                     {"anvil/plugins/README.txt", "Put each plugin into its own folder here.\n"},
-                                    {"anvil/plugins/anvil-game/plugin.toml", plugin_toml("anvil-game")},
-                                    {"anvil/plugins/anvil-game/anvil-game.dll", "MZ game"},
-                                    {"anvil/plugins/anvil-overlay/plugin.toml", plugin_toml("anvil-overlay")},
-                                    {"anvil/plugins/anvil-overlay/anvil-overlay.dll", "MZ overlay"},
-                                    {"anvil/docs/LICENSE", "MIT"},
-                                    {"anvil/docs/third-party/miniz-LICENSE.txt", "MIT"},
+                                    {kVersionFolder + "/anvil_core.dll", "MZ core"},
+                                    {kVersionFolder + "/manifest.txt", "version = \"" ANVIL_VERSION "\"\n"},
+                                    {kStd + "anvil-game/plugin.toml", plugin_toml("anvil-game")},
+                                    {kStd + "anvil-game/anvil-game.dll", "MZ game"},
+                                    {kStd + "anvil-overlay/plugin.toml", plugin_toml("anvil-overlay")},
+                                    {kStd + "anvil-overlay/anvil-overlay.dll", "MZ overlay"},
+                                    {kVersionFolder + "/docs/LICENSE", "MIT"},
+                                    {kVersionFolder + "/docs/third-party/miniz-LICENSE.txt", "MIT"},
                                 }),
                                 error);
     if (!zip) return std::nullopt;
@@ -395,13 +404,16 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK((before.dll == Installation::Dll::Missing && !before.anvil_folder && !before.intact()));
         CHECK(before.missing.size() == package->files.size());
         const Plan plan = plan_install(*package, before, game, manager, false);
-        CHECK((plan.refused.empty() && plan.steps.size() == package->files.size() + 1));
+        CHECK((plan.refused.empty() && plan.steps.size() == package->files.size() + 2));
+        CHECK(has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
         CHECK((plan.steps.back().kind == Step::Kind::Write && plan.steps.back().path == "version.dll"));
         CHECK((has_step(plan, Step::Kind::CopyManager, "AnvilManager.exe") && has_step(plan, Step::Kind::Write, kPlayerToml)));
         const ApplyResult applied = apply_plan(*package, plan, game, manager);
         CHECK((applied.ok && applied.done == plan.steps.size()));
         CHECK((read(game / "AnvilManager.exe") == "manager" && read(game / "version.dll") == version_dll));
-        CHECK(read(game / "anvil" / "plugins" / "anvil-game" / "anvil-game.dll") == "MZ game");
+        CHECK(read(std_plugins(game) / "anvil-game" / "anvil-game.dll") == "MZ game");
+        const auto current = versions::read_current(game / "anvil" / "versions" / "current.toml");
+        CHECK((current && current->current == ANVIL_VERSION && current->pending && current->previous.empty()));
 
         const Installation after = inspect_installation(*package, game, manager);
         CHECK((after.intact() && after.installed() && after.dll_version == ANVIL_VERSION && after.manager_copy &&
@@ -468,20 +480,20 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         const fs::path game = make_game(temp.dir / "game");
         apply_plan(*package, plan_install(*package, inspect_installation(*package, game), game, {}, false), game, {});
         write(game / "anvil" / "anvil.toml", "# mine\ndisabled_plugins = [\"x\"]\n");
-        write(game / "anvil" / "plugins" / "anvil-game" / "anvil-game.dll", "changed");
+        write(std_plugins(game) / "anvil-game" / "anvil-game.dll", "changed");
         fs::remove(game / "anvil" / "plugins" / "README.txt");
-        write(game / "anvil" / "plugins" / "anvil-overlay" / "stale.txt", "old");
+        write(std_plugins(game) / "anvil-overlay" / "stale.txt", "old");
         write(temp.dir / "outside" / "keep.txt", "keep");
-        CHECK(make_junction(game / "anvil" / "plugins" / "anvil-overlay" / "link", temp.dir / "outside"));
+        CHECK(make_junction(std_plugins(game) / "anvil-overlay" / "link", temp.dir / "outside"));
         write(game / "anvil" / "plugins" / "mine" / "plugin.toml", plugin_toml("mine"));
 
         const Installation broken = inspect_installation(*package, game);
         CHECK((!broken.intact() && broken.installed()));
-        CHECK(broken.differing == std::vector<std::string>({"anvil/plugins/anvil-game/anvil-game.dll"}));
+        CHECK(broken.differing == std::vector<std::string>({kStd + "anvil-game/anvil-game.dll"}));
         CHECK(broken.missing == std::vector<std::string>({"anvil/plugins/README.txt"}));
-        CHECK(broken.extra == std::vector<std::string>({"anvil/plugins/anvil-overlay/link", "anvil/plugins/anvil-overlay/stale.txt"}));
+        CHECK(broken.extra == std::vector<std::string>({kStd + "anvil-overlay/link", kStd + "anvil-overlay/stale.txt"}));
         const Plan plan = plan_install(*package, broken, game, {}, false);
-        CHECK((plan.steps.size() == 4 && has_step(plan, Step::Kind::Remove, "anvil/plugins/anvil-overlay/link")));
+        CHECK((plan.steps.size() == 4 && has_step(plan, Step::Kind::Remove, kStd + "anvil-overlay/link")));
         CHECK(apply_plan(*package, plan, game, {}).ok);
         CHECK(inspect_installation(*package, game).intact());
         CHECK(read(game / "anvil" / "anvil.toml") == "# mine\ndisabled_plugins = [\"x\"]\n");
@@ -500,26 +512,26 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         // package's files and the build's own.
         const fs::path build = temp.dir / "build" / "anvil-overlay";
         fs::create_directories(build);
-        for (const auto& entry : fs::directory_iterator(game / "anvil" / "plugins" / "anvil-overlay")) {
+        for (const auto& entry : fs::directory_iterator(std_plugins(game) / "anvil-overlay")) {
             fs::copy_file(entry.path(), build / entry.path().filename());
         }
         write(build / "anvil-overlay.pdb", "symbols");
         write(build / "anvil-overlay.dll", "a newer build");
-        CHECK(remove_tree(game / "anvil" / "plugins" / "anvil-overlay") == 0);
-        CHECK(make_junction(game / "anvil" / "plugins" / "anvil-overlay", build));
+        CHECK(remove_tree(std_plugins(game) / "anvil-overlay") == 0);
+        CHECK(make_junction(std_plugins(game) / "anvil-overlay", build));
 
         const Installation linked = inspect_installation(*package, game);
         CHECK(!linked.intact());
-        CHECK(linked.extra == std::vector<std::string>({"anvil/plugins/anvil-overlay"}));
-        CHECK(std::find(linked.missing.begin(), linked.missing.end(), "anvil/plugins/anvil-overlay/anvil-overlay.dll") !=
+        CHECK(linked.extra == std::vector<std::string>({kStd + "anvil-overlay"}));
+        CHECK(std::find(linked.missing.begin(), linked.missing.end(), kStd + "anvil-overlay/anvil-overlay.dll") !=
               linked.missing.end());
         const Plan plan = plan_install(*package, linked, game, {}, false);
-        CHECK((has_step(plan, Step::Kind::Remove, "anvil/plugins/anvil-overlay") &&
-              has_step(plan, Step::Kind::Write, "anvil/plugins/anvil-overlay/anvil-overlay.dll")));
+        CHECK((has_step(plan, Step::Kind::Remove, kStd + "anvil-overlay") &&
+              has_step(plan, Step::Kind::Write, kStd + "anvil-overlay/anvil-overlay.dll")));
         CHECK(apply_plan(*package, plan, game, {}).ok);
         // The build folder is as it was; the game has a folder of its own again.
         CHECK((read(build / "anvil-overlay.pdb") == "symbols" && read(build / "anvil-overlay.dll") == "a newer build"));
-        const DWORD a = GetFileAttributesW((game / "anvil" / "plugins" / "anvil-overlay").c_str());
+        const DWORD a = GetFileAttributesW((std_plugins(game) / "anvil-overlay").c_str());
         CHECK((a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) == 0));
         CHECK(inspect_installation(*package, game).intact());
     });
@@ -531,7 +543,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         const TempDir temp("repair-case");
         const fs::path game = make_game(temp.dir / "game");
         apply_plan(*package, plan_install(*package, inspect_installation(*package, game), game, {}, false), game, {});
-        const fs::path lower = game / "anvil" / "plugins" / "anvil-game" / "plugin.toml";
+        const fs::path lower = std_plugins(game) / "anvil-game" / "plugin.toml";
         const std::string bytes = read(lower);
         fs::rename(lower, lower.parent_path() / "Plugin.toml");
         const Installation renamed = inspect_installation(*package, game);
@@ -755,7 +767,8 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         older.dll_version = "0.9.0";
         older.differing = {"version.dll"};
         const Plan plan = plan_install(*package, older, fs::temp_directory_path(), {}, false);
-        CHECK((plan.steps.size() == 1 && plan.steps[0].path == "version.dll"));
+        CHECK((plan.steps.size() == 2 && has_step(plan, Step::Kind::Switch, ANVIL_VERSION) &&
+              plan.steps.back().path == "version.dll"));
         CHECK((!plan.notes.empty() && contains(plan.notes[0], "Anvil 0.9.0 is updated to")));
     });
 
@@ -784,8 +797,8 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
             if (everything) {
                 CHECK(!fs::exists(game / "anvil"));
             } else {
-                CHECK((!fs::exists(game / "anvil" / "plugins" / "anvil-game") && !fs::exists(game / "anvil" / "plugins" / "anvil-overlay")));
-                CHECK((!fs::exists(game / "anvil" / "plugins" / "README.txt") && !fs::exists(game / "anvil" / "docs")));
+                CHECK(!fs::exists(game / "anvil" / "versions"));
+                CHECK(!fs::exists(game / "anvil" / "plugins" / "README.txt"));
                 CHECK(fs::exists(game / "anvil" / "plugins" / "mine" / "plugin.toml"));
                 CHECK(fs::exists(game / "anvil" / "data" / "mine" / "settings.toml"));
                 CHECK((fs::exists(game / "anvil" / "crashes") && fs::exists(game / "anvil" / "anvil.log")));

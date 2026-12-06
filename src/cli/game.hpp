@@ -38,7 +38,8 @@ struct GameOptions {
 // Where the report's host version comes from.
 enum class HostVersionSource {
     Option,      // GameOptions::host_version (--host-version)
-    VersionDll,  // the version resource of <game>/version.dll, Anvil's
+    VersionFolder,  // anvil/versions/current.toml's version (ADR 0026)
+    VersionDll,  // the version resource of <game>/version.dll, Anvil's (before ADR 0026)
     Tool,        // this build's own version: the folder has no Anvil version.dll
 };
 

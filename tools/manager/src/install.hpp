@@ -13,30 +13,36 @@ namespace anvil::manager {
 
 // The Anvil package the Manager carries (issue #59): version.dll and anvil/
 // as `cmake --install --component anvil` lays them out, of the Manager's own
-// version. Every file belongs to Anvil except anvil/anvil.toml, which is the
-// player's once it exists.
+// version. Since ADR 0026 that is the loader and one version folder,
+// anvil/versions/<version>/ with the core, the standard plugins and
+// manifest.txt. Every file belongs to Anvil except anvil/anvil.toml, which is
+// the player's once it exists.
 struct Package {
     ZipArchive zip;
     std::string version;
     struct File {
-        std::string path;    // as in the zip: "version.dll", "anvil/plugins/anvil-game/plugin.toml"
+        std::string path;    // as in the zip: "version.dll", "anvil/versions/1.29.0/plugins/anvil-game/plugin.toml"
         std::string sha256;  // upper-case hex
     };
     std::vector<File> files;
-    std::vector<std::string> standard_plugins;  // the folders of anvil/plugins/ in the package
+    std::vector<std::string> standard_plugins;  // the folders of <version_folder>/plugins/ in the package
+    std::string version_folder;                 // "anvil/versions/<version>"
 };
 
 inline constexpr const char* kPlayerToml = "anvil/anvil.toml";
 inline constexpr const char* kManagerExe = "AnvilManager.exe";
 // The crash helper process (ADR 0022): it runs next to each game and can
 // outlive it by a moment, while it records how the start ended.
+// Before ADR 0026 it was anvil/anvil-crash.exe; since, it is in each version
+// folder. Any anvil-crash.exe below <EU4>/anvil counts.
 inline constexpr const char* kCrashHelperExe = "anvil/anvil-crash.exe";
 // How long a step on a file in use waits for the crash helper processes of
 // its folder before it tries once more.
 inline constexpr uint32_t kCrashHelperWaitMs = 5000;
 
-// Checks that `zip` is a package (version.dll, anvil/anvil.toml, at least one
-// standard plugin) and hashes its files.
+// Checks that `zip` is a package (version.dll, anvil/anvil.toml, the version
+// folder's manifest.txt, at least one standard plugin in it) and hashes its
+// files.
 std::optional<Package> load_package(ZipArchive zip, std::string version, std::string& error);
 
 // ProductName and ProductVersion of a DLL's version resource (anvil_core,
@@ -85,7 +91,16 @@ struct LegacyBackup {
 struct Installation {
     enum class Dll { Missing, Anvil, Foreign };
     Dll dll = Dll::Missing;
-    std::string dll_version;      // Anvil's version.dll: its ProductVersion
+    // The installed Anvil: anvil/versions/current.toml's version (ADR 0026),
+    // else, in the layout before it, Anvil's version.dll's ProductVersion.
+    std::string dll_version;
+    std::string loader_version;    // Anvil's version.dll (the loader since ADR 0026): its ProductVersion
+    std::string current_version;   // anvil/versions/current.toml's `current`; "" without one
+    std::string previous_version;  // ... and its `previous`
+    bool switch_needed = false;    // current.toml does not name the package's version
+    // What the layout before ADR 0026 left that the version folder replaces:
+    // anvil/plugins/<standard plugin>, anvil/anvil-crash.exe, anvil/docs.
+    std::vector<std::string> old_layout;
     // With a foreign version.dll, or an `unfinished` backup: the legacy text
     // patches its folder has (EU4DLL first); empty for a proxy Anvil does not know.
     std::vector<LegacyPatch> legacy;
@@ -128,6 +143,7 @@ struct Step {
         RemoveManager,  // <EU4>/AnvilManager.exe, possibly the running exe
         Move,           // a file or folder to `to`, creating its folder; never over something
         Mark,           // an empty file (kBackupComplete), creating its folder
+        Switch,         // anvil/versions/current.toml names `path` (a version) as the one that starts
     };
     Kind kind = Kind::Write;
     std::string path;  // relative to the game folder, '/'-separated
@@ -142,10 +158,13 @@ struct Plan {
 
 // Install, update and repair are one plan: every package file that is
 // missing or differs is written (anvil.toml only when missing: the player's
-// settings stay), files in a standard plugin's folder that the package does
-// not have are removed, and the Manager copies itself into the folder when
-// `manager_exe` is given, is not that file and the copy there differs. version.dll comes last,
-// so the game stays vanilla until Anvil is complete. A version.dll that is
+// settings stay), files in the package's version folder that the package does
+// not have are removed, current.toml is switched to the package's version
+// (ADR 0026: the version it names until then is kept as `previous`), and the
+// Manager copies itself into the folder when `manager_exe` is given, is not
+// that file and the copy there differs. version.dll comes last of Anvil's
+// files, so the game stays as it was until Anvil is complete; after it go
+// the files the layout before ADR 0026 left (`old_layout`). A version.dll that is
 // not Anvil's (another mod's proxy) is refused unless `replace_foreign_dll`.
 // A legacy text patch is replaced without it, the plan being the one
 // confirmation (lab#104). Either way a foreign version.dll is not
@@ -159,8 +178,9 @@ Plan plan_install(const Package& package, const Installation& installation, cons
                   const std::filesystem::path& manager_exe, bool replace_foreign_dll, std::string date = {});
 
 // Uninstall (issue #59): version.dll first (only Anvil's), so the game is
-// vanilla at once, then the standard plugins, the package's other files
-// except anvil.toml and AnvilManager.exe; the player's plugins, anvil/data,
+// vanilla at once, then anvil/versions (every version folder) and what the
+// layout before ADR 0026 left, the package's other files except anvil.toml,
+// and AnvilManager.exe; the player's plugins, anvil/data,
 // the crash reports, the logs and anvil.toml stay; an empty anvil/crashes
 // goes. With `everything` the whole anvil/ folder goes too. With
 // `restore_backup` and a backup, its files go back last (version.dll the

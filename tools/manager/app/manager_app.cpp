@@ -1768,10 +1768,11 @@ void ManagerApp::draw_about_tab() {
     }
     ImGui::Spacing();
     ImGui::SeparatorText(tr("Third-party code"));
-    weak_wrapped(tr("Dear ImGui, miniz, toml++ and Zydis (MIT License). Their license texts are in anvil/docs/third-party "
-            "after installing."));
-    weak_wrapped(tr("Chinese, Japanese and Korean text uses subsets of Source Han Sans by Adobe (SIL Open Font License "
-                    "1.1, Reserved Font Name 'Source'). The license is in anvil/docs/third-party after installing."));
+    weak_wrapped(trf("Dear ImGui, miniz, toml++ and Zydis (MIT License). Their license texts are in "
+                     "anvil/versions/{0}/docs/third-party after installing.", {ANVIL_VERSION}));
+    weak_wrapped(trf("Chinese, Japanese and Korean text uses subsets of Source Han Sans by Adobe (SIL Open Font License "
+                     "1.1, Reserved Font Name 'Source'). The license is in anvil/versions/{0}/docs/third-party after "
+                     "installing.", {ANVIL_VERSION}));
 }
 
 void ManagerApp::start_plan(bool uninstall) {
