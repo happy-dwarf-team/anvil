@@ -79,10 +79,11 @@ void draw_play_glyph(ImDrawList* draw, ImVec2 center, float size, ImU32 color) {
                             ImVec2(center.x - h * 0.75f, center.y + h), color);
 }
 
-float nav_item_height() { return std::round(ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.y * 1.5f); }
+// A nav entry is 36 px high (Forge 2 `.nav`).
+float nav_item_height() { return std::round(::anvil::ui::px(36)); }
 
 bool nav_item(const NavEntry& entry, bool selected, bool rail) {
-    const float px = ImGui::GetFontSize() / 17.0f;  // the Manager's scale: its text is 17 px at 100 %
+    const float px = ImGui::GetFontSize() / kBodyPx;  // the Manager's scale: its text is 19 px at 100 %
     const float h = nav_item_height();
     ImGui::PushID(entry.id);
     const ImVec2 at = ImGui::GetCursorScreenPos();
