@@ -950,7 +950,7 @@ TEST_CASE("menu badge: clear of the main menu's widgets at the usual resolutions
         for (float s = 1.0f; s <= size[1] / 720.0f + 0.001f; s += 0.25f) {
             for (float k = 0.75f; k <= 2.5f; k += 0.25f) {
                 // At most "Anvil 10.10.10" in Segoe UI 17 px, a dot and the window's padding.
-                const BadgeRect r = menu_badge_rect(size[1], 150.0f * k, 40.0f * k);
+                const BadgeRect r = menu_badge_rect(MenuKind::Main, size[0], size[1], 150.0f * k, 40.0f * k);
                 bool ok = r.x >= 0 && r.y >= 0 && r.x + r.w <= size[0] && r.y + r.h <= size[1];
                 for (const BadgeRect& w : widgets(size[0], size[1], s)) ok = ok && !overlap(r, w);
                 if (!ok) std::printf("  covers the menu at %gx%g, game scale %g, overlay scale %g\n", size[0], size[1], s, k);
@@ -961,9 +961,9 @@ TEST_CASE("menu badge: clear of the main menu's widgets at the usual resolutions
     }
     CHECK((clear == cases && cases > 7 * 8));
     // 12 px from the left edge, halfway down.
-    const BadgeRect r = menu_badge_rect(1440, 100, 30);
+    const BadgeRect r = menu_badge_rect(MenuKind::Main, 2560, 1440, 100, 30);
     CHECK((r.x == 12 && r.y == 705 && r.w == 100 && r.h == 30));
-    CHECK(menu_badge_rect(20, 100, 30).y == 12);  // never above the top
+    CHECK(menu_badge_rect(MenuKind::Main, 40, 20, 100, 30).y == 12);  // never above the top
 }
 
 TEST_CASE("menu badge: the tooltip", "[overlay_tests]") {

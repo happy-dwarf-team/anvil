@@ -52,6 +52,12 @@ extern "C" {
  * frame that saw the change. */
 #define ANVIL_GAME_EVENT_MAIN_MENU "anvil-game.main_menu"
 
+/* Since anvil-game 1.30.0 (ANVIL_GAME_CAN_EVENT_IN_GAME_MENU): the game's
+ * in-game menu (the one Esc opens in a campaign) came up or went away. Payload
+ * NULL; ask the service (in_game_menu). Published after the frame that saw the
+ * change. */
+#define ANVIL_GAME_EVENT_IN_GAME_MENU "anvil-game.in_game_menu"
+
 typedef struct AnvilGameFrame {
     uint32_t size;   /* sizeof(AnvilGameFrame) as known by anvil-game */
     uint32_t reserved;
@@ -213,6 +219,18 @@ typedef struct AnvilGameService {
      * it does not know. The answer does not change while the process runs;
      * callable from any thread. */
     int (*supports)(uint32_t capability);
+
+    /* Since anvil-game 1.30.0; check with ANVIL_GAME_HAS(service, in_game_menu). */
+
+    /* Nonzero while the game shows its in-game menu, the one Esc opens in a
+     * campaign (Resume, Save, Settings, Exit to Menu): a session runs and the
+     * menu's window is shown, as of the last frame of the main loop; 0 in the
+     * front end, while its Save, Load or Settings window replaces it, while a
+     * frame is drawn inside a game update or a save load, and on a game build
+     * without its symbol (ANVIL_GAME_SUPPORTS(service,
+     * ANVIL_GAME_CAN_EVENT_IN_GAME_MENU) says 0 there). Callable from any
+     * thread. */
+    int (*in_game_menu)(void);
 } AnvilGameService;
 
 /* restart(): the player accepted closing a running single-player campaign. */
@@ -244,7 +262,8 @@ typedef struct AnvilGameService {
  * only where anvil-game.world is, WAR and PENDING only where a port declared
  * their symbols, OOS only where it declared the out-of-sync symbols, SAVE
  * and LOAD only where it declared the game's save and load functions, and
- * PEACE only where anvil-game.world is and it declared the game's peace. */
+ * PEACE only where anvil-game.world is and it declared the game's peace, and
+ * IN_GAME_MENU only where it declared the in-game menu's window. */
 #define ANVIL_GAME_CAN_EVENT_READY 1u
 #define ANVIL_GAME_CAN_EVENT_FRAME 2u
 #define ANVIL_GAME_CAN_EVENT_SESSION 3u
@@ -260,6 +279,7 @@ typedef struct AnvilGameService {
 #define ANVIL_GAME_CAN_EVENT_SAVE 13u           /* since anvil-game 1.29.0 */
 #define ANVIL_GAME_CAN_EVENT_LOAD 14u           /* since anvil-game 1.29.0 */
 #define ANVIL_GAME_CAN_EVENT_PEACE 15u          /* since anvil-game 1.29.0 */
+#define ANVIL_GAME_CAN_EVENT_IN_GAME_MENU 16u   /* since anvil-game 1.30.0 */
 
 /* Nonzero when `service` has `supports` and it answers yes for `capability`.
  * An anvil-game without `supports` (1.28.0 and older) is older than the rule.

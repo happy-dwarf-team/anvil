@@ -59,10 +59,10 @@ anvil_test::Sequence core_sequence(int argc, char** argv) {
               ANVIL_GAME_HAS(service, main_menu)));
         // This build has the symbols of every event (ADR 0024); numbers past the list are no.
         if (service != nullptr) {
-            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_PEACE; ++e) {
+            for (uint32_t e = ANVIL_GAME_CAN_EVENT_READY; e <= ANVIL_GAME_CAN_EVENT_IN_GAME_MENU; ++e) {
                 CHECK(ANVIL_GAME_SUPPORTS(service, e));
             }
-            CHECK((!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_PEACE + 1)));
+            CHECK((!ANVIL_GAME_SUPPORTS(service, 0) && !ANVIL_GAME_SUPPORTS(service, ANVIL_GAME_CAN_EVENT_IN_GAME_MENU + 1)));
             // A caller built before the rule sees a table without it.
             AnvilGameService older = *service;
             older.size = static_cast<uint32_t>(offsetof(AnvilGameService, supports));
@@ -485,6 +485,54 @@ anvil_test::Sequence core_sequence(int argc, char** argv) {
         frame(game.app, 1);
         CHECK((heard.events.size() == 3 && heard.events[0].starts_with("session started") && heard.events[1] == "main menu 0"));
         CHECK(service->main_menu() == 0);
+    });
+
+    co_yield "anvil-game: the in-game menu from its window, only in a session and not over a loading screen";
+    anvil_test::guarded([&] {
+        REQUIRE(ANVIL_GAME_HAS(service, in_game_menu));
+        static const AnvilGameService* svc = service;
+        static std::vector<int>* inside = new std::vector<int>;
+        // The session's menu window (Steam +0x12F0) and its shown byte (+0xF5).
+        alignas(16) static uint8_t window[0x100] = {};
+        const uintptr_t at = reinterpret_cast<uintptr_t>(window);
+        std::memcpy(game.session + 0x12F0, &at, sizeof(at));
+        heard.events.clear();
+        frame(game.app, 1);
+        CHECK((service->in_game_menu() == 0 && heard.events.size() == 1));  // a closed menu: no event
+        window[0xF5] = 1;
+        frame(game.app, 1);
+        CHECK((heard.events.size() == 2 && heard.events[0] == "in-game menu 1" && service->in_game_menu() == 1));
+        heard.events.clear();
+        frame(game.app, 1);
+        CHECK(heard.events.size() == 1);  // no change, no event
+
+        // A frame drawn inside a game update or a save load is not the menu.
+        g_inside_frame = [] { inside->push_back(svc->in_game_menu()); };
+        frame(game.app, 1);
+        frame(game.app, 0);
+        g_inside_frame = nullptr;
+        CHECK(((*inside == std::vector<int>{1, 0}) && service->in_game_menu() == 1));
+
+        // Closed (Resume, or its Save window replaced it).
+        heard.events.clear();
+        window[0xF5] = 0;
+        frame(game.app, 1);
+        CHECK((heard.events.size() == 2 && heard.events[0] == "in-game menu 0" && service->in_game_menu() == 0));
+
+        // No session: the menu window is not read, whatever it holds.
+        window[0xF5] = 1;
+        frame(game.app, 1);
+        CHECK(service->in_game_menu() == 1);
+        heard.events.clear();
+        game.set_session(game.frontend);
+        frame(game.app, 1);
+        CHECK((service->in_game_menu() == 0 && heard.events.size() == 4 && heard.events[2] == "in-game menu 0"));
+        game.set_session(game.session);
+        window[0xF5] = 0;
+        frame(game.app, 1);
+        CHECK(service->in_game_menu() == 0);
+        const uintptr_t none = 0;
+        std::memcpy(game.session + 0x12F0, &none, sizeof(none));
     });
 
     co_yield "anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)";

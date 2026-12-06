@@ -822,10 +822,21 @@ bool content_visible() {
     return any;
 }
 
-// The main menu is up (anvil-game's last event) and the badge is on.
+// The main menu or the in-game menu is up (anvil-game's last events) and the badge is on.
 bool badge_wanted() {
     const Shared& s = shared();
-    return s.game != nullptr && s.menu_badge.load() && s.main_menu.load(std::memory_order_acquire);
+    return s.game != nullptr && s.menu_badge.load() &&
+           (s.main_menu.load(std::memory_order_acquire) || s.in_game_menu.load(std::memory_order_acquire));
+}
+
+// Which menu the badge is drawn over now, as of this frame: anvil-game answers
+// 0 inside a frame drawn from a save load or a game update.
+MenuKind badge_menu_now() {
+    const Shared& s = shared();
+    if (!badge_wanted()) return MenuKind::None;
+    if (s.game->main_menu() != 0) return MenuKind::Main;
+    if (s.reports_in_game_menu && s.game->in_game_menu() != 0) return MenuKind::InGame;
+    return MenuKind::None;
 }
 
 void update_visible() {
@@ -1384,7 +1395,7 @@ std::string panel_key_text() {
 // waits for this game version, a cross when a plugin failed (a shape of its
 // own for each, not a colour alone); a click opens or closes the panel. Only the badge takes the mouse: clicks beside it
 // reach the game.
-void draw_badge(ULONGLONG now) {
+void draw_badge(ULONGLONG now, MenuKind menu) {
     Shared& s = shared();
     Ui& u = ui();
     if (u.badge_refreshed == 0 || now - u.badge_refreshed >= 1000) {
@@ -1403,7 +1414,7 @@ void draw_badge(ULONGLONG now) {
     const float glyph = text.y;
     const ImVec2 size(padding.x * 2.0f + glyph + style.ItemInnerSpacing.x + text.x, padding.y * 2.0f + text.y);
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const BadgeRect r = menu_badge_rect(viewport->WorkSize.y, size.x, size.y);
+    const BadgeRect r = menu_badge_rect(menu, viewport->WorkSize.x, viewport->WorkSize.y, size.x, size.y);
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + r.x, viewport->WorkPos.y + r.y), ImGuiCond_Always);
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.85f);
@@ -2090,7 +2101,8 @@ void ui_frame(IDirect3DDevice9* device) {
     update_visible();
     // The badge is drawn over the menu itself, not over a loading screen that
     // a frame drawn from inside a save load shows (anvil-game says which).
-    const bool badge = badge_wanted() && s.game->main_menu() != 0;
+    const MenuKind menu = badge_menu_now();
+    const bool badge = menu != MenuKind::None;
     if (!s.visible.load() || (!badge && !content_visible())) {
         u.was_visible = false;
         // Nothing drawn: the window procedure passes every input to the game
@@ -2115,7 +2127,7 @@ void ui_frame(IDirect3DDevice9* device) {
     ImGui::NewFrame();
     try {
         draw_notices(frame_ms);
-        if (badge) draw_badge(now);
+        if (badge) draw_badge(now, menu);
         draw_plugin_panels(now);
         if (s.panel_open.load()) draw_panel();
     } catch (...) {
