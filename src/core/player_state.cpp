@@ -784,10 +784,12 @@ std::string player_file_text(const SettingsFile& schema, const Manifest& manifes
         body += std::string(kDroppedPinsKey) + " = [" + ids + "]\n";
     }
     if (body.empty() && !state.on_disk) return {};
-    // The plugin's name on one line, whatever plugin.toml put in it.
+    // The plugin's name on one line, whatever plugin.toml put in it: a TOML
+    // comment takes no control character but the tab, and DEL (U+007F) is
+    // one too (#820), so the file would not parse back.
     std::string name = manifest.name.empty() ? manifest.id : manifest.name;
     for (char& c : name) {
-        if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+        if (static_cast<unsigned char>(c) < 0x20 || c == '\x7F') c = ' ';
     }
     return "# " + name + ": your own choices. Anvil Manager and the overlay write this file.\n" +
            std::string(kPlayerFormatKey) + " = " + std::to_string(kPlayerFileFormat) + "\n" + body;
