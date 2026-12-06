@@ -126,11 +126,16 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
 }
 ```
 
-- **Hosts.** `url` must be on `dl.happydwarf.dev/anvil/<version>/`, and `fallback_url` on
-  `github.com/happy-dwarf-team/anvil/releases/download/<tag>/`. Anything else does not validate.
-- **Sizes.** At most 256 MB.
-- **Notes.** At most 20 entries of at most 300 characters each.
-- **Unknown keys** are ignored.
+- **No pin.** `"anvil": null` pins nothing: no update is offered. It is the file's state until the first release in
+  this layout.
+- **Hosts.** `url` is exactly `https://dl.happydwarf.dev/anvil/<version>/<file>`, and `fallback_url` exactly
+  `https://github.com/happy-dwarf-team/anvil/releases/download/<tag>/<file>`, with `<file>` the release asset's name
+  (`anvil-windows-x64.zip`, `AnvilManager.exe`). Anything else does not validate.
+- **Sizes.** At least 1 byte, at most 256 MB. `sha256` is 64 lower-case hex digits.
+- **Notes.** At most 20 entries, each one line of 1 to 300 characters; the list may be empty.
+- **`published`** is the release's date, `YYYY-MM-DD`.
+- **`min_loader_abi`** equals the package manifest's `core_min_loader_abi` (§2).
+- **Unknown keys** are ignored by readers; the catalog's CI refuses them, so the file stays as this section says.
 - **The signed envelope** is `catalog/anvil.signed.json`, as for the other catalog files (ADR 0021 point 1), with
   `"file": "anvil.json"`. Readers fetch it from `main` on `raw.githubusercontent.com`.
 
