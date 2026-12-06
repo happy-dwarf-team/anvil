@@ -46,6 +46,7 @@ using i18n::trn;
 using ::anvil::ui::checkbox;
 using ::anvil::ui::glyph_item;
 using ::anvil::ui::kBackground;
+using ::anvil::ui::kBodyPx;
 using ::anvil::ui::kLine;
 using ::anvil::ui::kOnEmber;
 using ::anvil::ui::kText;
@@ -767,8 +768,8 @@ void ManagerApp::draw() {
         const bool rail = viewport->WorkSize.x < font * 53.0f;
         ImGui::PushStyleColor(ImGuiCol_ChildBg, kBackground);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, std::round(10 * font / 17.0f)));
-        ImGui::BeginChild("sidebar", ImVec2(std::round(font * (rail ? 3.3f : 11.8f)), 0), ImGuiChildFlags_AlwaysUseWindowPadding,
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, std::round(10 * font / kBodyPx)));
+        ImGui::BeginChild("sidebar", ImVec2(std::round(font * (rail ? 3.3f : 12.0f)), 0), ImGuiChildFlags_AlwaysUseWindowPadding,
                           ImGuiWindowFlags_NoScrollbar);
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
@@ -799,7 +800,7 @@ void ManagerApp::draw() {
 }
 
 void ManagerApp::draw_sidebar(bool rail) {
-    const float px = ImGui::GetFontSize() / 17.0f;
+    const float px = ImGui::GetFontSize() / kBodyPx;
     const float pad = std::round((rail ? 8 : 12) * px);
     const ImGuiStyle& style = ImGui::GetStyle();
 
@@ -1168,7 +1169,7 @@ void ManagerApp::draw_anvil_tab() {
 
     // The facts of this folder.
     ImGui::Spacing();
-    ImGui::SeparatorText(tr("Installed"));
+    ::anvil::ui::section(tr("Installed"));
     if (begin_facts("installed")) {
         fact("Anvil", inst.dll == Installation::Dll::Anvil ? inst.dll_version : std::string("-"));
         fact("eu4.exe", snapshot_->folder.build.empty() ? std::string("-") : snapshot_->folder.build);
@@ -1194,7 +1195,7 @@ void ManagerApp::draw_anvil_tab() {
 
     // Uninstalling: apart from the rest, and asked in its dialog (with what to remove too).
     ImGui::Spacing();
-    ImGui::SeparatorText(tr("Uninstall"));
+    ::anvil::ui::section(tr("Uninstall"));
     weak_wrapped(tr("Without version.dll the game starts vanilla at once."));
     ImGui::BeginDisabled(read_only() || (inst.dll != Installation::Dll::Anvil && !inst.anvil_folder && !inst.manager_copy));
     if (ImGui::Button(tr("Uninstall Anvil..."))) start_plan(true);
@@ -1757,7 +1758,7 @@ void ManagerApp::draw_about_tab() {
     weak_wrapped(tr("Unofficial community project, not affiliated with Paradox Interactive. MIT License."));
     if (text_button(tr("Anvil on GitHub"))) open_url("https://github.com/happy-dwarf-team/anvil");
     ImGui::Spacing();
-    ImGui::SeparatorText(tr("New releases"));
+    ::anvil::ui::section(tr("New releases"));
     bool check = settings_.check_releases;
     if (checkbox(tr("Check for new releases"), &check)) {
         settings_.check_releases = check;
@@ -1792,7 +1793,7 @@ void ManagerApp::draw_about_tab() {
         }
     }
     ImGui::Spacing();
-    ImGui::SeparatorText(tr("Third-party code"));
+    ::anvil::ui::section(tr("Third-party code"));
     weak_wrapped(tr("Dear ImGui, miniz, toml++ and Zydis (MIT License). Their license texts are in anvil/docs/third-party "
             "after installing."));
     weak_wrapped(tr("Chinese, Japanese and Korean text uses subsets of Source Han Sans by Adobe (SIL Open Font License "

@@ -185,6 +185,25 @@ void print_modifiers() {
                 GetAsyncKeyState(VK_CONTROL) & 0x8000 ? 1 : 0, GetAsyncKeyState(VK_MENU) & 0x8000 ? 1 : 0);
 }
 
+// One frame, and a map of where it drew: a cell of 80 by 80 px per character, '#'
+// where it drew, '.' where it did not. Printed when a check finds pixels where
+// none belong, so the log says what is in the way.
+void print_drawn_map(IDirect3DDevice9* device) {
+    device->Clear(0, nullptr, D3DCLEAR_TARGET, kClear, 1.0f, 0);
+    device->BeginScene();
+    device->EndScene();
+    std::printf("    drawn, by cells of 80 px:\n");
+    for (LONG y = 0; y < static_cast<LONG>(kHeight); y += 80) {
+        std::string line = "    ";
+        for (LONG x = 0; x < static_cast<LONG>(kWidth); x += 80) {
+            const RECT cell{x, y, std::min<LONG>(x + 80, kWidth), std::min<LONG>(y + 80, kHeight)};
+            line += drawn_pixels(device, cell) > 0 ? '#' : '.';
+        }
+        std::printf("%s\n", line.c_str());
+    }
+    device->Present(nullptr, nullptr, nullptr, nullptr);
+}
+
 D3DPRESENT_PARAMETERS parameters(HWND window) {
     D3DPRESENT_PARAMETERS p{};
     p.Windowed = TRUE;
@@ -284,8 +303,10 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         co_return g_failures == 0 ? anvil_test::kStopSkipped : anvil_test::kStopFailed;
     }
     const RECT top_right{static_cast<LONG>(kWidth) - 480, 0, static_cast<LONG>(kWidth), 200};
-    const RECT middle{static_cast<LONG>(kWidth) / 2 - 100, static_cast<LONG>(kHeight) / 2 - 50,
-                      static_cast<LONG>(kWidth) / 2 + 100, static_cast<LONG>(kHeight) / 2 + 50};
+    // Inside the panel (880 by 640, centred), below the notice, which at Forge 2's type
+    // (19 px) reaches about 400 px down, and right of the badge's tooltip: y 440 to 540.
+    const RECT middle{static_cast<LONG>(kWidth) / 2 - 100, static_cast<LONG>(kHeight) / 2 + 80,
+                      static_cast<LONG>(kWidth) / 2 + 100, static_cast<LONG>(kHeight) / 2 + 180};
 
     co_yield "overlay: the device is hooked and a notice is drawn";
     anvil_test::guarded([&] {
@@ -296,7 +317,9 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         for (int i = 0; i < 3; ++i) drawn = frame(device, top_right);
         CHECK((contains(log, "ImGui 1.93.1 started") && contains(log, "1 notice(s) at the start")));
         CHECK(drawn > 1000);
-        CHECK(frame(device, middle) == 0);  // no panel yet
+        const size_t in_middle = frame(device, middle);
+        CHECK(in_middle == 0);  // no panel yet
+        if (in_middle != 0) print_drawn_map(device);
     });
 
     co_yield "overlay: the panel key opens the panel; a setting changes it";

@@ -195,15 +195,21 @@ void load_fonts(float scale) {
         }
         return font;
     };
-    if (add(L"segoeui.ttf", 17.0f * scale) == nullptr) {
+    // The type scale (docs/ui-forge-2.md §4): body 19 px. Since ImGui 1.92 a font
+    // draws at any size, so the semibold one is loaded once at the body's size and
+    // drawn at the title's, the heading's and the names' sizes (forge_widgets.hpp).
+    const float body = anvil::ui::kBodyPx * scale;
+    anvil::ui::g_body_size = body;
+    if (add(L"segoeui.ttf", body) == nullptr) {
         ImFontConfig fallback;
         fallback.SizePixels = 13.0f * scale;
         io.Fonts->AddFontDefault(&fallback);
+        anvil::ui::g_body_size = 13.0f * scale;
     }
-    // Page titles (docs/ui-design-system.md, "Shell"): Segoe UI Semibold, or the text's font.
-    anvil::ui::g_title_font = add(L"seguisb.ttf", 17.0f * 1.18f * scale);
-    // Logs and crash reports: Consolas, or the text's font.
-    anvil::ui::g_mono_font = add(L"consola.ttf", 15.0f * scale);
+    // Titles, headings and names: Segoe UI Semibold, or the text's font.
+    anvil::ui::g_title_font = add(L"seguisb.ttf", body);
+    // Logs and crash reports: Consolas at 16 px, or the text's font.
+    anvil::ui::g_mono_font = add(L"consola.ttf", 16.0f * scale);
     anvil::ui::use_anvil_style();
     ImGui::GetStyle().ScaleAllSizes(scale);
 }
@@ -400,8 +406,8 @@ struct ShotOptions {
     bool ask_releases = false;
     std::vector<fs::path> team_lists;  // copies of the team's list, offered in order as if fetched (--team-list)
     int scale = 100;
-    int width = 1040;  // the window's width at 100 %: a narrower one shows the sidebar's rail
-    int height = 720;  // its height at 100 %: a taller one shows a long list whole
+    int width = 1280;  // the window's width at 100 % (docs/ui-forge-2.md §4): a narrower one shows the sidebar's rail
+    int height = 840;  // its height at 100 %: a taller one shows a long list whole
 };
 
 // The system's caption in Forge's colours (docs/ui-design-system.md, "Shell"):
@@ -522,8 +528,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     g_scale = shot ? shot->scale / 100.0f : dpi_x / 96.0f;
     // The screenshot mode's window is a hidden popup: its client area is the whole window.
     const HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Anvil Manager", shot ? WS_POPUP : WS_OVERLAPPEDWINDOW,
-                                        shot ? 0 : CW_USEDEFAULT, shot ? 0 : CW_USEDEFAULT, static_cast<int>((shot ? shot->width : 1040) * g_scale),
-                                        static_cast<int>((shot ? shot->height : 720) * g_scale), nullptr, nullptr, instance, nullptr);
+                                        shot ? 0 : CW_USEDEFAULT, shot ? 0 : CW_USEDEFAULT, static_cast<int>((shot ? shot->width : 1280) * g_scale),
+                                        static_cast<int>((shot ? shot->height : 840) * g_scale), nullptr, nullptr, instance, nullptr);
     if (window == nullptr) return 1;
     if (!shot) g_scale = GetDpiForWindow(window) / 96.0f;
 
