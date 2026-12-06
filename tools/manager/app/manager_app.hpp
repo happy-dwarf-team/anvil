@@ -61,7 +61,7 @@ public:
         // The copy of the team's list the From mods line names (--list fetched|failed|unsigned); "" for the
         // built-in copy.
         std::string list;
-        // Draw the release check's question on the Anvil page (--ask-releases).
+        // Draw the release check's question on Overview (--ask-releases).
         bool ask_releases = false;
     };
 
@@ -83,7 +83,7 @@ public:
         if (!name.empty()) page_ = std::move(name);
     }
     void select_plugin(std::string id) { plugins_tab_.selected = std::move(id); }
-    // The dialog to open once the folder is read: "install" (the Anvil page's
+    // The dialog to open once the folder is read: "install" (Overview's
     // Install, Replace or Repair) or "uninstall"; it opens only where its button would.
     // "send-<status>" or "send-<status>-tomorrow" opens the newest kept benchmark
     // report and shows the receiver's answer under Send (with "retry": "tomorrow");
@@ -103,6 +103,7 @@ private:
         std::optional<cli::GameReport> report;  // when the anvil folder exists
         std::optional<LastStart> last_start;  // what the last start used (ADR 0013, point 8)
         std::vector<std::string> crashes;
+        bool last_start_crashed = false;  // the newest crash report is of the last start
     };
     struct PendingPlan {
         bool uninstall = false;
@@ -144,7 +145,8 @@ private:
     void draw_sidebar(bool rail);
     void draw_notices();
     void draw_page();
-    void draw_anvil_tab();
+    void draw_overview_tab();
+    void draw_install_state();
     void draw_catalog_tab();
     void draw_plugins_tab();
     void draw_benchmark_tab();
@@ -360,7 +362,7 @@ private:
     std::optional<cli::GameModPlugin> approve_;  // the plugin from a mod the approval modal asks about
     bool close_after_message_ = false;
     std::optional<Screenshot> screenshot_;
-    std::string page_ = "Anvil";  // the page shown, by its English name
+    std::string page_ = "Overview";  // the page shown, by its English name
     bool log_previous_ = false;
     bool log_report_ = false;   // the Log tab shows the problem report, which is in the clipboard
     bool report_copied_ = false;

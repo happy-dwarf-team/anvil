@@ -437,8 +437,8 @@ How a plugin's manifest makes this UI work. `anvil check` enforces what it can.
       translated shows in English there), at 100 % and 150 % scaling, from the screenshot mode (`AnvilManager.exe --screenshot`, ADR 0013).
       CI keeps the Manager's as the artefact `anvil-manager-screenshots-<sha>`, drawn from
       the folder `tools/manager/screenshots/fixture.py` lays out, one set in a narrow
-      window (`--width 820`) for the sidebar's rail, and the Anvil page's dialogs
-      (`--tab Anvil --dialog install|uninstall`). The approval prompt opens with
+      window (`--width 820`) for the sidebar's rail, and Overview's dialogs
+      (`--tab Overview --dialog install|uninstall`). The approval prompt opens with
       `--tab Plugins --select sieges --dialog approve`, the zip install dialog with
       `--dialog zip:<out>/zips/army-colors-2.1.0.zip`, a catalog plugin's download prompt (or its
       refusal of a withdrawn pin) with `--dialog download:<id>`, the write gate's refusal

@@ -132,44 +132,17 @@ Built in step 2 (§10): [ui-design-system.md](ui-design-system.md), "Shell". The
 which calls `set_window_work` and `set_taskbar_progress`. The CI screenshots are taken
 without a caption (`WS_POPUP`), so the title bar needs a screenshot from a real window.
 
-### 6.2 The shell
+### 6.2 The shell and 6.3 Overview
 
-Board `Main`; narrow in `ManagerNarrow` and `ManagerNarrowDetail`.
+Built in step 3: [ui-design-system.md](ui-design-system.md), "Shell", has the sidebar, the
+page's padding and Overview. What is left for later steps:
 
-- The sidebar: Play EU4, one state line under it ("4 plugins need a look"), then three groups
-  of entries parted by a gap and no heading: Overview, Plugins, Catalog; Crashes, Benchmark,
-  Log; About. Crashes now stands before Benchmark. An entry carries a counter when something in
-  it waits (Plugins 4, Catalog 1, Crashes 1, and Overview 1 while an update is ready).
-- The foot of the sidebar names the game and the installed Anvil: "EU4 1.37.5, Steam" and
-  "Anvil 1.28.0 · update ready". The game's "Change..." is on Overview (§6.3).
-- Play EU4 is solid. It is plain while the update card is ready, blocked or running, and its
-  label is "EU4 is running" while the game runs.
-- Below 53 font sizes the sidebar is today's rail. New below 45 font sizes: the Plugins page
-  shows one pane, the list or the detail, and the detail starts with a "‹ All plugins" button.
-- A page's padding is 20 × 24 px, 16 px in the single pane.
-
-### 6.3 Overview
-
-Board `Main` with `start-page="start"`. It replaces the Anvil page; its content moves here.
-
-1. **Headline**: the state's icon in a 48 px square, the title ("Ready to play", "Ready, with 4
-   things to look at", "EU4 is running") and one line ("Anvil 1.29.0 is installed for EU4 1.37.5
-   (Steam). 12 plugins load at the next start.").
-2. **The update card**, when there is an update (§6.4).
-3. **Three counts**: "12 plugins load", "1 changes the game", "4 need a look".
-4. **Needs a look**: one row per item with its icon, a bold title ("Trade Fix 1.3.0 was
-   withdrawn"), a weak line that says what it means and what still happens ("The Anvil team
-   pulled it: it crashes the game. It still loads until you disable it.") and one button
-   ("Review"). After "Not now" the update is the first row here.
-5. **Since last time**: the last crash ("The game crashed last time", "Yesterday at 21:14, in the
-   game itself."), a plugin update in the catalog, a newer Anvil. Each row has one button.
-6. **At the next start**: how many plugins load and how many of them are part of Anvil, which
-   change the game, which wait for approval, whether the team's list approves for the player,
-   and the steps Anvil takes first ("First, Anvil makes the approved copy of ..."). These are
-   the lines that stand above the Plugins list today. Under them: "In multiplayer every player
-   needs the same plugins that change the game." and "Open Plugins".
-7. **Installation**: Game with "Change...", Folder, Anvil, Loader, Team's list; then
-   "Repair...", "Open the folder" and, quiet and at the right, "Uninstall...".
+- Play EU4 is plain while the update card is ready, blocked or running, the foot says
+  "Anvil 1.28.0 · update ready" and Overview carries a counter while an update is ready
+  (step 4, with the card of §6.4).
+- Below 45 font sizes the Plugins page shows one pane, the list or the detail, with
+  "‹ All plugins", and a page's padding is 16 px in the single pane (step 5).
+- After "Not now" the update is the first row of "Needs a look" (step 4).
 
 ### 6.4 The Anvil update
 
