@@ -948,12 +948,15 @@ void ManagerApp::draw_page() {
 void ManagerApp::draw_notices() {
     const float before = ImGui::GetCursorPosY();
     if (snapshot_ && snapshot_->folder.error.empty() && snapshot_->folder.build.empty()) {
+        // What happens, then the core's diagnosis: the cause with the step that fixes it,
+        // and the DLLs of other programs next to eu4.exe when it names them (design §6).
         begin_banner("unknown-build", Tone::Warn);
-        wrapped(tr("eu4.exe is not a build Anvil knows (EU4 updated?): plugins that need game "
-                   "addresses are skipped, the others load."));
-        if (snapshot_->folder.gog) {
-            wrapped(i18n::text(i18n::Message("build_unknown_gog", {known_gog_version()})));
-            if (!snapshot_->folder.gog_version.empty()) weak(trf("GOG calls this version {0}.", {snapshot_->folder.gog_version}));
+        ::anvil::ui::strong_wrapped(tr("Plugins that hook the game won't load with this eu4.exe."));
+        for (const i18n::Message& part : i18n::unknown_build_parts(snapshot_->folder.unknown_build)) {
+            if (!part.empty()) wrapped(i18n::text(part));
+        }
+        if (snapshot_->folder.gog && !snapshot_->folder.gog_version.empty()) {
+            weak(trf("GOG calls this version {0}.", {snapshot_->folder.gog_version}));
         }
         end_banner(Tone::Warn);
     }

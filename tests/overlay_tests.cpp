@@ -452,9 +452,9 @@ TEST_CASE("notices: an unknown game build gives one notice that stays", "[overla
     if (n == nullptr) return;
     CHECK(n->title == "3 plugins were not loaded");
     CHECK((n->until_closed && !n->lasting && n->kind == NoticeKind::Warning));
-    CHECK(n->lines.size() == 2);
-    CHECK(n->lines[0].find("eu4.exe is not a build Anvil knows (EU4 updated?)") == 0);
-    CHECK(n->lines[1] == "anvil-game, bellows, tongs");
+    CHECK(n->lines.size() == 1);
+    CHECK(n->lines[0].find("Anvil doesn't know this eu4.exe") == 0);
+    CHECK(n->weak_lines == std::vector<std::string>{"anvil-game, bellows, tongs"});
     const Notice* rest = find(notices, "not-loaded");  // another reason keeps its own notice
     CHECK((rest != nullptr && rest->lines.size() == 1 && rest->lines[0].find("other: requires") == 0 && !rest->until_closed));
 
@@ -475,12 +475,12 @@ TEST_CASE("notices: an unknown game build gives one notice that stays", "[overla
     CHECK((chained.size() == 2 && c != nullptr));
     if (c != nullptr) {
         CHECK(c->title == "4 plugins were not loaded");
-        CHECK(c->lines[1] == "anvil-game, no-addresses, on-top, gameplay");
+        CHECK(c->weak_lines == std::vector<std::string>{"anvil-game, no-addresses, on-top, gameplay"});
     }
     const Notice* other = find(chained, "not-loaded");
     CHECK((other != nullptr && other->lines.size() == 1 && other->lines[0].find("elsewhere: ") == 0));
 
-    // On GOG the reason says what to do.
+    // The core's diagnosis is the notice's text: on GOG what to do there.
     StartFacts gog;
     gog.plugins = {row("anvil-game", "skipped", "this GOG build of the game is unknown")};
     gog.plugins[0].why = anvil::i18n::Message("build_unknown_gog", {"1.37.5.2"});
@@ -489,7 +489,34 @@ TEST_CASE("notices: an unknown game build gives one notice that stays", "[overla
     CHECK((gog_notices.size() == 1 && g != nullptr && g->title == "1 plugin was not loaded"));
     if (g != nullptr) {
         CHECK(g->lines[0].find("Anvil runs on 1.37.5.2") != std::string::npos);
-        CHECK((g->lines[0].find("GOG Galaxy") != std::string::npos && g->lines[1] == "anvil-game"));
+        CHECK((g->lines[0].find("GOG Galaxy") != std::string::npos && g->weak_lines[0] == "anvil-game"));
+    }
+
+    // Another version: the one step that switches it, in Steam.
+    StartFacts older;
+    older.plugins = {row("anvil-game", "skipped", "This is EU4 1.36.2.0, ...")};
+    older.plugins[0].why = anvil::i18n::Message("build_older", {"1.36.2.0"});
+    const std::vector<Notice> older_notices = start_notices(older);
+    const Notice* o = find(older_notices, "unknown-build");
+    CHECK((o != nullptr && o->lines.size() == 1 && o->lines[0].find("Properties > Betas, and choose None.") != std::string::npos));
+
+    // A changed eu4.exe with other programs' DLLs next to it: each sentence on its own line.
+    StartFacts dlls;
+    dlls.plugins = {row("anvil-game", "skipped", "eu4.exe was changed ..."), row("tongs", "skipped", "eu4.exe was changed ...")};
+    for (PluginRow& p : dlls.plugins) {
+        p.why = anvil::i18n::Message("build_dlls", {anvil::i18n::Message("build_modified", {}),
+                                                    anvil::i18n::Message("foreign_dlls", {"winmm.dll"})});
+    }
+    const auto dll_notices = start_notices(dlls);
+    const Notice* d = find(dll_notices, "unknown-build");
+    CHECK((dll_notices.size() == 1 && d != nullptr));
+    if (d != nullptr) {
+        CHECK(d->title == "2 plugins were not loaded");
+        CHECK(d->lines.size() == 2);
+        CHECK(d->lines[0].find("eu4.exe was changed") == 0);
+        CHECK(d->lines[0].find("Verify integrity of game files.") != std::string::npos);
+        CHECK(d->lines[1].find("Also next to eu4.exe, not from EU4 or Anvil: winmm.dll.") == 0);
+        CHECK(d->weak_lines == std::vector<std::string>{"anvil-game, tongs"});
     }
 }
 
