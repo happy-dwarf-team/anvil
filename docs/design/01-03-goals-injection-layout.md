@@ -32,8 +32,9 @@ Since ADR 0026 `version.dll` is the **loader** and holds only the steps above. A
 [the versioned install spec](../spec/versioned-install-v1.md) §4), checks the folder's `manifest.txt` (the sizes of
 its files, the SHA-256 of `anvil_core.dll`), loads that folder's `anvil_core.dll` and calls its `anvil_core_start`
 with an `anvil_loader_info` (loader ABI 1). The core then runs the `early` phase as before. When no core starts, the
-loader writes `anvil.log` itself and the game runs without Anvil. A folder without `anvil/versions` (a lab test
-copy) starts in the layout before.
+loader writes `anvil.log` itself and the game runs without Anvil. The development layout of a test copy has no
+`anvil/versions` and `anvil_core.dll` next to `version.dll` (a build's `Release` folder as it is): the loader
+starts that core in the layout before, with the standard plugins in `anvil/plugins`. The Manager never installs it.
 
 ## 3. Folder layout
 
