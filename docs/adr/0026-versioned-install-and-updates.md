@@ -51,8 +51,8 @@ How to read the evidence:
 
    ```
    <EU4>/version.dll                     the loader
-   <EU4>/anvil/versions/1.30.0/          anvil_core.dll, anvil-crash.exe, anvil.exe, the standard plugins, docs, manifest.txt
-   <EU4>/anvil/versions/current.toml     current = "1.30.0", previous = "1.29.0", pending = <start id or empty>
+   <EU4>/anvil/versions/1.30.0/          anvil_core.dll, anvil-crash.exe, the standard plugins, docs, manifest.txt
+   <EU4>/anvil/versions/current.toml     current = "1.30.0", previous = "1.29.0", pending, pending_starts
    <EU4>/anvil/plugins/                  the player's plugins and catalog plugins, as today
    <EU4>/anvil/anvil.toml, data/, crashes/   shared by every version, as today
    ```
@@ -70,14 +70,16 @@ How to read the evidence:
    Manager's foreign-proxy check (§15) still recognises it. If the check fails, or no version is usable, the loader
    writes `anvil.log`, falls back to `previous`, and otherwise starts the game without Anvil. It never stops the game.
 
-3. **The ABI between loader and core.** `anvil_loader_info` is a versioned C struct:
+3. **The ABI between loader and core.** `anvil_loader_info` is a versioned C struct (spec §4):
    - `size`;
    - `loader_abi`;
    - the loader's version;
-   - the game folder;
-   - the start id;
-   - the entry-point hook the proxy placed;
-   - a call that switches to `previous`.
+   - the game folder and the version folder;
+   - the version, whether it is still pending, and whether this start rolled back (and from which version);
+   - what the loader decided, for `anvil.log`.
+
+   The loader restores the entry point before it calls the core, and it alone decides rollbacks, so the struct
+   carries neither the hook nor a switch call.
 
    The core declares `core_min_loader_abi`. A loader older than that skips the core and falls back to `previous`;
    point 9 updates the loader before a core that needs it. The struct only grows, like the plugin API.
@@ -98,8 +100,9 @@ How to read the evidence:
    - The running game keeps its old folder mapped. The next start loads the new one.
    - A switch never happens in the middle of a session, and the game does not have to exit for it.
 7. **Rollback through the start journal.**
-   - The switch sets `pending` to empty. The first start of the new version writes its start id there.
-   - When that start reaches `menu` (`anvil-game.ready`, §10), the core clears `pending`.
+   - The switch sets `pending = true` and `pending_starts = 0`. Each start of the pending version counts one more
+     in `pending_starts` before the core loads (spec §3).
+   - When a start reaches `menu` (`anvil-game.ready`, §10), the core clears `pending`.
    - Two failed starts in a row of a pending version: the loader switches `current` back to `previous`, at the
      third start and before §10's safe start would decide anything. The overlay then shows the notice "Anvil <new>
      did not start twice; you are back on <old>", with the crash reports and "Try <new> again".
@@ -199,7 +202,7 @@ How to read the evidence:
     `versions/` with the rest; "remove everything" stays as it is.
 20. **The bridge in the release before the layout.** The release before the layout ships "Update now" in
     `notify` mode, limited to one thing. It downloads the pinned Manager of the new release (the pin's
-    `manager_url`, size and SHA-256), verifies it, and starts it with `--update <game folder>`, so the Manager shows
+    `manager.url`, size and SHA-256), verifies it, and starts it with `--update <game folder>`, so the Manager shows
     its usual plan for the player to confirm. That one jump is the last time a player is asked to run a new Manager,
     and even then they do not download it themselves.
 

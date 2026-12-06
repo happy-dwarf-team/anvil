@@ -123,17 +123,30 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
       "sha256": "…"
     },
     "min_loader_abi": 1,
-    "notes": ["One line for players.", "Another."],
+    "notes": {"en": ["One line for players.", "Another."], "de": ["Eine Zeile für Spieler."]},
     "published": "2026-12-08"
   }
 }
 ```
 
-- **Hosts.** `url` must be on `dl.happydwarf.dev/anvil/<version>/`, and `fallback_url` on
-  `github.com/happy-dwarf-team/anvil/releases/download/<tag>/`. Anything else does not validate.
-- **Sizes.** At most 256 MB.
-- **Notes.** At most 20 entries of at most 300 characters each.
-- **Unknown keys** are ignored.
+- **Stable only.** `version` is a stable release: no pre-release and no build metadata.
+- **No pin.** `"anvil": null` pins nothing: no update is offered. It is the file's state until the first release in
+  this layout.
+- **Hosts.** `url` is exactly `https://dl.happydwarf.dev/anvil/<version>/<file>`, and `fallback_url` exactly
+  `https://github.com/happy-dwarf-team/anvil/releases/download/<tag>/<file>`, with `<file>` the release asset's name
+  (`anvil-windows-x64.zip`, `AnvilManager.exe`). Anything else does not validate.
+- **Sizes.** At least 1 byte, at most 256 MB. `sha256` is 64 lower-case hex digits.
+- **Notes.** An object keyed by language code: `en` is required, the others are optional and are the codes of
+  `src/i18n/translations/` (`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `pl`). Each holds at most 20
+  entries, each one line of 1 to 300 characters with no control or line-separator character; a list may be empty.
+  A reader shows the player's language and falls back to `en`. `catalog/update.py` fills the map from
+  `plugins/anvil-overlay/whats-new.json`'s entry for the pinned version, read at the release tag (its `notes` become `en`, its
+  `translations.<code>` the other keys), so the notes are written once.
+- **Going back.** A pin may name a lower version than before (a withdrawn release). Updaters never downgrade an
+  install on their own: a lower pin only stops offering the version above it.
+- **`published`** is the release's date, `YYYY-MM-DD`.
+- **`min_loader_abi`** equals the package manifest's `core_min_loader_abi` (§2).
+- **Unknown keys** are ignored by readers; the catalog's CI refuses them, so the file stays as this section says.
 - **The signed envelope** is `catalog/anvil.signed.json`, as for the other catalog files (ADR 0021 point 1), with
   `"file": "anvil.json"`. Readers fetch it from `main` on `raw.githubusercontent.com`.
 
@@ -187,9 +200,17 @@ latest = "1.29.0"            # the pinned version seen at the last check
 staged = "1.29.0"            # switched to, effective at the next start; "" when none
 loader_waiting = ""          # a loader that could not be put in place yet
 error = ""                   # the last failure, in the log's words
-seen_notes = "1.28.0"        # the version whose "What's new" the player closed
-declined = ""                # a version the player rolled back from and did not retry
+declined = ""                # a version the player rolled back from, or kept the old one over ("Keep <old>")
+previous_before_switch = ""  # `previous` as it was before the last switch, for unswitch
 ```
+
+- **`declined`** only stops `notify` and `auto` from offering that version again. A check the player starts (the
+  Manager's card, the overlay's "Check now") still offers it, so declining never leaves the player without a way
+  forward. A newer pin clears it.
+- **"What's new" seen** is not here: the overlay keeps it in `anvil/data/anvil-overlay/whats-new-seen.json`, which only
+  the overlay writes.
+- **Writes** go through a flushed temporary file and `MoveFileExW` with `REPLACE_EXISTING | WRITE_THROUGH`, as
+  `current.toml`'s do; a reader accepts a UTF-8 BOM.
 
 ## 9. The setting
 
