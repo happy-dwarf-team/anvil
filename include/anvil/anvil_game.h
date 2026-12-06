@@ -224,8 +224,8 @@ typedef struct AnvilGameService {
 
     /* Nonzero while the game shows its in-game menu, the one Esc opens in a
      * campaign (Resume, Save, Settings, Exit to Menu): a session runs and the
-     * menu's window is shown, as of the last frame of the main loop; 0 in the
-     * front end, while its Save, Load or Settings window replaces it, while a
+     * menu's window is shown, as of the last frame of the main loop (also
+     * under its Save window, which opens over it); 0 in the front end, while a
      * frame is drawn inside a game update or a save load, and on a game build
      * without its symbol (ANVIL_GAME_SUPPORTS(service,
      * ANVIL_GAME_CAN_EVENT_IN_GAME_MENU) says 0 there). Callable from any

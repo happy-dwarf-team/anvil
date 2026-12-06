@@ -514,7 +514,7 @@ anvil_test::Sequence core_sequence(int argc, char** argv) {
         g_inside_frame = nullptr;
         CHECK(((*inside == std::vector<int>{1, 0}) && service->in_game_menu() == 1));
 
-        // Closed (Resume, or its Save window replaced it).
+        // Closed (Close or Resume).
         heard.events.clear();
         window[0xF5] = 0;
         frame(game.app, 1);
