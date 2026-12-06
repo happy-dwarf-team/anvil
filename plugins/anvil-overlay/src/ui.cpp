@@ -110,6 +110,13 @@ struct Ui {
     std::vector<anvil::ui::InstalledPlugin> installed;
     anvil::ui::WhatsNew whats_new;
     std::optional<anvil::ui::SeenVersions> whats_new_record;
+    // What whats_new was worked out from, and each whats-new.json's text by plugin
+    // id: the lines a font lacks fall back to English at the first frame drawn,
+    // when ImGui and its fonts exist (check_notes_fonts).
+    std::optional<anvil::ui::SeenVersions> whats_new_seen;
+    bool whats_new_earlier_start = false;
+    std::map<std::string, std::string, std::less<>> notes_texts;
+    bool notes_fonts_checked = false;
 
     // Approve from the team's list (ADR 0016 points 17-23, design §15): one
     // request when the game is ready and one when the player turns it on, each
@@ -518,7 +525,8 @@ bool font_draws(const std::string& text) {
 }
 
 // whats-new.json in `folder`, in the player's language; none when there is no
-// file, and a warning in anvil.log when it cannot be used.
+// file, and a warning in anvil.log when it cannot be used. The text is kept for
+// check_notes_fonts: this runs before ImGui and its fonts exist.
 std::vector<anvil::ui::ReleaseNotes> read_notes(const std::filesystem::path& folder, const std::string& plugin) {
     std::error_code ec;
     const std::filesystem::path file = folder.empty() ? folder : folder / "whats-new.json";
@@ -528,18 +536,27 @@ std::vector<anvil::ui::ReleaseNotes> read_notes(const std::filesystem::path& fol
     const std::string language = anvil::i18n::language_code(anvil::i18n::language());
     std::vector<anvil::ui::ReleaseNotes> notes = anvil::ui::parse_whats_new(text, language, error);
     if (!error.empty()) log_warning((plugin + ": whats-new.json is not used: " + error).c_str());
-    // A release in the player's language with a character the font lacks shows its English lines.
+    if (!notes.empty()) ui().notes_texts[plugin] = text;
+    return notes;
+}
+
+// A release in the player's language with a character the font lacks shows its
+// English lines; true when one did. Needs ImGui's fonts (font_draws).
+bool english_where_font_lacks(std::vector<anvil::ui::ReleaseNotes>& notes, const std::string& plugin) {
+    const Ui& u = ui();
+    const auto text = u.notes_texts.find(plugin);
+    if (text == u.notes_texts.end()) return false;
     bool fell_back = false;
     for (anvil::ui::ReleaseNotes& release : notes) {
         if (std::all_of(release.notes.begin(), release.notes.end(), font_draws)) continue;
         std::string ignored;
-        for (anvil::ui::ReleaseNotes& english : anvil::ui::parse_whats_new(text, "en", ignored)) {
+        for (anvil::ui::ReleaseNotes& english : anvil::ui::parse_whats_new(text->second, "en", ignored)) {
             if (english.version == release.version) release.notes = std::move(english.notes);
         }
         fell_back = true;
     }
     if (fell_back) log_info((plugin + ": whats-new.json has characters the font lacks; English lines shown").c_str());
-    return notes;
+    return fell_back;
 }
 
 // Once per start, with the start's notices: what changed since the player was
@@ -571,6 +588,8 @@ void build_whats_new() {
         seen_text.empty() ? std::nullopt : anvil::ui::parse_seen(seen_text);
     const bool earlier_start =
         !seen && anvil::ui::journal_has_earlier_start(read_small_file(anvil_dir / "data" / "anvil" / "start-journal.txt"));
+    u.whats_new_seen = seen;
+    u.whats_new_earlier_start = earlier_start;
     u.whats_new = anvil::ui::whats_new(seen, earlier_start, running, u.anvil_notes, u.installed);
     const anvil::ui::SeenVersions now = anvil::ui::seen_now(seen, running, u.installed);
     if (u.whats_new.empty()) {
@@ -606,6 +625,23 @@ void whats_new_at_load() {
 }
 
 namespace {
+
+// Once, at the first frame drawn after the notes were read (ImGui and its fonts
+// exist then): the lines a font lacks fall back to English, in the panel's tab
+// and in the notice.
+void check_notes_fonts() {
+    Ui& u = ui();
+    if (u.notes_fonts_checked || !u.start_built) return;
+    u.notes_fonts_checked = true;
+    bool changed = english_where_font_lacks(u.anvil_notes, "anvil-overlay");
+    for (anvil::ui::InstalledPlugin& plugin : u.installed) changed = english_where_font_lacks(plugin.releases, plugin.id) || changed;
+    if (!changed || u.whats_new.empty()) return;
+    u.whats_new = anvil::ui::whats_new(u.whats_new_seen, u.whats_new_earlier_start, running_version(), u.anvil_notes,
+                                       u.installed);
+    for (ShownNotice& n : u.start) {
+        if (n.notice.id == "whats-new") n.notice = whats_new_notice(u.whats_new);
+    }
+}
 
 // Each frame, drawn or not: Esc closes the notice, and once it is gone (closed,
 // its time ran out, notifications are off) the record is written, so it does
@@ -2348,6 +2384,7 @@ void ui_frame(IDirect3DDevice9* device) {
         u.was_visible = true;
     }
     merge_system_fonts();
+    check_notes_fonts();
     ImGui_ImplDX9_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
