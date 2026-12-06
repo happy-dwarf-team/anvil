@@ -126,6 +126,7 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
 }
 ```
 
+- **Stable only.** `version` is a stable release: no pre-release and no build metadata.
 - **No pin.** `"anvil": null` pins nothing: no update is offered. It is the file's state until the first release in
   this layout.
 - **Hosts.** `url` is exactly `https://dl.happydwarf.dev/anvil/<version>/<file>`, and `fallback_url` exactly
@@ -136,7 +137,7 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
   `src/i18n/translations/` (`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `pl`). Each holds at most 20
   entries, each one line of 1 to 300 characters with no control or line-separator character; a list may be empty.
   A reader shows the player's language and falls back to `en`. `catalog/update.py` fills the map from
-  `plugins/anvil-overlay/whats-new.json`'s entry for the pinned version (its `notes` become `en`, its
+  `plugins/anvil-overlay/whats-new.json`'s entry for the pinned version, read at the release tag (its `notes` become `en`, its
   `translations.<code>` the other keys), so the notes are written once.
 - **Going back.** A pin may name a lower version than before (a withdrawn release). Updaters never downgrade an
   install on their own: a lower pin only stops offering the version above it.
