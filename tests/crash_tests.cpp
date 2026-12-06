@@ -1507,6 +1507,56 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         }
         const auto kept = parse_journal(read_file(file));
         CHECK((kept.size() == kJournalKept && kept.back().start == "999999999-0000000000000018"));
+
+        // Two games of one anvil folder (#817): each write keeps the other
+        // start's line as the file has it now, not as it was at its own begin,
+        // and so does a helper process's record of an end.
+        fs::remove_all(dir, ignored);
+        {
+            const std::string running = current_start_id();  // a process that runs: B's begin leaves A running
+            StartJournal a, b;
+            a.begin(dir, running);
+            b.begin(dir, kGone2);
+            a.stage(StartStage::menu);         // A's begin knew no B
+            b.stage(StartStage::early_plugins);  // B's begin saw A at the loader
+            CHECK(record_end(dir, kGone2, StartEnd::outside));  // B's helper process
+            a.end(StartEnd::clean);
+            const std::string text = read_file(file);
+            CHECK(contains(text, "start " + running + " stage menu end clean safe none\n"));
+            CHECK(contains(text, "start " + std::string(kGone2) + " stage early_plugins end outside safe none\n"));
+            const auto both = parse_journal(text);
+            CHECK((both.size() == 2 && both[0].start == running));  // in the order they began
+        }
+        // Only its own line changes, whatever the others look like: CRLF, an
+        // id that its own is the start of, a last line without its end.
+        fs::remove_all(dir, ignored);
+        {
+            StartJournal c;
+            c.begin(dir, kGone1);
+            const std::string mine = kGone1, longer = std::string(kGone1) + "0";
+            const std::string head = "# header\r\nstart " + longer + " stage menu end clean safe none\r\n";
+            std::ofstream(file, std::ios::binary) << head << "start " << mine << " stage loader end running safe none\r\n"
+                                                  << "start 1-Z stage in_game end clean safe none";
+            c.stage(StartStage::menu);
+            CHECK(read_file(file) == head + "start " + mine + " stage menu end running safe none\n" +
+                                         "start 1-Z stage in_game end clean safe none");
+            // Its line gone (another start trimmed it): added at the end, on a line of its own.
+            std::ofstream(file, std::ios::binary) << head << "start 1-Z stage in_game end clean safe none";
+            c.stage(StartStage::loading);
+            CHECK(read_file(file) == head + "start 1-Z stage in_game end clean safe none\nstart " + mine +
+                                         " stage loading end running safe none\n");
+            // A reader that shares nothing holds the file past the retries: the
+            // write is skipped rather than made from begin's copy; the next one writes.
+            const std::string held_text = read_file(file);
+            const HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            CHECK(held != INVALID_HANDLE_VALUE);
+            c.stage(StartStage::in_game);
+            if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+            CHECK(read_file(file) == held_text);
+            c.end(StartEnd::clean);
+            CHECK(read_file(file) == head + "start 1-Z stage in_game end clean safe none\nstart " + mine +
+                                         " stage in_game end clean safe none\n");
+        }
         fs::remove_all(dir, ignored);
     });
 
