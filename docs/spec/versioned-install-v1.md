@@ -120,7 +120,7 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
       "sha256": "…"
     },
     "min_loader_abi": 1,
-    "notes": ["One line for players.", "Another."],
+    "notes": {"en": ["One line for players.", "Another."], "de": ["Eine Zeile für Spieler."]},
     "published": "2026-12-08"
   }
 }
@@ -132,7 +132,12 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
   `https://github.com/happy-dwarf-team/anvil/releases/download/<tag>/<file>`, with `<file>` the release asset's name
   (`anvil-windows-x64.zip`, `AnvilManager.exe`). Anything else does not validate.
 - **Sizes.** At least 1 byte, at most 256 MB. `sha256` is 64 lower-case hex digits.
-- **Notes.** At most 20 entries, each one line of 1 to 300 characters; the list may be empty.
+- **Notes.** An object keyed by language code: `en` is required, the others are optional and are the codes of
+  `src/i18n/translations/` (`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `pl`). Each holds at most 20
+  entries, each one line of 1 to 300 characters with no control or line-separator character; a list may be empty.
+  A reader shows the player's language and falls back to `en`.
+- **Going back.** A pin may name a lower version than before (a withdrawn release). Updaters never downgrade an
+  install on their own: a lower pin only stops offering the version above it.
 - **`published`** is the release's date, `YYYY-MM-DD`.
 - **`min_loader_abi`** equals the package manifest's `core_min_loader_abi` (§2).
 - **Unknown keys** are ignored by readers; the catalog's CI refuses them, so the file stays as this section says.
