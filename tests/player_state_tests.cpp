@@ -845,6 +845,14 @@ anvil_test::Sequence player_save_tests_sequence() {
                                   "# bellows: your own choices. Anvil Manager and the overlay write this file.\nanvil-format = 2\n"));
         bare.on_disk = false;
         CHECK(player_file_text(chooser(), plugin(), bare).empty());
+        // Control characters in the plugin's name, DEL (U+007F) among them,
+        // become spaces in the header comment, so the file parses back (#820).
+        Manifest named = plugin();
+        named.name = std::string("Bel\x7Flows\x01\tx");
+        const std::string headed = player_file_text(chooser(), named, s);
+        CHECK(headed.starts_with("# Bel lows  x: your own choices."));
+        const PlayerFile again = parse_player_file(chooser(), named, headed);
+        CHECK((again.read == PlayerFile::Read::Ok && again.warnings.empty() && again.selector == "mt3"));
     });
 
     co_yield "player save: what this copy of the plugin cannot use is written back (point 7)";
