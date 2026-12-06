@@ -46,6 +46,7 @@ using i18n::trn;
 using ::anvil::ui::checkbox;
 using ::anvil::ui::glyph_item;
 using ::anvil::ui::kBackground;
+using ::anvil::ui::kBodyPx;
 using ::anvil::ui::kLine;
 using ::anvil::ui::kOnEmber;
 using ::anvil::ui::kText;
