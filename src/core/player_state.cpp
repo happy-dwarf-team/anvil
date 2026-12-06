@@ -333,12 +333,12 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
     if (!s.usable) {
         // A file that is not read leaves the layers underneath it in effect
         // (ADR 0023, point 7); pins are above it (point 1) and stay, also for
-        // a plugin with a selector (#820). That holds too where the entries
-        // may be 1.28's copy of a custom set (point 12): nothing is migrated
-        // while the file cannot be read, and the next start, whose record is
-        // 1.29's, would read them as pins anyway (as the ADR's limits say of
-        // a file that parses again), so an exception would only move the
-        // change to a start where the player did nothing.
+        // a plugin with a selector (#820). While the file is not read its
+        // shape is unknown, so entries that may be 1.28's copy of a custom set
+        // (point 12) are pins too, as the next start reads them once its
+        // record is 1.29's and the file has no selector line. A 1.28 file that
+        // names a profile has them set aside once it can be read (the ADR's
+        // limits).
         s.pins = in_lists;
         return s;
     }

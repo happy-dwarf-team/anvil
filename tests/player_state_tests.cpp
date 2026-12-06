@@ -656,13 +656,19 @@ anvil_test::Sequence player_state_tests_sequence() {
         PlayerFileText locked;
         locked.unreadable = true;
         const PlayerFile unread = player_file_of(chooser(), plugin(), locked);
-        PlayerInputs locked_inputs;
         const AnvilSettings pinned = lists({"fast"}, {"big"});
-        locked_inputs.lists = &pinned;
-        locked_inputs.mods = &with_mt3;
-        const PlayerState locked_state = read_player_state(chooser(), plugin(), unread, locked_inputs);
-        CHECK((unread.read == PlayerFile::Read::Unreadable && !locked_state.usable && locked_state.pins[kFast] == std::optional<bool>(true) &&
-               locked_state.pins[kBig] == std::optional<bool>(false)));
+        for (const bool earlier_selector : {false, true}) {
+            PlayerInputs locked_inputs;
+            locked_inputs.lists = &pinned;
+            locked_inputs.mods = &with_mt3;
+            locked_inputs.earlier_selector = earlier_selector;
+            const PlayerState locked_state = read_player_state(chooser(), plugin(), unread, locked_inputs);
+            CHECK((unread.read == PlayerFile::Read::Unreadable && !locked_state.usable &&
+                   locked_state.pins[kFast] == std::optional<bool>(true) && locked_state.pins[kBig] == std::optional<bool>(false)));
+            const EffectiveChoices in_effect = effective_choices(chooser(), plugin(), locked_state, std::nullopt);
+            CHECK((in_effect.modules_on[kFast] && !in_effect.modules_on[kBig] && in_effect.profile->resolved == "custom" &&
+                   value(chooser(), in_effect, "budget_mb") == 2048));
+        }
         // A marker that is not a format.
         r = read({"", &plain(), "anvil-format = \"two\"\n", {}, {}}, no_mods);
         CHECK((r.file.read == PlayerFile::Read::Invalid && warns(r.file.warnings, "anvil-format must be 1 or 2")));
@@ -746,7 +752,7 @@ struct Folder {
     // The state as a start reads it from the files.
     PlayerState state(const SettingsFile& schema, const std::vector<PlaysetMod>& mods, bool earlier_selector = false) const {
         const AnvilSettings lists = read_anvil_settings(toml());
-        PlayerInputs locked_inputs;
+        PlayerInputs inputs;
         inputs.lists = &lists;
         inputs.earlier_selector = earlier_selector;
         inputs.mods = &mods;
