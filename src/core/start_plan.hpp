@@ -72,7 +72,7 @@ bool reads_player_layers(const Version& anvil);
 // An Anvil of this version reads approvals by the team's list (`by = "list"`)
 // and holds (`[[held]]`) in trust.toml: from 1.29, as above. An earlier one
 // refuses the whole file, so no plugin from a mod loads (ADR 0016); the
-// Manager approves from the list only where this is true.
+// Manager approves from the list and writes holds only where this is true.
 bool reads_list_approvals(const Version& anvil);
 
 // The conditions of a start that are not the player's choices.

@@ -465,7 +465,7 @@ void ManagerApp::list_step() {
         for (const ListApproved& a : run.failed) log_to_folder(ANVIL_LOG_WARNING, list_approval_line(a));
         if (!run.approved.empty() || !run.failed.empty()) refresh();
     }
-    if (!list_due_ || list_requests_.busy() || list_approving_.valid()) return;
+    if (!list_due_ || list_requests_.busy() || list_approving_.valid() || elevated_pending_.valid()) return;
     // The folder read, its processes checked: the Manager approves only while the game of the folder
     // does not run and no benchmark series is on (ADR 0013 point 6).
     const bool checked = running_checked_ != steady_clock::time_point{};
@@ -510,6 +510,9 @@ void ManagerApp::holds_step() {
     const bool checked = running_checked_ != steady_clock::time_point{};
     if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid() || list_approving_.valid()) return;
     holds_generation_ = snapshot_generation_;
+    // An Anvil before 1.29 refuses a trust.toml with [[held]], and with it every plugin from a mod; it holds
+    // nothing either. A later snapshot, after Anvil is updated, writes the holds.
+    if (!list_locked().empty()) return;
     std::error_code ec;
     if (!fs::is_directory(game_ / "anvil", ec) || !snapshot_->report->cannot_check.empty()) return;
     if (game_running(game_)) {
@@ -1360,6 +1363,8 @@ void ManagerApp::draw_approve_modal() {
         question->title = trf("Load {0} {1} anyway?", {question->prompt->name, question->prompt->version});
         question->prompt->place = mui::OriginPlace::Overrule;
         question->prompt->footer = load_anyway_footer();
+        // An Anvil before 1.29 refuses a trust.toml with [[held]] and holds nothing: the approval alone loads it.
+        if (!list_locked().empty()) overrule_why.clear();
     }
     if (!begin_dialog_captioned("###approve", question ? question->title : std::string())) return;
     if (!question) {
@@ -1477,6 +1482,10 @@ void ManagerApp::ask_load_anyway(size_t i) {
 void ManagerApp::stop_loading(size_t i) {
     const mui::PluginSnap& p = plugins_->model.plugins[i];
     if (!p.hold || p.hold->holds()) return;
+    if (const std::string locked = list_locked(); !locked.empty()) {
+        failed(tr("Nothing changed"), locked);
+        return;
+    }
     if (!may_write_now(tr("Nothing changed"))) return;
     const Overrule o{p.id, p.hold->hash, p.hold->why, false};
     const std::string line = "the player stopped loading " + p.id + " " + p.version +
@@ -1522,6 +1531,10 @@ void ManagerApp::draw_overrule_modal() {
         overrule_.reset();
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+        if (const std::string locked = list_locked(); !locked.empty()) {
+            failed(tr("Nothing changed"), locked);
+            return;
+        }
         if (!may_write_now(tr("Nothing changed"))) return;
         const Overrule o{q.id, q.hash, q.why, true};
         const std::string line = "the player chose to load " + q.id + " " + q.version +
