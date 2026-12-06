@@ -205,7 +205,7 @@ add_library(anvil_core STATIC
     src/core/catalog_seen_write.cpp
     src/core/withdrawn_kept_write.cpp)
 target_include_directories(anvil_core PUBLIC include src)
-target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver anvil_trusted anvil_versions tomlplusplus::tomlplusplus Zydis bcrypt)
+target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver anvil_trusted anvil_versions anvil_staged_plugins tomlplusplus::tomlplusplus Zydis bcrypt)
 target_compile_definitions(anvil_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     ANVIL_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -397,11 +397,18 @@ endif()
 # the switch of current.toml, update-state.toml, the swap of staged catalog
 # plugins, the `updates` setting, and the facade update.hpp over them. The
 # in-game updater and the Manager link it; it needs no part of anvil_core.
-add_library(anvil_update STATIC src/update/fetch.cpp src/update/files.cpp src/update/pin.cpp src/update/update.cpp
-    src/update/outcome.cpp src/update/setting.cpp src/update/stage.cpp src/update/staged_plugins.cpp
-    src/update/state.cpp)
+# The swap of staged catalog plugins on its own: the core links it at start
+# (spec §7) and gets no network code with it (ADR 0026 point 12).
+add_library(anvil_staged_plugins STATIC src/update/files.cpp src/update/staged_plugins.cpp)
+target_include_directories(anvil_staged_plugins PUBLIC src)
+target_link_libraries(anvil_staged_plugins PUBLIC anvil_trusted anvil_versions)
+if(MSVC)
+    target_compile_options(anvil_staged_plugins PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
+add_library(anvil_update STATIC src/update/fetch.cpp src/update/pin.cpp src/update/update.cpp
+    src/update/outcome.cpp src/update/setting.cpp src/update/stage.cpp src/update/state.cpp)
 target_include_directories(anvil_update PUBLIC src)
-target_link_libraries(anvil_update PUBLIC anvil_net anvil_trusted anvil_versions anvil_zip)
+target_link_libraries(anvil_update PUBLIC anvil_staged_plugins anvil_net anvil_trusted anvil_versions anvil_zip)
 if(MSVC)
     target_compile_options(anvil_update PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()

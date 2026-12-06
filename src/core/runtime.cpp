@@ -34,6 +34,7 @@
 #include "symbol_check.hpp"
 #include "trust.hpp"
 #include "versions.hpp"
+#include "update/staged_plugins.hpp"
 
 #include <anvil/anvil_game.h>
 #include <anvil/anvil_plugin.h>
@@ -673,6 +674,16 @@ i18n::Message set_up_game(const AnvilSettings& settings, const GameExe& exe) {
 std::filesystem::path take_plugin_inventory(const GameExe& exe, const i18n::Message& unknown_build) {
     const StartUserDir start_dir = start_user_dir(g_runtime->game_dir, GetCommandLineW());
     if (!start_dir.line.empty()) log_info(start_dir.line);
+    // Catalog plugins updated while the game ran come in now, before the
+    // inventory sees anvil/plugins (ADR 0026 point 10, spec §7).
+    {
+        const update::SwapResult swapped = update::swap_staged_plugins(g_runtime->anvil_dir);
+        for (const std::string& line : swapped.log) log_info(line);
+        for (const std::string& id : swapped.failed) {
+            log_warning("the update of plugin " + id + " waits in anvil/plugins/.staged: it could not be swapped in "
+                        "(the lines above say why); the installed copy loads");
+        }
+    }
     {
         const OriginalImageReader image(*g_runtime->changes, exe.identity.image_base);
         g_runtime->inventory = std::make_unique<PluginInventory>(

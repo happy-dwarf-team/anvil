@@ -7,6 +7,7 @@
 #include "core/plugin_inventory.hpp"
 #include "core/start_plan.hpp"
 #include "core/trust.hpp"
+#include "update/staged_plugins.hpp"
 #include "test_support.hpp"
 
 #include <windows.h>
@@ -586,3 +587,28 @@ TEST_CASE("plugin inventory: an entry DLL that is not among the hashed files is 
     fs::remove_all(dir);
 }
 
+
+TEST_CASE("plugin inventory: anvil/plugins/.staged is not a plugin; the swap at start brings its update in (ADR 0026 spec §7)", "[plugin_inventory_tests]") {
+    const fs::path dir = fresh("anvil-inventory-staged");
+    const fs::path anvil = dir / "anvil";
+    const fs::path user = dir / "user";
+    write(anvil / "plugins" / "x" / "plugin.toml", plugin_toml("x", "", "1.0.0"));
+    write(anvil / "plugins" / "x" / "x.dll", "MZ");
+    write(anvil / "plugins" / ".staged" / "x" / "plugin.toml", plugin_toml("x", "", "1.1.0"));
+    write(anvil / "plugins" / ".staged" / "x" / "x.dll", "MZ");
+
+    const PluginInventory before = take_inventory(anvil, user, GameImage{});
+    REQUIRE(before.local.size() == 1);
+    CHECK(before.local[0].folder == anvil / "plugins" / "x");
+
+    const update::SwapResult swapped = update::swap_staged_plugins(anvil);
+    CHECK(swapped.swapped == std::vector<std::string>{"x"});
+    CHECK(swapped.failed.empty());
+    const PluginInventory after = take_inventory(anvil, user, GameImage{});
+    REQUIRE(after.local.size() == 1);
+    CHECK(after.local[0].id == "x");
+    std::ifstream toml(anvil / "plugins" / "x" / "plugin.toml", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(toml)), std::istreambuf_iterator<char>());
+    CHECK(text.find("1.1.0") != std::string::npos);
+    CHECK(fs::exists(anvil / "data" / "anvil" / "replaced" / "x-1.0.0" / "plugin.toml"));
+}

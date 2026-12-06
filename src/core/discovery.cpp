@@ -122,7 +122,10 @@ std::vector<std::filesystem::path> plugin_folders(const std::filesystem::path& p
     for (auto it = std::filesystem::directory_iterator(plugins_dir, ec);
          !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
         std::error_code type_ec;
-        if (it->is_directory(type_ec)) folders.push_back(it->path());
+        if (!it->is_directory(type_ec)) continue;
+        // .staged (ADR 0026 spec §7) and any other dot folder hold no plugin of this start.
+        if (it->path().filename().wstring().starts_with(L'.')) continue;
+        folders.push_back(it->path());
     }
     std::sort(folders.begin(), folders.end());
     return folders;

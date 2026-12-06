@@ -56,7 +56,8 @@ AnvilSettings read_anvil_settings(const std::filesystem::path& file);
 bool module_enabled(const AnvilSettings& settings, const std::string& key, bool enabled_by_default);
 
 // The plugin folders of anvil/plugins in the order the loader discovers them:
-// every sub-folder, sorted by path. A missing folder gives none.
+// every sub-folder except dot folders (.staged, ADR 0026 spec §7), sorted by
+// path. A missing folder gives none.
 std::vector<std::filesystem::path> plugin_folders(const std::filesystem::path& plugins_dir);
 
 // Empty when the plugin's entry DLL is in its folder, otherwise why the
