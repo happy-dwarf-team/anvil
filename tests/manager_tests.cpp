@@ -2390,6 +2390,8 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "package: version.dll's resource names Anvil and its version",
     "install: everything is written, version.dll last, the Manager copied",
     "apply: a file the folder's crash helper process holds waits for it to end",
+    "install: a version folder that does not match its manifest stops before the loader and the switch",
+    "repair: a version that failed to start here twice is repaired, not switched to",
     "repair: what differs is written again, extra files go, anvil.toml stays",
     "repair: a standard plugin's folder that is a junction: the link goes, nothing behind it",
     "repair: a package file on disk in another case is the package's, not an extra one",
@@ -2444,6 +2446,8 @@ TEST_CASE("anvil.log: a game that ended without writing it ran without Anvil (is
 TEST_CASE("package: version.dll's resource names Anvil and its version", "[manager_tests]") { main_steps.step("package: version.dll's resource names Anvil and its version"); }
 TEST_CASE("install: everything is written, version.dll last, the Manager copied", "[manager_tests]") { main_steps.step("install: everything is written, version.dll last, the Manager copied"); }
 TEST_CASE("apply: a file the folder's crash helper process holds waits for it to end", "[manager_tests]") { main_steps.step("apply: a file the folder's crash helper process holds waits for it to end"); }
+TEST_CASE("install: a version folder that does not match its manifest stops before the loader and the switch", "[manager_tests]") { main_steps.step("install: a version folder that does not match its manifest stops before the loader and the switch"); }
+TEST_CASE("repair: a version that failed to start here twice is repaired, not switched to", "[manager_tests]") { main_steps.step("repair: a version that failed to start here twice is repaired, not switched to"); }
 TEST_CASE("repair: what differs is written again, extra files go, anvil.toml stays", "[manager_tests]") { main_steps.step("repair: what differs is written again, extra files go, anvil.toml stays"); }
 TEST_CASE("repair: a standard plugin's folder that is a junction: the link goes, nothing behind it", "[manager_tests]") { main_steps.step("repair: a standard plugin's folder that is a junction: the link goes, nothing behind it"); }
 TEST_CASE("repair: a package file on disk in another case is the package's, not an extra one", "[manager_tests]") { main_steps.step("repair: a package file on disk in another case is the package's, not an extra one"); }
