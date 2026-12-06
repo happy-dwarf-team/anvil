@@ -1,5 +1,6 @@
 # The catalog and the trusted list (ADR 0002, ADR 0016): only the maintainer merges a
-# pull request that changes catalog/trusted.json; an agent prepares it and never merges it.
+# pull request that changes catalog/trusted.json or catalog/anvil.json (the Anvil pin, ADR 0026);
+# an agent prepares it and never merges it.
 # Required code-owner review stays off while there is one maintainer, since an author cannot
 # approve their own pull request; it is turned on with a second maintainer.
 /catalog/ @s-tyda

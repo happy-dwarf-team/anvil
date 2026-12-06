@@ -1,12 +1,17 @@
 name: mirror
 
-# Copies AnvilManager.exe and SHA256SUMS.txt of a published release to the
-# download mirror on Cloudflare R2 (bucket happydwarf-dl, custom domain
-# dl.happydwarf.dev), for players who cannot reach GitHub Releases, mostly in
-# mainland China (eu4-engine-lab#91, #95):
+# Copies AnvilManager.exe, anvil-windows-x64.zip and SHA256SUMS.txt of a
+# published release to the download mirror on Cloudflare R2 (bucket
+# happydwarf-dl, custom domain dl.happydwarf.dev), for players who cannot reach
+# GitHub Releases, mostly in mainland China (eu4-engine-lab#91, #95):
 #
-#   https://dl.happydwarf.dev/anvil/<version>/AnvilManager.exe   (version without the v)
-#   https://dl.happydwarf.dev/anvil/latest/AnvilManager.exe      (only for the latest release)
+#   https://dl.happydwarf.dev/anvil/<version>/AnvilManager.exe        (version without the v)
+#   https://dl.happydwarf.dev/anvil/<version>/anvil-windows-x64.zip   (the package the updater installs)
+#   https://dl.happydwarf.dev/anvil/latest/AnvilManager.exe           (only for the latest release)
+#
+# The pin in catalog/anvil.json (ADR 0026) names the versioned paths as its
+# `url`, with the GitHub release as its `fallback_url`; the zip is not copied to
+# latest/, since nothing links it there.
 #
 # The files come from the GitHub release itself, and the job then downloads them
 # back through dl.happydwarf.dev and fails unless their SHA-256 equals the
@@ -21,9 +26,11 @@ name: mirror
 # and mirrors nothing.
 #
 # Every Monday the check job downloads AnvilManager.exe and SHA256SUMS.txt of each
-# published release, and of latest/, through dl.happydwarf.dev and compares them
-# with the GitHub release: the mirror is checked against GitHub, not against its
-# own SHA256SUMS.txt. A version that was never mirrored is passed by. A difference
+# published release, and of latest/, and anvil-windows-x64.zip of each version
+# folder, through dl.happydwarf.dev and compares them with the GitHub release: the
+# mirror is checked against GitHub, not against its own SHA256SUMS.txt. A version
+# that was never mirrored, and the zip of a version mirrored before the zip was,
+# are passed by. A difference
 # comments on the open issue labelled mirror-check, or opens one; the maintainer
 # closes it. It reads public URLs only and needs no R2 secret.
 on:
@@ -89,9 +96,12 @@ jobs:
             exit 1
           fi
           mkdir dist
-          gh release download "$TAG" --dir dist --pattern AnvilManager.exe --pattern SHA256SUMS.txt
-          # The release's own checksum file must agree with the exe it lists.
-          (cd dist && grep ' AnvilManager.exe$' SHA256SUMS.txt | sha256sum --check --strict)
+          gh release download "$TAG" --dir dist --pattern AnvilManager.exe --pattern anvil-windows-x64.zip \
+            --pattern SHA256SUMS.txt
+          # The release's own checksum file must agree with the files it lists.
+          for file in AnvilManager.exe anvil-windows-x64.zip; do
+            (cd dist && grep " ${file}\$" SHA256SUMS.txt | sha256sum --check --strict)
+          done
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
           latest="$(gh release view --json tagName --jq .tagName)"
           if [ "$latest" = "$TAG" ]; then
@@ -127,6 +137,7 @@ jobs:
             put "$1" "$2" "$3" "$versioned"
           }
           put_once AnvilManager.exe "anvil/${VERSION}/AnvilManager.exe" application/octet-stream
+          put_once anvil-windows-x64.zip "anvil/${VERSION}/anvil-windows-x64.zip" application/zip
           put_once SHA256SUMS.txt "anvil/${VERSION}/SHA256SUMS.txt" 'text/plain; charset=utf-8'
           rm -f "$RUNNER_TEMP/existing"
           if [ "$LATEST" = true ]; then
@@ -144,7 +155,9 @@ jobs:
           if [ "$LATEST" = true ]; then dirs="$dirs latest"; fi
           failed=0
           for dir in $dirs; do
-            for file in AnvilManager.exe SHA256SUMS.txt; do
+            files="AnvilManager.exe SHA256SUMS.txt"
+            if [ "$dir" = "$VERSION" ]; then files="$files anvil-windows-x64.zip"; fi
+            for file in $files; do
               url="${MIRROR}/anvil/${dir}/${file}"
               curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
                 -A 'happy-dwarf-team/anvil mirror workflow' \
@@ -213,6 +226,21 @@ jobs:
               failed=1
             else
               echo "ok anvil/${dir}/AnvilManager.exe ${got} (${tag})"
+            fi
+            # The package, in version folders only. A 404 is a version mirrored before the
+            # package was; catalog/update.py --check fails when the pinned one is missing.
+            if [ "$dir" != latest ]; then
+              want="$(grep ' anvil-windows-x64.zip$' "$work/SHA256SUMS.txt" | cut -d' ' -f1)"
+              status="$(fetch "${MIRROR}/anvil/${dir}/anvil-windows-x64.zip" "$work/mirrored-zip")"
+              got="$(sha256sum < "$work/mirrored-zip" | cut -d' ' -f1)"
+              if [ "$status" = 404 ]; then
+                echo "anvil/${dir}/anvil-windows-x64.zip: not mirrored"
+              elif [ "$status" != 200 ] || [ -z "$want" ] || [ "$got" != "$want" ]; then
+                echo "- \`anvil/${dir}/anvil-windows-x64.zip\` (HTTP ${status}) has SHA-256 \`${got}\`; the GitHub release ${tag} has \`${want}\`" >> "$report"
+                failed=1
+              else
+                echo "ok anvil/${dir}/anvil-windows-x64.zip ${got} (${tag})"
+              fi
             fi
             rm -rf "$work"
           }
