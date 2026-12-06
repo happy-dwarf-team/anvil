@@ -87,6 +87,7 @@ inline const synthetic::Values kSteamValues = {
     {"event_window.vtable", 0x1D590F8},
     {"popup_list_tail.tail", 0x80},
     {"speed_button.menu", 0x12F0},
+    {"speed_button.menu_shown", 0xF5},
     {"speed_button.game", 0x330},
     {"explore_button.game", 0x330},
     {"timed_modifier_never.never", 0x1FD149C},
