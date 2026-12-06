@@ -27,3 +27,6 @@
   block) is prepared by the agent and **never merged by it**: the maintainer merges it by hand
   after reading the source diff ([ADR 0016](docs/adr/0016-team-reviewed-plugin-list.md)
   point 8, `.github/CODEOWNERS`). Mark it ready and leave it; do not enable auto-merge on it.
+- The same holds for a pull request that changes `catalog/anvil.json` (the Anvil pin, which
+  every install with updates on follows, [ADR 0026](docs/adr/0026-versioned-install-and-updates.md)):
+  the maintainer merges it.
