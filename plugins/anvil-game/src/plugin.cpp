@@ -106,7 +106,9 @@ struct Layout {
     std::uint32_t gui_text_receiver = 0;  // gui+: the focused text field's receiver, may be null
     std::uint32_t gui_shortcut_on = 0;    // gui+: byte, the shortcut editor is on
     std::uint32_t gui_shortcut_listeners = 0;  // gui+: qword, the size of its set of listeners
-    bool restart = false;                 // false when these symbols are absent on this build
+    std::uint32_t in_game_menu = 0;        // session+: the in-game (Esc) menu's window; 0 when absent on this build
+    std::uint32_t in_game_menu_shown = 0;  // that window+: byte, shown
+    bool restart = false;                // false when these symbols are absent on this build
     std::uint32_t restart_flags = 0;      // app+: word, the exit and restart flags (0x0101 sets both)
     std::uint32_t resign = 0;             // session+: byte, the in-game session's resign flag
     sym::Types::camera_pan::Pointer camera_pan = nullptr;  // set only with anvil-game.camera registered
@@ -145,6 +147,8 @@ std::atomic<std::uint64_t> g_frame_number{0};
 // The main menu as of the last frame of the main loop, and the frames drawn
 // inside a game update or a save load that are running now.
 std::atomic<bool> g_main_menu{false};
+// The in-game (Esc) menu as of the last frame of the main loop of a session.
+std::atomic<bool> g_in_game_menu{false};
 std::atomic<int> g_nested_frames{0};
 WorkQueue g_work;
 SessionTracker g_tracker;  // main thread only
@@ -243,6 +247,22 @@ std::int64_t read_front_end_unguarded() {
     const std::uintptr_t frontend = *reinterpret_cast<const std::uintptr_t*>(root + g_layout.session);
     if (frontend == 0 || *reinterpret_cast<const std::uintptr_t*>(frontend) != g_layout.frontend_vtable) return -1;
     return *reinterpret_cast<const std::uint32_t*>(frontend + g_layout.frontend_state);
+}
+
+// The in-game menu's window, from the in-game session (verified by its vtable):
+// shown or not. No objects with destructors: the body runs under __try.
+bool read_in_game_menu() {
+    __try {
+        const std::uintptr_t root = *g_layout.root;
+        if (root == 0) return false;
+        const std::uintptr_t idler = *reinterpret_cast<const std::uintptr_t*>(root + g_layout.session);
+        if (idler == 0 || *reinterpret_cast<const std::uintptr_t*>(idler) != g_layout.session_vtable) return false;
+        const std::uintptr_t menu = *reinterpret_cast<const std::uintptr_t*>(idler + g_layout.in_game_menu);
+        return menu != 0 && *reinterpret_cast<const volatile std::uint8_t*>(menu + g_layout.in_game_menu_shown) != 0;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                  : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
 }
 
 std::int64_t read_front_end() {
@@ -487,6 +507,14 @@ void after_frame_body(std::uint8_t* app, std::uint64_t number) {
                       front_end >= 0 ? "front end state " + std::to_string(front_end) : std::string("no front end"));
         }
         publish(ANVIL_GAME_EVENT_MAIN_MENU, nullptr);
+    }
+    // The in-game menu, only in a session the tracker follows; not logged, as
+    // the player opens it often.
+    const bool in_game_menu =
+        g_layout.in_game_menu != 0 && view.running && g_tracker.active() && read_in_game_menu();
+    if (in_game_menu != g_in_game_menu.load(std::memory_order_relaxed)) {
+        g_in_game_menu.store(in_game_menu, std::memory_order_release);
+        publish(ANVIL_GAME_EVENT_IN_GAME_MENU, nullptr);
     }
     std::size_t failed = 0;
     g_work.run(&failed);
@@ -774,6 +802,11 @@ int service_main_menu() {
     return g_main_menu.load(std::memory_order_acquire) && g_nested_frames.load(std::memory_order_acquire) == 0 ? 1 : 0;
 }
 
+int service_in_game_menu() {
+    return g_in_game_menu.load(std::memory_order_acquire) && g_nested_frames.load(std::memory_order_acquire) == 0 ? 1
+                                                                                                                  : 0;
+}
+
 std::uint32_t service_out_of_sync() { return g_oos_flags.load(std::memory_order_acquire); }
 
 int service_speed(std::int32_t* out) {
@@ -1014,6 +1047,7 @@ int service_supports(std::uint32_t capability) {
     symbols.saves = g_saves_hooked;
     symbols.loads = g_loads_hooked;
     symbols.peace = g_peace_hooked;
+    symbols.in_game_menu = g_layout.in_game_menu != 0;
     return anvil_game::event_supported(symbols, capability) ? 1 : 0;
 }
 
@@ -1021,6 +1055,7 @@ constexpr AnvilGameService kService = {
     sizeof(AnvilGameService), service_ready, service_main_thread_id, service_frame_number, service_run_on_main_thread,
     service_session,          service_date,  service_main_menu,    service_out_of_sync,  service_keyboard,
     service_restart,          service_speed, service_paused,       service_user_dir,     service_supports,
+    service_in_game_menu,
 };
 
 // ---- the world service ------------------------------------------------------
@@ -3220,6 +3255,15 @@ struct AnvilGame : anvil::Plugin {
             g_layout.restart = true;
         } else {
             host.info("the restart symbols are absent on this build: restart() answers unsupported");
+        }
+        // And for the in-game menu, which the speed bar's button reads too:
+        // in_game_menu() then answers 0 and its event is not published.
+        if (host.present(sym::speed_button)) {
+            // The idler is 0x10 bytes shorter before the menu in the GOG build.
+            g_layout.in_game_menu = static_cast<std::uint32_t>(host.value(sym::speed_button, "menu"));
+            g_layout.in_game_menu_shown = static_cast<std::uint32_t>(host.value(sym::speed_button, "menu_shown"));
+        } else {
+            host.info("the in-game menu's symbol is absent on this build: in_game_menu() answers 0");
         }
 
         host.register_service(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION, kService);

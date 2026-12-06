@@ -15,8 +15,8 @@ starts vanilla.
 
 - **Anvil Manager** installs Anvil and plugins, turns them on and off, times game starts and
   copies a ready-made problem report.
-- **An in-game panel** (`Ctrl+Shift+F12`, or the Anvil badge in the main menu) with each plugin's
-  switches and settings, the log, crash reports and a restart button.
+- **An in-game panel** (`Ctrl+Shift+F12`, or the Anvil badge in the main menu and the Esc menu)
+  with each plugin's switches and settings, the log, crash reports and a restart button.
 - **Safe defaults:** a plugin that comes with a mod loads only after you approve its files, and in
   ironman and multiplayer plugins that change the game stay off unless you allow them. With
   **Approve from the team's list** on (off by default), the Manager and the game get the team's

@@ -692,6 +692,15 @@ struct AnvilOverlay : anvil::Plugin {
             } else {
                 host.info("this anvil-game does not report the main menu: no badge there");
             }
+            if (ANVIL_GAME_HAS(game, in_game_menu) && ANVIL_GAME_SUPPORTS(game, ANVIL_GAME_CAN_EVENT_IN_GAME_MENU)) {
+                s.reports_in_game_menu = true;
+                host.subscribe(ANVIL_GAME_EVENT_IN_GAME_MENU, [] {
+                    shared().in_game_menu.store(shared().game->in_game_menu() != 0, std::memory_order_release);
+                    shared().mark_dirty();
+                });
+            } else {
+                host.info("this anvil-game does not report the in-game menu: no badge there");
+            }
         } else {
             host.info("anvil-game is not loaded: notices start with the first frame, without session notices");
             s.start_ready.store(true);

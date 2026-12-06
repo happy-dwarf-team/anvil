@@ -160,10 +160,16 @@ std::vector<Notice> session_notices(const SessionFacts& facts);
 struct BadgeRect {
     float x = 0, y = 0, w = 0, h = 0;
 };
-// On the left edge, halfway down: between the game's logo at the top and the
-// menu's bottom bar at any resolution and at any interface scale the game
-// allows (game_ui_scale), however wide the badge is at any overlay scale.
-BadgeRect menu_badge_rect(float screen_height, float badge_width, float badge_height);
+// The menu the badge stands in: the game's main menu, or its in-game menu
+// (Esc in a campaign).
+enum class MenuKind { None, Main, InGame };
+// On the left edge, halfway down, in both menus: in the main menu between the
+// game's logo at the top and the menu's bottom bar, in the in-game menu clear
+// of the menu's panel in the middle and the game's interface around it, at
+// any resolution and at any interface scale the game allows (game_ui_scale),
+// however wide the badge is at any overlay scale.
+BadgeRect menu_badge_rect(MenuKind menu, float screen_width, float screen_height, float badge_width,
+                          float badge_height);
 // The tooltip's lines: the plugin counts, how many wait for this game version
 // when any do, and what a click does. `panel_key` is the key as the settings
 // show it, "" when there is none.

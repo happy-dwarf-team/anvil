@@ -472,7 +472,11 @@ std::vector<Notice> session_notices(const SessionFacts& facts) {
     return notices;
 }
 
-BadgeRect menu_badge_rect(float screen_height, float badge_width, float badge_height) {
+// Both menus take the same place: in the in-game menu, whose frame is centred,
+// the left edge halfway down is far from it (tests/overlay_tests.cpp, measured
+// in the game at 1280x720 and 3440x1440), and the player finds the badge where
+// the main menu showed it.
+BadgeRect menu_badge_rect(MenuKind, float, float screen_height, float badge_width, float badge_height) {
     constexpr float kMargin = 12.0f;
     BadgeRect r;
     r.w = badge_width;
