@@ -15,6 +15,8 @@ Supersedes:
 - in [ADR 0005](0005-release-check-in-the-game.md), the rejected option "Download and install the update from the
   game" and the rule that the check downloads nothing.
 
+The formats are in [the versioned install spec](../spec/versioned-install-v1.md).
+
 Builds on:
 - [ADR 0002](0002-manager-plugin-catalog.md), the pinned zip;
 - [ADR 0021](0021-signed-catalog-and-checked-mirror.md), the signed envelopes;
@@ -49,7 +51,7 @@ How to read the evidence:
 
    ```
    <EU4>/version.dll                     the loader
-   <EU4>/anvil/versions/1.30.0/          anvil_core.dll, anvil-crash.exe, anvil.exe, the standard plugins, docs, manifest.json
+   <EU4>/anvil/versions/1.30.0/          anvil_core.dll, anvil-crash.exe, anvil.exe, the standard plugins, docs, manifest.txt
    <EU4>/anvil/versions/current.toml     current = "1.30.0", previous = "1.29.0", pending = <start id or empty>
    <EU4>/anvil/plugins/                  the player's plugins and catalog plugins, as today
    <EU4>/anvil/anvil.toml, data/, crashes/   shared by every version, as today
@@ -58,8 +60,9 @@ How to read the evidence:
 2. **What the loader does.** The loader (`version.dll`) does five things only:
    - forwards the `version.dll` exports, as `src/proxy` does today;
    - reads `current.toml`;
-   - checks the chosen folder against its `manifest.json`: every file's size and SHA-256, through `bcrypt.dll`,
-     which the core already links;
+   - checks the chosen folder against its `manifest.txt`: every listed file is present with its size, and the
+     SHA-256 of `anvil_core.dll` matches (through `bcrypt.dll`). The full hash check runs at staging, because whoever
+     can write the version folder can write `version.dll` too;
    - loads `versions/<v>/anvil_core.dll` from that folder by full path;
    - calls the core's single export, `anvil_core_start(const anvil_loader_info*)`.
 
@@ -88,7 +91,7 @@ How to read the evidence:
 
 ### Switching versions
 
-5. **Staging side by side.** A new version is unpacked into `versions/<v>.staging/`, its manifest is verified, and
+5. **Staging side by side.** A new version is unpacked into `versions/<v>.staging/`, its manifest is verified (every file's size and SHA-256, no unlisted file), and
    the folder is renamed to `versions/<v>/`. No file of the running version is touched.
 6. **The switch is one atomic write.** The updater writes `current.toml.tmp` with `current = <new>` and
    `previous = <old>`, then replaces `current.toml` with `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
@@ -123,8 +126,8 @@ How to read the evidence:
     (`catalog/anvil.signed.json`), lists the stable release:
     - `version`;
     - `url`, under `dl.happydwarf.dev/anvil/<version>/` with the GitHub release asset as `fallback_url`;
-    - `size` and `sha256` of the update package `anvil-update-windows-x64.zip`, which is the install component and its
-      `manifest.json`;
+    - `size` and `sha256` of the release's `anvil-windows-x64.zip`, which in this layout holds `version.dll` and the
+      version folder with its `manifest.txt`, and the same for `AnvilManager.exe`;
     - `min_loader_abi`;
     - `notes`, the player-facing lines for "What's new".
 
@@ -236,7 +239,7 @@ How to read the evidence:
 
 | Step | What | Size |
 | --- | --- | --- |
-| U0 | This ADR; `catalog/anvil.json` and its CI check; the release workflow builds `anvil-update-windows-x64.zip` with `manifest.json` | S |
+| U0 | This ADR; `catalog/anvil.json` and its CI check; `manifest.txt` in the package; the mirror carries the zip too | S |
 | U1 | Loader/core split (`version.dll` + `anvil_core.dll`), `anvil_loader_info`, `versions/` layout, standard plugins in the version folder, the Manager's migration plan and `anvil check`; tried on a copy of the game (start, safe mode, a mapped-DLL rename) | L |
 | U2 | `anvil_update`; the Manager's "Update Anvil" and self-update (point 14) | M |
 | U3 | `anvil-update` plugin: `updates` setting, `notify` with Update now, "What's new" | M |
