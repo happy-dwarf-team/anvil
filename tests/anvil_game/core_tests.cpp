@@ -1109,6 +1109,7 @@ ANVIL_SEQUENCE(core_steps, core_sequence(anvil_test::argc(), anvil_test::argv())
     "anvil-game: a save loaded from the game menu ends the session and starts the next",
     "anvil-game.save and .load: the game's own save and load, told after the outer frame",
     "anvil-game: the main menu from the front end's state, not over a loading screen",
+    "anvil-game: the in-game menu from its window, only in a session and not over a loading screen",
     "anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)",
     "anvil-game: out of sync from the handler and the game-speed object",
     "anvil-game: the game's write folder from PhysFS, once it is set",
@@ -1127,6 +1128,7 @@ TEST_CASE("anvil-game: a fault while reading the session changes nothing", "[anv
 TEST_CASE("anvil-game: a save loaded from the game menu ends the session and starts the next", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: a save loaded from the game menu ends the session and starts the next"); }
 TEST_CASE("anvil-game.save and .load: the game's own save and load, told after the outer frame", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game.save and .load: the game's own save and load, told after the outer frame"); }
 TEST_CASE("anvil-game: the main menu from the front end's state, not over a loading screen", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: the main menu from the front end's state, not over a loading screen"); }
+TEST_CASE("anvil-game: the in-game menu from its window, only in a session and not over a loading screen", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: the in-game menu from its window, only in a session and not over a loading screen"); }
 TEST_CASE("anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)"); }
 TEST_CASE("anvil-game: out of sync from the handler and the game-speed object", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: out of sync from the handler and the game-speed object"); }
 TEST_CASE("anvil-game: the game's write folder from PhysFS, once it is set", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: the game's write folder from PhysFS, once it is set"); }
