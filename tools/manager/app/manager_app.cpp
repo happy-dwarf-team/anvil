@@ -1103,6 +1103,11 @@ void ManagerApp::draw_overview_tab() {
         "EU4" + (build.empty() ? std::string() : " " + build_version(build)) + " (" + (gog_ ? "GOG" : "Steam") + ")";
 
     // 1. The headline: the state's icon in a 48 px square, the title and one line.
+    // An installation that differs from this Manager's package (files, version, the
+    // Manager's copy) is one more thing to look at: its banner follows the headline.
+    const bool nothing = inst.intact() && inst.dll_version == version && inst.manager_current;
+    const bool unchecked = installed && report && !report->cannot_check.empty();
+    const size_t to_look = look.total() + (installed && !nothing ? 1 : 0);
     Tone tone = Tone::Good;
     std::string headline;
     if (running_) {
@@ -1111,17 +1116,21 @@ void ManagerApp::draw_overview_tab() {
     } else if (!installed) {
         tone = Tone::Warn;
         headline = tr("Anvil is not installed");
-    } else if (look.total() == 0) {
+    } else if (unchecked) {
+        tone = Tone::Bad;
+        headline = tr("Cannot check the plugins");
+    } else if (to_look == 0) {
         headline = tr("Ready to play");
     } else {
         tone = look.bad ? Tone::Bad : Tone::Warn;
-        headline = trn("Ready, with {0} thing to look at|Ready, with {0} things to look at", static_cast<long long>(look.total()));
+        headline = trn("Ready, with {0} thing to look at|Ready, with {0} things to look at", static_cast<long long>(to_look));
     }
     const std::string line =
-        installed ? trn("Anvil {1} is installed for {2}. {0} plugin loads at the next start.|"
-                        "Anvil {1} is installed for {2}. {0} plugins load at the next start.",
-                        static_cast<long long>(loads), {inst.dll_version, game_words})
-                  : trf("{0} starts as usual (vanilla). Install Anvil to load plugins.", {game_words});
+        unchecked   ? report->cannot_check
+        : installed ? trn("Anvil {1} is installed for {2}. {0} plugin loads at the next start.|"
+                          "Anvil {1} is installed for {2}. {0} plugins load at the next start.",
+                          static_cast<long long>(loads), {inst.dll_version, game_words})
+                    : trf("{0} starts as usual (vanilla). Install Anvil to load plugins.", {game_words});
     {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -1144,7 +1153,6 @@ void ManagerApp::draw_overview_tab() {
 
     // 2. Installing, repairing or replacing, while there is something to do; the
     // update card of §6.4 takes this place in the next step.
-    const bool nothing = inst.intact() && inst.dll_version == version && inst.manager_current;
     if (!nothing) draw_install_state();
 
     if (!settings_.asked_releases) {
@@ -1419,7 +1427,7 @@ void ManagerApp::draw_overview_tab() {
         }
     }
     ImGui::Spacing();
-    ImGui::BeginDisabled(read_only() || !nothing);
+    ImGui::BeginDisabled(read_only() || nothing);
     if (ImGui::Button(tr("Repair..."))) start_plan(false);
     ImGui::EndDisabled();
     if (nothing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("nothing to repair"));

@@ -275,8 +275,10 @@ Decided on 2026-11-14 as variant B1 of the throwaway page
 - **Overview** is the first page and has no page title: its headline is one.
   1. The headline: the state's glyph in a 48 px square of its tone, the title at the
      title's size ("Ready to play", "Ready, with 4 things to look at", "EU4 is running",
-     "Anvil is not installed") and one weak line ("Anvil 1.29.0 is installed for EU4 1.37.5
-     (Steam). 12 plugins load at the next start.").
+     "Anvil is not installed", "Cannot check the plugins") and one weak line ("Anvil 1.29.0
+     is installed for EU4 1.37.5 (Steam). 12 plugins load at the next start.", or why the
+     plugins cannot be checked). An installation that differs from this Manager's package
+     counts as one thing to look at, so "Ready to play" never stands over its banner.
   2. While this Manager's Anvil is not installed complete, the banner that installs,
      repairs or replaces it, with its solid button; then the release check's question while
      it is unanswered.

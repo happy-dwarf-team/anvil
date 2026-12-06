@@ -61,6 +61,7 @@ status = "checked"
 "Approving from it: off" = { text = "Zatwierdzanie z niej: wyłączone", status = "draft" }
 "Approving from it: on" = { text = "Zatwierdzanie z niej: włączone", status = "draft" }
 "At the next start" = { text = "Przy następnym uruchomieniu", status = "draft" }
+"Cannot check the plugins" = { text = "Nie można sprawdzić wtyczek", status = "draft" }
 "Game" = { text = "Gra", status = "draft" }
 "In multiplayer every player needs the same plugins that change the game." = { text = "W grze wieloosobowej każdy gracz potrzebuje tych samych wtyczek, które zmieniają grę.", status = "draft" }
 "Installation" = { text = "Instalacja", status = "draft" }
