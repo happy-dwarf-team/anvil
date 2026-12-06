@@ -22,6 +22,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -53,7 +54,7 @@ std::string read(const fs::path& path) {
     return s.str();
 }
 
-bool exists(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+bool on_disk(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 struct Temp {
     fs::path dir;
@@ -580,7 +581,7 @@ TEST_CASE("update: the download checks size and SHA-256, url then fallback_url",
         REQUIRE(got.ok());
         CHECK(got.file == file);
         CHECK(read(file) == bytes);
-        CHECK_FALSE(exists(part));
+        CHECK_FALSE(on_disk(part));
         REQUIRE(!seen.empty());
         CHECK(seen.back() == bytes.size());
         CHECK(net.count(artifact.fallback_url) == 0);
@@ -605,8 +606,8 @@ TEST_CASE("update: the download checks size and SHA-256, url then fallback_url",
             net.bodies[artifact.fallback_url] = body;
             const DownloadResult got = download(net.fetch(), artifact, dir, "other.zip");
             CHECK(got.error == Error::HashMismatch);
-            CHECK_FALSE(exists(dir / "other.zip"));
-            CHECK_FALSE(exists(dir / "other.zip.part"));
+            CHECK_FALSE(on_disk(dir / "other.zip"));
+            CHECK_FALSE(on_disk(dir / "other.zip.part"));
         }
         FakeNet net;
         net.bodies[artifact.url] = bytes + "x";
@@ -614,7 +615,7 @@ TEST_CASE("update: the download checks size and SHA-256, url then fallback_url",
         const DownloadResult got = download(net.fetch(), artifact, dir, "other.zip");
         CHECK(got.error == Error::DownloadFailed);
         CHECK(got.http_status == 404);
-        CHECK_FALSE(exists(dir / "other.zip.part"));
+        CHECK_FALSE(on_disk(dir / "other.zip.part"));
     }
     SECTION("offline") {
         FakeNet net;
@@ -632,7 +633,7 @@ TEST_CASE("update: the download checks size and SHA-256, url then fallback_url",
                      [&] { return pieces >= 2; });
         CHECK(got.error == Error::Cancelled);
         CHECK(pieces == 2);
-        CHECK_FALSE(exists(dir / "other.zip.part"));
+        CHECK_FALSE(on_disk(dir / "other.zip.part"));
         CHECK(net.count(artifact.fallback_url) == 0);
         const DownloadResult before = download(net.fetch(), artifact, dir, "other.zip", {}, [] { return true; });
         CHECK(before.error == Error::Cancelled);
@@ -671,8 +672,8 @@ TEST_CASE("update: a package is staged beside the running version and switched",
     const fs::path folder = versions::version_dir(temp.anvil(), "1.29.0");
     CHECK(versions::check_full(folder, "1.29.0").empty());
     CHECK(read(folder / "anvil_core.dll") == "core 1.29.0");
-    CHECK_FALSE(exists(versions::versions_dir(temp.anvil()) / "1.29.0.staging"));
-    CHECK_FALSE(exists(folder / "version.dll.next"));
+    CHECK_FALSE(on_disk(versions::versions_dir(temp.anvil()) / "1.29.0.staging"));
+    CHECK_FALSE(on_disk(folder / "version.dll.next"));
     CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
     // The old loader is retired into the version it came with; the older retired one went.
     CHECK(read(versions::version_dir(temp.anvil(), "1.28.0") / "version.dll.retired") == "loader 1.28.0");
@@ -738,8 +739,8 @@ TEST_CASE("update: each package the staging refuses", "[update][stage]") {
         CHECK(r.error == error);
         CHECK(r.message.find(names) != std::string::npos);
         // Nothing changed: no folder, no staging, the same loader and current.toml.
-        CHECK_FALSE(exists(versions::version_dir(temp.anvil(), "1.29.0")));
-        CHECK_FALSE(exists(versions::versions_dir(temp.anvil()) / "1.29.0.staging"));
+        CHECK_FALSE(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
+        CHECK_FALSE(on_disk(versions::versions_dir(temp.anvil()) / "1.29.0.staging"));
         CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
         CHECK(current_of(temp.anvil()).current == "1.28.0");
         CHECK(read_update_state(temp.anvil()).error == r.message);
@@ -882,7 +883,7 @@ TEST_CASE("update: a loader that cannot be renamed waits, and its next try", "[u
         CHECK_FALSE(r.switched);
         CHECK(r.not_switched.find("needs loader ABI 2") != std::string::npos);
         CHECK(current_of(temp.anvil()).current == "1.28.0");
-        CHECK(exists(versions::version_dir(temp.anvil(), "1.29.0")));
+        CHECK(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
         const UpdateState state = read_update_state(temp.anvil());
         CHECK(state.loader_waiting == "1.29.0");
         CHECK(state.staged.empty());
@@ -910,7 +911,7 @@ TEST_CASE("update: a loader that cannot be renamed waits, and its next try", "[u
         const StageResult r = place_waiting_loader(temp.dir, stage_options(1));
         CHECK(r.loader == LoaderStep::Waiting);
         CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
-        CHECK(exists(next));
+        CHECK(on_disk(next));
         CHECK(read_update_state(temp.anvil()).loader_waiting == "1.29.0");
     }
     SECTION("nothing waits") {
@@ -942,8 +943,8 @@ TEST_CASE("update: a cancel stops staging until the switch starts", "[update][st
         INFO(step_name(at));
         CHECK(r.error == Error::Cancelled);
         CHECK(current_of(fresh.anvil()).current == "1.28.0");
-        CHECK_FALSE(exists(versions::versions_dir(fresh.anvil()) / "1.29.0.staging"));
-        CHECK(exists(versions::version_dir(fresh.anvil(), "1.29.0")) == (at == Step::Loader || at == Step::Switch));
+        CHECK_FALSE(on_disk(versions::versions_dir(fresh.anvil()) / "1.29.0.staging"));
+        CHECK(on_disk(versions::version_dir(fresh.anvil(), "1.29.0")) == (at == Step::Loader || at == Step::Switch));
         CHECK(read(fresh.dir / "version.dll") == (at == Step::Switch ? "loader 1.29.0" : "loader 1.28.0"));
         CHECK(read_update_state(fresh.anvil()).error.empty());
     }
@@ -976,7 +977,7 @@ TEST_CASE("update: update-state.toml round trip and a damaged file", "[update][s
     state.previous_before_switch = "1.27.0";
     std::string error;
     REQUIRE(write_update_state(temp.anvil(), state, error));
-    CHECK(exists(update_state_file(temp.anvil())));
+    CHECK(on_disk(update_state_file(temp.anvil())));
     CHECK(read_update_state(temp.anvil()) == state);
     CHECK(parse_update_state(format_update_state(state)) == state);
 
@@ -1032,10 +1033,10 @@ TEST_CASE("update: staged catalog plugins are swapped in", "[update][plugins]") 
     CHECK(r.failed.empty());
     CHECK(read(plugins / "map-tools" / "map_tools.dll") == "new");
     CHECK(read(replaced / "map-tools-1.0.0" / "map_tools.dll") == "old");
-    CHECK_FALSE(exists(replaced / "map-tools-1.0.0" / "stale.txt"));
-    CHECK(exists(plugins / "fresh" / "plugin.toml"));
-    CHECK(exists(replaced / "odd-unknown" / "plugin.toml"));
-    CHECK_FALSE(exists(staged));
+    CHECK_FALSE(on_disk(replaced / "map-tools-1.0.0" / "stale.txt"));
+    CHECK(on_disk(plugins / "fresh" / "plugin.toml"));
+    CHECK(on_disk(replaced / "odd-unknown" / "plugin.toml"));
+    CHECK_FALSE(on_disk(staged));
     CHECK(r.log.size() == 5);
 }
 
@@ -1062,10 +1063,10 @@ TEST_CASE("update: a staged plugin that cannot move leaves both as they were", "
         CHECK(r.failed == std::vector<std::string>{"anvil", "Bad_Id", "busy", "held", "no-toml"});
     }
     CHECK(read(plugins / "held" / "held.dll") == "old");
-    CHECK(exists(staged / "held" / "plugin.toml"));
+    CHECK(on_disk(staged / "held" / "plugin.toml"));
     CHECK(read(plugins / "busy" / "plugin.toml") == "version = \"1.0.0\"\n");
-    CHECK(exists(staged / "busy" / "busy.dll"));
-    CHECK_FALSE(exists(replaced_plugins_dir(temp.anvil()) / "busy-1.0.0"));
+    CHECK(on_disk(staged / "busy" / "busy.dll"));
+    CHECK_FALSE(on_disk(replaced_plugins_dir(temp.anvil()) / "busy-1.0.0"));
     CHECK(swap_staged_plugins(temp.anvil()).swapped == std::vector<std::string>{"busy", "held"});
 }
 
@@ -1176,7 +1177,7 @@ TEST_CASE("update: run downloads, verifies and stages the pinned package", "[upd
                                          Step::Stage, Step::Loader, Step::Switch});
         CHECK(current_of(temp.anvil()).current == "1.29.0");
         CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
-        CHECK_FALSE(exists(update_dir(temp.anvil()) / kPackageFileName));
+        CHECK_FALSE(on_disk(update_dir(temp.anvil()) / kPackageFileName));
         const InstallState state = read_state(temp.dir);
         CHECK(state.current == "1.29.0");
         CHECK(state.previous == "1.28.0");
@@ -1212,7 +1213,7 @@ TEST_CASE("update: run downloads, verifies and stages the pinned package", "[upd
         }, cancel);
         CHECK(r.error == Error::Cancelled);
         CHECK(current_of(temp.anvil()).current == "1.28.0");
-        CHECK_FALSE(exists(versions::version_dir(temp.anvil(), "1.29.0")));
+        CHECK_FALSE(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
     }
     SECTION("a player's run installs the declined version and clears it") {
         UpdateState declined;

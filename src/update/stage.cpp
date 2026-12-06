@@ -25,7 +25,7 @@ constexpr std::string_view kPlayerTomlEntry = "anvil/anvil.toml";
 // version.dll is a few MB; anything past 64 MB is not one.
 constexpr uint64_t kMaxLoaderBytes = 64ull << 20;
 
-bool exists(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+bool on_disk(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 // Fails `r` with `error` and `message`, logged.
 void fail(StageResult& r, Error error, const std::string& message, DWORD code = 0, const fs::path& path = {}) {
@@ -107,9 +107,9 @@ LoaderStep place_loader(const fs::path& game_dir, const fs::path& next, const fs
         r.log.push_back(detail::with_code("loader: " + what, code) + "; the new loader waits for the next try");
         return LoaderStep::Waiting;
     };
-    if (exists(installed)) {
+    if (on_disk(installed)) {
         // An older retired loader goes first: renaming over it is not allowed.
-        if (exists(retired) && !DeleteFileW(retired.c_str())) {
+        if (on_disk(retired) && !DeleteFileW(retired.c_str())) {
             return waiting("cannot remove the older " + utf8(retired), GetLastError());
         }
         if (!MoveFileExW(installed.c_str(), retired.c_str(), MOVEFILE_WRITE_THROUGH)) {
@@ -185,7 +185,7 @@ fs::path retired_dir(const fs::path& anvil_dir, const std::string& fallback) {
     const std::optional<versions::CurrentFile> current = versions::read_current(versions::current_file(anvil_dir));
     for (const std::string* name : {current ? &current->current : nullptr, current ? &current->previous : nullptr}) {
         if (name == nullptr || name->empty() || *name == fallback) continue;
-        if (exists(versions::version_dir(anvil_dir, *name))) return versions::version_dir(anvil_dir, *name);
+        if (on_disk(versions::version_dir(anvil_dir, *name))) return versions::version_dir(anvil_dir, *name);
     }
     return versions::version_dir(anvil_dir, fallback);
 }
@@ -339,7 +339,7 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
     if (cancelled(options)) return stop();
     const fs::path final_dir = versions::version_dir(anvil_dir, version);
     const fs::path staging = versions::versions_dir(anvil_dir) / widen(version + versions::kStagingSuffix);
-    if (exists(final_dir)) {
+    if (on_disk(final_dir)) {
         const std::string why = verify_listed(final_dir, version);
         if (why.empty()) {
             r.kept_existing = true;
@@ -448,7 +448,7 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
 
     // 7. anvil.toml, only when missing: once it exists it is the player's.
     const fs::path toml = anvil_dir / L"anvil.toml";
-    if (player_toml != nullptr && !exists(toml)) {
+    if (player_toml != nullptr && !on_disk(toml)) {
         const std::optional<std::string> bytes = archive->read(*player_toml, error);
         if (bytes && detail::write_file(toml, *bytes) == 0) {
             r.wrote_anvil_toml = true;
@@ -481,7 +481,7 @@ StageResult place_waiting_loader(const fs::path& game_dir, const StageOptions& o
     const std::optional<std::string> manifest_text = detail::read_file(folder / versions::kManifestName, 4u << 20);
     const std::optional<versions::Manifest> manifest =
         manifest_text ? versions::parse_manifest(*manifest_text, error) : std::nullopt;
-    if (!exists(next) || !manifest) {
+    if (!on_disk(next) || !manifest) {
         fail(r, Error::FileError, "the waiting loader of " + r.version + " is gone; stage the version again", 0, next);
         record(anvil_dir, r);
         return r;
