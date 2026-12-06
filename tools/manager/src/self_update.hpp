@@ -71,17 +71,21 @@ struct Relaunch {
 // where `running_exe` is: the running copy becomes AnvilManager.old.exe
 // beside it (an older one there goes first), the new one moves in and is
 // hashed again, then started with relaunch_arguments(). A step that fails
-// puts every file back. When the folder refuses the renames, the downloaded
-// file is hashed again and started from where it is. Nothing starts when a
-// hash differs.
+// puts every file back, and `error` says where they are when it cannot.
+// When the folder refuses the renames, the downloaded file is started from
+// where it is. The file that starts is opened with FILE_SHARE_READ only from
+// its hash to CreateProcessW, so no other program can change it in between;
+// nothing starts when a hash differs. The Manager runs unelevated, and so
+// does what it starts.
 Relaunch replace_and_relaunch(const std::filesystem::path& running_exe, const std::filesystem::path& downloaded,
                               std::string_view sha256, std::string_view old_version,
                               const std::filesystem::path& game_dir, const Launch& launch);
 
-// After --updated-from: removes AnvilManager.old.exe beside `running_exe`,
-// trying again while the old Manager is still exiting, for at most `wait`.
-// True when no old copy is left.
-bool remove_old_manager(const std::filesystem::path& running_exe,
+// After --updated-from <old_version>: removes AnvilManager.old.exe beside
+// `running_exe` when its version resource says Anvil Manager <old_version>
+// (any other file of that name stays), trying again while the old Manager is
+// still exiting, for at most `wait`. True when no old copy is left.
+bool remove_old_manager(const std::filesystem::path& running_exe, std::string_view old_version,
                         std::chrono::milliseconds wait = std::chrono::milliseconds(5000));
 
 }  // namespace anvil::manager

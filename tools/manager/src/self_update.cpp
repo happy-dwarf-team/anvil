@@ -1,7 +1,10 @@
 #include "self_update.hpp"
 
+#include "core/game_build.hpp"
+#include "core/platform.hpp"
 #include "core/versions.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <thread>
 
@@ -52,10 +55,45 @@ std::wstring quoted(const std::wstring& arg) {
     return out + L"\"";
 }
 
-// Starts `exe` from where it is; the downloaded copy is hashed right before.
+// An exe opened for reading with FILE_SHARE_READ only: while it is held no
+// program can write, rename or delete it, and CreateProcessW (which reads it)
+// still can. Hashed through this handle, so what was hashed is what starts.
+class HeldFile {
+public:
+    explicit HeldFile(const fs::path& file)
+        : handle_(CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_SEQUENTIAL_SCAN, nullptr)) {}
+    ~HeldFile() {
+        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+    }
+    HeldFile(const HeldFile&) = delete;
+    HeldFile& operator=(const HeldFile&) = delete;
+
+    // The SHA-256 of the whole file as upper-case hex; "" when it cannot be read.
+    std::string sha256() const {
+        if (handle_ == INVALID_HANDLE_VALUE) return {};
+        LARGE_INTEGER size{};
+        if (!GetFileSizeEx(handle_, &size) || size.QuadPart > (512ll << 20)) return {};
+        std::vector<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
+        size_t done = 0;
+        while (done < bytes.size()) {
+            DWORD read = 0;
+            const DWORD want = static_cast<DWORD>(std::min<size_t>(bytes.size() - done, 1u << 20));
+            if (!ReadFile(handle_, bytes.data() + done, want, &read, nullptr) || read == 0) return {};
+            done += read;
+        }
+        return anvil::sha256_bytes(bytes.data(), bytes.size());
+    }
+
+private:
+    HANDLE handle_;
+};
+
+// Starts `exe` from where it is, held from its hash to its start.
 Relaunch start_downloaded(Relaunch r, const fs::path& downloaded, std::string_view sha256, const std::wstring& arguments,
                           const Launch& launch) {
-    if (!same_hex(versions::sha256_file(downloaded), sha256)) {
+    const HeldFile held(downloaded);
+    if (!same_hex(held.sha256(), sha256)) {
         r.error = "the downloaded Manager changed after its check; nothing was started";
         return r;
     }
@@ -143,29 +181,51 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
                         "); the new Manager starts from where it was downloaded");
         return start_downloaded(std::move(r), downloaded, sha256, arguments, launch);
     }
-    const auto put_back = [&](bool new_in_place) {
-        if (new_in_place) MoveFileExW(running_exe.c_str(), downloaded.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH);
-        MoveFileExW(old.c_str(), running_exe.c_str(), MOVEFILE_WRITE_THROUGH);
+    // The files as they were; "" when they are, else what is where now.
+    const auto put_back = [&](bool new_in_place) -> std::string {
+        std::string problem;
+        if (new_in_place &&
+            !MoveFileExW(running_exe.c_str(), downloaded.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH) &&
+            !DeleteFileW(running_exe.c_str())) {
+            problem = "the new Manager is still at " + utf8(running_exe) + " (error " + std::to_string(GetLastError()) + ")";
+            return problem;  // the old one cannot go back over it
+        }
+        if (!MoveFileExW(old.c_str(), running_exe.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            problem = utf8(running_exe) + " is missing; the old Manager is " + utf8(old) + " (error " +
+                      std::to_string(GetLastError()) + ")";
+        }
+        return problem;
+    };
+    const auto failed = [&](std::string error, bool new_in_place) {
+        if (const std::string problem = put_back(new_in_place); !problem.empty()) error += "; " + problem;
+        r.error = std::move(error);
+        return r;
     };
     if (!MoveFileExW(downloaded.c_str(), running_exe.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) {
         const DWORD code = GetLastError();
-        put_back(false);
+        if (const std::string problem = put_back(false); !problem.empty()) {
+            r.error = "cannot move the new Manager to " + utf8(running_exe) + " (error " + std::to_string(code) + "); " + problem;
+            r.win32 = code;
+            return r;
+        }
         r.log.push_back("cannot move the new Manager to " + utf8(running_exe) + " (error " + std::to_string(code) +
                         "); the new Manager starts from where it was downloaded");
         return start_downloaded(std::move(r), downloaded, sha256, arguments, launch);
     }
-    // Hashed again where it starts from: the download's folder is the player's to write.
-    if (!same_hex(versions::sha256_file(running_exe), sha256)) {
-        put_back(true);
-        r.error = "the new Manager changed while it was moved; nothing was started";
-        return r;
+    std::string start_error;
+    {
+        // Hashed again where it starts from, and held until it has started:
+        // the download's folder was the player's to write. The hold ends
+        // before anything is put back, since it keeps renames out too.
+        const HeldFile held(running_exe);
+        if (!same_hex(held.sha256(), sha256)) {
+            start_error = "the new Manager changed while it was moved; nothing was started";
+        } else if (const DWORD code = launch(running_exe, arguments); code != 0) {
+            r.win32 = code;
+            start_error = "cannot start the new Manager";
+        }
     }
-    if (const DWORD code = launch(running_exe, arguments); code != 0) {
-        put_back(true);
-        r.error = "cannot start the new Manager";
-        r.win32 = code;
-        return r;
-    }
+    if (!start_error.empty()) return failed(std::move(start_error), true);
     r.ok = true;
     r.in_place = true;
     r.started = running_exe;
@@ -173,8 +233,13 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
     return r;
 }
 
-bool remove_old_manager(const fs::path& running_exe, std::chrono::milliseconds wait) {
+bool remove_old_manager(const fs::path& running_exe, std::string_view old_version, std::chrono::milliseconds wait) {
     const fs::path old = running_exe.parent_path() / kOldManagerName;
+    // Only the copy this update left: an Anvil Manager of the version it updated from.
+    if (exists(old)) {
+        const std::optional<DllProduct> product = read_dll_product(old);
+        if (!product || product->name != "Anvil Manager" || product->version != old_version) return false;
+    }
     const auto until = std::chrono::steady_clock::now() + wait;
     while (true) {
         if (!exists(old) || DeleteFileW(old.c_str())) return true;
