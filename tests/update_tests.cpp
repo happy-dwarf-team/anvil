@@ -615,6 +615,7 @@ TEST_CASE("update: the download checks size and SHA-256, url then fallback_url",
         const DownloadResult got = download(net.fetch(), artifact, dir, "other.zip");
         CHECK(got.error == Error::DownloadFailed);
         CHECK(got.http_status == 404);
+        CHECK(got.log.front().find("more bytes than the pin's") != std::string::npos);
         CHECK_FALSE(on_disk(dir / "other.zip.part"));
     }
     SECTION("offline") {
@@ -1248,6 +1249,8 @@ TEST_CASE("update: run downloads, verifies and stages the pinned package", "[upd
         spec.core_min_loader_abi = 2;
         const std::string needs_loader = make_package(spec);
         net.bodies[pin_url] = pin_json("1.29.0", needs_loader);
+        const size_t abi_at = net.bodies[pin_url].find("\"min_loader_abi\": 1");
+        net.bodies[pin_url].replace(abi_at, 19, "\"min_loader_abi\": 2");
         net.bodies[artifact.url] = needs_loader;
         RunResult r;
         {

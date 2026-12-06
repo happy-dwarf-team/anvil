@@ -93,9 +93,16 @@ DownloadResult download(const Fetch& fetch, const Artifact& artifact, const fs::
         uint64_t received = 0;
         DWORD write_error = 0;
         bool stopped = false;
-        const FetchResult got = fetch(url, artifact.size, FetchKind::Download, [&](std::string_view piece) {
+        bool too_long = false;
+        // The limit is the largest pin's; the sink stops at the pinned size, so a longer
+        // body is a size mismatch, not a failed download.
+        const FetchResult got = fetch(url, kMaxArtifactBytes + 1, FetchKind::Download, [&](std::string_view piece) {
             if (cancelled && cancelled()) {
                 stopped = true;
+                return false;
+            }
+            if (piece.size() > artifact.size - received) {
+                too_long = true;
                 return false;
             }
             DWORD written = 0;
@@ -117,6 +124,9 @@ DownloadResult download(const Fetch& fetch, const Artifact& artifact, const fs::
         if (write_error != 0) {
             set_failure(attempt, file_error(write_error), detail::with_code("cannot write " + utf8(part), write_error),
                         write_error, part);
+        } else if (too_long) {
+            set_failure(attempt, Error::HashMismatch,
+                        url + ": it has more bytes than the pin's " + std::to_string(artifact.size));
         } else if (!got.ok) {
             // No answer at all (a Windows error) is being offline; anything else a failed download.
             set_failure(attempt, got.http_status == 0 && got.win32 != 0 ? Error::Offline : Error::DownloadFailed,
