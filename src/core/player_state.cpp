@@ -336,9 +336,9 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
         // a plugin with a selector (#820). While the file is not read its
         // shape is unknown, so entries that may be 1.28's copy of a custom set
         // (point 12) are pins too, as the next start reads them once its
-        // record is 1.29's and the file has no selector line. A 1.28 file that
-        // names a profile has them set aside once it can be read (the ADR's
-        // limits).
+        // record is 1.29's and the file has no selector line. Once a 1.28 file
+        // can be read they leave the pins: set aside where it names a profile,
+        // own entries under `custom` (the ADR's limits).
         s.pins = in_lists;
         return s;
     }

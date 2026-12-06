@@ -627,12 +627,14 @@ anvil_test::Sequence player_state_tests_sequence() {
 
     co_yield "player state: a file Anvil cannot use is left alone (points 7 and 12)";
     anvil_test::guarded([&] {
-        // Does not parse: nothing of the player's own applies, and nothing may rewrite it.
+        // Does not parse: nothing of the file applies, and nothing may rewrite
+        // it. The pin of anvil.toml stays, so the player's layer is not empty:
+        // Custom over Automatic's mt3 (#820).
         Read r = read({"", &chooser(), "budget_mb = = 4\n", lists({"big"}, {}), {}}, with_mt3);
         CHECK((r.file.read == PlayerFile::Read::Invalid && !r.file.usable() && !r.state.usable && !r.state.migrates));
         CHECK(warns(r.file.warnings, "the file is ignored and every setting has its default"));
-        CHECK((r.effective.profile->selected == "auto" && r.effective.profile->resolved == "mt3" && r.effective.modules_on[kBig] &&
-              !r.effective.modules_on[kFast] && r.state.dropped_pins.empty()));
+        CHECK((r.effective.profile->selected == "custom" && r.effective.profile->resolved == "custom" && r.effective.modules_on[kBig] &&
+              !r.effective.modules_on[kFast] && r.state.dropped_pins.empty() && r.effective.module_from[kBig] == ChoiceFrom::Pin));
         // A newer format: not read, with what to do.
         r = read({"", &plain(), "anvil-format = 3\nbudget_mb = 4096\n", lists({"big"}, {}), {}}, no_mods);
         CHECK((r.file.read == PlayerFile::Read::Newer && r.file.format == 3 && !r.state.usable));
