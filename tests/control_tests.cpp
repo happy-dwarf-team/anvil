@@ -637,6 +637,8 @@ TEST_CASE("control: status, plugins and the service table", "[control_tests]") {
     CHECK((svc.plugin(1, &before) == 1 && before.description == nullptr && before.authors == nullptr &&
           before.repository != nullptr && before.size == offsetof(AnvilControlPlugin, description)));
     CHECK((svc.plugin(0, &p) == 1 && std::string(p.description).empty() && std::string(p.authors).empty()));
+    // Its folder (appended in 1.29), where its whats-new.json is.
+    CHECK(std::string(p.folder) == narrow(start.plugin("anvil-overlay").plugin_dir()));
     CHECK((svc.plugin(3, &p) == 1 && std::string(p.id) == "off" && std::string(p.description).empty() &&
           std::string(p.authors).empty()));
     CHECK((svc.plugin(2, &p) == 1 && std::string(p.state) == "failed" &&

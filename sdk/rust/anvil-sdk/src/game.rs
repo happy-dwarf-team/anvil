@@ -531,6 +531,11 @@ pub const LOAD: Event<Load> = unsafe { Event::new(c"anvil-game.load") };
 /// [`CAN_EVENT_PEACE`].
 // SAFETY: anvil_game.h names the payload type, which this one reads.
 pub const PEACE: Event<Peace> = unsafe { Event::new(c"anvil-game.peace") };
+/// The in-game menu (the one Esc opens in a campaign) came up or went away
+/// (anvil-game 1.29.0); ask [`Game::in_game_menu`]. Ask [`Game::supports`]
+/// with [`CAN_EVENT_IN_GAME_MENU`].
+// SAFETY: anvil_game.h names the payload type, which this one reads.
+pub const IN_GAME_MENU: Event<()> = unsafe { Event::new(c"anvil-game.in_game_menu") };
 
 /// The `anvil-game.game` service.
 #[derive(Clone, Copy)]
@@ -634,6 +639,17 @@ impl Game {
     pub fn main_menu(&self) -> Option<bool> {
         // SAFETY: the service's function.
         function!(self.table, AnvilGameService, main_menu)
+            .ok()
+            .map(|f| unsafe { f() } != 0)
+    }
+
+    /// Whether the in-game menu (the one Esc opens in a campaign) is up
+    /// (anvil-game 1.29.0); `None` with an older one. `Some(false)` on a game
+    /// build without its symbol, where [`Game::supports`] says no to
+    /// [`CAN_EVENT_IN_GAME_MENU`].
+    pub fn in_game_menu(&self) -> Option<bool> {
+        // SAFETY: the service's function.
+        function!(self.table, AnvilGameService, in_game_menu)
             .ok()
             .map(|f| unsafe { f() } != 0)
     }
@@ -760,6 +776,8 @@ pub const CAN_EVENT_SAVE: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_SAVE;
 pub const CAN_EVENT_LOAD: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_LOAD;
 /// [`Game::supports`]: [`PEACE`] (anvil-game 1.29.0), where `anvil-game.world` is and the build declares the game's peace.
 pub const CAN_EVENT_PEACE: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_PEACE;
+/// [`Game::supports`]: [`IN_GAME_MENU`] (anvil-game 1.29.0), where the build declares the in-game menu.
+pub const CAN_EVENT_IN_GAME_MENU: u32 = crate::sys::ANVIL_GAME_CAN_EVENT_IN_GAME_MENU;
 
 /// [`Save::flags`]: an ironman save.
 pub const SAVE_IRONMAN: u32 = crate::sys::ANVIL_GAME_SAVE_IRONMAN;

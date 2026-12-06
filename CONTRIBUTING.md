@@ -492,6 +492,17 @@ cargo publish -p anvil-sdk                          # at the release tag, once a
 
 After that, the token needs `publish-update` for `anvil-sdk` too.
 
+**What's new.** The overlay tells players what changed after an update from
+`plugins/anvil-overlay/whats-new.json` (design §15), which ships in the
+package. Before the release pull request is merged, a commit on `main` adds
+the release's entry under the version that pull request names, newest first:
+the release notes for players, at most 20 lines of at most 300 characters, and
+their translations as drafts for the eight languages (`anvil_i18n_tests` checks
+that the CJK fonts have their characters; `tools/i18n/cjk-fonts.py` writes the
+fonts again when they do not). The same lines are the pin's `notes`
+(`catalog/anvil.json`, ADR 0026). A release without an entry still shows its
+notice, with a link to the release page.
+
 `version.txt` is the only place the version is written by hand. CMake, the
 `anvil.log` line and the DLL version resource all read it, and release-please
 copies it to `sdk/rust/anvil-sys/Cargo.toml` and to the `anvil-sys` dependency

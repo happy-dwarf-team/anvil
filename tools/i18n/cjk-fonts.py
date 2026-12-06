@@ -4,7 +4,8 @@ Each font is the subset of one Source Han Sans Regular face that holds the
 characters beyond the Latin font of the language's texts: its catalog
 (src/i18n/translations/<code>.toml), the plugin catalog (catalog/plugins.json,
 which the Manager's Catalog page shows) and Anvil's own plugins (their
-translations/<code>.toml and their panels' tables in src/texts.cpp).
+translations/<code>.toml, their panels' tables in src/texts.cpp and the
+lines of their whats-new.json).
 Simplified Chinese comes from the SC face, Traditional Chinese from TC,
 Japanese from the default (J) face and Korean from K. The subsets are
 Modified Versions under the SIL Open Font License, so they do not carry the
@@ -118,6 +119,16 @@ def plugin_characters(code: str) -> set[int]:
     return {ord(c) for text in texts for c in text if not latin(ord(c)) and ord(c) >= 0x20}
 
 
+def whats_new_characters(code: str) -> set[int]:
+    """The characters of the language's lines in the whats-new.json of Anvil's own plugins (anvil-overlay's
+    holds Anvil's), which the overlay's What's new notice and tab draw."""
+    texts = []
+    for file in sorted((ROOT / "plugins").glob("*/whats-new.json")):
+        for release in json.loads(file.read_text(encoding="utf-8")).get("releases", []):
+            texts += release.get("translations", {}).get(code, [])
+    return {ord(c) for text in texts for c in text if not latin(ord(c)) and ord(c) >= 0x20}
+
+
 def rename(font, region: str) -> None:
     family = f"Anvil CJK {region}"
     postscript = f"AnvilCJK{region}-Regular"
@@ -157,7 +168,8 @@ def main() -> int:
         return 1
     collection = TTCollection(str(ttc), lazy=False)
     for code, index, region, file in FONTS:
-        chars = catalog_characters(code) | plugin_catalog_characters(code) | plugin_characters(code)
+        chars = (catalog_characters(code) | plugin_catalog_characters(code) | plugin_characters(code)
+                 | whats_new_characters(code))
         font = collection.fonts[index]
         options = subset.Options()
         options.layout_features = []

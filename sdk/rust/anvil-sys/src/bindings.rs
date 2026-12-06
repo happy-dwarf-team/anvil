@@ -11,6 +11,7 @@ pub const ANVIL_GAME_EVENT_READY: &[u8; 17] = b"anvil-game.ready\0";
 pub const ANVIL_GAME_EVENT_FRAME: &[u8; 17] = b"anvil-game.frame\0";
 pub const ANVIL_GAME_EVENT_SESSION: &[u8; 19] = b"anvil-game.session\0";
 pub const ANVIL_GAME_EVENT_MAIN_MENU: &[u8; 21] = b"anvil-game.main_menu\0";
+pub const ANVIL_GAME_EVENT_IN_GAME_MENU: &[u8; 24] = b"anvil-game.in_game_menu\0";
 pub const ANVIL_GAME_SERVICE: &[u8; 16] = b"anvil-game.game\0";
 pub const ANVIL_GAME_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_GAME_RESTART_CLOSE_CAMPAIGN: u32 = 1;
@@ -31,6 +32,7 @@ pub const ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER: u32 = 12;
 pub const ANVIL_GAME_CAN_EVENT_SAVE: u32 = 13;
 pub const ANVIL_GAME_CAN_EVENT_LOAD: u32 = 14;
 pub const ANVIL_GAME_CAN_EVENT_PEACE: u32 = 15;
+pub const ANVIL_GAME_CAN_EVENT_IN_GAME_MENU: u32 = 16;
 pub const ANVIL_GAME_KEYBOARD_TEXT: u32 = 1;
 pub const ANVIL_GAME_KEYBOARD_SHORTCUT: u32 = 2;
 pub const ANVIL_GAME_OOS_DETECTED: u32 = 1;
@@ -868,10 +870,11 @@ pub struct AnvilGameService {
     pub supports: ::core::option::Option<
         unsafe extern "C" fn(capability: u32) -> core::ffi::c_int,
     >,
+    pub in_game_menu: ::core::option::Option<unsafe extern "C" fn() -> core::ffi::c_int>,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of AnvilGameService"][::core::mem::size_of::<AnvilGameService>() - 120usize];
+    ["Size of AnvilGameService"][::core::mem::size_of::<AnvilGameService>() - 128usize];
     [
         "Alignment of AnvilGameService",
     ][::core::mem::align_of::<AnvilGameService>() - 8usize];
@@ -920,6 +923,9 @@ const _: () = {
     [
         "Offset of field: AnvilGameService::supports",
     ][::core::mem::offset_of!(AnvilGameService, supports) - 112usize];
+    [
+        "Offset of field: AnvilGameService::in_game_menu",
+    ][::core::mem::offset_of!(AnvilGameService, in_game_menu) - 120usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

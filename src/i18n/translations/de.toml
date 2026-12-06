@@ -28,9 +28,13 @@ status = "draft"
 "Acting because you allowed it: {0}" = "Aktiv, weil du es erlaubt hast: {0}"
 "Add to the Start menu" = "Zum Startmenü hinzufügen"
 "Advanced ({0})" = "Erweitert ({0})"
+"All changes" = { text = "Alle Änderungen", status = "draft" }
 "An enabled mod carries it (see From mods on the Plugins page). A copy installed here would load instead." = "Ein aktivierter Mod bringt es mit (siehe Aus Mods auf der Seite Plugins). Eine hier installierte Kopie würde stattdessen geladen."
 "An enabled mod carries it too; the copy in anvil/plugins loads." = "Ein aktivierter Mod bringt es auch mit; geladen wird die Kopie in anvil/plugins."
 "An update to {0} waits for your approval; the approved {1} loads." = "Ein Update auf {0} wartet auf deine Freigabe; die freigegebene Version {1} wird geladen."
+"Anvil was updated from {0} to {1}; its changes are on the release page." = { text = "Anvil wurde von {0} auf {1} aktualisiert; die Änderungen stehen auf der Release-Seite.", status = "draft" }
+"Anvil was updated to {0}; its changes are on the release page." = { text = "Anvil wurde auf {0} aktualisiert; die Änderungen stehen auf der Release-Seite.", status = "draft" }
+"Anvil {0}" = { text = "Anvil {0}", status = "draft" }
 "Anvil" = "Anvil"
 "Anvil Manager is in the Start menu." = "Anvil Manager ist im Startmenü."
 "Anvil Manager is still reading the game folder. Try again in a moment." = "Anvil Manager liest den Spielordner noch. Versuche es gleich noch einmal."
@@ -47,7 +51,11 @@ status = "draft"
 "Anvil knows this game version, but these plugins do not support it yet. Look for an update of each." = "Anvil kennt diese Spielversion, aber diese Plugins unterstützen sie noch nicht. Suche nach einem Update für jedes davon."
 "Anvil never revokes a plugin by itself." = "Anvil widerruft nie von sich aus ein Plugin."
 "Anvil doesn't load it." = "Anvil lädt es nicht."
+"New" = { text = "Neu", status = "draft" }
+"No notes for this version." = { text = "Keine Hinweise zu dieser Version.", status = "draft" }
 "To load it anyway, use Anvil Manager." = "Um es trotzdem zu laden, nutze den Anvil Manager."
+"What's new in Anvil {0}" = { text = "Neu in Anvil {0}", status = "draft" }
+"What's new" = { text = "Neuigkeiten", status = "draft" }
 "{0} didn't load: the Anvil team's list marks this version as harmful." = "{0} wurde nicht geladen: Die Liste des Anvil-Teams markiert diese Version als schädlich."
 "{0} is known to be harmful. Anvil stops loading it at the next start." = "{0} ist als schädlich bekannt. Anvil lädt es ab dem nächsten Start nicht mehr."
 "Anvil stopped loading it. It can't undo what the plugin did while it ran." = "Anvil lädt es nicht mehr. Was das Plugin getan hat, während es lief, kann Anvil nicht rückgängig machen."
@@ -481,6 +489,8 @@ status = "draft"
 "The game restarts." = "Das Spiel startet neu."
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "Das installierte Anvil ist neuer: Mit der Installation dieses würdest du auf {0} zurückgehen. Verwende stattdessen den Manager der neueren Version."
 "The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "Die letzten {0} Starts sind fehlgeschlagen, daher lädt dieser Start nur die Standard-Plugins von Anvil. Der nächste Start lädt wieder alle Plugins."
+"{0} more change in the panel|{0} more changes in the panel" = { text = "{0} weitere Änderung im Panel|{0} weitere Änderungen im Panel", status = "draft" }
+"{0} more plugin was updated|{0} more plugins were updated" = { text = "{0} weiteres Plugin wurde aktualisiert|{0} weitere Plugins wurden aktualisiert", status = "draft" }
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "{0} Plugin nach fehlgeschlagenen Starts ausgelassen|{0} Plugins nach fehlgeschlagenen Starts ausgelassen"
 "The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "Die letzten {0} Starts sind fehlgeschlagen und ein Absturz lag in diesen Plugins, daher lässt dieser Start nur sie aus. Die anderen Plugins werden geladen, und der nächste Start lädt wieder alle Plugins."
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "Die Liste von GitHub hat Anvils Signaturprüfung nicht bestanden und wurde daher nicht verwendet."
@@ -887,6 +897,7 @@ status = "draft"
 "{0} plugin that changes the game acts in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "{0} Plugin, das das Spiel verändert, ist in dieser Ironman-Partie aktiv, weil du es erlaubt hast. Errungenschaften bleiben aktiviert, aber solche Plugins können gegen Paradox' Regeln dafür verstoßen."
 "{0} plugin waits for this game version" = "{0} Plugin unterstützt diese Spielversion noch nicht"
 "{0} plugin was not loaded" = "{0} Plugin wurde nicht geladen"
+"{0} plugin was updated|{0} plugins were updated" = { text = "{0} Plugin wurde aktualisiert|{0} Plugins wurden aktualisiert", status = "draft" }
 "{0} plugins that change the game act in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "{0} Plugins, die das Spiel verändern, sind in dieser Ironman-Partie aktiv, weil du es erlaubt hast. Errungenschaften bleiben aktiviert, aber solche Plugins können gegen Paradox' Regeln dafür verstoßen."
 "{0} plugins wait for this game version" = "{0} Plugins unterstützen diese Spielversion noch nicht"
 "{0} plugins were not loaded" = "{0} Plugins wurden nicht geladen"
