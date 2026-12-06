@@ -43,6 +43,15 @@ std::vector<std::string> lines_of(const Json* array) {
 
 std::optional<Version> version_of(std::string_view text) { return text.empty() ? std::nullopt : Version::parse(text); }
 
+// A change worth telling: another version, and not an older one than the one told. A
+// rollback (ADR 0026, or a player putting an older build back) is no news; a version that
+// does not parse counts as changed.
+bool moved_on(std::string_view told, std::string_view running) {
+    if (told == running) return false;
+    const std::optional<Version> was = version_of(told), now = version_of(running);
+    return !(was && now && *now < *was);
+}
+
 }  // namespace
 
 std::vector<ReleaseNotes> parse_whats_new(std::string_view text, std::string_view language, std::string& error) {
@@ -128,7 +137,7 @@ std::string seen_text(const SeenVersions& seen) {
 WhatsNew whats_new(const std::optional<SeenVersions>& seen, bool earlier_start, std::string_view anvil_version,
                    const std::vector<ReleaseNotes>& anvil_releases, const std::vector<InstalledPlugin>& installed) {
     WhatsNew change;
-    if (seen ? seen->anvil != anvil_version : earlier_start) {
+    if (seen ? moved_on(seen->anvil, anvil_version) : earlier_start) {
         change.anvil_from = seen ? seen->anvil : "";
         change.anvil_to = anvil_version;
         change.anvil_notes = notes_between(anvil_releases, change.anvil_from, anvil_version);
@@ -136,7 +145,7 @@ WhatsNew whats_new(const std::optional<SeenVersions>& seen, bool earlier_start, 
     if (!seen) return change;
     for (const InstalledPlugin& plugin : installed) {
         const auto was = seen->plugins.find(plugin.id);
-        if (was == seen->plugins.end() || was->second == plugin.version || plugin.version.empty()) continue;
+        if (was == seen->plugins.end() || plugin.version.empty() || !moved_on(was->second, plugin.version)) continue;
         change.plugins.push_back(
             {plugin.id, plugin.name, was->second, plugin.version, notes_between(plugin.releases, was->second, plugin.version)});
     }

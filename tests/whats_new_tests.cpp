@@ -115,6 +115,20 @@ TEST_CASE("whats_new: Anvil and the plugins that changed since the record", "[ui
     CHECK(plugin_only.plugins.size() == 1);
 }
 
+TEST_CASE("whats_new: going back to an older version is no news, and the record follows it", "[ui_model_tests]") {
+    const std::vector<ReleaseNotes> r = releases();
+    const SeenVersions seen{"1.31.0", {{"bellows", "3.0.0"}}};
+    const std::vector<InstalledPlugin> plugins = {installed("bellows", "2.2.0")};
+    CHECK(whats_new(seen, false, "1.30.0", r, plugins).empty());
+    const SeenVersions after = seen_now(seen, "1.30.0", plugins);
+    CHECK(after.anvil == "1.30.0");
+    CHECK(after.plugins.at("bellows") == "2.2.0");
+    // Forward again from there is news again.
+    CHECK(whats_new(after, false, "1.31.0", r, plugins).anvil_to == "1.31.0");
+    // A version that does not parse counts as changed.
+    CHECK(whats_new(SeenVersions{"dev", {}}, false, "1.30.0", r, plugins).anvil_to == "1.30.0");
+}
+
 TEST_CASE("whats_new: without a record, an update from an unknown version, or a new install", "[ui_model_tests]") {
     const std::vector<ReleaseNotes> r = releases();
     const std::vector<InstalledPlugin> plugins = {installed("bellows", "3.0.0")};

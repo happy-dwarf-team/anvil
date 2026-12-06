@@ -86,7 +86,8 @@ struct WhatsNew {
 // known when `earlier_start` says Anvil ran in this folder before, and it is a
 // new install, with nothing to tell, when not. A plugin changed when its
 // version differs from the one recorded; a plugin the record does not have is
-// new, not changed.
+// new, not changed. Going back to an older version (a rollback) is never a
+// change; a version that does not parse is.
 WhatsNew whats_new(const std::optional<SeenVersions>& seen, bool earlier_start, std::string_view anvil_version,
                    const std::vector<ReleaseNotes>& anvil_releases, const std::vector<InstalledPlugin>& installed);
 
