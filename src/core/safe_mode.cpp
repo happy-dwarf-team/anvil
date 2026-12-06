@@ -408,19 +408,39 @@ void StartJournal::end(StartEnd end) {
     ReleaseSRWLockExclusive(&lock_);
 }
 
-std::optional<std::string_view> StartJournal::read_now() {
-    const HANDLE in = CreateFileW(file_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (in == INVALID_HANDLE_VALUE) return std::nullopt;
+StartJournal::Reread StartJournal::read_now(std::string_view& out) {
+    // A reader that shares nothing (a virus scanner) holds the file for a
+    // moment: tried again for up to 250 ms, as the replace below is.
+    const ULONGLONG until = GetTickCount64() + 250;
+    HANDLE in = INVALID_HANDLE_VALUE;
+    for (;;) {
+        in = CreateFileW(file_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (in != INVALID_HANDLE_VALUE) break;
+        const DWORD code = GetLastError();
+        if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return Reread::none;
+        if ((code == ERROR_SHARING_VIOLATION || code == ERROR_ACCESS_DENIED) && GetTickCount64() < until) {
+            Sleep(1);
+            continue;
+        }
+        return Reread::failed;
+    }
     LARGE_INTEGER size{};
+    if (!GetFileSizeEx(in, &size) || size.QuadPart < 0) {
+        CloseHandle(in);
+        return Reread::failed;
+    }
+    if (static_cast<unsigned long long>(size.QuadPart) > read_.size()) {
+        CloseHandle(in);
+        return Reread::none;  // no journal this Anvil wrote: begin's copy replaces it, as begin did
+    }
     DWORD got = 0;
-    const bool ok = GetFileSizeEx(in, &size) && size.QuadPart >= 0 &&
-                    static_cast<unsigned long long>(size.QuadPart) <= read_.size() &&
-                    ReadFile(in, read_.data(), static_cast<DWORD>(size.QuadPart), &got, nullptr) &&
+    const bool ok = ReadFile(in, read_.data(), static_cast<DWORD>(size.QuadPart), &got, nullptr) &&
                     got == static_cast<DWORD>(size.QuadPart);
     CloseHandle(in);
-    if (!ok) return std::nullopt;
-    return std::string_view(read_.data(), got);
+    if (!ok) return Reread::failed;
+    out = std::string_view(read_.data(), got);
+    return Reread::ok;
 }
 
 // Win32 only and no allocation: it runs at exit too, so it writes its
@@ -432,10 +452,20 @@ void StartJournal::write(bool reread) {
     // changed the other lines since begin: they are taken as the file has
     // them now, under the journal's lock, and only this start's line is
     // replaced (or added at the end). Without the file, as begin left them.
+    // The lock may be held by another game's begin, which reads crash
+    // reports under it: this write then waits for it (2 s at most).
     JournalLock lock(lock_name_);
     std::string_view others = before_;
     if (reread) {
-        if (const auto now = read_now()) others = *now;
+        std::string_view now;
+        switch (read_now(now)) {
+        case Reread::ok: others = now; break;
+        case Reread::none: break;
+        case Reread::failed:
+            // begin's copy would undo the other lines; this entry's next
+            // write, or its helper process, records it instead.
+            return;
+        }
     }
     const std::string_view id = std::string_view(entry_.start).substr(0, 64);  // as journal_line writes it
     size_t at = others.size(), after = others.size();

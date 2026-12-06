@@ -192,11 +192,13 @@ private:
     // Writes this start's line under the journal's lock. `reread`: the other
     // lines as the file has them now (another game's start or an earlier
     // start's helper process may have written them since begin); otherwise,
-    // and when the file cannot be read, as begin left them.
+    // and when there is no file, as begin left them.
     void write(bool reread);
-    // The journal file's bytes, in read_; none when it cannot be read or is
-    // larger than read_.
-    std::optional<std::string_view> read_now();
+    // The journal file's bytes now, in read_ (ok); none when there is no file
+    // or it is larger than read_ (begin's copy stands in); failed when it
+    // exists and stays unreadable for 250 ms (the write is skipped).
+    enum class Reread { ok, none, failed };
+    Reread read_now(std::string_view& out);
     static constexpr size_t kReadMax = 64 * 1024;  // as load_journal reads it
     std::wstring file_;
     std::wstring temporary_;
