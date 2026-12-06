@@ -33,6 +33,7 @@
 #include "settings.hpp"
 #include "symbol_check.hpp"
 #include "trust.hpp"
+#include "versions.hpp"
 
 #include <anvil/anvil_game.h>
 #include <anvil/anvil_plugin.h>
@@ -49,7 +50,7 @@
 #include <string>
 #include <vector>
 
-extern "C" IMAGE_DOS_HEADER __ImageBase;  // version.dll
+extern "C" IMAGE_DOS_HEADER __ImageBase;  // anvil_core.dll (version.dll before ADR 0026)
 
 namespace anvil {
 namespace {
@@ -57,6 +58,7 @@ namespace {
 struct Runtime {
     std::filesystem::path game_dir;
     std::filesystem::path anvil_dir;
+    StartVersion version;  // the version folder (ADR 0026); empty version_dir: the older layout
     std::filesystem::path exe_path;
     std::string exe_name;  // e.g. eu4.exe, for crash reports
     std::string last_start;  // data/anvil/last-start.toml as this start wrote it; "" when it could not
@@ -284,6 +286,11 @@ void on_game_ready(const char*, const void*, void*) {
     if (crash::reported()) log_warning("the game is ready after a crash report; this start counts as failed for safe mode");
     at_stage(StartStage::menu);
     crash::set_game_ready();
+    // A new version reached the main menu: it is no longer pending (ADR 0026).
+    if (!g_runtime->version.version_dir.empty()) {
+        const std::string error = versions::mark_reached_menu(g_runtime->anvil_dir, g_runtime->version.version);
+        if (!error.empty()) log_warning("anvil/versions/current.toml: " + error);
+    }
     std::string by;
     if (!crash::check_filter(by)) {
         log_warning("the unhandled-exception filter was replaced by " + by +
@@ -407,7 +414,7 @@ void WINAPI exit_process(UINT code) {
 // runtime starts (the start-up budget of design §17 counts from here). The
 // same moment on the system clock and the tick counters, for the start-up
 // benchmark's record and labels (docs/spec/benchmark-v1.md §6).
-void begin_runtime(const std::filesystem::path& game_dir) {
+void begin_runtime(const std::filesystem::path& game_dir, const StartVersion& version) {
     auto runtime = std::make_unique<Runtime>();
     QueryPerformanceFrequency(&runtime->frequency);
     QueryPerformanceCounter(&runtime->start);
@@ -418,7 +425,36 @@ void begin_runtime(const std::filesystem::path& game_dir) {
     runtime->entry_tick = GetTickCount();
     runtime->game_dir = game_dir;
     runtime->anvil_dir = game_dir / "anvil";
+    runtime->version = version;
     g_runtime = runtime.release();  // lives for the process
+}
+
+// Where the standard plugins of this start are: the version folder's
+// plugins/ (ADR 0026), or empty in the layout before it, where they are in
+// anvil/plugins with the player's.
+std::filesystem::path standard_plugins_dir() {
+    return g_runtime->version.version_dir.empty() ? std::filesystem::path() : g_runtime->version.version_dir / "plugins";
+}
+
+// The version folder and what the loader decided, in anvil.log.
+void log_version_folder() {
+    const StartVersion& v = g_runtime->version;
+    if (v.version_dir.empty()) return;
+    size_t start = 0;
+    while (start < v.loader_log.size()) {
+        const size_t end = v.loader_log.find('\n', start);
+        const std::string line = v.loader_log.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (!line.empty()) log_info("loader: " + line);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    log_info("version folder: anvil/versions/" + v.version + (v.pending ? " (new: pending until the main menu)" : ""));
+    if (v.version != kAnvilVersion) {
+        log_warning("the version folder is named " + v.version + " but holds Anvil " + kAnvilVersion);
+    }
+    if (v.rolled_back) {
+        log_warning("Anvil " + v.rolled_back_from + " did not reach the main menu in two starts; back on " + v.version);
+    }
 }
 
 // anvil.toml as this start applies it, its warnings logged before the level
@@ -570,7 +606,8 @@ std::vector<std::string> install_crash_capture(const GameExe& exe, const Journal
     capture.unfinished_starts = start.record.unfinished;
     capture.safe_mode = start.record.safe_mode;
     capture.start_id = start.id;
-    capture.helper = g_runtime->anvil_dir / "anvil-crash.exe";
+    capture.helper = (g_runtime->version.version_dir.empty() ? g_runtime->anvil_dir : g_runtime->version.version_dir) /
+                     "anvil-crash.exe";
     capture.anvil_dir = g_runtime->anvil_dir;
     if (std::string error; !crash::install(capture, error)) log_warning("crash capture: " + error);
     if (const ULONG guarantee = crash::thread_guarantee(); guarantee != 0) {
@@ -629,13 +666,19 @@ std::filesystem::path take_plugin_inventory(const GameExe& exe, const i18n::Mess
     if (!start_dir.line.empty()) log_info(start_dir.line);
     {
         const OriginalImageReader image(*g_runtime->changes, exe.identity.image_base);
-        g_runtime->inventory = std::make_unique<PluginInventory>(take_inventory(
-            g_runtime->anvil_dir, start_dir.dir, game_image(image, g_runtime->game.build_id, unknown_build)));
+        g_runtime->inventory = std::make_unique<PluginInventory>(
+            take_inventory(g_runtime->anvil_dir, start_dir.dir, game_image(image, g_runtime->game.build_id, unknown_build),
+                           standard_plugins_dir()));
     }
     const PluginInventory& inventory = *g_runtime->inventory;
     log_info("discovered " + std::to_string(inventory.local.size()) + " plugin folder(s) in " +
              narrow(inventory.plugins_dir.wstring()));
     for (const auto& w : inventory.mod_warnings) log_warning(w);
+    for (const auto& old : inventory.old_standard) {
+        log_warning("anvil/plugins/" + narrow(old.filename().wstring()) +
+                    " is a standard plugin left from before the version folders (ADR 0026); the version folder's copy "
+                    "loads and this one is ignored (Anvil Manager's repair removes it)");
+    }
     return start_dir.dir;
 }
 
@@ -829,7 +872,10 @@ void register_core_services(const ControlStart& start) {
     sources.game_build = g_runtime->game.build_id;
     sources.plugins = g_runtime->plugins.get();
     // Only the overlay Anvil ships writes (design §15, "Who writes").
-    if (g_runtime->plugins) sources.overlay = shipped_overlay(*g_runtime->plugins, g_runtime->anvil_dir / "plugins");
+    if (g_runtime->plugins) {
+        const std::filesystem::path standard = standard_plugins_dir();
+        sources.overlay = shipped_overlay(*g_runtime->plugins, standard.empty() ? g_runtime->anvil_dir / "plugins" : standard);
+    }
     sources.policy = g_runtime->policy.get();
     sources.disabled = plan.lists.disabled_plugins;
     sources.allow_ironman = plan.lists.allow_ironman;
@@ -912,11 +958,12 @@ void load_plugins() {
 // A start (design §10): each step in order. One that returns nothing ends the
 // start there with its line in the log, and no plugin loads. Before the log
 // opens, a game folder without anvil/ makes this a pure proxy: no files.
-void startup_impl(const std::filesystem::path& game_dir) {
-    begin_runtime(game_dir);
+void startup_impl(const std::filesystem::path& game_dir, const StartVersion& version) {
+    begin_runtime(game_dir, version);
     if (!std::filesystem::is_directory(g_runtime->anvil_dir)) return;
     Log::instance().open(g_runtime->anvil_dir / "anvil.log");
     log_info(std::string("Anvil ") + kAnvilVersion + " (plugin API " + std::to_string(kManifestApi) + ")");
+    log_version_folder();
 
     const std::optional<AnvilSettings> settings = read_start_settings();
     if (!settings) return;
@@ -990,9 +1037,9 @@ void shutdown() {
     }
 }
 
-void startup(const std::filesystem::path& game_dir) {
+void startup(const std::filesystem::path& game_dir, const StartVersion& version) {
     try {
-        startup_impl(game_dir);
+        startup_impl(game_dir, version);
     } catch (const std::exception& e) {
         log_error(std::string("startup aborted: ") + e.what());
     } catch (...) {

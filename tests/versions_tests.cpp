@@ -1,0 +1,210 @@
+// The versioned install (ADR 0026, docs/spec/versioned-install-v1.md):
+// current.toml, manifest.txt, the loader's choice of version and its rollback.
+#include "core/versions.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <windows.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace {
+
+using namespace anvil::versions;
+namespace fs = std::filesystem;
+
+void write(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+struct Temp {
+    fs::path dir;
+    Temp() {
+        dir = fs::temp_directory_path() / ("anvil_versions_tests_" + std::to_string(GetCurrentProcessId()) + "_" +
+                                           std::to_string(GetTickCount64()));
+        fs::create_directories(dir);
+    }
+    ~Temp() {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+};
+
+// A version folder with a core and a plugin, and its manifest.
+fs::path make_version(const fs::path& anvil, const std::string& v) {
+    const fs::path folder = version_dir(anvil, v);
+    write(folder / "anvil_core.dll", "core " + v);
+    write(folder / "plugins" / "anvil-game" / "plugin.toml", "id = \"anvil-game\"\n");
+    std::string error;
+    const auto m = manifest_of_folder(folder, v, error);
+    REQUIRE(m);
+    write(folder / "manifest.txt", format_manifest(*m));
+    return folder;
+}
+
+const auto always = [](const std::string&) { return std::string(); };
+
+}  // namespace
+
+TEST_CASE("versions: names and order", "[versions]") {
+    CHECK(valid_version_name("1.29.0"));
+    CHECK(valid_version_name("1.29.0-rc.1"));
+    CHECK(valid_version_name("1.29.0+build.5"));
+    CHECK_FALSE(valid_version_name(""));
+    CHECK_FALSE(valid_version_name("1.29"));
+    CHECK_FALSE(valid_version_name("1.29.0.staging"));
+    CHECK_FALSE(valid_version_name("../1.0.0"));
+    CHECK_FALSE(valid_version_name("1.0.0/x"));
+    CHECK_FALSE(valid_version_name("01.0.0"));
+    CHECK(compare_versions("1.29.0", "1.28.9") > 0);
+    CHECK(compare_versions("1.29.0-rc.1", "1.29.0") < 0);
+    CHECK(compare_versions("1.29.0-rc.2", "1.29.0-rc.10") < 0);
+    CHECK(compare_versions("1.10.0", "1.9.0") > 0);
+    CHECK(compare_versions("1.29.0", "1.29.0") == 0);
+}
+
+TEST_CASE("versions: current.toml reads what it writes and refuses the rest", "[versions]") {
+    CurrentFile f{"1.29.0", "1.28.0", true, 1, ""};
+    const auto back = parse_current(format_current(f));
+    REQUIRE(back);
+    CHECK(back->current == "1.29.0");
+    CHECK(back->previous == "1.28.0");
+    CHECK(back->pending);
+    CHECK(back->pending_starts == 1);
+    CHECK(parse_current("schema = 1\ncurrent = \"1.0.0\" # a comment\r\npending = false\n"));
+    CHECK_FALSE(parse_current("current = \"1.0.0\"\n"));                    // no schema
+    CHECK_FALSE(parse_current("schema = 2\ncurrent = \"1.0.0\"\n"));        // another schema
+    CHECK_FALSE(parse_current("schema = 1\n"));                             // no current
+    CHECK_FALSE(parse_current("schema = 1\ncurrent = \"x\"\n"));            // not a version
+    CHECK_FALSE(parse_current("schema = 1\ncurrent = \"1.0.0\"\nother = 1\n"));
+    CHECK_FALSE(parse_current("schema = 1\ncurrent = \"1.0.0\"\ncurrent = \"1.0.1\"\n"));
+    CHECK_FALSE(parse_current("schema = 1\ncurrent = \"1.0.0\"\npending = yes\n"));
+
+    Temp t;
+    std::string error;
+    const fs::path file = t.dir / "anvil" / "versions" / "current.toml";
+    REQUIRE(write_current(file, f, error));
+    CHECK(read_current(file)->current == "1.29.0");
+    f.current = "1.30.0";
+    REQUIRE(write_current(file, f, error));  // replaces
+    CHECK(read_current(file)->current == "1.30.0");
+    CHECK_FALSE(fs::exists(file.string() + ".tmp"));
+}
+
+TEST_CASE("versions: a manifest lists the folder and the checks find changes", "[versions]") {
+    Temp t;
+    const fs::path anvil = t.dir / "anvil";
+    const fs::path folder = make_version(anvil, "1.29.0");
+    CHECK(check_at_start(folder, "1.29.0").empty());
+    CHECK(check_full(folder, "1.29.0").empty());
+    CHECK_FALSE(check_at_start(folder, "1.30.0").empty());  // names another version
+
+    write(folder / "extra.txt", "x");
+    CHECK(check_at_start(folder, "1.29.0").empty());  // a start does not look for extra files
+    CHECK(check_full(folder, "1.29.0") == "extra.txt is not in manifest.txt");
+    fs::remove(folder / "extra.txt");
+
+    write(folder / "plugins" / "anvil-game" / "plugin.toml", "id = \"anvil-gamE\"\n");  // same size, other bytes
+    CHECK(check_at_start(folder, "1.29.0").empty());
+    CHECK(check_full(folder, "1.29.0") == "plugins/anvil-game/plugin.toml differs from manifest.txt");
+
+    write(folder / "anvil_core.dll", "core 1.29.X");
+    CHECK(check_at_start(folder, "1.29.0") == "anvil_core.dll differs from manifest.txt");
+    fs::remove(folder / "anvil_core.dll");
+    CHECK(check_at_start(folder, "1.29.0") == "anvil_core.dll is missing");
+
+    std::string error;
+    CHECK_FALSE(parse_manifest("anvil-manifest 1\nversion 1.0.0\nloader_abi 1\ncore_min_loader_abi 1\n"
+                               "file " + std::string(64, 'a') + " 1 ../x\n", error));
+    CHECK_FALSE(parse_manifest("anvil-manifest 1\nversion 1.0.0\nloader_abi 1\ncore_min_loader_abi 1\n"
+                               "file " + std::string(64, 'a') + " 1 b\nfile " + std::string(64, 'a') + " 1 a\n", error));
+    CHECK(parse_manifest("anvil-manifest 1\nversion 1.0.0\nloader_abi 1\ncore_min_loader_abi 1\n"
+                         "file " + std::string(64, 'a') + " 1 docs/a b.txt\n", error));
+}
+
+TEST_CASE("versions: the loader starts current and counts a pending version's starts", "[versions]") {
+    const std::vector<std::string> folders{"1.28.0", "1.29.0"};
+    Choice c = choose_version(CurrentFile{"1.29.0", "1.28.0", false, 0, ""}, folders, always);
+    CHECK(c.version == "1.29.0");
+    CHECK_FALSE(c.write);
+
+    c = choose_version(CurrentFile{"1.29.0", "1.28.0", true, 0, ""}, folders, always);
+    CHECK(c.version == "1.29.0");
+    CHECK(c.pending);
+    REQUIRE(c.write);
+    CHECK(c.updated.pending_starts == 1);
+
+    c = choose_version(CurrentFile{"1.29.0", "1.28.0", true, 1, ""}, folders, always);
+    CHECK(c.version == "1.29.0");
+    CHECK(c.updated.pending_starts == 2);
+}
+
+TEST_CASE("versions: two failed starts of a new version go back to the previous one", "[versions]") {
+    const std::vector<std::string> folders{"1.28.0", "1.29.0"};
+    Choice c = choose_version(CurrentFile{"1.29.0", "1.28.0", true, 2, ""}, folders, always);
+    CHECK(c.version == "1.28.0");
+    CHECK(c.rolled_back);
+    CHECK(c.rolled_back_from == "1.29.0");
+    REQUIRE(c.write);
+    CHECK(c.updated.current == "1.28.0");
+    CHECK(c.updated.previous.empty());
+    CHECK_FALSE(c.updated.pending);
+    CHECK(c.updated.rolled_back_from == "1.29.0");
+
+    // Without a previous version it keeps trying the new one.
+    c = choose_version(CurrentFile{"1.29.0", "", true, 2, ""}, folders, always);
+    CHECK(c.version == "1.29.0");
+    CHECK_FALSE(c.rolled_back);
+}
+
+TEST_CASE("versions: a broken current folder falls back", "[versions]") {
+    const std::vector<std::string> folders{"1.27.0", "1.28.0", "1.29.0"};
+    const auto broken_129 = [](const std::string& v) { return v == "1.29.0" ? std::string("broken") : std::string(); };
+    Choice c = choose_version(CurrentFile{"1.29.0", "1.28.0", false, 0, ""}, folders, broken_129);
+    CHECK(c.version == "1.28.0");
+    CHECK(c.rolled_back);
+
+    // No previous: the newest other folder that can start.
+    c = choose_version(CurrentFile{"1.29.0", "", false, 0, ""}, folders, broken_129);
+    CHECK(c.version == "1.28.0");
+    CHECK_FALSE(c.rolled_back);
+    CHECK(c.updated.current == "1.28.0");
+
+    // No current.toml: the newest folder that can start, written down.
+    c = choose_version(std::nullopt, folders, always);
+    CHECK(c.version == "1.29.0");
+    REQUIRE(c.write);
+    CHECK(c.updated.current == "1.29.0");
+
+    // Nothing can start: the game starts without Anvil.
+    c = choose_version(std::nullopt, folders, [](const std::string&) { return std::string("broken"); });
+    CHECK(c.version.empty());
+    c = choose_version(std::nullopt, {}, always);
+    CHECK(c.version.empty());
+}
+
+TEST_CASE("versions: reaching the menu clears pending, and folders are listed", "[versions]") {
+    Temp t;
+    const fs::path anvil = t.dir / "anvil";
+    make_version(anvil, "1.29.0");
+    make_version(anvil, "1.28.0");
+    fs::create_directories(versions_dir(anvil) / "1.30.0.staging");
+    fs::create_directories(versions_dir(anvil) / "notes");
+    auto folders = version_folders(anvil);
+    std::sort(folders.begin(), folders.end());
+    CHECK(folders == std::vector<std::string>{"1.28.0", "1.29.0"});
+
+    std::string error;
+    REQUIRE(write_current(current_file(anvil), CurrentFile{"1.29.0", "1.28.0", true, 1, ""}, error));
+    CHECK(mark_reached_menu(anvil, "1.28.0").empty());  // another version: nothing changes
+    CHECK(read_current(current_file(anvil))->pending);
+    CHECK(mark_reached_menu(anvil, "1.29.0").empty());
+    const auto after = read_current(current_file(anvil));
+    CHECK_FALSE(after->pending);
+    CHECK(after->pending_starts == 0);
+    CHECK(after->previous == "1.28.0");
+}

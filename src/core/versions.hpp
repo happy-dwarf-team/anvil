@@ -1,0 +1,130 @@
+#pragma once
+
+// The versioned install (ADR 0026, docs/spec/versioned-install-v1.md): each
+// Anvil version in anvil/versions/<v>/ with its manifest.txt, and
+// anvil/versions/current.toml naming the one that starts.
+//
+// This is the part the loader (version.dll) links as well as the core, the
+// CLI and the Manager, so it depends on Windows and the C++ library only: no
+// TOML or JSON library, no log. Its readers are strict and small; anything
+// they do not understand counts as missing.
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace anvil::versions {
+
+// The ABI between the loader and anvil_core.dll (spec §4).
+inline constexpr uint32_t kLoaderAbi = 1;
+// The oldest loader ABI this core works with.
+inline constexpr uint32_t kCoreMinLoaderAbi = 1;
+
+inline constexpr const wchar_t* kCoreDll = L"anvil_core.dll";
+inline constexpr const char* kCoreDllName = "anvil_core.dll";
+inline constexpr const char* kManifestName = "manifest.txt";
+inline constexpr const char* kCurrentName = "current.toml";
+inline constexpr const char* kStagingSuffix = ".staging";
+
+// anvil/versions below the anvil folder.
+std::filesystem::path versions_dir(const std::filesystem::path& anvil_dir);
+// anvil/versions/<version>.
+std::filesystem::path version_dir(const std::filesystem::path& anvil_dir, std::string_view version);
+std::filesystem::path current_file(const std::filesystem::path& anvil_dir);
+
+// A version folder's name (spec §1): SemVer characters only, no separator, no
+// "..", not empty, at most 64 characters.
+bool valid_version_name(std::string_view name);
+
+// SemVer order of two version names (numeric core first, a pre-release below
+// its release, pre-release identifiers numeric before alphanumeric).
+// Names that do not parse order bytewise after those that do.
+int compare_versions(std::string_view a, std::string_view b);
+
+// ---- current.toml (spec §3) ------------------------------------------------
+
+struct CurrentFile {
+    std::string current;
+    std::string previous;          // "" when there is none
+    bool pending = false;          // `current` has not reached the main menu yet
+    int pending_starts = 0;        // starts of `current` begun while pending
+    std::string rolled_back_from;  // "" unless a rollback set it
+};
+
+// nullopt for a file that is missing, has another schema, lacks `current`,
+// names an invalid version, or has a line this reader does not understand.
+std::optional<CurrentFile> parse_current(std::string_view text);
+std::optional<CurrentFile> read_current(const std::filesystem::path& file);
+std::string format_current(const CurrentFile& file);
+// current.toml.tmp, then MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH).
+// Creates anvil/versions when missing. False with `error` on failure.
+bool write_current(const std::filesystem::path& file, const CurrentFile& value, std::string& error);
+
+// ---- manifest.txt (spec §2) ------------------------------------------------
+
+struct ManifestFile {
+    std::string sha256;  // 64 lower-case hex
+    uint64_t size = 0;
+    std::string path;    // relative, '/'-separated
+};
+
+struct Manifest {
+    std::string version;
+    uint32_t loader_abi = 0;
+    uint32_t core_min_loader_abi = 0;
+    std::vector<ManifestFile> files;  // sorted bytewise by path
+
+    const ManifestFile* find(std::string_view path) const;
+};
+
+// nullopt with `error` for anything that is not exactly the format.
+std::optional<Manifest> parse_manifest(std::string_view text, std::string& error);
+std::string format_manifest(const Manifest& manifest);
+// The manifest of a folder as it is: every file below it but manifest.txt,
+// hashed. The release build and the tests make manifests with it.
+std::optional<Manifest> manifest_of_folder(const std::filesystem::path& folder, std::string version,
+                                           std::string& error);
+
+// SHA-256 of a file, 64 lower-case hex; "" when it cannot be read.
+std::string sha256_file(const std::filesystem::path& file);
+
+// The check a start makes (spec §2): the manifest parses and names the
+// folder's version, every listed file has its size, and anvil_core.dll its
+// hash. "" when it passes, else the reason.
+std::string check_at_start(const std::filesystem::path& folder, std::string_view version);
+// The check staging makes: every listed file's size and hash, and no file
+// that is not listed. "" when it passes.
+std::string check_full(const std::filesystem::path& folder, std::string_view version);
+
+// ---- the loader's choice (spec §3) -----------------------------------------
+
+struct Choice {
+    std::string version;             // "" when no version is usable: start without Anvil
+    bool write = false;              // current.toml changes: write `updated`
+    CurrentFile updated;
+    bool pending = false;            // this start is a pending version's
+    bool rolled_back = false;        // this start rolled back from `rolled_back_from`
+    std::string rolled_back_from;
+    std::vector<std::string> log;    // what the loader decided, for anvil.log
+};
+
+// What the loader starts: `current` (counting a pending start), `previous`
+// after two failed starts of a pending `current`, or with no usable
+// current.toml the highest usable folder. `usable(version)` is the start's
+// check of that folder ("" when it passes); `folders` lists the names of
+// anvil/versions' sub-folders. Pure, so the tests drive it.
+Choice choose_version(const std::optional<CurrentFile>& current, const std::vector<std::string>& folders,
+                      const std::function<std::string(const std::string&)>& usable);
+
+// The names of anvil/versions' sub-folders that are valid version names (no
+// staging folders).
+std::vector<std::string> version_folders(const std::filesystem::path& anvil_dir);
+
+// The core, once a start reaches the main menu: clears `pending` of
+// current.toml when it names `version`. "" or the reason it could not.
+std::string mark_reached_menu(const std::filesystem::path& anvil_dir, std::string_view version);
+
+}  // namespace anvil::versions

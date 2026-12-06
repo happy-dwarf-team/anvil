@@ -53,6 +53,13 @@ struct PluginInventory {
     std::filesystem::path anvil_dir;
     std::filesystem::path user_dir;
     std::filesystem::path plugins_dir;      // anvil/plugins
+    // The version folder's plugins/ (ADR 0026), whose folders come first in
+    // `local`; empty in the layout before it.
+    std::filesystem::path standard_dir;
+    // Folders of anvil/plugins named like a standard plugin while the version
+    // folder has the standard plugins: left over from the layout before ADR
+    // 0026, not checked and never loaded.
+    std::vector<std::filesystem::path> old_standard;
     std::vector<InventoryPlugin> local;     // in discovery order (plugin_folders)
     Playset playset;
     std::vector<std::string> mod_warnings;  // dlc_load.json, descriptors
@@ -75,9 +82,12 @@ struct PluginInventory {
 // Reads anvil/plugins and the mods of `user_dir`'s playset, and checks each
 // plugin against `game` (check_plugin_folder). Of the approved copies, it
 // checks only one that may load in place of its mod's folder (above); it
-// reads anvil/trust.toml for that alone, and approves nothing.
+// reads anvil/trust.toml for that alone, and approves nothing. With
+// `standard_dir` (the version folder's plugins/, ADR 0026) the standard
+// plugins come from there, and folders of anvil/plugins with a standard
+// plugin's name are left out (`old_standard`).
 PluginInventory take_inventory(const std::filesystem::path& anvil_dir, const std::filesystem::path& user_dir,
-                               const GameImage& game);
+                               const GameImage& game, const std::filesystem::path& standard_dir = {});
 
 // Frees what only the loading of this start reads: each check's parsed
 // symbols.toml and its verification, which the plugin set has copied by then.
