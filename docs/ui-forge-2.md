@@ -78,97 +78,37 @@ Read from the CI screenshots of `main` before the release of 1.29 and from the c
 
 ## 3. Colours
 
-`forge.css`, first rule. The constants are those of `src/ui/imgui_colors.hpp`.
-
-| Token | Constant | Today | Forge 2 |
-|---|---|---|---|
-| `bg0` | `kBackground` | `#0d0c0b` | `#0b0a09` |
-| `window` | `kWindow` | `#121110` | `#121110` |
-| `panel` | `kPanel` | `#181716` | `#211f1c` |
-| `raised` | `kRaised` | `#1f1d1b` | `#2b2824` |
-| `frame` | `kFrame` | `#242220` | `#34302b` |
-| `frame_hovered` | `kFrameHovered` | `#2e2b28` | `#3e3934` |
-| `line` | `kLine` | `#2c2926` | `#3d3833` |
-| `border` | `kBorder` | `#4a4540` | `#625c54` |
-| `control_outline` | `kControlOutline` | `#756f66` | `#8a8379` |
-| `text` | `kText` | `#ece8e1` | `#ece8e1` |
-| `text_weak` | `kTextWeak` | `#a39e96` | `#b6b1a8` |
-| `text_dim` | `kTextDim` | `#8a857e` | `#a19b92` |
-| `ember`, `ember_hovered`, `on_ember` | `kEmber`, `kEmberHovered`, `kOnEmber` | `#e8853d`, `#f09a57`, `#1a1209` | unchanged |
-| `tonal` | new | | `#f6b98a`: the text of a tonal button and of a selected chip, segment or pill |
-| `sel` | new | | ember at 14 %: the fill of a selected row, chip, segment and nav entry |
-| `tint` | new | | ember at 12 %: the fill of a tonal button and of the "changed by you" tag |
-| `good`, `warn` | `kGood`, `kWarn` | `#6cc48a`, `#e5c04b` | unchanged |
-| `bad` | `kBad` | `#ef6a5e` | `#f0776b` |
-| `info` | `kInfo` | `#7aa7e0` | `#8ab4ea` |
-
-What the ramp gives, as contrast ratios today → Forge 2:
-
-- panel on window 1.05 → 1.15, raised on panel 1.07 → 1.12, line on window 1.30 → 1.63, border
-  on window 1.99 → 2.85, control outline on window 3.79 → 5.03.
-- weak text on window, panel, raised, frame: 7.1, 6.7, 6.3, 6.0 → 8.8, 7.7, 6.9, 6.1.
-- dim text on the same four: 5.2, 4.9, 4.6, 4.3 → 6.8, 6.0, 5.3, 4.8.
-- on panel: tonal 9.6, ember 6.2, good 7.8, warn 9.4, bad 5.9, info 7.7; `on_ember` on ember 6.9.
-
-A tone tints what it marks: a tag and an icon square fill with their tone at 12 to 15 % alpha, a
-banner takes a 1 px border of its tone at 35 to 45 % alpha, and a counter that needs the eye is
-filled with the tone and written in a dark text of its own (`.count` in `forge.css`).
-
-The prototype has no value for `kFrameActive`, `kBorderHovered`, `kEmberActive` and the literals
-inside `use_anvil_style()` (the scrollbar grab, the selected checkbox, the three button fills).
-Choose them on the new ramp when building, and add them to the table of ui-design-system.
+Built in step 1 (§10): the table, the contrast ratios and the values chosen for the constants the
+prototype had none for are in [ui-design-system.md](ui-design-system.md), "Colours".
 
 ## 4. Type
 
-ImGui's font size is the height of the face, 1.33 of the em for Segoe UI, so the table gives
-both: the size to load, then the em a designer would name.
-
-| Role | Today | Forge 2 | Used for |
-|---|---|---|---|
-| Page title | Semibold 20 px (em 15) | Semibold 29 px (em 22) | a page's title, a plugin's name in its detail, a card's headline (`.t1`) |
-| Heading | none | Semibold 21 px (em 16) | titles of cards and sections (`.t2`) |
-| Body | 17 px (em 12.8) | 19 px (em 14.3) | text, labels, controls |
-| Body, strong | the title font | Semibold 19 px | the name on a row, a title inside a banner (`.b`) |
-| Meta | none (body) | 16 px (em 12) | second lines, descriptions on rows, tags, counts, hints (`.meta`, `.d`, `.tag`) |
-| Mono | Consolas 15 px | Consolas 16 px (em 13.5) | logs, crash reports, file lists |
+Built in step 1 (§10): [ui-design-system.md](ui-design-system.md), "Type" and "Shape and
+spacing", with the default window of 1280 × 840 px. Two notes stay for the later steps:
 
 - The stylesheet has two in-between sizes: 13 px for section labels and small buttons, and 11 px
-  for the list's group labels. Draw the first as body and the second as meta, so the scale stays
-  at four sizes. This rounding is not in the prototype.
-- The Manager still multiplies every size by the display scale and the overlay by its `scale`
-  setting; the CJK fonts stay merged at 1.12 of each size.
+  for the list's group labels. They are drawn as body and as meta, so the scale stays at four
+  sizes.
 - A paragraph in the prototype has a line height of 1.45. ImGui's line is the face's height, so
   wrapped text comes out tighter than drawn: look at descriptions and banners when building.
-- A length of N px in `forge.css` is N/19 of `GetFontSize()` (ui-guidelines §2, sizes in font
-  units). The sidebar's 228 px is 12 font sizes (11.8 today). The rail below 1000 px is today's
-  53 font sizes, unchanged. Below 860 px, 45 font sizes, the Plugins page shows one pane (§6.2).
-- Everything measured in font sizes grows by 12 %, so today's default window of 1040 × 720 px
-  opens on the edge of the rail. The boards are drawn at 1280 × 840 px: make that the default
-  size at 100 %. The minimum of 720 × 480 px is not drawn (the narrow boards are 760 px wide).
 
 ## 5. Components
 
-Classes are those of `forge.css`; `Foundations.dc.html` shows each on one sheet.
+Classes are those of `forge.css`; `Foundations.dc.html` shows each on one sheet. Step 1 (§10)
+built the buttons (solid, tonal, plain, ghost, danger), the filter chip, the tag, the banner, the
+icon square, the card, the section label, the toggle, the checkbox, the segmented control and the
+list row; [ui-design-system.md](ui-design-system.md), "Components", describes them. The rows
+below wait for the steps that use them. The nav entry's height and the dialog's rounding and
+title are built; its width and the scrim that spares the title bar are not.
 
 | Component | Today | Forge 2 |
 |---|---|---|
-| Button (`.btn`) | `primary_button`, a plain button, `danger_button`, `text_button`; frame rounding 4 | 32 px high, radius 6, 1 px `border` on `frame`. `.solid` ember; `.tonal` `tint` with an ember border and `tonal` text; `.danger` a `bad` outline and text; `.ghost` no frame, weak text; `.sm` 28 px. Disabled: `raised`, a `line` border, dim text |
-| Filter chip (`.chip`) | `chip`, an outlined rectangle | A pill 30 px high with a `control_outline` border and its count. On: `sel`, an ember border, `tonal` text |
-| Tag (`.tag`) | `tag`, an outlined rectangle | 22 px high, radius 4, no border, a 7 % white fill and weak text; a tone fills and colours it; `.em` is the ember "changed by you" |
 | Pill of the strip (`.pill`) | an `InvisibleButton` in the banner | A pill 28 px high (24 px in the list's group header), with its icon, the name and a weak word ("waits", "withdrawn", "harmful") |
 | Counter (`.count`) | a number in the label | A pill 20 px high; filled with its tone when it needs the eye |
-| Banner (`.ban`) | `begin_banner`: `raised` with a 3 px bar on the left | `raised`, radius 10, a 1 px border of its tone, the icon in a square, a bold title and a weak line, actions at the right |
-| Icon square (`.bi`) | none | 32 px, radius 8, a tint of its tone; 48 px with radius 12 on a headline |
-| Card and pane (`.card`, `.pane`) | `begin_card` | `panel`, a 1 px `line` border, radius 10, 16 px of padding |
-| Section label (`.sec`) | `SeparatorText` | Weak semibold text with a hairline to the right edge |
-| Toggle (`.tog`) | `toggle` | 38 × 22 px (46 × 26 px for a plugin), with its word. Off: a `window` fill and a `control_outline` border. On: ember with a dark knob |
-| Checkbox (`.box`) | `checkbox` | 18 px, radius 4, a 1.5 px outline; ticked: ember with a dark tick |
-| Segmented control (`.seg`) | `segmented` | Segments 26 px high in a 2 px inset on `window`. On: `sel`, an ember inner line, `tonal` semibold text |
 | Tabs of a detail | none | A segmented control with a count on a segment ("Modules 31 of 38") |
 | Tabs of the overlay's panel (`.tab`) | ImGui's tab bar | 40 px high with an icon and a counter; the chosen one is bold over a 2 px ember line |
 | Text field (`.inp`) | `InputText` | 32 px high on `window` with a `border`, a leading icon, an ember border while focused |
 | Number field (`.numf`) | `InputScalar` in the Manager, a slider or a field in the overlay | Less and More buttons of 28 px around the value with its unit, at least 84 px wide: "2048 MB", "100 ms". It moves by the setting's `step` |
-| List row (`.lrow`) | `list_row` | Two lines, the status icon in its own column, the state word at the right in meta. Selected: `sel` and a 3 px ember bar at the left |
 | Nav entry (`.nav`) | `nav_item` | 36 px high, radius 7; selected as a list row. In the rail the icon alone, its counter in the corner |
 | Module group (`.mgrp`, `.mghd`) | a `TreeNodeEx` line | A `raised` box of radius 10. Its header is 44 px high: a chevron, the name, a description in meta, "12 of 13 on" |
 | Module row (`.mrow2`) | one line that opens | The name with its tags, one sentence, the toggle with its word; then a note, then its settings. A hairline between rows |
