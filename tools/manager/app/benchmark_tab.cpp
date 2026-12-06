@@ -500,6 +500,12 @@ void BenchmarkTab::switch_workshop_ids(bool include) {
     copy_outcome_.clear();
 }
 
+std::optional<double> BenchmarkTab::series_progress() const {
+    if (runner_ == nullptr) return std::nullopt;
+    const int expected = std::max(1, progress_.series.expected_starts());
+    return std::min(1.0, static_cast<double>(progress_.series.rows().size()) / static_cast<double>(expected));
+}
+
 void BenchmarkTab::draw_running() {
     const RunProgress& p = progress_;
     const Series& s = p.series;

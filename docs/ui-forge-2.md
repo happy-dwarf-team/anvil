@@ -127,22 +127,10 @@ focus ring is a 2 px ember outline, 2 px away from the control.
 
 ### 6.1 The window and its title bar
 
-Board `Window`. The title bar stays the system's, coloured through `DwmSetWindowAttribute`.
-
-| | Today | Forge 2 |
-|---|---|---|
-| 35, caption | `window` | `bg0`, the sidebar's colour, so the title bar and the sidebar make one frame around the page |
-| 34, border | `line`, always | `border` while the window is active, `line` while it is not |
-| 36, caption text | `text`, always | `text` while the window is active, `text_dim` while it is not |
-| 20 dark mode, 33 round corners | on | unchanged |
-| Window title | "Anvil Manager" | The running work first: "Updating Anvil - Anvil Manager" |
-| Taskbar button | the icon | Progress of an install and of a benchmark series (`ITaskbarList3`) |
-
-The two attributes that follow activity are set again on `WM_NCACTIVATE`. Unchanged: the window
-style, the anvil icon in the bar, on the taskbar and in Alt+Tab, the class background in the
-window colour, and no title bar drawn by the app. On Windows 10 only attribute 20 works, so the
-bar keeps the system's dark colour there. The CI screenshots are taken without a caption
-(`WS_POPUP`), so the title bar needs a screenshot from a real window.
+Built in step 2 (§10): [ui-design-system.md](ui-design-system.md), "Shell". The install's title
+("Updating Anvil - Anvil Manager") and taskbar progress come with the update card (step 4),
+which calls `set_window_work` and `set_taskbar_progress`. The CI screenshots are taken
+without a caption (`WS_POPUP`), so the title bar needs a screenshot from a real window.
 
 ### 6.2 The shell
 
