@@ -29,6 +29,7 @@ status = "checked"
 "Acting because you allowed it: {0}" = { text = "Działają za twoją zgodą: {0}", status = "draft" }
 "Add to the Start menu" = "Dodaj do menu Start"
 "Advanced ({0})" = { text = "Zaawansowane ({0})", status = "draft" }
+"Also next to eu4.exe, not from EU4 or Anvil: {0}. If one of them came with a patch or another mod loader, remove it too." = { text = "Obok eu4.exe leżą też pliki spoza EU4 i Anvila: {0}. Jeśli któryś przyszedł z łatką albo innym loaderem modów, usuń go też.", status = "draft" }
 "An enabled mod carries it (see From mods on the Plugins page). A copy installed here would load instead." = { text = "Ma ją włączony mod (zobacz Z modów na stronie Wtyczki). Kopia zainstalowana tutaj załadowałaby się zamiast niej.", status = "draft" }
 "An enabled mod carries it too; the copy in anvil/plugins loads." = "Ma ją też włączony mod; ładuje się kopia z anvil/plugins."
 "An update to {0} waits for your approval; the approved {1} loads." = { text = "Aktualizacja do {0} czeka na twoje zatwierdzenie; ładuje się zatwierdzona wersja {1}.", status = "draft" }
@@ -36,6 +37,9 @@ status = "checked"
 "Anvil Manager is in the Start menu." = "Anvil Manager jest w menu Start."
 "Anvil Manager is still reading the game folder. Try again in a moment." = { text = "Anvil Manager wciąż czyta folder gry. Spróbuj ponownie za chwilę.", status = "draft" }
 "Anvil Manager {0} installs Anvil {1}, the native plugin loader for Europa Universalis IV 1.37.5, and manages its plugins." = "Anvil Manager {0} instaluje Anvila {1}, natywny loader wtyczek do Europa Universalis IV 1.37.5, i zarządza jego wtyczkami."
+"Anvil doesn't know this eu4.exe; it runs on EU4 1.37.5 from Steam or GOG. To restore the Steam file: right-click Europa Universalis IV → Properties → Installed Files → Verify integrity of game files." = { text = "Anvil nie zna tego eu4.exe; działa na EU4 1.37.5 ze Steama lub GOG. Aby przywrócić plik ze Steama: kliknij prawym przyciskiem Europa Universalis IV → Właściwości → Zainstalowane pliki → Sprawdź spójność plików gry.", status = "draft" }
+"Anvil doesn't run on EU4 {0} yet: wait for an Anvil update. To play with Anvil now, in GOG Galaxy: EU4 → Customize → Manage installation → Configure, and choose {1}." = { text = "Anvil nie działa jeszcze na EU4 {0}: poczekaj na aktualizację Anvila. Aby grać z Anvilem już teraz, w GOG Galaxy: EU4 → Dostosuj → Zarządzaj instalacją → Konfiguruj i wybierz {1}.", status = "draft" }
+"Anvil doesn't run on EU4 {0} yet: wait for an Anvil update. To play with Anvil now, in Steam: right-click Europa Universalis IV → Properties → Betas, and choose 1.37.5." = { text = "Anvil nie działa jeszcze na EU4 {0}: poczekaj na aktualizację Anvila. Aby grać z Anvilem już teraz, w Steamie: kliknij prawym przyciskiem Europa Universalis IV → Właściwości → Wersje beta i wybierz 1.37.5.", status = "draft" }
 "Anvil downloads the list from GitHub each time the game or Manager starts. GitHub sees your address and when you start, not which plugins or mods you have. If you revoke a plugin yourself, the list won't bring it back." = { text = "Anvil pobiera listę z GitHuba przy każdym starcie gry lub Managera. GitHub widzi twój adres i to, kiedy startujesz, ale nie to, jakie masz wtyczki czy mody. Jeśli sam cofniesz zatwierdzenie wtyczki, lista go nie przywróci.", status = "draft" }
 "Anvil is not installed" = "Anvil nie jest zainstalowany"
 "Anvil is not installed (no version.dll). The anvil folder still has your plugins and settings: installing brings them back." = "Anvil nie jest zainstalowany (brak version.dll). W folderze anvil zostały twoje wtyczki i ustawienia: instalacja je przywróci."
@@ -175,7 +179,6 @@ status = "checked"
 "Follow" = "Śledź"
 "For an issue: versions, the game build, the plugins and why one is skipped, and the end of anvil.log, with your folders and Windows user name left out." = "Do zgłoszenia: wersje, wersja gry, wtyczki i powód pominięcia którejś z nich oraz koniec anvil.log, bez twoich folderów i nazwy użytkownika Windows."
 "From mods" = { text = "Z modów", status = "draft" }
-"GOG build unknown: Anvil runs on {0}. If yours is older, update it in GOG Galaxy; if it is newer, wait for an Anvil update." = "Nieznana wersja GOG: Anvil działa na {0}. Jeśli twoja jest starsza, zaktualizuj ją w GOG Galaxy; jeśli nowsza, poczekaj na aktualizację Anvila."
 "GOG calls this version {0}." = "GOG nazywa tę wersję {0}."
 "GOG has the game here:" = "GOG ma grę tutaj:"
 "Get the current list" = "Pobierz aktualną listę"
@@ -359,6 +362,7 @@ status = "checked"
 "Plugins of the Anvil team. Install puts one in anvil/plugins; a plugin from the Steam Workshop comes with its mod instead." = "Wtyczki zespołu Anvila. Instalacja umieszcza wtyczkę w anvil/plugins; wtyczka z Warsztatu Steam przychodzi zamiast tego razem ze swoim modem."
 "Plugins run inside the game with full access to your PC." = { text = "Wtyczki działają w grze z pełnym dostępem do twojego komputera.", status = "draft" }
 "A plugin runs inside the game with full access to your PC. Anvil loads it at every start until you remove it, stop loading it, or the team takes its mark back." = { text = "Wtyczka działa w grze z pełnym dostępem do twojego komputera. Anvil ładuje ją przy każdym uruchomieniu, dopóki jej nie usuniesz, nie przestaniesz jej ładować albo zespół nie cofnie swojego oznaczenia.", status = "draft" }
+"Plugins that hook the game won't load with this eu4.exe." = { text = "Wtyczki, które podpinają się pod grę, nie załadują się z tym eu4.exe.", status = "draft" }
 "Plugins · {0} needs a look|Plugins · {0} need a look" = { text = "Wtyczki · {0} wymaga uwagi|Wtyczki · {0} wymagają uwagi|Wtyczki · {0} wymaga uwagi", status = "draft" }
 "Plugins: {0} need approval, {1} withdrawn or harmful" = { text = "Wtyczki: {0} do zatwierdzenia, {1} wycofanych lub szkodliwych", status = "draft" }
 "Press a key (Esc cancels)" = "Naciśnij klawisz (Esc anuluje)"
@@ -541,7 +545,11 @@ status = "checked"
 "They are deleted, not moved to the Recycle Bin: this cannot be undone. Installing Anvil again starts without them." = { text = "Zostaną usunięte, nie trafią do Kosza: tego nie da się cofnąć. Ponowna instalacja Anvila zacznie bez nich.", status = "draft" }
 "Third-party code" = "Kod zewnętrzny"
 "This AnvilManager.exe is broken: {0}. Download it again from {1}." = "Ten AnvilManager.exe jest uszkodzony: {0}. Pobierz go ponownie z {1}."
+"This copy of EU4 is from {0}. Anvil runs on EU4 1.37.5 from Steam or GOG only." = { text = "Ta kopia EU4 pochodzi z {0}. Anvil działa tylko na EU4 1.37.5 ze Steama lub GOG.", status = "draft" }
+"This eu4.exe isn't a GOG build Anvil knows (Anvil runs on {0}). If it was changed, in GOG Galaxy: EU4 → Customize → Manage installation → Verify / Repair. If GOG updated EU4, wait for an Anvil update." = { text = "Ten eu4.exe to nie wersja GOG, którą zna Anvil (Anvil działa na {0}). Jeśli plik został zmieniony, w GOG Galaxy: EU4 → Dostosuj → Zarządzaj instalacją → Weryfikuj / Napraw. Jeśli GOG zaktualizował EU4, poczekaj na aktualizację Anvila.", status = "draft" }
 "This game runs Anvil {0}. To update, download AnvilManager.exe from the release page and run it." = "Ta gra działa z Anvilem {0}. Żeby go zaktualizować, pobierz AnvilManager.exe ze strony wydania i uruchom go."
+"This is EU4 {0}, and Anvil runs on 1.37.5. To update, in Steam: right-click Europa Universalis IV → Properties → Betas, and choose None." = { text = "To jest EU4 {0}, a Anvil działa na 1.37.5. Aby zaktualizować, w Steamie: kliknij prawym przyciskiem Europa Universalis IV → Właściwości → Wersje beta i wybierz Brak.", status = "draft" }
+"This is EU4 {0}, and Anvil runs on {1}. To update, in GOG Galaxy: EU4 → Customize → Manage installation → Configure, and choose {1}." = { text = "To jest EU4 {0}, a Anvil działa na {1}. Aby zaktualizować, w GOG Galaxy: EU4 → Dostosuj → Zarządzaj instalacją → Konfiguruj i wybierz {1}.", status = "draft" }
 "This report has already arrived." = "Ten raport już dotarł."
 "This start left {0} warning.|This start left {0} warnings." = { text = "To uruchomienie zostawiło {0} ostrzeżenie.|To uruchomienie zostawiło {0} ostrzeżenia.|To uruchomienie zostawiło {0} ostrzeżeń.", status = "draft" }
 "This zip cannot be installed: {0}" = "Tego pliku zip nie można zainstalować: {0}"
@@ -692,7 +700,7 @@ status = "checked"
 "entry {0} not found" = "nie znaleziono pliku {0}"
 "eu4.exe cannot be read" = "nie można odczytać eu4.exe"
 "eu4.exe could not be started (Windows error {0})" = "nie udało się uruchomić eu4.exe (błąd Windows {0})"
-"eu4.exe is not a build Anvil knows (EU4 updated?): plugins that need game addresses are skipped, the others load." = "eu4.exe to wersja, której Anvil nie zna (aktualizacja EU4?): wtyczki potrzebujące adresów w grze są pomijane, pozostałe się ładują."
+"eu4.exe was changed: it isn't the 1.37.5 file Steam installs. To restore it, in Steam: right-click Europa Universalis IV → Properties → Installed Files → Verify integrity of game files." = { text = "eu4.exe został zmieniony: to nie jest plik 1.37.5, który instaluje Steam. Aby go przywrócić, w Steamie: kliknij prawym przyciskiem Europa Universalis IV → Właściwości → Zainstalowane pliki → Sprawdź spójność plików gry.", status = "draft" }
 "failed" = "błąd"
 "fewer valid warm starts than the target" = "mniej poprawnych ciepłych startów niż zakładano"
 "found in module: {0}" = { text = "znaleziono w module: {0}", status = "draft" }
@@ -700,7 +708,6 @@ status = "checked"
 "from a zip" = { text = "z pliku zip", status = "draft" }
 "from mod '{0}' ({1}): {2}" = "z moda „{0}” ({1}): {2}"
 "from the mod {0}" = { text = "z moda {0}", status = "draft" }
-"game build unknown (EU4 updated?)" = "nieznana wersja gry (aktualizacja EU4?)"
 "hash {0}" = "hash {0}"
 "id {0}" = "id {0}"
 "id {0}, by {1}" = "id {0}, autor: {1}"
@@ -900,6 +907,7 @@ status = "checked"
 "{0} start|{0} starts" = { text = "{0} uruchomienie|{0} uruchomienia|{0} uruchomień", status = "draft" }
 "{0} stays in the backup: the game folder has another file there." = "{0} zostaje w kopii zapasowej: w folderze gry jest w tym miejscu inny plik."
 "{0} withdrawn or harmful|{0} withdrawn or harmful" = { text = "{0} wycofana lub szkodliwa|{0} wycofane lub szkodliwe|{0} wycofanych lub szkodliwych", status = "draft" }
+"{0} {1}" = { text = "{0} {1}", status = "draft" }
 "{0} {1} approved. It loads at the next start." = { text = "Zatwierdzono {0} {1}. Wczyta się przy następnym starcie.", status = "draft" }
 "{0} {1} approved. It loads when you play." = { text = "Zatwierdzono {0} {1}. Wczyta się, gdy zagrasz.", status = "draft" }
 "{0} {1} from {2} is approved; it loads from the next start." = "{0} {1} z {2} jest zatwierdzona; załaduje się od następnego uruchomienia."

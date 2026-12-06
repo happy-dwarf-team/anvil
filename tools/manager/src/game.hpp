@@ -1,5 +1,7 @@
 #pragma once
 
+#include "i18n/message.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -71,6 +73,7 @@ struct GameFolder {
     std::string build;        // a build Anvil knows, or empty
     bool gog = false;         // a GOG install
     std::string gog_version;  // what GOG's registry key says it installed here (`ver`), or empty
+    i18n::Message unknown_build;  // with no `build`: why, and what fixes it (design §6, diagnose_unknown_build)
     std::string error;        // why it is not a game folder
 };
 

@@ -284,6 +284,7 @@ GameFolder inspect_game_folder(const fs::path& dir) {
         const auto registered = find_gog_game(&version);
         if (registered && same_file(*registered / "eu4.exe", dir / "eu4.exe")) out.gog_version = version;
     }
+    if (out.build.empty()) out.unknown_build = unknown_build_reason(dir);
     return out;
 }
 

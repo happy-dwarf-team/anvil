@@ -35,9 +35,34 @@ const std::vector<Pattern> kPatterns = {
     {"entry_missing", "entry {0} not found"},
     {"plugin_toml_missing", "plugin.toml not found"},
     {"cannot_read", "cannot read {0}"},
-    {"build_unknown", "game build unknown (EU4 updated?)"},
+    // An unknown game build (design §6, game_build.hpp's diagnose_unknown_build):
+    // the cause and the one step that fixes it, with the store's menu path.
+    {"build_unknown",
+     "Anvil doesn't know this eu4.exe; it runs on EU4 1.37.5 from Steam or GOG. To restore the Steam file: right-click "
+     "Europa Universalis IV → Properties → Installed Files → Verify integrity of game files."},
+    {"build_modified",
+     "eu4.exe was changed: it isn't the 1.37.5 file Steam installs. To restore it, in Steam: right-click Europa "
+     "Universalis IV → Properties → Installed Files → Verify integrity of game files."},
+    {"build_older",
+     "This is EU4 {0}, and Anvil runs on 1.37.5. To update, in Steam: right-click Europa Universalis IV → Properties → "
+     "Betas, and choose None."},
+    {"build_newer",
+     "Anvil doesn't run on EU4 {0} yet: wait for an Anvil update. To play with Anvil now, in Steam: right-click Europa "
+     "Universalis IV → Properties → Betas, and choose 1.37.5."},
     {"build_unknown_gog",
-     "GOG build unknown: Anvil runs on {0}. If yours is older, update it in GOG Galaxy; if it is newer, wait for an Anvil update."},
+     "This eu4.exe isn't a GOG build Anvil knows (Anvil runs on {0}). If it was changed, in GOG Galaxy: EU4 → Customize → "
+     "Manage installation → Verify / Repair. If GOG updated EU4, wait for an Anvil update."},
+    {"build_older_gog",
+     "This is EU4 {0}, and Anvil runs on {1}. To update, in GOG Galaxy: EU4 → Customize → Manage installation → "
+     "Configure, and choose {1}."},
+    {"build_newer_gog",
+     "Anvil doesn't run on EU4 {0} yet: wait for an Anvil update. To play with Anvil now, in GOG Galaxy: EU4 → Customize → "
+     "Manage installation → Configure, and choose {1}."},
+    {"build_other_store", "This copy of EU4 is from {0}. Anvil runs on EU4 1.37.5 from Steam or GOG only."},
+    {"build_dlls", "{0} {1}"},
+    {"foreign_dlls",
+     "Also next to eu4.exe, not from EU4 or Anvil: {0}. If one of them came with a patch or another mod loader, remove it "
+     "too."},
     {"symbols_build", "symbols.toml is for build {0}, the game is {1}"},
     {"symbols_builds", "symbols.toml is for builds {0}, the game is {1}"},
     {"image_unreadable", "cannot read the game image: {0}"},
@@ -165,6 +190,21 @@ std::string english(const Message& message) {
     std::string out = message.code;
     for (const std::string& a : args) out += " " + a;
     return out;
+}
+
+bool is_unknown_build(std::string_view code) {
+    constexpr std::string_view kCodes[] = {"build_unknown", "build_unknown_gog", "build_modified",  "build_older",
+                                           "build_newer",   "build_older_gog",   "build_newer_gog", "build_other_store",
+                                           "build_dlls"};
+    for (const std::string_view c : kCodes) {
+        if (code == c) return true;
+    }
+    return false;
+}
+
+std::vector<Message> unknown_build_parts(const Message& message) {
+    if (message.code == "build_dlls" && message.args.size() == 2) return message.args;
+    return {message};
 }
 
 std::string serialize(const Message& message) {

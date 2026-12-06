@@ -1,10 +1,14 @@
 #include "game_build.hpp"
 
+#include "json.hpp"
+
 #include <windows.h>
 #include <bcrypt.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -83,9 +87,132 @@ std::string known_gog_version() {
     return version;
 }
 
+namespace {
+
+// The DLLs EU4 1.37.5 ships next to eu4.exe, on Steam and on GOG (Galaxy64.dll),
+// and Anvil's proxy, in lower case.
+constexpr std::string_view kStockDlls[] = {"dbghelp.dll", "eossdk-win64-shipping.dll", "galaxy64.dll", "nakama-cpp.dll",
+                                           "pops_api.dll", "steam_api64.dll",          "tbb.dll",      "version.dll"};
+
+std::string lower(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+// "v1.37.5.0" or "EU4 v1.37.5.0 Inca (491d)": the first word that is a version, without its "v".
+std::string version_in(std::string_view text) {
+    size_t at = 0;
+    while (at < text.size()) {
+        while (at < text.size() && text[at] == ' ') ++at;
+        size_t end = at;
+        while (end < text.size() && text[end] != ' ') ++end;
+        std::string_view word = text.substr(at, end - at);
+        if (!word.empty() && (word.front() == 'v' || word.front() == 'V')) word.remove_prefix(1);
+        if (compare_to_1_37_5(word)) return std::string(word);
+        at = end;
+    }
+    return {};
+}
+
+}  // namespace
+
+std::optional<int> compare_to_1_37_5(std::string_view version) {
+    constexpr int kAnvil[] = {1, 37, 5};
+    int parts[3] = {0, 0, 0};
+    size_t count = 0;
+    size_t at = 0;
+    while (true) {
+        size_t end = at;
+        while (end < version.size() && version[end] >= '0' && version[end] <= '9') ++end;
+        if (end == at || end - at > 6) return std::nullopt;
+        if (count < 3) parts[count] = std::stoi(std::string(version.substr(at, end - at)));
+        ++count;
+        if (end == version.size()) break;
+        if (version[end] != '.') return std::nullopt;
+        at = end + 1;
+    }
+    if (count < 2) return std::nullopt;
+    for (size_t i = 0; i < 3; ++i) {
+        if (parts[i] != kAnvil[i]) return parts[i] < kAnvil[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+std::vector<std::string> foreign_dlls(const std::vector<std::string>& files) {
+    std::vector<std::string> out;
+    for (const std::string& file : files) {
+        const std::string name = lower(file);
+        if (!name.ends_with(".dll")) continue;
+        if (std::find(std::begin(kStockDlls), std::end(kStockDlls), name) != std::end(kStockDlls)) continue;
+        out.push_back(file);
+    }
+    std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) { return lower(a) < lower(b); });
+    return out;
+}
+
+BuildEvidence read_build_evidence(const std::filesystem::path& game_dir) {
+    BuildEvidence evidence;
+    evidence.gog = is_gog_folder(game_dir);
+    {
+        std::ifstream in(game_dir / "launcher-settings.json", std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
+        std::string error;
+        std::optional<Json> settings;
+        if (!text.empty()) settings = parse_json(text, error);
+        if (settings) {
+            if (const Json* store = settings->find("distPlatform"); store != nullptr && store->is_string()) {
+                evidence.store = lower(store->as_string());
+            }
+            for (const char* key : {"rawVersion", "version"}) {
+                const Json* value = settings->find(key);
+                if (value == nullptr || !value->is_string()) continue;
+                evidence.version = version_in(value->as_string());
+                if (!evidence.version.empty()) break;
+            }
+        }
+    }
+    if (evidence.store == "gog") evidence.gog = true;
+    std::vector<std::string> files;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(game_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code type_ec;
+        if (it->is_regular_file(type_ec)) {
+            const std::u8string name = it->path().filename().u8string();
+            files.emplace_back(name.begin(), name.end());
+        }
+    }
+    evidence.foreign_dlls = foreign_dlls(files);
+    return evidence;
+}
+
+i18n::Message diagnose_unknown_build(const BuildEvidence& evidence) {
+    if (!evidence.store.empty() && evidence.store != "steam" && evidence.store != "gog") {
+        return i18n::Message("build_other_store", {evidence.store});
+    }
+    std::optional<int> order;
+    if (!evidence.version.empty()) order = compare_to_1_37_5(evidence.version);
+    if (order && *order != 0) {
+        if (evidence.gog) {
+            return i18n::Message(*order < 0 ? "build_older_gog" : "build_newer_gog", {evidence.version, known_gog_version()});
+        }
+        return i18n::Message(*order < 0 ? "build_older" : "build_newer", {evidence.version});
+    }
+    // 1.37.5 by the launcher's word, or nothing recorded: the file itself is not one Anvil knows.
+    i18n::Message reason = evidence.gog ? i18n::Message("build_unknown_gog", {known_gog_version()})
+                           : order      ? i18n::Message("build_modified", {})
+                                        : i18n::Message("build_unknown", {});
+    if (evidence.foreign_dlls.empty()) return reason;
+    std::string names;
+    for (const std::string& dll : evidence.foreign_dlls) names += (names.empty() ? "" : ", ") + dll;
+    return i18n::Message("build_dlls", {std::move(reason), i18n::Message("foreign_dlls", {names})});
+}
+
 i18n::Message unknown_build_reason(const std::filesystem::path& game_dir) {
-    if (is_gog_folder(game_dir)) return i18n::Message("build_unknown_gog", {known_gog_version()});
-    return i18n::Message("build_unknown", {});
+    return diagnose_unknown_build(read_build_evidence(game_dir));
 }
 
 namespace {
