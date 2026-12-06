@@ -79,7 +79,7 @@ struct RunResult : Outcome {
 // check(), then, when the pin is newer: download the package (url, then
 // fallback_url) to anvil/data/anvil/update/, check its size and SHA-256, and
 // stage it (stage_package). `progress` gets every Step; `cancel` is honoured
-// until Switch starts, after which the switch finishes. The downloaded zip is
+// until the Loader step starts, after which Loader and Switch finish. The downloaded zip is
 // removed at the end. Blocks: call it on a worker thread.
 RunResult run(const Options& options, const ProgressFn& progress, const std::atomic<bool>& cancel);
 

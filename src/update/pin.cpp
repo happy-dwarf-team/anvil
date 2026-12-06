@@ -165,6 +165,9 @@ std::optional<Pin> parse_pin(std::string_view json, std::string& error, bool* no
         if (!versions::valid_version_name(pin.version)) {
             fail("anvil.version '" + pin.version + "' is not a SemVer version");
         }
+        if (pin.version.find_first_of("-+") != std::string::npos) {
+            fail("anvil.version '" + pin.version + "' is not a stable release (no pre-release or build part)");
+        }
         pin.tag = text(anvil, "tag", "anvil");
         if (pin.tag != "v" + pin.version) fail("anvil.tag '" + pin.tag + "' is not v" + pin.version);
         pin.package = artifact(anvil, "package", kPackageAsset, pin.version, pin.tag);

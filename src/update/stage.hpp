@@ -37,13 +37,19 @@ struct StageOptions {
     std::string running_version;
     // The installed loader's ABI; empty: installed_loader_abi(). Tests set it.
     std::function<uint32_t(const std::filesystem::path& version_dll)> loader_abi_of;
+    // A check the player started: place_waiting_loader may switch to the
+    // version update-state.toml's `declined` names.
+    bool by_player = false;
     // Unpack (bytes of the version folder), VerifyManifest, Stage, Loader and
     // Switch, each before it starts and when it ends. May be empty.
     ProgressFn progress;
-    // Polled before each step up to Switch and while unpacking: true stops
-    // with Error::Cancelled, removing the staging folder. Once Switch starts
-    // it finishes. May be empty.
+    // Polled before each step up to Loader and while unpacking: true stops
+    // with Error::Cancelled, removing the staging folder. Once Loader starts,
+    // Loader and Switch run to the end. May be empty.
     std::function<bool()> cancelled;
+    // Tests: called with the source just before the renames that retry on a
+    // transient lock (<v>.staging to <v>, version.dll.next to version.dll).
+    std::function<void(const std::filesystem::path& from)> before_move;
 };
 
 enum class LoaderStep {
@@ -74,9 +80,14 @@ struct StageResult : Outcome {
 StageResult stage_package(const std::filesystem::path& game_dir, const std::filesystem::path& package,
                           const StageOptions& options);
 
-// The next try of a loader that waits (update-state.toml's loader_waiting):
-// puts anvil/versions/<v>/version.dll.next in place, then switches to <v>
-// when it waited for that loader. ok() with LoaderStep::Same when nothing waits.
+// The next try of a loader that waits (update-state.toml's loader_waiting).
+// The folder of <v> must pass the start's check (else FileError, stage it
+// again). A <v> that was rolled back from, that the player declined (unless
+// by_player) or that is older than the current version is dropped: its
+// .next is removed, nothing is placed or switched. Otherwise .next is put in
+// place, and current.toml is switched to <v> only when it names another,
+// older version; when it names <v> already it is not written at all. ok()
+// with LoaderStep::Same when nothing waits.
 StageResult place_waiting_loader(const std::filesystem::path& game_dir, const StageOptions& options);
 
 }  // namespace anvil::update

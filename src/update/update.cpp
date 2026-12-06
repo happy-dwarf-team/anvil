@@ -40,6 +40,7 @@ StageOptions stage_options(const Options& options, const std::string& version, u
     out.expected_version = version;
     out.expected_min_loader_abi = min_loader_abi;
     out.running_version = options.running;
+    out.by_player = options.by_player;
     out.loader_abi_of = options.loader_abi_of;
     out.progress = progress;
     out.cancelled = [&cancel] { return cancel.load(); };
@@ -173,6 +174,12 @@ InstallState read_state(const fs::path& game_dir) {
         out.pending_starts = current->pending_starts;
     }
     out.update = read_update_state(anvil_dir);
+    // A version rolled back from has no loader waiting any more (ADR 0026 point 7).
+    if (!out.rolled_back_from.empty() && out.update.loader_waiting == out.rolled_back_from) {
+        out.update.loader_waiting.clear();
+        std::string error;
+        write_update_state(anvil_dir, out.update, error);
+    }
     return out;
 }
 
@@ -195,6 +202,8 @@ std::string retry_rolled_back(const fs::path& game_dir, std::string_view version
     if (!versions::write_current(file, next, error)) return "cannot switch current.toml: " + error;
     UpdateState state = read_update_state(anvil_dir);
     state.declined.clear();
+    // A loader that waits for `version` still has to go in; one for another version not.
+    if (state.loader_waiting != version) state.loader_waiting.clear();
     if (!write_update_state(anvil_dir, state, error)) return error;
     return {};
 }
@@ -222,6 +231,7 @@ std::string unswitch(const fs::path& game_dir) {
     if (!versions::write_current(file, back, error)) return "cannot switch current.toml back: " + error;
     state.declined = state.staged;
     state.staged.clear();
+    state.loader_waiting.clear();
     state.previous_before_switch.clear();
     if (!write_update_state(anvil_dir, state, error)) return error;
     return {};

@@ -38,16 +38,19 @@ void fail_file(StageResult& r, const std::string& message, DWORD code, const fs:
     fail(r, file_error(code), message, code, path);
 }
 
-// An existing version folder is kept when its manifest is the version's and
-// every listed file has its size and hash. Files it does not list (the
-// loader's .next and .retired) do not count against it.
-std::string verify_listed(const fs::path& folder, std::string_view version) {
+// An existing version folder is kept when its manifest.txt is the package's,
+// byte for byte, lists anvil_core.dll, and every listed file has its size
+// and hash. Files it does not list (the loader's .next and .retired) do not
+// count against it.
+std::string verify_listed(const fs::path& folder, std::string_view version, std::string_view package_manifest) {
     const std::optional<std::string> text = detail::read_file(folder / versions::kManifestName, 4u << 20);
     if (!text) return "no readable manifest.txt";
+    if (*text != package_manifest) return "its manifest.txt is not the package's";
     std::string error;
     const std::optional<versions::Manifest> manifest = versions::parse_manifest(*text, error);
     if (!manifest) return "manifest.txt: " + error;
     if (manifest->version != version) return "manifest.txt names " + manifest->version;
+    if (manifest->find(versions::kCoreDllName) == nullptr) return "manifest.txt does not list anvil_core.dll";
     for (const versions::ManifestFile& file : manifest->files) {
         const fs::path path = folder / fs::path(widen(file.path)).make_preferred();
         WIN32_FILE_ATTRIBUTE_DATA data{};
@@ -94,11 +97,35 @@ void report(const StageOptions& options, Step step, uint64_t done, uint64_t tota
 
 bool cancelled(const StageOptions& options) { return options.cancelled && options.cancelled(); }
 
+// MoveFileExW, tried again on a lock that passes (an antivirus or the indexer
+// opening a file just written): 5 tries 200 ms apart. 0, or the last error.
+DWORD move_retrying(const fs::path& from, const fs::path& to, DWORD flags, const StageOptions& options) {
+    if (options.before_move) options.before_move(from);
+    for (int attempt = 1;; ++attempt) {
+        if (MoveFileExW(from.c_str(), to.c_str(), flags)) return 0;
+        const DWORD code = GetLastError();
+        if ((code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION) || attempt == 5) return code;
+        Sleep(200);
+    }
+}
+
+// update-state.toml's loader_waiting = `version`, flushed, before the loader's
+// first rename: a crash between the two renames leaves no version.dll, and
+// the next run then knows which .next to put in place.
+void mark_waiting(const fs::path& anvil_dir, const std::string& version, StageResult& r) {
+    UpdateState state = read_update_state(anvil_dir);
+    if (state.loader_waiting == version) return;
+    state.loader_waiting = version;
+    std::string error;
+    if (!write_update_state(anvil_dir, state, error)) r.log.push_back("update state: " + error);
+}
+
 // Puts anvil/versions/<version>/version.dll.next in place of <EU4>/version.dll
 // (spec §6 step 5); the installed one goes to `retired_dir`/version.dll.retired.
 // A rename that fails puts the old loader back and keeps .next: Waiting.
-LoaderStep place_loader(const fs::path& game_dir, const fs::path& next, const fs::path& retired_dir,
-                        StageResult& r) {
+LoaderStep place_loader(const fs::path& game_dir, const std::string& version, const fs::path& next,
+                        const fs::path& retired_dir, const StageOptions& options, StageResult& r) {
+    mark_waiting(game_dir / L"anvil", version, r);
     const fs::path installed = game_dir / L"version.dll";
     const fs::path retired = retired_dir / widen(kLoaderRetired);
     bool moved_old = false;
@@ -117,8 +144,7 @@ LoaderStep place_loader(const fs::path& game_dir, const fs::path& next, const fs
         }
         moved_old = true;
     }
-    if (!MoveFileExW(next.c_str(), installed.c_str(), MOVEFILE_WRITE_THROUGH)) {
-        const DWORD code = GetLastError();
+    if (const DWORD code = move_retrying(next, installed, MOVEFILE_WRITE_THROUGH, options); code != 0) {
         std::string what = "cannot move " + utf8(next) + " to version.dll";
         if (moved_old) {
             if (MoveFileExW(retired.c_str(), installed.c_str(), MOVEFILE_WRITE_THROUGH)) {
@@ -201,9 +227,17 @@ void record(const fs::path& anvil_dir, StageResult& r) {
             // Installing the declined version (a check the player started) takes it back.
             if (state.declined == r.version) state.declined.clear();
         }
-        state.loader_waiting = r.loader == LoaderStep::Waiting ? r.version : std::string();
     } else if (r.error != Error::Cancelled) {
         state.error = r.message;
+    }
+    // loader_waiting follows the disk on every path: a version whose .next is
+    // still there waits; a new loader put in place ends any other wait.
+    if (versions::valid_version_name(r.version)) {
+        if (on_disk(versions::version_dir(anvil_dir, r.version) / widen(kLoaderNext))) {
+            state.loader_waiting = r.version;
+        } else if (r.loader == LoaderStep::Replaced || state.loader_waiting == r.version) {
+            state.loader_waiting.clear();
+        }
     }
     std::string error;
     if (!write_update_state(anvil_dir, state, error)) r.log.push_back("update state: " + error);
@@ -340,10 +374,16 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
     const fs::path final_dir = versions::version_dir(anvil_dir, version);
     const fs::path staging = versions::versions_dir(anvil_dir) / widen(version + versions::kStagingSuffix);
     if (on_disk(final_dir)) {
-        const std::string why = verify_listed(final_dir, version);
+        const std::string why = verify_listed(final_dir, version, *manifest_text);
         if (why.empty()) {
             r.kept_existing = true;
-            r.log.push_back("version folder " + version + " is there with a valid manifest; kept");
+            r.log.push_back("version folder " + version + " is there with the package's manifest; kept");
+            // Spec §6 step 4: a leftover staging folder goes either way.
+            if (on_disk(staging)) {
+                const DWORD code = detail::remove_tree(staging);
+                r.log.push_back(code == 0 ? "removed the leftover " + utf8(staging)
+                                          : detail::with_code("cannot remove the leftover " + utf8(staging), code));
+            }
         } else if (version == options.running_version) {
             fail(r, Error::ManifestMismatch,
                  "the running version's folder " + version + " fails its check (" + why + "); it is not replaced", 0,
@@ -404,8 +444,7 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
     if (cancelled(options)) return stop(r.kept_existing ? fs::path() : staging);
     report(options, Step::Stage, 0, 1);
     if (!r.kept_existing) {
-        if (!MoveFileExW(staging.c_str(), final_dir.c_str(), MOVEFILE_WRITE_THROUGH)) {
-            const DWORD code = GetLastError();
+        if (const DWORD code = move_retrying(staging, final_dir, MOVEFILE_WRITE_THROUGH, options); code != 0) {
             detail::remove_tree(staging);
             fail_file(r, "cannot rename " + utf8(staging) + " to " + version, code, final_dir);
             return done();
@@ -415,7 +454,8 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
     }
     report(options, Step::Stage, 1, 1);
 
-    // 5. The loader, when the package's differs from the installed one.
+    // 5. The loader, when the package's differs from the installed one. The
+    // last cancel point: once the loader step starts, it and the switch finish.
     if (cancelled(options)) return stop();
     report(options, Step::Loader, 0, 1);
     const std::optional<std::string> loader_bytes = archive->read(*loader, error);
@@ -428,19 +468,19 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
     if (installed_bytes && *installed_bytes == *loader_bytes) {
         r.loader = LoaderStep::Same;
         r.log.push_back("loader: version.dll is the package's already");
+        DeleteFileW((final_dir / widen(kLoaderNext)).c_str());  // a .next left by an earlier try
     } else {
         const fs::path next = final_dir / widen(kLoaderNext);
         if (const DWORD code = detail::write_file(next, *loader_bytes); code != 0) {
             fail_file(r, "cannot write " + utf8(next), code, next);
             return done();
         }
-        r.loader = place_loader(game_dir, next, retired_dir(anvil_dir, version), r);
+        r.loader = place_loader(game_dir, version, next, retired_dir(anvil_dir, version), options, r);
         if (r.loader == LoaderStep::Waiting) r.path = utf8(next);
     }
     report(options, Step::Loader, 1, 1);
 
-    // 6. The switch; once it starts, it finishes.
-    if (cancelled(options)) return stop();
+    // 6. The switch.
     report(options, Step::Switch, 0, 1);
     const uint32_t abi = r.loader == LoaderStep::Waiting ? loader_abi(options, installed) : manifest->loader_abi;
     switch_to(anvil_dir, version, *manifest, abi, r);
@@ -464,7 +504,7 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
 StageResult place_waiting_loader(const fs::path& game_dir, const StageOptions& options) {
     StageResult r;
     const fs::path anvil_dir = game_dir / L"anvil";
-    const UpdateState state = read_update_state(anvil_dir);
+    UpdateState state = read_update_state(anvil_dir);
     r.version = state.loader_waiting;
     if (r.version.empty()) {
         r.log.push_back("loader: nothing waits");
@@ -472,28 +512,69 @@ StageResult place_waiting_loader(const fs::path& game_dir, const StageOptions& o
     }
     if (!versions::valid_version_name(r.version)) {
         fail(r, Error::FileError, "update-state.toml's loader_waiting '" + r.version + "' is not a version");
-        record(anvil_dir, r);
+        state.loader_waiting.clear();
+        state.error = r.message;
+        std::string error;
+        if (!write_update_state(anvil_dir, state, error)) r.log.push_back("update state: " + error);
         return r;
     }
     const fs::path folder = versions::version_dir(anvil_dir, r.version);
     const fs::path next = folder / widen(kLoaderNext);
-    std::string error;
-    const std::optional<std::string> manifest_text = detail::read_file(folder / versions::kManifestName, 4u << 20);
-    const std::optional<versions::Manifest> manifest =
-        manifest_text ? versions::parse_manifest(*manifest_text, error) : std::nullopt;
-    if (!on_disk(next) || !manifest) {
+    if (!on_disk(next)) {
         fail(r, Error::FileError, "the waiting loader of " + r.version + " is gone; stage the version again", 0, next);
         record(anvil_dir, r);
         return r;
     }
+    // Retention or a damaged disk may have taken part of the folder since.
+    if (const std::string why = versions::check_at_start(folder, r.version); !why.empty()) {
+        DeleteFileW(next.c_str());
+        fail(r, Error::FileError,
+             "anvil/versions/" + r.version + " cannot start (" + why + "); stage the version again", 0, folder);
+        record(anvil_dir, r);
+        return r;
+    }
+    std::string error;
+    const std::optional<std::string> manifest_text = detail::read_file(folder / versions::kManifestName, 4u << 20);
+    const std::optional<versions::Manifest> manifest =
+        manifest_text ? versions::parse_manifest(*manifest_text, error) : std::nullopt;
+    if (!manifest) {
+        DeleteFileW(next.c_str());
+        fail(r, Error::FileError, "anvil/versions/" + r.version + "/manifest.txt: " + error + "; stage it again", 0,
+             folder);
+        record(anvil_dir, r);
+        return r;
+    }
+    // Whether <v> may still become the current version (ADR 0026 point 7, spec §5 and §8).
+    const std::optional<versions::CurrentFile> current = versions::read_current(versions::current_file(anvil_dir));
+    std::string drop;
+    if (current && current->rolled_back_from == r.version) {
+        drop = "it was rolled back from";
+    } else if (state.declined == r.version && !options.by_player) {
+        drop = "the player declined it";
+    } else if (current && current->current != r.version && versions::compare_versions(r.version, current->current) < 0) {
+        drop = "the current " + current->current + " is newer";  // never a downgrade
+    }
+    if (!drop.empty()) {
+        DeleteFileW(next.c_str());
+        r.not_switched = drop;
+        r.log.push_back("loader: the waiting loader of " + r.version + " is dropped: " + drop);
+        record(anvil_dir, r);
+        return r;
+    }
     report(options, Step::Loader, 0, 1);
-    r.loader = place_loader(game_dir, next, retired_dir(anvil_dir, r.version), r);
+    r.loader = place_loader(game_dir, r.version, next, retired_dir(anvil_dir, r.version), options, r);
     if (r.loader == LoaderStep::Waiting) r.path = utf8(next);
     report(options, Step::Loader, 1, 1);
     report(options, Step::Switch, 0, 1);
-    const uint32_t abi =
-        r.loader == LoaderStep::Waiting ? loader_abi(options, game_dir / L"version.dll") : manifest->loader_abi;
-    switch_to(anvil_dir, r.version, *manifest, abi, r);
+    if (current && current->current == r.version) {
+        // Switched already: current.toml stays as it is (pending, pending_starts).
+        r.not_switched = "it is the current version already";
+        r.log.push_back("not switched: " + r.not_switched);
+    } else {
+        const uint32_t abi =
+            r.loader == LoaderStep::Waiting ? loader_abi(options, game_dir / L"version.dll") : manifest->loader_abi;
+        switch_to(anvil_dir, r.version, *manifest, abi, r);
+    }
     report(options, Step::Switch, 1, 1);
     record(anvil_dir, r);
     return r;
