@@ -2100,7 +2100,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         ElevatedStep step;
         step.game = game;
         ElevatedResult r = run_step(step, temp.dir, *package, temp.dir / "Downloads" / "AnvilManager.exe");
-        CHECK((r.ok && r.done == package->files.size() + 1));
+        CHECK((r.ok && r.done == package->files.size() + 3));  // + Verify, the Manager's copy, Switch
         CHECK(inspect_installation(*package, game, temp.dir / "Downloads" / "AnvilManager.exe").intact());
         // Uninstall run by the folder's own copy of the Manager: it stays, and Windows removes it later.
         static fs::path scheduled;
