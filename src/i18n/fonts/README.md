@@ -16,8 +16,8 @@ when a text first needs it. A character the font does not have is drawn as a mis
 Each is a subset with the characters beyond Latin Extended-A of the language's texts (a few
 hundred, 45–140 KB): its catalog, the summaries and notes of `catalog/plugins.json` (the
 Catalog page) and Anvil's own plugins, whose `translations/<code>.toml` (descriptions and
-settings) and panels' tables of words (`src/texts.cpp`) the overlay and the Manager draw with
-the same font. The subsets have no hinting and no OpenType layout, which ImGui does not use. A
+settings), panels' tables of words (`src/texts.cpp`) and "What's new" lines (`whats-new.json`) the
+overlay and the Manager draw with the same font. The subsets have no hinting and no OpenType layout, which ImGui does not use. A
 region's own face gives each language its own forms of the ideographs it shares with the
 others.
 

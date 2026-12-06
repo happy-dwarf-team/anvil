@@ -40,6 +40,12 @@ anvil_add_plugin(anvil_overlay SOURCES src/plugin.cpp src/ui.cpp src/notices.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/origin_view.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/setting_field.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/plugins_host.cpp)
 target_include_directories(anvil_overlay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src/control)
+# Anvil's release lines (design §15), in the build's plugin folder as in the
+# package, so a game run or the Direct3D test from the build reads them too.
+add_custom_command(TARGET anvil_overlay POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/whats-new.json
+            $<TARGET_FILE_DIR:anvil_overlay>/whats-new.json
+    VERBATIM)
 # The Plugins tab: the view model and the drawing the Manager shares (ADR 0013,
 # point 9), and which plugins come with Anvil.
 if(DEFINED ANVIL_STANDARD_PLUGINS)

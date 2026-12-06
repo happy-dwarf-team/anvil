@@ -4,10 +4,12 @@
 #pragma once
 
 #include "control_client.hpp"
+#include "ui/whats_new.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace overlay {
@@ -29,7 +31,8 @@ struct NoticeAction {
 // "The in-game notice"): its icon, the count or the names in bold, weak words
 // and at most one button at the right.
 struct NoticeRow {
-    enum class Icon { Withdrawn, Harmful, Waits, Listed };
+    // None: no icon, the text in line with the notice's lines (a plugin's update).
+    enum class Icon { Withdrawn, Harmful, Waits, Listed, None };
     Icon icon = Icon::Waits;
     bool bad = false;  // the bad colour: withdrawn for a security problem, or harmful
     std::string strong;
@@ -39,7 +42,7 @@ struct NoticeRow {
 
 struct Notice {
     // Stable: "safe-mode", "safe-start", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
-    // "plugins-look-quiet", "release-question", "release" (release.hpp), "ironman", "multiplayer".
+    // "plugins-look-quiet", "release-question", "release" (release.hpp), "whats-new", "ironman", "multiplayer".
     std::string id;
     NoticeKind kind = NoticeKind::Info;
     std::string title;
@@ -155,15 +158,34 @@ struct SessionFacts {
 };
 std::vector<Notice> session_notices(const SessionFacts& facts);
 
+// "What's new" after an update (design §15): one notice, "What's new in Anvil
+// 1.29.0" with the first kWhatsNewLines lines of the releases since the player
+// was last told, then a row per plugin that changed ("Bellows", "2.2.0 →
+// 3.0.0"), at most kWhatsNewPlugins, how many more lines and plugins the panel
+// has, and [All changes], which opens its What's new tab. Without lines for
+// the new Anvil it says so and links the release page. It closes by itself
+// like any notice, with its "x", or with Esc.
+inline constexpr size_t kWhatsNewLines = 4;
+inline constexpr size_t kWhatsNewPlugins = 3;
+Notice whats_new_notice(const anvil::ui::WhatsNew& change);
+// The release page of Anvil `version`, for a version without lines.
+std::string release_page(std::string_view version);
+
 // The badge in the game's main menu (design §15): where it goes, in the
 // window's client pixels, and what its tooltip says.
 struct BadgeRect {
     float x = 0, y = 0, w = 0, h = 0;
 };
-// On the left edge, halfway down: between the game's logo at the top and the
-// menu's bottom bar at any resolution and at any interface scale the game
-// allows (game_ui_scale), however wide the badge is at any overlay scale.
-BadgeRect menu_badge_rect(float screen_height, float badge_width, float badge_height);
+// The menu the badge stands in: the game's main menu, or its in-game menu
+// (Esc in a campaign).
+enum class MenuKind { None, Main, InGame };
+// On the left edge, halfway down, in both menus: in the main menu between the
+// game's logo at the top and the menu's bottom bar, in the in-game menu clear
+// of the menu's panel in the middle and the game's interface around it, at
+// any resolution and at any interface scale the game allows (game_ui_scale),
+// however wide the badge is at any overlay scale.
+BadgeRect menu_badge_rect(MenuKind menu, float screen_width, float screen_height, float badge_width,
+                          float badge_height);
 // The tooltip's lines: the plugin counts, how many wait for this game version
 // when any do, and what a click does. `panel_key` is the key as the settings
 // show it, "" when there is none.
