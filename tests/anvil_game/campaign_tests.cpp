@@ -695,11 +695,14 @@ anvil_test::Sequence campaign_sequence() {
             ran = true;
             FakePrimitives::line.clear();
             // No plugin, one anvil.control does not know, one with affects_gameplay = false
-            // (anvil-game itself) and a suspended one: refused, and nothing reaches the game.
+            // (anvil-script, as the fake anvil.control answers it) and a suspended one:
+            // refused, and nothing reaches the game.
             CHECK(prim->console_as(nullptr, help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_UNSUPPORTED);
             CHECK(prim->console_as(&stranger, help, 1, answer, sizeof answer, &length, &success) ==
                   ANVIL_ERROR_UNSUPPORTED);
-            CHECK(prim->console_as(plugin, help, 1, answer, sizeof answer, &length, &success) == ANVIL_ERROR_UNSUPPORTED);
+            CHECK(g_script_plugin != nullptr);
+            CHECK(prim->console_as(g_script_plugin, help, 1, answer, sizeof answer, &length, &success) ==
+                  ANVIL_ERROR_UNSUPPORTED);
             g_command_caller_suspended = 1;
             CHECK(prim->console_as(g_command_caller, help, 1, answer, sizeof answer, &length, &success) ==
                   ANVIL_ERROR_SUSPENDED);
@@ -710,6 +713,7 @@ anvil_test::Sequence campaign_sequence() {
             // The gameplay plugin: the line runs as console runs it.
             CHECK(prim->console_as(g_command_caller, help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
             CHECK((success == 1 && std::string(answer) == "Commands: help, echo" && FakePrimitives::line == "help"));
+            CHECK(prim->console_as(g_command_caller, help, 1, answer, sizeof answer, &length, &success) == ANVIL_OK);
             // The first console still runs a line without a caller.
             const char* echo[] = {"echo", "still", "here"};
             CHECK((prim->console(echo, 3, answer, sizeof answer, &length, &success) == ANVIL_OK &&
@@ -718,9 +722,12 @@ anvil_test::Sequence campaign_sequence() {
         frame(game.app, 1);
         g_in_frame_handler = nullptr;
         CHECK(ran);
-        CHECK(contains(log, "anvil-game: console: 'help' run for gp"));
-        CHECK(std::count_if(log.begin(), log.end(),
-                            [](const std::string& l) { return l.starts_with("anvil-game: console: '"); }) == 1);
+        // The first line of a command is an info line; the later ones are debug lines.
+        CHECK(std::count(log.begin(), log.end(),
+                         "anvil-game: console: 'help' running for gp (its later lines are debug lines)") == 1);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.starts_with("anvil-game: console: '") && !l.starts_with("anvil-game: console: 'help' running for gp");
+              }) == 0);
         image.put_pointer(kManagerGlobal, 0);
     });
 

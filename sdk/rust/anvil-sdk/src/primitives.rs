@@ -195,7 +195,9 @@ impl Primitives {
     /// Only a plugin with `affects_gameplay = true`, and only while Anvil has
     /// not suspended it (ironman or multiplayer without the player's opt-in):
     /// `Unsupported` and `Suspended` otherwise, and nothing reaches the game.
-    /// `anvil.log` names the plugin and the command. With an anvil-game whose
+    /// `anvil.log` names the plugin and the command. The first `console`,
+    /// without a caller and its checks, stays in the C table
+    /// ([`c_api`](Primitives::c_api)). With an anvil-game whose
     /// service has no `console_as` (a build of 1.29.0's development before
     /// it), the line runs without that check, as its `console` runs it.
     ///

@@ -3103,9 +3103,20 @@ AnvilResult primitives_console_as(AnvilPlugin* self, const char* const* tokens, 
     }
     if (info.suspended != 0) return ANVIL_ERROR_SUSPENDED;
     if (const AnvilResult r = console_line_allowed(tokens, count, utf8, capacity); r != ANVIL_OK) return r;
+    // The first line of each command a plugin runs is an info line, every
+    // one a debug line: a plugin that runs the console each frame does not
+    // fill the log. Only the main thread gets here (console_line_allowed).
+    const char* who = info.id != nullptr ? info.id : "an unknown caller";
     try {
+        static std::vector<std::string> seen;  // "<plugin>\n<command>"
+        std::string key = std::string(who) + '\n' + tokens[0];
         const anvil::Host host;
-        host.info("console: '{}' run for {}", tokens[0], info.id != nullptr ? info.id : "an unknown caller");
+        if (seen.size() < 256 && std::find(seen.begin(), seen.end(), key) == seen.end()) {
+            seen.push_back(std::move(key));
+            host.info("console: '{}' running for {} (its later lines are debug lines)", tokens[0], who);
+        } else {
+            host.debug("console: '{}' running for {}", tokens[0], who);
+        }
     } catch (const std::bad_alloc&) {
         return ANVIL_ERROR_OUT_OF_MEMORY;
     }
