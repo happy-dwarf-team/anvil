@@ -35,7 +35,7 @@ struct Shared {
     const AnvilGameService* game = nullptr;
     std::atomic<bool> main_menu{false};
     // The in-game menu (Esc in a campaign) as its last event said, when that
-    // anvil-game reports it (1.30.0 and later, on a build with its symbol).
+    // anvil-game reports it (1.29.0 and later, on a build with its symbol).
     bool reports_in_game_menu = false;
     std::atomic<bool> in_game_menu{false};
     // anvil-game's service of any version, for the clicks of plugins' panels.

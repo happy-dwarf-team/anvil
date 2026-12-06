@@ -52,7 +52,7 @@ extern "C" {
  * frame that saw the change. */
 #define ANVIL_GAME_EVENT_MAIN_MENU "anvil-game.main_menu"
 
-/* Since anvil-game 1.30.0 (ANVIL_GAME_CAN_EVENT_IN_GAME_MENU): the game's
+/* Since anvil-game 1.29.0 (ANVIL_GAME_CAN_EVENT_IN_GAME_MENU): the game's
  * in-game menu (the one Esc opens in a campaign) came up or went away. Payload
  * NULL; ask the service (in_game_menu). Published after the frame that saw the
  * change. */
@@ -220,7 +220,7 @@ typedef struct AnvilGameService {
      * callable from any thread. */
     int (*supports)(uint32_t capability);
 
-    /* Since anvil-game 1.30.0; check with ANVIL_GAME_HAS(service, in_game_menu). */
+    /* Since anvil-game 1.29.0; check with ANVIL_GAME_HAS(service, in_game_menu). */
 
     /* Nonzero while the game shows its in-game menu, the one Esc opens in a
      * campaign (Resume, Save, Settings, Exit to Menu): a session runs and the
@@ -279,7 +279,7 @@ typedef struct AnvilGameService {
 #define ANVIL_GAME_CAN_EVENT_SAVE 13u           /* since anvil-game 1.29.0 */
 #define ANVIL_GAME_CAN_EVENT_LOAD 14u           /* since anvil-game 1.29.0 */
 #define ANVIL_GAME_CAN_EVENT_PEACE 15u          /* since anvil-game 1.29.0 */
-#define ANVIL_GAME_CAN_EVENT_IN_GAME_MENU 16u   /* since anvil-game 1.30.0 */
+#define ANVIL_GAME_CAN_EVENT_IN_GAME_MENU 16u   /* since anvil-game 1.29.0 */
 
 /* Nonzero when `service` has `supports` and it answers yes for `capability`.
  * An anvil-game without `supports` (1.28.0 and older) is older than the rule.

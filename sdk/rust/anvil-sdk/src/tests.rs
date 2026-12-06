@@ -4047,7 +4047,7 @@ fn supports_asks_the_provider_and_answers_for_an_older_one() {
     assert!(g.supports(game::CAN_EVENT_PROVINCE_OWNER));
     assert!(g.supports(game::CAN_EVENT_SAVE) && g.supports(game::CAN_EVENT_LOAD));
     assert!(g.supports(game::CAN_EVENT_PEACE));
-    // anvil-game 1.30: the in-game menu.
+    // anvil-game 1.29: the in-game menu.
     assert!(g.supports(game::CAN_EVENT_IN_GAME_MENU) && g.in_game_menu() == Some(true));
     assert!(!g.supports(game::CAN_EVENT_OOS) && !g.supports(0) && !g.supports(17));
     let w = world::World::get(&host).unwrap();
