@@ -174,14 +174,17 @@ public:
     // journal with this start added (as `start`). An older
     // unfinished-starts.txt counts as that many failed starts and goes.
     StartRecord begin(const std::filesystem::path& anvil_dir, const std::string& start);
-    // This start reached `stage`; written when it changes. Stages up to the
-    // menu only go forward.
+    // This start reached `stage`. Stages up to the menu only go forward. The
+    // journal keeps the furthest stage, written when it moves on; current()
+    // follows the game past the menu, back to it and to loading too.
     void stage(StartStage stage);
     // The process exits: clean, or crash. Written once.
     void end(StartEnd end);
     bool active() const { return active_.load(); }
     // The stage in effect: what stage() last took.
     StartStage current() const { return current_.load(); }
+    // The furthest stage this start reached, as the journal has it.
+    StartStage furthest() const { return furthest_.load(); }
 
 private:
     void write();
@@ -192,6 +195,7 @@ private:
     SRWLOCK lock_ = SRWLOCK_INIT;
     std::atomic<bool> active_{false};  // added, not yet ended
     std::atomic<StartStage> current_{StartStage::loader};
+    std::atomic<StartStage> furthest_{StartStage::loader};
 };
 
 }  // namespace anvil
