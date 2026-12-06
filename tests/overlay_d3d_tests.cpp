@@ -303,10 +303,10 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         co_return g_failures == 0 ? anvil_test::kStopSkipped : anvil_test::kStopFailed;
     }
     const RECT top_right{static_cast<LONG>(kWidth) - 480, 0, static_cast<LONG>(kWidth), 200};
-    // Inside the panel (880 by 640, centred) and left of the notice, which at Forge 2's
-    // type (19 px) reaches below the middle of the frame: x 300 to 500.
-    const RECT middle{static_cast<LONG>(kWidth) / 2 - 340, static_cast<LONG>(kHeight) / 2 - 50,
-                      static_cast<LONG>(kWidth) / 2 - 140, static_cast<LONG>(kHeight) / 2 + 50};
+    // Inside the panel (880 by 640, centred), below the notice, which at Forge 2's type
+    // (19 px) reaches about 400 px down, and right of the badge's tooltip: y 440 to 540.
+    const RECT middle{static_cast<LONG>(kWidth) / 2 - 100, static_cast<LONG>(kHeight) / 2 + 80,
+                      static_cast<LONG>(kWidth) / 2 + 100, static_cast<LONG>(kHeight) / 2 + 180};
 
     co_yield "overlay: the device is hooked and a notice is drawn";
     anvil_test::guarded([&] {
