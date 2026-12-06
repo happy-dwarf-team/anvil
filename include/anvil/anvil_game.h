@@ -1626,7 +1626,8 @@ typedef struct AnvilGamePrimitivesService {
      * ANVIL_ERROR_SUSPENDED for a suspended one, checked first; nothing then
      * reaches the game. anvil.log names the plugin and the command before the
      * line runs: an info line for the first line of each command a plugin
-     * runs, a debug line for every later one. Check for it with
+     * runs (for the first 256 such pairs of the process), a debug line for
+     * every other. Check for it with
      * ANVIL_GAME_PRIMITIVES_HAS(service, console_as). */
     AnvilResult (*console_as)(AnvilPlugin *self, const char *const *tokens, uint32_t count, char *utf8,
                               uint32_t capacity, uint32_t *length, int32_t *success);
