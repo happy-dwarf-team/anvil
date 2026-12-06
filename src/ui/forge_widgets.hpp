@@ -201,7 +201,7 @@ inline bool checkbox(const char* label, bool* value) {
         draw->AddPolyline(tick, 3, ImGui::GetColorU32(kOnEmber), std::max(1.5f, px(2)), ImDrawFlags_None);
     } else {
         draw->AddRectFilled(min, max, ImGui::GetColorU32(held ? kFrameHovered : hovered ? kFrame : kWindow), rounding);
-        draw->AddRect(min, max, ImGui::GetColorU32(hovered ? kText : kControlOutline), rounding, 0, std::max(1.0f, px(1.5f)));
+        draw->AddRect(min, max, ImGui::GetColorU32(hovered ? kText : kControlOutline), rounding, ImDrawFlags_None, std::max(1.0f, px(1.5f)));
     }
     if (text_w > 0) {
         draw->AddText(ImVec2(max.x + style.ItemInnerSpacing.x, at.y + style.FramePadding.y), ImGui::GetColorU32(ImGuiCol_Text),
