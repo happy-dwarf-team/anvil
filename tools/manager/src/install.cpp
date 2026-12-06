@@ -401,7 +401,7 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
             const std::string path(relative.begin(), relative.end());
             const std::wstring name = file.filename().wstring();
             if (_wcsicmp(name.c_str(), L"version.dll.next") == 0 || _wcsicmp(name.c_str(), L"version.dll.retired") == 0) continue;
-            if (linked.contains(plugin_folder_of(path))) continue;
+            if (linked.contains(plugin_folder_of(path + "/"))) continue;  // the link itself, or below it
             if (!known.contains(folded(path))) out.extra.push_back(path);
         }
     }

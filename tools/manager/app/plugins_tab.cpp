@@ -246,6 +246,7 @@ struct ManagerApp::PluginsHost final : mui::ModsHost {
         const cli::GameReport& report = *app.snapshot_->report;
         mui::ListOptIn o;
         o.on = report.choices.anvil_toml.trusted_list;
+        if (!o.on) o.refusal = app.list_locked();
         std::set<std::string> mods;
         for (const cli::GameModPlugin& m : report.mod_plugins) {
             mods.insert(m.mod);
@@ -481,6 +482,18 @@ std::string ManagerApp::choices_locked() const {
     if (!version || reads_player_layers(*version)) return {};
     return trf("Anvil {0} in this folder is older than this Manager and would not apply settings or module switches "
                "changed here. Update Anvil on the Anvil page first.",
+               {snapshot_->installation->dll_version});
+}
+
+// Why the team's list cannot approve into this folder ("" when it can). An
+// Anvil before 1.29 reads no `by = "list"` in trust.toml and refuses the
+// whole file then, so no plugin from a mod would load (ADR 0016).
+std::string ManagerApp::list_locked() const {
+    if (!snapshot_ || !snapshot_->installation || !snapshot_->installation->installed()) return {};
+    const std::optional<Version> version = Version::parse(snapshot_->installation->dll_version);
+    if (!version || reads_list_approvals(*version)) return {};
+    return trf("Anvil {0} in this folder is older than this Manager and can't read approvals by the team's list. "
+               "Update Anvil on the Anvil page first.",
                {snapshot_->installation->dll_version});
 }
 

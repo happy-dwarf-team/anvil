@@ -466,7 +466,7 @@ void ManagerApp::list_step() {
         for (const ListApproved& a : run.failed) log_to_folder(ANVIL_LOG_WARNING, list_approval_line(a));
         if (!run.approved.empty() || !run.failed.empty()) refresh();
     }
-    if (!list_due_ || list_requests_.busy() || list_approving_.valid()) return;
+    if (!list_due_ || list_requests_.busy() || list_approving_.valid() || elevated_pending_.valid()) return;
     // The folder read, its processes checked: the Manager approves only while the game of the folder
     // does not run and no benchmark series is on (ADR 0013 point 6).
     const bool checked = running_checked_ != steady_clock::time_point{};
@@ -477,6 +477,12 @@ void ManagerApp::list_step() {
     const cli::GameReport& report = *snapshot_->report;
     if (!report.choices.anvil_toml.trusted_list) {
         list_due_ = false;
+        return;
+    }
+    // An Anvil before 1.29 refuses a trust.toml with the list's approvals, and with it every plugin from a mod.
+    if (const std::string locked = list_locked(); !locked.empty()) {
+        list_due_ = false;
+        log_to_folder(ANVIL_LOG_INFO, "team's list: nothing approved: " + locked);
         return;
     }
     const std::shared_ptr<const trusted::List> list = trusted::run_copies().approving();
@@ -503,8 +509,11 @@ void ManagerApp::holds_step() {
     // The folder read and its processes checked: written only while the game of the folder does not run and
     // no benchmark series or elevated step is on (ADR 0013 point 6); a later snapshot tries again.
     const bool checked = running_checked_ != steady_clock::time_point{};
-    if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid()) return;
+    if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid() || list_approving_.valid()) return;
     holds_generation_ = snapshot_generation_;
+    // An Anvil before 1.29 refuses a trust.toml with [[held]], and with it every plugin from a mod; it holds
+    // nothing either. A later snapshot, after Anvil is updated, writes the holds.
+    if (!list_locked().empty()) return;
     std::error_code ec;
     if (!fs::is_directory(game_ / "anvil", ec) || !snapshot_->report->cannot_check.empty()) return;
     if (game_running(game_)) {
@@ -535,6 +544,10 @@ void ManagerApp::holds_step() {
 void ManagerApp::set_list_opt_in(bool on) {
     // The game may have started since the page was drawn: it writes the switch then (one writer, ADR 0013 point 6).
     if (game_.empty() || !may_write_now(tr("Nothing changed"))) return;
+    if (const std::string locked = list_locked(); on && !locked.empty()) {
+        failed(tr("Nothing changed"), locked);
+        return;
+    }
     std::string error;
     const fs::path toml = game_ / "anvil" / "anvil.toml";
     if (!set_trusted_list(toml, on, error)) {
@@ -593,7 +606,8 @@ FolderActivity ManagerApp::folder_activity(bool needs_anvil) const {
     a.series = benchmark_.busy();
     a.game_running = running_;
     a.elevating = elevated_pending_.valid();
-    a.reading = pending_.valid();
+    // A list approval writes trust.toml from its own thread: no other write meanwhile.
+    a.reading = pending_.valid() || list_approving_.valid();
     a.anvil_read = !needs_anvil || (snapshot_ && snapshot_->report);
     return a;
 }
@@ -1350,6 +1364,8 @@ void ManagerApp::draw_approve_modal() {
         question->title = trf("Load {0} {1} anyway?", {question->prompt->name, question->prompt->version});
         question->prompt->place = mui::OriginPlace::Overrule;
         question->prompt->footer = load_anyway_footer();
+        // An Anvil before 1.29 refuses a trust.toml with [[held]] and holds nothing: the approval alone loads it.
+        if (!list_locked().empty()) overrule_why.clear();
     }
     if (!begin_dialog_captioned("###approve", question ? question->title : std::string())) return;
     if (!question) {
@@ -1389,7 +1405,8 @@ void ManagerApp::draw_approve_modal() {
     }
     if (answer == DialogAnswer::Act) {
         // A listed version approved by hand with the opt-in off: the result offers it (design §14).
-        const bool offer = mui::offers_list(snapshot_->report->choices.anvil_toml.trusted_list, prompt.origin);
+        const bool offer = mui::offers_list(snapshot_->report->choices.anvil_toml.trusted_list, prompt.origin) &&
+                           list_locked().empty();
         const auto approved = [this, offer, id = p.id, version = p.version] {
             offer_id_ = offer ? id : std::string();
             if (offer) offer_version_ = version;
@@ -1466,6 +1483,10 @@ void ManagerApp::ask_load_anyway(size_t i) {
 void ManagerApp::stop_loading(size_t i) {
     const mui::PluginSnap& p = plugins_->model.plugins[i];
     if (!p.hold || p.hold->holds()) return;
+    if (const std::string locked = list_locked(); !locked.empty()) {
+        failed(tr("Nothing changed"), locked);
+        return;
+    }
     if (!may_write_now(tr("Nothing changed"))) return;
     const Overrule o{p.id, p.hold->hash, p.hold->why, false};
     const std::string line = "the player stopped loading " + p.id + " " + p.version +
@@ -1511,6 +1532,10 @@ void ManagerApp::draw_overrule_modal() {
         overrule_.reset();
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+        if (const std::string locked = list_locked(); !locked.empty()) {
+            failed(tr("Nothing changed"), locked);
+            return;
+        }
         if (!may_write_now(tr("Nothing changed"))) return;
         const Overrule o{q.id, q.hash, q.why, true};
         const std::string line = "the player chose to load " + q.id + " " + q.version +
