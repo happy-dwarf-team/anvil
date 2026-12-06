@@ -359,13 +359,14 @@ std::optional<ListOptIn> PluginsHost::list_opt_in() const { return std::nullopt;
 Confirm list_on_confirm() {
     Confirm c;
     c.title = tr("Approve from the team's list?");
-    c.rows = {{Icon::Listed, tr("Plugin versions on the Anvil team's list load without asking you. The team reads each one's code first.")},
+    c.rows = {{Icon::Listed, tr("Plugin versions on the Anvil team's list load without asking you. The team reads "
+                                "each version's code before adding it, except its own plugins' versions from "
+                                "when the list began.")},
               {Icon::Folder, tr("It covers the plugin's own folder, not the rest of its mod.")},
               {Icon::Clock, tr("New versions still wait for you until they're listed.")},
               {Icon::Pc, tr("It's not a safety guarantee: plugins run with full access to your PC.")}};
     c.notes = {tr("Anvil downloads the list from GitHub each time the game or Manager starts. GitHub sees your address and "
                   "when you start, not which plugins or mods you have. If you revoke a plugin yourself, the list won't bring it back.")};
-    c.notes_help = tr("The team's own plugins joined the list at the versions current when it began, without a separate read.");
     c.button = tr("Turn on");
     c.host_action = [](PluginsHost& host) { host.set_list_opt_in(true); };
     return c;
