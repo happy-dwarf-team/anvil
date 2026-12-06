@@ -106,7 +106,7 @@ status = "checked"
 "Before the game was ready." = "Zanim gra była gotowa."
 "Before the series" = "Przed serią"
 "Benchmark" = "Benchmark"
-"Benchmark series running" = "Trwa seria pomiarów"
+"Benchmark series running" = { text = "Trwa seria pomiarów", status = "draft" }
 "Can't install {0} {1}." = { text = "Nie można zainstalować {0} {1}.", status = "draft" }
 "Cancel" = "Anuluj"
 "Cannot approve {0}: {1}" = "Nie można zatwierdzić {0}: {1}"
