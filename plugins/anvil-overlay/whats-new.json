@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "releases": [
+    {
+      "version": "1.29.0",
+      "notes": [
+        "The Anvil badge now also shows in the game's menu (Esc) during a campaign; a click opens the panel.",
+        "After an update, a short \"What's new\" notice shows the changes once; the panel's What's new tab keeps them."
+      ],
+      "translations": {
+        "de": [
+          "Das Anvil-Abzeichen erscheint jetzt auch im Menü des Spiels (Esc) während einer Partie; ein Klick öffnet das Panel.",
+          "Nach einem Update zeigt ein kurzer Hinweis „Neuigkeiten“ die Änderungen einmal an; der Reiter Neuigkeiten im Panel behält sie."
+        ],
+        "es": [
+          "La insignia de Anvil ahora también aparece en el menú del juego (Esc) durante la partida; un clic abre el panel.",
+          "Tras una actualización, un breve aviso «Novedades» muestra los cambios una vez; la pestaña Novedades del panel los conserva."
+        ],
+        "fr": [
+          "Le badge d'Anvil apparaît aussi dans le menu du jeu (Échap) pendant une partie ; un clic ouvre le panneau.",
+          "Après une mise à jour, un court avis « Nouveautés » montre les changements une fois ; l'onglet Nouveautés du panneau les garde."
+        ],
+        "pl": [
+          "Plakietka Anvila pokazuje się teraz także w menu gry (Esc) w trakcie rozgrywki; kliknięcie otwiera panel.",
+          "Po aktualizacji krótkie powiadomienie „Co nowego” raz pokazuje zmiany; zakładka Co nowego w panelu je przechowuje."
+        ],
+        "ja": [
+          "ゲーム中のメニュー（Esc）にも Anvil のバッジが表示されるようになりました。クリックでパネルを開きます。",
+          "更新後、「更新情報」通知で変更内容を一度だけ表示します。パネルの「更新情報」タブでいつでも読み返せます。"
+        ],
+        "ko": [
+          "이제 게임 중 메뉴(Esc)에도 Anvil 배지가 표시됩니다. 클릭하면 패널이 열립니다.",
+          "업데이트 후 \"새 소식\" 알림이 변경 사항을 한 번 보여 줍니다. 패널의 새 소식 탭에서 다시 볼 수 있습니다."
+        ],
+        "zh-Hans": [
+          "Anvil 徽标现在也会显示在游戏中菜单（Esc）里；点击即可打开面板。",
+          "更新后，更新内容通知会显示一次更改；面板的更新内容标签页会保留它们。"
+        ],
+        "zh-Hant": [
+          "Anvil 徽章現在也會顯示在遊戲中選單（Esc）裡；點擊即可開啟面板。",
+          "更新後，「更新內容」通知會顯示一次變更；面板的「更新內容」分頁會保留它們。"
+        ]
+      }
+    }
+  ]
+}

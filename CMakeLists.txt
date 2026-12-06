@@ -99,9 +99,10 @@ endif()
 # anvil_ui_model: the view model of the Plugins tab that the Manager and
 # anvil-overlay share (ADR 0013, point 9): what loads, what waits, search,
 # filters, dependency chains and resets, and the one builder of its snapshot
-# from what an app knows of a plugin (plugin_facts.hpp). No ImGui, no files.
+# from what an app knows of a plugin (plugin_facts.hpp), and "What's new"
+# after an update (whats_new.hpp). No ImGui, no files.
 add_library(anvil_ui_model STATIC src/ui/plugin_model.cpp src/ui/plugin_facts.cpp src/ui/list_origin.cpp
-    src/ui/team_list.cpp)
+    src/ui/team_list.cpp src/ui/whats_new.cpp)
 target_include_directories(anvil_ui_model PUBLIC src include)
 # What the team's list says of a plugin, as the model's facts (list_origin.hpp);
 # the builder words a profile's reason and a plan's verdict in the player's language.
@@ -759,8 +760,8 @@ if(ANVIL_BUILD_TESTS)
     add_test(NAME anvil_overlay_tests COMMAND anvil_overlay_tests)
     set_tests_properties(anvil_overlay_tests PROPERTIES SKIP_RETURN_CODE 4)
 
-    # The Plugins tab's view model (tests/ui_model_tests.cpp).
-    add_executable(anvil_ui_model_tests tests/ui_model_tests.cpp)
+    # The Plugins tab's view model (tests/ui_model_tests.cpp) and "What's new" (tests/whats_new_tests.cpp).
+    add_executable(anvil_ui_model_tests tests/ui_model_tests.cpp tests/whats_new_tests.cpp)
     anvil_catch_test(anvil_ui_model_tests)
     target_link_libraries(anvil_ui_model_tests PRIVATE anvil_ui_model anvil_core)
     # The team's list of the fixtures, for the request's state (src/ui/team_list.hpp).
@@ -1008,6 +1009,7 @@ install(FILES dist/plugins-README.txt DESTINATION anvil/plugins RENAME README.tx
 install(FILES $<TARGET_FILE:anvil_game> plugins/anvil-game/plugin.toml plugins/anvil-game/symbols.toml
     DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-game COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_overlay> plugins/anvil-overlay/plugin.toml plugins/anvil-overlay/settings.toml
+    plugins/anvil-overlay/whats-new.json
     DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-overlay COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_log_throttle> plugins/anvil-log-throttle/plugin.toml
     plugins/anvil-log-throttle/symbols.toml plugins/anvil-log-throttle/settings.toml

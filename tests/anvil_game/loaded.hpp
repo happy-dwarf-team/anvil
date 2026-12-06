@@ -45,7 +45,7 @@ inline void setup_loaded() {
     bus.subscribe("listener", ANVIL_GAME_EVENT_PROVINCE_OWNER, listen_owner, &owners_heard);
     for (const char* event : {ANVIL_GAME_EVENT_READY, ANVIL_GAME_EVENT_FRAME, ANVIL_GAME_EVENT_SESSION,
                               ANVIL_GAME_EVENT_MAIN_MENU, ANVIL_GAME_EVENT_OOS, ANVIL_GAME_EVENT_SAVE,
-                              ANVIL_GAME_EVENT_LOAD}) {
+                              ANVIL_GAME_EVENT_LOAD, ANVIL_GAME_EVENT_IN_GAME_MENU}) {
         bus.subscribe("listener", event, listen, &heard);
     }
 }

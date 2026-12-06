@@ -20,6 +20,7 @@ struct EventSymbols {
     bool saves = false;    // the game's save function, hooked: SAVE
     bool loads = false;    // the game's load function, hooked: LOAD
     bool peace = false;    // the game's peace, hooked: PEACE (with the world)
+    bool in_game_menu = false;  // the in-game menu's window: IN_GAME_MENU
 };
 
 constexpr bool event_supported(const EventSymbols& s, std::uint32_t capability) {
@@ -39,6 +40,7 @@ constexpr bool event_supported(const EventSymbols& s, std::uint32_t capability) 
     case ANVIL_GAME_CAN_EVENT_SAVE: return s.saves;
     case ANVIL_GAME_CAN_EVENT_LOAD: return s.loads;
     case ANVIL_GAME_CAN_EVENT_PEACE: return s.world && s.peace;
+    case ANVIL_GAME_CAN_EVENT_IN_GAME_MENU: return s.in_game_menu;
     default: return false;
     }
 }
