@@ -110,10 +110,14 @@ jobs:
       # or changed against the base commit (the checked-out commit's first parent:
       # the base branch in a pull request, the previous commit on main) are
       # downloaded and verified, and withdrawals and blocks stay. An empty base
-      # file means the base has no trusted.json yet. The signatures (ADR 0021):
-      # keys.json validates and, once it holds a key, both envelopes carry their
-      # file's bytes and verify (with the runner's openssl), with a sequence above
-      # the base's when a catalog file changed. CONTRIBUTING.md lists the checks.
+      # file means the base has no trusted.json yet. The Anvil pin (ADR 0026):
+      # anvil.json validates and, with a release pinned, its package and Manager
+      # have the pin's size and SHA-256 on the mirror and on GitHub, release.yml's
+      # build provenance at the tag's commit, and the package its manifest. The
+      # signatures (ADR 0021): keys.json validates and, once it holds a key, the
+      # envelopes of trusted.json, plugins.json and anvil.json carry their file's
+      # bytes and verify (with the runner's openssl), with one sequence above the
+      # base's when a catalog file changed. CONTRIBUTING.md lists the checks.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
@@ -131,7 +135,7 @@ jobs:
             : > "$RUNNER_TEMP/trusted-base.json"
           fi
           mkdir -p "$RUNNER_TEMP/base-signed"
-          for file in keys.json trusted.json plugins.json trusted.signed.json plugins.signed.json; do
+          for file in keys.json trusted.json plugins.json anvil.json trusted.signed.json plugins.signed.json anvil.signed.json; do
             if git cat-file -e "$base:catalog/$file" 2>/dev/null; then
               git show "$base:catalog/$file" > "$RUNNER_TEMP/base-signed/$file"
             fi

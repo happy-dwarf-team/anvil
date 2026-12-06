@@ -167,7 +167,7 @@ jobs:
     secrets:
       WEBSITE_DISPATCH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
 
-  # Copies AnvilManager.exe and SHA256SUMS.txt to dl.happydwarf.dev once the
+  # Copies AnvilManager.exe, the package and SHA256SUMS.txt to dl.happydwarf.dev once the
   # release is public, and checks the copies against the release (mirror.yml).
   # GitHub checks the permissions of every job in a called workflow when this
   # workflow starts, also of jobs that will not run: mirror.yml's weekly check
