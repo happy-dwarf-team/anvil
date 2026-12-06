@@ -26,7 +26,7 @@ bool same_hex(std::string_view a, std::string_view b) {
     return true;
 }
 
-bool exists(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+bool on_disk(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 std::wstring widen(std::string_view text) {
     if (text.empty()) return {};
@@ -170,7 +170,7 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
     }
     const fs::path old = running_exe.parent_path() / kOldManagerName;
     // An old copy from an earlier update goes first; when it cannot, the folder keeps this one.
-    if (exists(old) && !DeleteFileW(old.c_str())) {
+    if (on_disk(old) && !DeleteFileW(old.c_str())) {
         r.log.push_back("cannot remove " + utf8(old) + " (error " + std::to_string(GetLastError()) +
                         "); the new Manager starts from where it was downloaded");
         return start_downloaded(std::move(r), downloaded, sha256, arguments, launch);
@@ -236,13 +236,13 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
 bool remove_old_manager(const fs::path& running_exe, std::string_view old_version, std::chrono::milliseconds wait) {
     const fs::path old = running_exe.parent_path() / kOldManagerName;
     // Only the copy this update left: an Anvil Manager of the version it updated from.
-    if (exists(old)) {
+    if (on_disk(old)) {
         const std::optional<DllProduct> product = read_dll_product(old);
         if (!product || product->name != "Anvil Manager" || product->version != old_version) return false;
     }
     const auto until = std::chrono::steady_clock::now() + wait;
     while (true) {
-        if (!exists(old) || DeleteFileW(old.c_str())) return true;
+        if (!on_disk(old) || DeleteFileW(old.c_str())) return true;
         if (std::chrono::steady_clock::now() >= until) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
