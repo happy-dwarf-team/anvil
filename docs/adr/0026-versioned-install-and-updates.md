@@ -1,0 +1,251 @@
+# Anvil installs each version in a folder of its own and updates itself, opt-in, at the next start
+
+Status: **proposed** (2026-12-06). On 2026-12-06 the maintainer chose the direction:
+- Anvil updates itself, for the players who opt in.
+- Nobody downloads a new Manager for each version.
+- A rebuild is acceptable as long as it does not hurt players.
+- The update does not come through the Steam Workshop, because players would need one more subscription.
+- The update is not attached to the crash helper.
+
+The maintainer wants it in 1.29. Points marked *Open* wait for the maintainer.
+
+Supersedes:
+- the line "Updating Anvil means running a newer Manager" in design §15 (Manager);
+- in [ADR 0005](0005-release-check-in-the-game.md), the rejected option "Download and install the update from the
+  game" and the rule that the check downloads nothing.
+
+Builds on:
+- [ADR 0002](0002-manager-plugin-catalog.md), the pinned zip;
+- [ADR 0021](0021-signed-catalog-and-checked-mirror.md), the signed envelopes;
+- design §10, the start journal.
+
+How to read the evidence:
+- **[code]** was read on `main` at ff10d2b;
+- **[docs]** was read in this repository's design or ADRs;
+- **[hypothesis]** has not been checked yet and is tried on a copy of the game before the step that needs it.
+
+## Context
+
+- **One DLL holds everything.** The game loads `<EU4>/version.dll`, a DLL that holds the proxy exports, the loader
+  and the core: `version_dll` links `anvil_core` and `anvil_loader` statically [code: `CMakeLists.txt`]. The standard
+  plugins live in `anvil/plugins/<id>/` next to the player's own [docs: §10].
+- **Updating means a newer Manager.** The Manager carries the whole package as its resource `ANVIL_PACKAGE`, so to
+  update, the player downloads and runs a newer `AnvilManager.exe` [docs: §15].
+- **The release check only links.** It asks GitHub once per start, opt-in, and shows a link [docs: ADR 0005].
+  - Most players start the game far more often than the Manager, so many stay on an old Anvil.
+  - Every Anvil release asks each of them to download an exe by hand.
+- **Files in use.** While the game runs, Windows holds `version.dll` and every plugin DLL open. That is why ADR 0005
+  ruled out installing from the game.
+- **A common pattern elsewhere.** A loader can be split into a stable proxy and a versioned core, with the core
+  updated without replacing the proxy each time. That is the pattern taken here. Its delivery through a Workshop
+  item is not taken: GOG players get nothing, and each player needs one more subscription.
+
+## Decision
+
+### Layout
+
+1. **A thin loader and one folder per version.**
+
+   ```
+   <EU4>/version.dll                     the loader
+   <EU4>/anvil/versions/1.30.0/          anvil_core.dll, anvil-crash.exe, anvil.exe, the standard plugins, docs, manifest.json
+   <EU4>/anvil/versions/current.toml     current = "1.30.0", previous = "1.29.0", pending = <start id or empty>
+   <EU4>/anvil/plugins/                  the player's plugins and catalog plugins, as today
+   <EU4>/anvil/anvil.toml, data/, crashes/   shared by every version, as today
+   ```
+
+2. **What the loader does.** The loader (`version.dll`) does five things only:
+   - forwards the `version.dll` exports, as `src/proxy` does today;
+   - reads `current.toml`;
+   - checks the chosen folder against its `manifest.json`: every file's size and SHA-256, through `bcrypt.dll`,
+     which the core already links;
+   - loads `versions/<v>/anvil_core.dll` from that folder by full path;
+   - calls the core's single export, `anvil_core_start(const anvil_loader_info*)`.
+
+   It has no network code, no UI and no plugin logic. It keeps the version resource that names Anvil, so the
+   Manager's foreign-proxy check (§15) still recognises it. If the check fails, or no version is usable, the loader
+   writes `anvil.log`, falls back to `previous`, and otherwise starts the game without Anvil. It never stops the game.
+
+3. **The ABI between loader and core.** `anvil_loader_info` is a versioned C struct:
+   - `size`;
+   - `loader_abi`;
+   - the loader's version;
+   - the game folder;
+   - the start id;
+   - the entry-point hook the proxy placed;
+   - a call that switches to `previous`.
+
+   The core declares `core_min_loader_abi`. A loader older than that skips the core and falls back to `previous`;
+   point 9 updates the loader before a core that needs it. The struct only grows, like the plugin API.
+
+4. **Standard plugins move into the version folder.** The core takes its plugin inventory (§10 step 5) from
+   `versions/<v>/plugins/` for the standard plugins and from `anvil/plugins/` for the rest. The rules stay the same:
+   - a standard plugin's id cannot be shadowed;
+   - a same-id folder left in `anvil/plugins/` from before is ignored, with a log line.
+
+   `anvil check`, the Manager's plan and "What will load" read the same two places.
+
+### Switching versions
+
+5. **Staging side by side.** A new version is unpacked into `versions/<v>.staging/`, its manifest is verified, and
+   the folder is renamed to `versions/<v>/`. No file of the running version is touched.
+6. **The switch is one atomic write.** The updater writes `current.toml.tmp` with `current = <new>` and
+   `previous = <old>`, then replaces `current.toml` with `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+   - The running game keeps its old folder mapped. The next start loads the new one.
+   - A switch never happens in the middle of a session, and the game does not have to exit for it.
+7. **Rollback through the start journal.**
+   - The switch sets `pending` to empty. The first start of the new version writes its start id there.
+   - When that start reaches `menu` (`anvil-game.ready`, §10), the core clears `pending`.
+   - Two failed starts in a row of a pending version: the loader switches `current` back to `previous`, at the
+     third start and before §10's safe start would decide anything. The overlay then shows the notice "Anvil <new>
+     did not start twice; you are back on <old>", with the crash reports and "Try <new> again".
+   - The rolled-back version is not offered again automatically until a newer one is pinned.
+8. **What is kept.** The current version and the previous one stay on disk. Any other folder in `versions/` is removed
+   at a start that uses neither (no junctions followed, as uninstall today). A folder still mapped by another game
+   process is left for a later start.
+9. **Updating the loader.** A package whose loader differs from the installed one:
+   - stages `versions/<v>/version.dll`;
+   - renames the installed `<EU4>/version.dll` to `versions/<old>/version.dll.retired`. Windows allows renaming a
+     mapped image, but not deleting it [hypothesis: tried on a copy of the game in step U1];
+   - moves the new loader into place, and the next start uses it.
+
+   If the rename is refused, the loader update waits for the next try. A core whose `core_min_loader_abi` the
+   installed loader still meets is switched to all the same; one that needs the new loader is staged and not switched.
+10. **Catalog plugins.** An update of a plugin the player installed from the catalog is staged into
+    `anvil/plugins/.staged/<id>/` (the zip checks of ADR 0002 and §15 still apply). At the next start, the core swaps
+    staged folders in before it takes the inventory, the swap today's install already ends with. Plugins from mods
+    keep updating through Steam and their approval (ADR 0016).
+
+### Where updates come from, and trust
+
+11. **A pinned Anvil release in the catalog.** `catalog/anvil.json`, in an ADR 0021 envelope
+    (`catalog/anvil.signed.json`), lists the stable release:
+    - `version`;
+    - `url`, under `dl.happydwarf.dev/anvil/<version>/` with the GitHub release asset as `fallback_url`;
+    - `size` and `sha256` of the update package `anvil-update-windows-x64.zip`, which is the install component and its
+      `manifest.json`;
+    - `min_loader_abi`;
+    - `notes`, the player-facing lines for "What's new".
+
+    `update.py` writes the pin from a published release. Its CI check downloads the zip, compares size and SHA-256,
+    and runs `gh attestation verify` as it does for plugin pins. A pin moves only through a pull request, and its
+    signed envelope is the maintainer's go-ahead for automatic updates. "Latest" is never what updates players.
+12. **One library, two callers.** `anvil_update` (a static library next to `anvil_net`) does the whole chain:
+    1. read and verify the envelope;
+    2. compare versions;
+    3. download, with the limits of anvil#540;
+    4. check size and SHA-256;
+    5. unpack with today's zip checks;
+    6. verify the manifest;
+    7. stage;
+    8. switch.
+
+    Two callers use it:
+    - **The standard plugin `anvil-update`**, in the game, on its own thread after `anvil-game.ready`, as ADR 0005's
+      check runs today. The release check moves from `anvil-overlay` into it, and the overlay shows its notices.
+    - **The Manager**: its "Update Anvil" button, and its own update (point 14).
+
+    The loader and the core get no network code.
+13. **What the envelope's verification needs.**
+    - The automatic mode (point 15, `auto`) needs a verified signature by a key in `catalog/keys.json`. It is
+      unavailable while that file lists no key.
+    - "Update now" on a click and the Manager's button accept the pin under the rules plugin installs follow today:
+      the pin from `main`, size and SHA-256 over HTTPS. This lets them ship before the key ceremony.
+14. **The Manager updates itself from the same pin.**
+    - The package carries the new `AnvilManager.exe`. The running Manager renames itself to `AnvilManager.old.exe`,
+      writes the new one, starts it with `--updated-from <old version>`, and exits. The new one removes the old copy.
+    - The Manager's built-in `ANVIL_PACKAGE` stays, for an offline first install.
+
+### What the player sees and decides
+
+15. **One setting for both tools:** `updates`, with the values `ask` (default), `off`, `notify` and `auto`. It
+    replaces the overlay's `release_check` and the Manager's `check_releases`. `on` reads as `notify`, `off` as
+    `off`, and an earlier answer is kept.
+    - **`ask`:** one question in the main menu, as ADR 0005 asks, now with three answers: "Update automatically",
+      "Only tell me", "Never check". The Manager's answer counts for the game and the game's for the Manager.
+    - **`notify`:** today's notice, with **Update now**. A click downloads and stages in the background and says
+      "Anvil <v> will be used from the next start".
+    - **`auto`:** download and stage without a click. At the next start the overlay shows "What's new in <v>" from
+      the pin's `notes`, shipped in the package so it works offline.
+    - **`off`:** nothing goes to the network for updates. The catalog's own reads keep their consents (ADR 0006,
+      ADR 0016).
+16. **Never in a session, never silently elevated.**
+    - Staging runs in the background, and the switch takes effect only at a start.
+    - When Windows refuses a write in the game folder (error 5, e.g. a game under `Program Files`), nothing is
+      switched. The notice offers the Manager's "Retry as administrator" (§15), which applies the staged version.
+17. **Multiplayer.** All players change version at their next start, never during a lobby or a game. The update
+    notice says that players of one multiplayer game need the same Anvil and plugins. The multiplayer plugin handshake,
+    planned separately, names a mismatch. *Open:* whether `auto` holds back an update for a set time after it is pinned,
+    so that a group updates together.
+18. **Benchmarks and the lab.** A start with `ANVIL_BENCHMARK` set never checks or stages. The lab's measurement
+    copies set `updates = off`, and its series scripts refuse a game folder with `auto`, so a series never changes
+    Anvil under its runs.
+
+### Migration
+
+19. **One classic update moves every install.** The first release with this layout is installed the way releases are
+    installed today: with its Manager, or with `notify`'s Update now from the release before it (point 20). The
+    install plan:
+    1. writes `versions/<v>/`;
+    2. moves the standard plugins out of `anvil/plugins/`;
+    3. writes `current.toml`;
+    4. replaces `version.dll` with the loader, last, as today.
+
+    The player's plugins, `anvil.toml`, `data/` and `crashes/` do not move. Uninstall removes `version.dll` first and
+    `versions/` with the rest; "remove everything" stays as it is.
+20. **The bridge in the release before the layout.** The release before the layout ships "Update now" in
+    `notify` mode, limited to one thing. It downloads the pinned Manager of the new release (the pin's
+    `manager_url`, size and SHA-256), verifies it, and starts it with `--update <game folder>`, so the Manager shows
+    its usual plan for the player to confirm. That one jump is the last time a player is asked to run a new Manager,
+    and even then they do not download it themselves.
+
+## Considered options
+
+- **Apply after the game exits, from the crash helper.** Rejected by the maintainer: an update should not depend on
+  the crash helper, and with side-by-side folders it needs no exit at all.
+- **The core through the Steam Workshop.** Rejected:
+  - players need one more subscription;
+  - GOG players get nothing;
+  - the game would load code from a folder that whoever controls the uploading Steam account can change.
+- **One folder, with files swapped at the next start before anything loads.** It works for plugins, but not for the
+  `version.dll` that does the swapping. An interrupted swap would leave a mixed install, and a rollback would need a
+  copy anyway.
+- **Install "latest" from the release API.** Rejected again for the reasons of ADR 0002: a release published a minute
+  ago, before anyone looked.
+- **A Windows service or scheduled task as the updater.** Rejected: it needs administrator rights at install, runs
+  when the game does not, and is more than a game mod should leave on a computer.
+- **The loader downloads.** Rejected: the loader runs before the game and has no UI, and keeping network code out of
+  it keeps it small and rarely changed.
+
+## Consequences
+
+- **Design changes in the implementing PRs.** §10 gets the loader stage and the version folders. §15 gets the
+  `updates` setting, "Update now", "What's new" and the Manager's self-update. §19 gets what goes to the network and
+  when.
+- **Website and team copies.** The website's install, update and troubleshooting pages change, and the touchpoints
+  table lists the copies (lab `docs/team-touchpoints.md`).
+- **Paths change.** Tools that look for a standard plugin under `anvil/plugins/<id>` change with step U1: the lab's
+  scripts, Tongs' docs, the website.
+- **Plugin authors see no change**: the plugin API, `plugin.toml` and `anvil/plugins/` stay as they are.
+- **Two new terms** go into GLOSSARY.md: **loader** (the `version.dll` that chooses a version) and **version folder**.
+- **New security surface.** A new path downloads code that loads into the game. Its trust is the ADR 0021 signature
+  in `auto`, and the reviewed pin plus HTTPS in `notify` and in the Manager.
+
+## Order
+
+| Step | What | Size |
+| --- | --- | --- |
+| U0 | This ADR; `catalog/anvil.json` and its CI check; the release workflow builds `anvil-update-windows-x64.zip` with `manifest.json` | S |
+| U1 | Loader/core split (`version.dll` + `anvil_core.dll`), `anvil_loader_info`, `versions/` layout, standard plugins in the version folder, the Manager's migration plan and `anvil check`; tried on a copy of the game (start, safe mode, a mapped-DLL rename) | L |
+| U2 | `anvil_update`; the Manager's "Update Anvil" and self-update (point 14) | M |
+| U3 | `anvil-update` plugin: `updates` setting, `notify` with Update now, "What's new" | M |
+| U4 | Rollback (point 7), retention (point 8), staged catalog plugins (point 10) | M |
+| U5 | `auto`, once `catalog/keys.json` holds the maintainer's key (ADR 0021) | S |
+
+**For 1.29.** U1 is the step every install goes through once, and it changes how the game loads Anvil. It cannot be
+built, tried on a copy of the game and reviewed in the hours before the 1.29 release planned for the evening of
+2026-12-06. *Open, for the maintainer:*
+- **(a)** delay 1.29 until U0–U3 are done and tried (about two weeks);
+- **(b)** release 1.29 as planned with this ADR accepted, and ship U0–U3 as 1.30;
+- **(c)** delay 1.29 a few days for point 20's bridge alone (Update now starts the next release's Manager), so that
+  1.30's layout reaches players without a manual download.
