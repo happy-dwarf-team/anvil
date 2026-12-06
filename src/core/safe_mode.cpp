@@ -313,8 +313,9 @@ namespace {
 // goes on without it rather than lose its own entry.
 class JournalLock {
 public:
-    explicit JournalLock(const fs::path& anvil_dir)
-        : mutex_(CreateMutexW(nullptr, FALSE, journal_lock_name(anvil_dir).c_str())) {
+    explicit JournalLock(const fs::path& anvil_dir) : JournalLock(journal_lock_name(anvil_dir)) {}
+    // From a name made earlier: no allocation (a start's writes at exit).
+    explicit JournalLock(const std::wstring& name) : mutex_(CreateMutexW(nullptr, FALSE, name.c_str())) {
         if (mutex_ == nullptr) return;
         const DWORD wait = WaitForSingleObject(mutex_, 2000);
         held_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
@@ -356,8 +357,10 @@ StartRecord StartJournal::begin(const fs::path& anvil_dir, const std::string& st
     fs::create_directories(anvil_dir / "data" / "anvil", ignored);
     file_ = journal_file(anvil_dir).wstring();
     temporary_ = file_ + L".anvil-new";
+    lock_name_ = journal_lock_name(anvil_dir);
+    read_.assign(kReadMax, '\0');  // write's buffer, made here: later writes do not allocate
     // An earlier start's helper process may be recording that start's end.
-    JournalLock lock(anvil_dir);
+    JournalLock lock(lock_name_);
     std::vector<JournalEntry> journal = load_journal(anvil_dir);
     CrashReports reports(anvil_dir / "crashes");
     resolve_journal(journal, reports);
@@ -368,7 +371,7 @@ StartRecord StartJournal::begin(const fs::path& anvil_dir, const std::string& st
     entry_.start = start;
     entry_.safe = record.safe();
     active_ = true;
-    write();
+    write(false);  // the journal as resolved and trimmed above, with this start added
     DeleteFileW(legacy_file(anvil_dir).c_str());
     return record;
 }
@@ -387,7 +390,7 @@ void StartJournal::stage(StartStage stage) {
         if (stage > entry_.stage) {
             entry_.stage = stage;
             furthest_.store(stage);
-            write();
+            write(true);
         }
     }
     ReleaseSRWLockExclusive(&lock_);
@@ -399,25 +402,71 @@ void StartJournal::end(StartEnd end) {
     if (!TryAcquireSRWLockExclusive(&lock_)) return;
     if (active_) {
         entry_.end = end;
-        write();
+        write(true);
         active_ = false;
     }
     ReleaseSRWLockExclusive(&lock_);
 }
 
-// Win32 only and no allocation: it runs at exit too, so it writes its two
+std::optional<std::string_view> StartJournal::read_now() {
+    const HANDLE in = CreateFileW(file_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (in == INVALID_HANDLE_VALUE) return std::nullopt;
+    LARGE_INTEGER size{};
+    DWORD got = 0;
+    const bool ok = GetFileSizeEx(in, &size) && size.QuadPart >= 0 &&
+                    static_cast<unsigned long long>(size.QuadPart) <= read_.size() &&
+                    ReadFile(in, read_.data(), static_cast<DWORD>(size.QuadPart), &got, nullptr) &&
+                    got == static_cast<DWORD>(size.QuadPart);
+    CloseHandle(in);
+    if (!ok) return std::nullopt;
+    return std::string_view(read_.data(), got);
+}
+
+// Win32 only and no allocation: it runs at exit too, so it writes its
 // buffers itself rather than through write_file_atomic, which allocates.
-void StartJournal::write() {
+void StartJournal::write(bool reread) {
     char line[kLineMax];
     const size_t n = journal_line(entry_, line, sizeof(line));
+    // Another game's start, or an earlier start's helper process, may have
+    // changed the other lines since begin: they are taken as the file has
+    // them now, under the journal's lock, and only this start's line is
+    // replaced (or added at the end). Without the file, as begin left them.
+    JournalLock lock(lock_name_);
+    std::string_view others = before_;
+    if (reread) {
+        if (const auto now = read_now()) others = *now;
+    }
+    const std::string_view id = std::string_view(entry_.start).substr(0, 64);  // as journal_line writes it
+    size_t at = others.size(), after = others.size();
+    for (size_t pos = 0; pos < others.size();) {
+        const size_t eol = others.find('\n', pos);
+        const size_t next = eol == std::string_view::npos ? others.size() : eol + 1;
+        const std::string_view l = others.substr(pos, next - pos);
+        constexpr std::string_view kStart = "start ";
+        if (l.size() > kStart.size() + id.size() && l.substr(0, kStart.size()) == kStart &&
+            l.substr(kStart.size(), id.size()) == id) {
+            const char c = l[kStart.size() + id.size()];
+            if (c == ' ' || c == '\r' || c == '\n') {
+                at = pos;
+                after = next;
+                break;
+            }
+        }
+        pos = next;
+    }
+    // A last line without its end of line would run into this start's line.
+    const bool newline = at == others.size() && !others.empty() && others.back() != '\n';
     const HANDLE out =
         CreateFileW(temporary_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (out == INVALID_HANDLE_VALUE) return;
-    DWORD written = 0;
-    bool ok = before_.size() < MAXDWORD &&
-              WriteFile(out, before_.data(), static_cast<DWORD>(before_.size()), &written, nullptr) &&
-              written == before_.size();
-    ok = ok && WriteFile(out, line, static_cast<DWORD>(n), &written, nullptr) && written == n;
+    const auto put = [out](const char* data, size_t size) {
+        DWORD written = 0;
+        return size < MAXDWORD && (size == 0 || (WriteFile(out, data, static_cast<DWORD>(size), &written, nullptr) &&
+                                                 written == size));
+    };
+    bool ok = put(others.data(), at) && put("\n", newline ? 1 : 0) && put(line, n) &&
+              put(others.data() + after, others.size() - after);
     ok = ok && FlushFileBuffers(out);
     CloseHandle(out);
     if (!ok) {

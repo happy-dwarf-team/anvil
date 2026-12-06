@@ -167,7 +167,9 @@ std::wstring journal_lock_name(const std::filesystem::path& anvil_dir);
 
 // This start's entry in the journal. The stages and the end are written from
 // the runtime's threads and at exit (from the game's ExitProcess or from
-// DllMain): those writes take no allocation and no lock but their own.
+// DllMain): those writes take no allocation and no lock but their own and the
+// journal's named mutex, under which each re-reads the file and replaces only
+// its own line, so two games of one anvil folder keep each other's lines.
 class StartJournal {
 public:
     // Reads and resolves the journal, decides this start and writes the
@@ -187,10 +189,20 @@ public:
     StartStage furthest() const { return furthest_.load(); }
 
 private:
-    void write();
+    // Writes this start's line under the journal's lock. `reread`: the other
+    // lines as the file has them now (another game's start or an earlier
+    // start's helper process may have written them since begin); otherwise,
+    // and when the file cannot be read, as begin left them.
+    void write(bool reread);
+    // The journal file's bytes, in read_; none when it cannot be read or is
+    // larger than read_.
+    std::optional<std::string_view> read_now();
+    static constexpr size_t kReadMax = 64 * 1024;  // as load_journal reads it
     std::wstring file_;
     std::wstring temporary_;
-    std::string before_;  // the earlier entries' lines
+    std::wstring lock_name_;
+    std::string before_;  // the earlier entries' lines, as begin resolved them
+    std::string read_;    // read_now's buffer, allocated at begin
     JournalEntry entry_;
     SRWLOCK lock_ = SRWLOCK_INIT;
     std::atomic<bool> active_{false};  // added, not yet ended
