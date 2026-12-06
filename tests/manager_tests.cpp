@@ -106,21 +106,33 @@ fs::path std_plugins(const fs::path& game) { return game / "anvil" / "versions" 
 
 // A package like the one the Manager carries, with the real version.dll.
 std::optional<Package> make_package(const std::string& version_dll) {
+    // The version folder's files, and the manifest.txt the release build would write for them.
+    const std::vector<std::pair<std::string, std::string>> folder = {
+        {"anvil_core.dll", "MZ core"},
+        {"plugins/anvil-game/plugin.toml", plugin_toml("anvil-game")},
+        {"plugins/anvil-game/anvil-game.dll", "MZ game"},
+        {"plugins/anvil-overlay/plugin.toml", plugin_toml("anvil-overlay")},
+        {"plugins/anvil-overlay/anvil-overlay.dll", "MZ overlay"},
+        {"docs/LICENSE", "MIT"},
+        {"docs/third-party/miniz-LICENSE.txt", "MIT"},
+    };
     std::string error;
-    auto zip = ZipArchive::open(make_zip({
-                                    {"version.dll", version_dll},
-                                    {"anvil/anvil.toml", "enabled = true\ndisabled_plugins = []\n"},
-                                    {"anvil/plugins/README.txt", "Put each plugin into its own folder here.\n"},
-                                    {kVersionFolder + "/anvil_core.dll", "MZ core"},
-                                    {kVersionFolder + "/manifest.txt", "version = \"" ANVIL_VERSION "\"\n"},
-                                    {kStd + "anvil-game/plugin.toml", plugin_toml("anvil-game")},
-                                    {kStd + "anvil-game/anvil-game.dll", "MZ game"},
-                                    {kStd + "anvil-overlay/plugin.toml", plugin_toml("anvil-overlay")},
-                                    {kStd + "anvil-overlay/anvil-overlay.dll", "MZ overlay"},
-                                    {kVersionFolder + "/docs/LICENSE", "MIT"},
-                                    {kVersionFolder + "/docs/third-party/miniz-LICENSE.txt", "MIT"},
-                                }),
-                                error);
+    std::string manifest;
+    {
+        const TempDir staging("manifest");
+        for (const auto& [path, bytes] : folder) write(staging.dir / fs::path(path), bytes);
+        const auto m = versions::manifest_of_folder(staging.dir, ANVIL_VERSION, error);
+        if (!m) return std::nullopt;
+        manifest = versions::format_manifest(*m);
+    }
+    std::vector<std::pair<std::string, std::string>> files = {
+        {"version.dll", version_dll},
+        {"anvil/anvil.toml", "enabled = true\ndisabled_plugins = []\n"},
+        {"anvil/plugins/README.txt", "Put each plugin into its own folder here.\n"},
+        {kVersionFolder + "/manifest.txt", manifest},
+    };
+    for (const auto& [path, bytes] : folder) files.push_back({kVersionFolder + "/" + path, bytes});
+    auto zip = ZipArchive::open(make_zip(files), error);
     if (!zip) return std::nullopt;
     auto package = load_package(std::move(*zip), ANVIL_VERSION, error);
     if (!package) std::printf("  package error: %s\n", error.c_str());
@@ -404,9 +416,15 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK((before.dll == Installation::Dll::Missing && !before.anvil_folder && !before.intact()));
         CHECK(before.missing.size() == package->files.size());
         const Plan plan = plan_install(*package, before, game, manager, false);
-        CHECK((plan.refused.empty() && plan.steps.size() == package->files.size() + 2));
-        CHECK(has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
-        CHECK((plan.steps.back().kind == Step::Kind::Write && plan.steps.back().path == "version.dll"));
+        CHECK((plan.refused.empty() && plan.steps.size() == package->files.size() + 3));
+        // Spec §6's order: the folder, its check, the loader, the switch last.
+        CHECK((plan.steps.back().kind == Step::Kind::Switch && plan.steps.back().path == ANVIL_VERSION));
+        const auto at = [&](Step::Kind kind, const std::string& path) {
+            return std::find_if(plan.steps.begin(), plan.steps.end(),
+                                [&](const Step& s) { return s.kind == kind && s.path == path; }) - plan.steps.begin();
+        };
+        CHECK(at(Step::Kind::Write, kStd + "anvil-game/anvil-game.dll") < at(Step::Kind::Verify, ANVIL_VERSION));
+        CHECK(at(Step::Kind::Verify, ANVIL_VERSION) < at(Step::Kind::Write, "version.dll"));
         CHECK((has_step(plan, Step::Kind::CopyManager, "AnvilManager.exe") && has_step(plan, Step::Kind::Write, kPlayerToml)));
         const ApplyResult applied = apply_plan(*package, plan, game, manager);
         CHECK((applied.ok && applied.done == plan.steps.size()));
@@ -472,6 +490,50 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CloseHandle(process);
     });
 
+    co_yield "install: a version folder that does not match its manifest stops before the loader and the switch";
+    anvil_test::guarded([&] {
+        std::string error;
+        auto zip = ZipArchive::open(make_zip({
+                                        {"version.dll", version_dll},
+                                        {"anvil/anvil.toml", "enabled = true\n"},
+                                        {kVersionFolder + "/anvil_core.dll", "MZ core"},
+                                        {kVersionFolder + "/manifest.txt", "anvil-manifest 1\nversion " ANVIL_VERSION
+                                                                           "\nloader_abi 1\ncore_min_loader_abi 1\n"},
+                                        {kStd + "anvil-game/plugin.toml", plugin_toml("anvil-game")},
+                                    }),
+                                    error);
+        CHECK(zip.has_value());
+        if (!zip) return;
+        const auto bad = load_package(std::move(*zip), ANVIL_VERSION, error);
+        CHECK(bad.has_value());
+        if (!bad) return;
+        const TempDir temp("verify");
+        const fs::path game = make_game(temp.dir / "game");
+        const Plan plan = plan_install(*bad, inspect_installation(*bad, game), game, {}, false);
+        const ApplyResult applied = apply_plan(*bad, plan, game, {});
+        CHECK((!applied.ok && contains(applied.error, "does not match its manifest")));
+        CHECK((!fs::exists(game / "version.dll") && !fs::exists(game / "anvil" / "versions" / "current.toml")));
+    });
+
+    co_yield "repair: a version that failed to start here twice is repaired, not switched to";
+    anvil_test::guarded([&] {
+        const auto package = make_package(version_dll);
+        if (!package) return;
+        const TempDir temp("held");
+        const fs::path game = make_game(temp.dir / "game");
+        apply_plan(*package, plan_install(*package, inspect_installation(*package, game), game, {}, false), game, {});
+        fs::create_directories(game / "anvil" / "versions" / "1.0.0");
+        std::string error;
+        CHECK(versions::write_current(game / "anvil" / "versions" / "current.toml",
+                                      versions::CurrentFile{"1.0.0", "", false, 0, ANVIL_VERSION}, error));
+        const Installation rolled = inspect_installation(*package, game);
+        CHECK((rolled.rolled_back_from == ANVIL_VERSION && !rolled.switch_needed));
+        const Plan plan = plan_install(*package, rolled, game, {}, false);
+        CHECK(!has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
+        CHECK(std::any_of(plan.notes.begin(), plan.notes.end(),
+                          [](const std::string& n) { return contains(n, "did not start twice"); }));
+    });
+
     co_yield "repair: what differs is written again, extra files go, anvil.toml stays";
     anvil_test::guarded([&] {
         const auto package = make_package(version_dll);
@@ -493,7 +555,8 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(broken.missing == std::vector<std::string>({"anvil/plugins/README.txt"}));
         CHECK(broken.extra == std::vector<std::string>({kStd + "anvil-overlay/link", kStd + "anvil-overlay/stale.txt"}));
         const Plan plan = plan_install(*package, broken, game, {}, false);
-        CHECK((plan.steps.size() == 4 && has_step(plan, Step::Kind::Remove, kStd + "anvil-overlay/link")));
+        CHECK((plan.steps.size() == 5 && has_step(plan, Step::Kind::Remove, kStd + "anvil-overlay/link") &&
+              has_step(plan, Step::Kind::Verify, ANVIL_VERSION)));
         CHECK(apply_plan(*package, plan, game, {}).ok);
         CHECK(inspect_installation(*package, game).intact());
         CHECK(read(game / "anvil" / "anvil.toml") == "# mine\ndisabled_plugins = [\"x\"]\n");
@@ -567,7 +630,8 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(!apply_plan(*package, refused, game, {}).ok);
         CHECK(foreign.legacy.empty());  // not a legacy text patch: an unknown proxy
         const Plan replace = plan_install(*package, foreign, game, {}, true, "2026-11-09");
-        CHECK((replace.refused.empty() && replace.steps.back().path == "version.dll"));
+        CHECK((replace.refused.empty() && has_step(replace, Step::Kind::Write, "version.dll") &&
+              replace.steps.back().kind == Step::Kind::Switch));
         // It is not overwritten: it moves to the backup first (lab#104).
         CHECK((replace.steps.front().kind == Step::Kind::Move && replace.steps.front().path == "version.dll" &&
               replace.steps.front().to == "anvil-legacy-backup/version-dll-2026-11-09/version.dll"));
@@ -611,7 +675,8 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         const Plan plan = plan_install(*package, found, game, {}, false, "2026-11-09");
         CHECK(plan.refused.empty());
         CHECK((plan.steps.front().kind == Step::Kind::Move && plan.steps.front().path == "version.dll"));  // vanilla at once
-        CHECK((has_step(plan, Step::Kind::RemoveIfEmpty, "plugins") && plan.steps.back().path == "version.dll"));
+        CHECK((has_step(plan, Step::Kind::RemoveIfEmpty, "plugins") && has_step(plan, Step::Kind::Write, "version.dll") &&
+              plan.steps.back().kind == Step::Kind::Switch));
         CHECK((!plan.notes.empty() && contains(plan.notes[0], "EU4DLL") &&
               contains(plan.notes[0], "anvil-legacy-backup/eu4dll-2026-11-09")));
         CHECK(apply_plan(*package, plan, game, {}).ok);
@@ -767,8 +832,8 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         older.dll_version = "0.9.0";
         older.differing = {"version.dll"};
         const Plan plan = plan_install(*package, older, fs::temp_directory_path(), {}, false);
-        CHECK((plan.steps.size() == 2 && has_step(plan, Step::Kind::Switch, ANVIL_VERSION) &&
-              plan.steps.back().path == "version.dll"));
+        CHECK((plan.steps.size() == 3 && plan.steps[0].kind == Step::Kind::Verify &&
+              plan.steps[1].path == "version.dll" && plan.steps[2].kind == Step::Kind::Switch));
         CHECK((!plan.notes.empty() && contains(plan.notes[0], "Anvil 0.9.0 is updated to")));
     });
 

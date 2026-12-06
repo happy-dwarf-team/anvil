@@ -123,7 +123,12 @@ void start_core(const fs::path& game_dir, const fs::path& anvil_dir, const fs::p
     info.rolled_back = choice.rolled_back ? 1u : 0u;
     info.rolled_back_from = from.c_str();
     info.loader_log = log.c_str();
-    start(&info);
+    const int code = start(&info);
+    if (code != 0) {
+        // The core refused the start (it logs why when it can): add the loader's word.
+        std::ofstream out(anvil_dir / "anvil.log", std::ios::binary | std::ios::app);
+        if (out) out << "[anvil] loader: " << name << " did not start (code " << code << "); the game runs without Anvil\n";
+    }
 }
 
 // The start, at the game's entry point.
@@ -200,6 +205,20 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     wchar_t path[MAX_PATH * 2] = {};
     const DWORD length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
     if (length == 0 || length >= std::size(path) || !is_game_process(path)) return TRUE;
-    install_entry_hook();  // without it the game starts without Anvil
+    if (!install_entry_hook()) {
+        // Without it the game starts without Anvil. Say so in anvil.log, with kernel32 calls only
+        // (this runs under the loader lock).
+        std::wstring log(path, length);
+        const size_t slash = log.find_last_of(L"\\/");
+        log = (slash == std::wstring::npos ? std::wstring() : log.substr(0, slash + 1)) + L"anvil\\anvil.log";
+        const HANDLE h = CreateFileW(log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+                                     FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            static const char text[] = "[anvil] loader: cannot hook eu4.exe's entry point; the game starts without Anvil\n";
+            DWORD written = 0;
+            WriteFile(h, text, sizeof(text) - 1, &written, nullptr);
+            CloseHandle(h);
+        }
+    }
     return TRUE;
 }

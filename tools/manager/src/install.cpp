@@ -346,9 +346,11 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
     if (const auto current = versions::read_current(versions::current_file(game_dir / "anvil"))) {
         out.current_version = current->current;
         out.previous_version = current->previous;
+        out.rolled_back_from = current->rolled_back_from;
         if (out.dll == Installation::Dll::Anvil) out.dll_version = current->current;
     }
-    out.switch_needed = out.current_version != package.version;
+    // A version that failed to start here twice is not switched to again by a repair (ADR 0026 point 7).
+    out.switch_needed = out.current_version != package.version && out.rolled_back_from != package.version;
     for (const std::string& plugin : package.standard_plugins) {
         if (present(below(game_dir, "anvil/plugins/" + plugin))) out.old_layout.push_back("anvil/plugins/" + plugin);
     }
@@ -463,8 +465,14 @@ Plan plan_install(const Package& package, const Installation& installation, cons
     const auto listed = [](const std::vector<std::string>& list, const std::string& path) {
         return std::find(list.begin(), list.end(), path) != list.end();
     };
+    const bool held = installation.rolled_back_from == package.version && installation.current_version != package.version;
+    if (held) {
+        plan.notes.push_back(i18n::trf("Anvil {0} did not start twice in this game folder, so Anvil {1} stays the one "
+                                       "that starts. Its files are repaired, but it is not switched to.",
+                                       {package.version, installation.current_version}));
+    }
     for (const std::string& path : installation.extra) plan.steps.push_back({Step::Kind::Remove, path});
-    bool dll = false;
+    bool dll = false, folder = false;
     for (const Package::File& file : package.files) {
         const bool write = file.path == kPlayerToml ? listed(installation.missing, file.path)
                                                     : listed(installation.missing, file.path) ||
@@ -474,17 +482,19 @@ Plan plan_install(const Package& package, const Installation& installation, cons
             dll = true;
         } else {
             plan.steps.push_back({Step::Kind::Write, file.path});
+            if (file.path.starts_with(package.version_folder + "/")) folder = true;
         }
     }
     if (installation.dll == Installation::Dll::Foreign) dll = true;
-    // The version that starts (ADR 0026), once its folder is whole.
-    if (installation.current_version != package.version) {
-        plan.steps.push_back({Step::Kind::Switch, package.version});
-    }
+    // Spec §6's order: the version folder checked whole against its manifest, then the loader,
+    // then the switch. A folder that does not check out stops the plan before anything starts it.
+    const bool switch_to = installation.current_version != package.version && !held;
+    if (folder || switch_to) plan.steps.push_back({Step::Kind::Verify, package.version});
     if (!manager_exe.empty() && !installation.manager_current && !same_file(manager_exe, game_dir / kManagerExe)) {
         plan.steps.push_back({Step::Kind::CopyManager, kManagerExe});
     }
     if (dll) plan.steps.push_back({Step::Kind::Write, "version.dll"});
+    if (switch_to) plan.steps.push_back({Step::Kind::Switch, package.version});
     // What the layout before ADR 0026 left, once the loader that ignores it is in place.
     for (const std::string& path : installation.old_layout) {
         plan.steps.push_back({path == "anvil/anvil-crash.exe" ? Step::Kind::Remove : Step::Kind::RemoveTree, path});
@@ -617,6 +627,12 @@ ApplyResult apply_plan(const Package& package, const Plan& plan, const fs::path&
             std::string error;
             bool denied = false;
             if (!write_file_atomic(target, std::string_view(), error, &denied)) return {error, 0, denied};
+            break;
+        }
+        case Step::Kind::Verify: {
+            const fs::path folder = versions::version_dir(game_dir / "anvil", step.path);
+            const std::string why = versions::check_full(folder, step.path);  // files, hashes and loader ABI
+            if (!why.empty()) return {"anvil/versions/" + step.path + " does not match its manifest: " + why, 0};
             break;
         }
         case Step::Kind::Switch: {

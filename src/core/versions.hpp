@@ -96,8 +96,8 @@ std::string sha256_file(const std::filesystem::path& file);
 // folder's version, every listed file has its size, and anvil_core.dll its
 // hash. "" when it passes, else the reason.
 std::string check_at_start(const std::filesystem::path& folder, std::string_view version);
-// The check staging makes: every listed file's size and hash, and no file
-// that is not listed. "" when it passes.
+// The check staging makes: every listed file's size and hash, no file that
+// is not listed, and a core_min_loader_abi this build's loader ABI meets. "" when it passes.
 std::string check_full(const std::filesystem::path& folder, std::string_view version);
 
 // ---- the loader's choice (spec §3) -----------------------------------------
@@ -135,10 +135,10 @@ std::optional<std::string> installed_version(const std::filesystem::path& anvil_
 std::filesystem::path installed_standard_plugins(const std::filesystem::path& anvil_dir);
 
 // Retention (spec §6): removes the version folders of anvil/versions other
-// than current.toml's `current` and `previous`, and `.staging` folders last
-// written more than `staging_age` ago. It follows no junction and leaves a
-// folder whose anvil_core.dll cannot be opened for delete (another game runs
-// it). Returns one line per folder removed or left, for anvil.log. Without a
+// than current.toml's `current`, `previous` and `rolled_back_from`, and
+// `.staging` folders last written more than `staging_age` ago. It follows no
+// junction, and it removes a folder's anvil_core.dll first, leaving the
+// folder whole when that fails (another game has it mapped). Returns one line per folder removed or left, for anvil.log. Without a
 // readable current.toml it removes nothing.
 std::vector<std::string> remove_old_versions(const std::filesystem::path& anvil_dir,
                                              std::chrono::seconds staging_age = std::chrono::hours(24));

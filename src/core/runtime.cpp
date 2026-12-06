@@ -289,9 +289,15 @@ void on_game_ready(const char*, const void*, void*) {
     // A new version reached the main menu: it is no longer pending (ADR 0026).
     if (!g_runtime->version.version_dir.empty()) {
         const std::string error = versions::mark_reached_menu(g_runtime->anvil_dir, g_runtime->version.version);
-        if (!error.empty()) log_warning("anvil/versions/current.toml: " + error);
-        // Retention (spec §6), once this version is confirmed.
-        for (const std::string& line : versions::remove_old_versions(g_runtime->anvil_dir)) log_info(line);
+        if (!error.empty()) {
+            // Typically a folder only an administrator can write (a game under Program Files installed
+            // through "Retry as administrator"): the version stays pending and nothing is removed.
+            log_warning("anvil/versions/current.toml: " + error + "; this version stays pending and no rollback "
+                        "can happen here until Anvil Manager repairs the folder's permissions");
+        } else {
+            // Retention (spec §6), once this version is confirmed.
+            for (const std::string& line : versions::remove_old_versions(g_runtime->anvil_dir)) log_info(line);
+        }
     }
     std::string by;
     if (!crash::check_filter(by)) {
@@ -455,7 +461,8 @@ void log_version_folder() {
         log_warning("the version folder is named " + v.version + " but holds Anvil " + kAnvilVersion);
     }
     if (v.rolled_back) {
-        log_warning("Anvil " + v.rolled_back_from + " did not reach the main menu in two starts; back on " + v.version);
+        log_warning("Anvil " + v.rolled_back_from + " did not start here; back on " + v.version +
+                    " (the loader's lines above say why)");
     }
 }
 

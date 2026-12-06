@@ -223,15 +223,20 @@ TEST_CASE("versions: retention keeps current and previous, old staging folders g
 
     std::string error;
     REQUIRE(write_current(current_file(anvil), CurrentFile{"1.29.0", "1.28.0", false, 0, ""}, error));
-    // A core in use stays.
-    const HANDLE held = CreateFileW((version_dir(anvil, "1.27.0") / "anvil_core.dll").c_str(), GENERIC_READ,
-                                    FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    REQUIRE(held != INVALID_HANDLE_VALUE);
+    // A core another game has mapped stays, and so does the rest of its folder.
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const fs::path core = version_dir(anvil, "1.27.0") / "anvil_core.dll";
+    fs::copy_file(fs::path(system) / "version.dll", core, fs::copy_options::overwrite_existing);
+    const HMODULE mapped = LoadLibraryExW(core.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    REQUIRE(mapped != nullptr);
     auto log = remove_old_versions(anvil);
-    CloseHandle(held);
+    FreeLibrary(mapped);
     REQUIRE(log.size() == 1);
     CHECK(log[0].find("1.27.0 is kept") != std::string::npos);
-    CHECK(fs::exists(version_dir(anvil, "1.27.0")));
+    CHECK(fs::exists(core));
+    CHECK(fs::exists(version_dir(anvil, "1.27.0") / "manifest.txt"));
+    CHECK(fs::exists(version_dir(anvil, "1.27.0") / "plugins" / "anvil-game" / "plugin.toml"));
     CHECK(fs::exists(versions_dir(anvil) / "1.30.0.staging"));  // younger than a day
 
     log = remove_old_versions(anvil, std::chrono::seconds(0));
@@ -241,4 +246,26 @@ TEST_CASE("versions: retention keeps current and previous, old staging folders g
     CHECK(fs::exists(version_dir(anvil, "1.29.0")));
     CHECK(fs::exists(version_dir(anvil, "1.28.0")));
     CHECK(fs::exists(versions_dir(anvil) / "notes" / "keep.txt"));
+}
+
+TEST_CASE("versions: the rolled-back version stays; a BOM parses; the fallback keeps a previous", "[versions]") {
+    Temp t;
+    const fs::path anvil = t.dir / "anvil";
+    make_version(anvil, "1.29.0");
+    make_version(anvil, "1.28.0");
+    make_version(anvil, "1.27.0");
+    std::string error;
+    REQUIRE(write_current(current_file(anvil), CurrentFile{"1.28.0", "", false, 0, "1.29.0"}, error));
+    const auto log = remove_old_versions(anvil, std::chrono::seconds(0));
+    CHECK(log.size() == 1);
+    CHECK(fs::exists(version_dir(anvil, "1.29.0")));
+    CHECK_FALSE(fs::exists(version_dir(anvil, "1.27.0")));
+
+    const auto bom = parse_current("\xEF\xBB\xBF# hand edit\nschema = 1\ncurrent = \"1.28.0\"\npending = false\npending_starts = 0\n");
+    REQUIRE(bom);
+    CHECK(bom->current == "1.28.0");
+
+    const Choice c = choose_version(std::nullopt, {"1.28.0", "1.29.0", "1.27.0"}, always);
+    CHECK(c.version == "1.29.0");
+    CHECK(c.updated.previous == "1.28.0");
 }

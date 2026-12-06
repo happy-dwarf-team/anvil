@@ -97,6 +97,7 @@ struct Installation {
     std::string loader_version;    // Anvil's version.dll (the loader since ADR 0026): its ProductVersion
     std::string current_version;   // anvil/versions/current.toml's `current`; "" without one
     std::string previous_version;  // ... and its `previous`
+    std::string rolled_back_from;  // ... and its `rolled_back_from`: a version that failed to start here
     bool switch_needed = false;    // current.toml does not name the package's version
     // What the layout before ADR 0026 left that the version folder replaces:
     // anvil/plugins/<standard plugin>, anvil/anvil-crash.exe, anvil/docs.
@@ -144,6 +145,8 @@ struct Step {
         Move,           // a file or folder to `to`, creating its folder; never over something
         Mark,           // an empty file (kBackupComplete), creating its folder
         Switch,         // anvil/versions/current.toml names `path` (a version) as the one that starts
+        Verify,         // the version folder of `path` (a version) against its manifest.txt, in full; the plan
+                        // stops here when it fails, before the loader and the switch
     };
     Kind kind = Kind::Write;
     std::string path;  // relative to the game folder, '/'-separated
@@ -162,9 +165,12 @@ struct Plan {
 // not have are removed, current.toml is switched to the package's version
 // (ADR 0026: the version it names until then is kept as `previous`), and the
 // Manager copies itself into the folder when `manager_exe` is given, is not
-// that file and the copy there differs. version.dll comes last of Anvil's
-// files, so the game stays as it was until Anvil is complete; after it go
-// the files the layout before ADR 0026 left (`old_layout`). A version.dll that is
+// that file and the copy there differs. Spec §6's order: the version
+// folder's files, a Verify of the folder against its manifest (the plan
+// stops there if it fails), the loader (version.dll), then the switch, so
+// nothing starts a folder that is not whole; after them go the files the
+// layout before ADR 0026 left (`old_layout`). A version that failed to start
+// here (current.toml's `rolled_back_from`) is repaired but not switched to. A version.dll that is
 // not Anvil's (another mod's proxy) is refused unless `replace_foreign_dll`.
 // A legacy text patch is replaced without it, the plan being the one
 // confirmation (lab#104). Either way a foreign version.dll is not

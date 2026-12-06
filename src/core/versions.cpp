@@ -186,6 +186,7 @@ int compare_versions(std::string_view a, std::string_view b) {
 // ---- current.toml ----------------------------------------------------------
 
 std::optional<CurrentFile> parse_current(std::string_view text) {
+    if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);  // saved by an editor with a BOM
     CurrentFile out;
     bool have_schema = false, have_current = false;
     std::map<std::string, bool> seen;
@@ -281,15 +282,22 @@ bool write_current(const fs::path& file, const CurrentFile& value, std::string& 
     fs::path tmp = file;
     tmp += L".tmp";
     {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            error = "cannot write " + to_utf8(tmp);
+        // The data reaches the disk before the rename: WRITE_THROUGH covers only the rename,
+        // and a current.toml left empty by a power loss would drop `previous`.
+        const std::string text = format_current(value);
+        const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            error = "cannot write " + to_utf8(tmp) + " (error " + std::to_string(GetLastError()) + ")";
             return false;
         }
-        out << format_current(value);
-        out.flush();
-        if (!out) {
-            error = "cannot write " + to_utf8(tmp);
+        DWORD written = 0;
+        const bool ok = WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+                        written == text.size() && FlushFileBuffers(h);
+        const DWORD code = ok ? 0 : GetLastError();
+        CloseHandle(h);
+        if (!ok) {
+            error = "cannot write " + to_utf8(tmp) + " (error " + std::to_string(code) + ")";
+            fs::remove(tmp, ec);
             return false;
         }
     }
@@ -501,6 +509,10 @@ std::string check_full(const fs::path& folder, std::string_view version) {
     const std::optional<Manifest> m = read_manifest_of(folder, version, reason);
     if (!m) return reason;
     if (m->find(kCoreDllName) == nullptr) return "manifest.txt does not list anvil_core.dll";
+    if (m->core_min_loader_abi > kLoaderAbi) {
+        return "it needs loader ABI " + std::to_string(m->core_min_loader_abi) + ", this one has " +
+               std::to_string(kLoaderAbi);
+    }
     std::string error;
     const std::optional<Manifest> actual = manifest_of_folder(folder, std::string(version), error);
     if (!actual) return error;
@@ -579,7 +591,16 @@ Choice choose_version(const std::optional<CurrentFile>& current, const std::vect
         }
         c.version = v;
         c.write = true;
-        c.updated = CurrentFile{v, "", false, 0, current ? current->current : ""};
+        // The next folder down stays as `previous`, so retention keeps it and a rollback has somewhere to go
+        // (an unreadable current.toml must not cost the safety net).
+        std::string below;
+        for (const std::string& w : sorted) {
+            if (compare_versions(w, v) < 0) {
+                below = w;
+                break;
+            }
+        }
+        c.updated = CurrentFile{v, below, false, 0, current ? current->current : ""};
         if (c.updated.rolled_back_from == v) c.updated.rolled_back_from.clear();
         c.log.push_back("starting Anvil " + v + ", the newest version folder that can start");
         return c;
@@ -618,16 +639,6 @@ bool is_junction(const fs::path& path) {
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 }
 
-// Whether no process has `file` open: it opens for delete with no sharing.
-bool free_to_delete(const fs::path& file) {
-    std::error_code ec;
-    if (!fs::exists(file, ec)) return true;
-    const HANDLE h = CreateFileW(file.c_str(), DELETE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    CloseHandle(h);
-    return true;
-}
-
 // Removes a folder's tree without following a junction inside it: a link
 // goes, never what it points to.
 bool remove_tree_here(const fs::path& folder) {
@@ -663,12 +674,22 @@ std::vector<std::string> remove_old_versions(const fs::path& anvil_dir, std::chr
         if (staging) {
             const auto written = fs::last_write_time(p, e);
             if (e || now - written < staging_age) continue;
-        } else if (!valid_version_name(name) || name == cur->current || name == cur->previous) {
-            continue;
+        } else if (!valid_version_name(name) || name == cur->current || name == cur->previous ||
+                   name == cur->rolled_back_from) {
+            continue;  // the rolled-back version stays until a newer one is installed (ADR 0026 point 7)
         }
-        if (!free_to_delete(p / kCoreDll)) {
-            log.push_back("anvil/versions/" + name + " is kept: its anvil_core.dll is in use");
-            continue;
+        // The core goes first: a game that runs this version has it mapped, and Windows refuses
+        // to delete a mapped image (opening it for delete does not tell). Then the folder stays whole.
+        const fs::path core = p / kCoreDll;
+        std::error_code ce;
+        if (fs::exists(core, ce)) {
+            SetFileAttributesW(core.c_str(), FILE_ATTRIBUTE_NORMAL);
+            if (!DeleteFileW(core.c_str())) {
+                const DWORD code = GetLastError();
+                log.push_back("anvil/versions/" + name + " is kept: its anvil_core.dll cannot be removed (error " +
+                              std::to_string(code) + "; another game may run it)");
+                continue;
+            }
         }
         log.push_back(remove_tree_here(p) ? "anvil/versions/" + name + " removed (neither current nor previous)"
                                           : "anvil/versions/" + name + " could not be removed whole (error " +

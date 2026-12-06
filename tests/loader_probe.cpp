@@ -5,7 +5,7 @@
 // It prints whether anvil_core.dll was loaded and from where.
 #include <windows.h>
 
-#include <cstdio>
+#include <cwchar>
 
 int wmain() {
     // A real import of version.dll (the loader forwards it to the system's).
