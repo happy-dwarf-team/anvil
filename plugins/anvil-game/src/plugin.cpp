@@ -3048,8 +3048,7 @@ AnvilResult primitives_date_now(AnvilGameDate* out, std::int32_t* hours) {
 
 // The player's console runs a line between frames, on the main thread: so
 // does this, after an outer frame, in a session or in the menus.
-AnvilResult primitives_console(const char* const* tokens, std::uint32_t count, char* utf8, std::uint32_t capacity,
-                               std::uint32_t* length, std::int32_t* success) {
+AnvilResult console_line_allowed(const char* const* tokens, std::uint32_t count, const char* utf8, std::uint32_t capacity) {
     if (tokens == nullptr || count == 0 || count > ANVIL_GAME_CONSOLE_MAX_TOKENS || (capacity != 0 && utf8 == nullptr)) {
         return ANVIL_ERROR_INVALID_ARGUMENT;
     }
@@ -3062,6 +3061,12 @@ AnvilResult primitives_console(const char* const* tokens, std::uint32_t count, c
         !g_after_frame.load(std::memory_order_acquire)) {
         return ANVIL_ERROR_WRONG_PHASE;
     }
+    return ANVIL_OK;
+}
+
+// Runs a line console_line_allowed let through.
+AnvilResult run_console_line(const char* const* tokens, std::uint32_t count, char* utf8, std::uint32_t capacity,
+                             std::uint32_t* length, std::int32_t* success) {
     try {
         bool ok = false;
         std::string answer;
@@ -3076,6 +3081,35 @@ AnvilResult primitives_console(const char* const* tokens, std::uint32_t count, c
     } catch (const std::bad_alloc&) {
         return ANVIL_ERROR_OUT_OF_MEMORY;
     }
+}
+
+// Version 1's first console: no caller, so no check of one (kept for plugins
+// built against it; console_as is the one that names its caller).
+AnvilResult primitives_console(const char* const* tokens, std::uint32_t count, char* utf8, std::uint32_t capacity,
+                               std::uint32_t* length, std::int32_t* success) {
+    if (const AnvilResult r = console_line_allowed(tokens, count, utf8, capacity); r != ANVIL_OK) return r;
+    return run_console_line(tokens, count, utf8, capacity, length, success);
+}
+
+// The checks of commands.post (#821): only a plugin with affects_gameplay =
+// true, and not while Anvil has suspended it; the log names it before the
+// line runs, so a crash in the command has it in the log's tail.
+AnvilResult primitives_console_as(AnvilPlugin* self, const char* const* tokens, std::uint32_t count, char* utf8,
+                                  std::uint32_t capacity, std::uint32_t* length, std::int32_t* success) {
+    AnvilControlPlugin info{};
+    info.size = sizeof(info);
+    if (self == nullptr || control() == nullptr || g_control->plugin_of(self, &info) == 0 || info.affects_gameplay == 0) {
+        return ANVIL_ERROR_UNSUPPORTED;
+    }
+    if (info.suspended != 0) return ANVIL_ERROR_SUSPENDED;
+    if (const AnvilResult r = console_line_allowed(tokens, count, utf8, capacity); r != ANVIL_OK) return r;
+    try {
+        const anvil::Host host;
+        host.info("console: '{}' run for {}", tokens[0], info.id != nullptr ? info.id : "an unknown caller");
+    } catch (const std::bad_alloc&) {
+        return ANVIL_ERROR_OUT_OF_MEMORY;
+    }
+    return run_console_line(tokens, count, utf8, capacity, length, success);
 }
 
 AnvilGamePrimitivesService g_primitives_service{};
@@ -3106,7 +3140,8 @@ void load_primitives(anvil::Host& host) {
                             g_primitives.string_free,
                             primitives_root,
                             primitives_date_now,
-                            primitives_console};
+                            primitives_console,
+                            primitives_console_as};
     host.register_service(ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION, g_primitives_service);
     host.info("service {} v{}", ANVIL_GAME_PRIMITIVES_SERVICE, ANVIL_GAME_PRIMITIVES_SERVICE_VERSION);
 }

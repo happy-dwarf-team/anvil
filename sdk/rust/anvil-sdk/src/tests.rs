@@ -173,6 +173,7 @@ unsafe extern "C" fn fake_get_service(
                 ptr::null()
             }
         }
+        ("anvil-game.primitives", 1) if old != 0 => ptr::from_ref(&*FAKE_PRIMITIVES_OLD).cast(),
         ("anvil-overlay.panel", 1) => ptr::from_ref(&*FAKE_PANEL).cast(),
         ("anvil-game.world", 1) if FULL_WORLD.load(Ordering::Relaxed) => {
             ptr::from_ref(&*FAKE_WORLD_FULL).cast()
@@ -596,6 +597,27 @@ unsafe extern "C" fn prim_console(
     ANVIL_OK
 }
 
+// As anvil-game checks the caller: the test plugin may, "suspended_caller"
+// plays a suspended one, any other handle is no gameplay plugin's.
+unsafe extern "C" fn prim_console_as(
+    plugin: *mut AnvilPlugin,
+    tokens: *const *const c_char,
+    count: u32,
+    utf8: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+    success: *mut i32,
+) -> AnvilResult {
+    if plugin != SELF {
+        return ANVIL_ERROR_UNSUPPORTED;
+    }
+    if count > 0 && unsafe { CStr::from_ptr(*tokens) }.to_bytes() == b"suspended_caller" {
+        return ANVIL_ERROR_SUSPENDED;
+    }
+    primitive_call("console_as".to_string());
+    unsafe { prim_console(tokens, count, utf8, capacity, length, success) }
+}
+
 static FAKE_PRIMITIVES: Shared<AnvilGamePrimitivesService> = Shared(AnvilGamePrimitivesService {
     size: std::mem::size_of::<AnvilGamePrimitivesService>() as u32,
     alloc: Some(prim_alloc),
@@ -605,7 +627,22 @@ static FAKE_PRIMITIVES: Shared<AnvilGamePrimitivesService> = Shared(AnvilGamePri
     root: Some(prim_root),
     date_now: Some(prim_date_now),
     console: Some(prim_console),
+    console_as: Some(prim_console_as),
 });
+
+// An anvil-game.primitives from before console_as.
+static FAKE_PRIMITIVES_OLD: Shared<AnvilGamePrimitivesService> =
+    Shared(AnvilGamePrimitivesService {
+        size: std::mem::offset_of!(AnvilGamePrimitivesService, console_as) as u32,
+        alloc: Some(prim_alloc),
+        free: Some(prim_free),
+        string_assign: Some(prim_assign),
+        string_free: Some(prim_clear),
+        root: Some(prim_root),
+        date_now: Some(prim_date_now),
+        console: Some(prim_console),
+        console_as: None,
+    });
 
 // --- a fake panel service -------------------------------------------------------
 
@@ -4127,6 +4164,27 @@ fn primitives_hand_out_the_game_functions_and_run_a_console_line() {
         ErrorCode::WrongPhase
     );
     assert_eq!(primitives::CONSOLE_MAX_TOKENS, 64);
+    // Each line ran through console_as, for this plugin (#821); a suspended
+    // caller is refused.
+    assert_eq!(
+        PRIMITIVE_CALLS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "console_as")
+            .count(),
+        4
+    );
+    assert_eq!(
+        p.console(&["suspended_caller"]).unwrap_err().code(),
+        ErrorCode::Suspended
+    );
+    // An anvil-game from before console_as: the first console, as before.
+    OLD_GAME.store(1, Ordering::Relaxed);
+    let old = primitives::Primitives::get(&host).unwrap();
+    PRIMITIVE_CALLS.lock().unwrap().clear();
+    assert_eq!(old.console(&["echo", "x"]).unwrap().text, "x");
+    assert!(PRIMITIVE_CALLS.lock().unwrap().is_empty());
 }
 
 /// A host table for the life of the test process, as Anvil keeps its own.

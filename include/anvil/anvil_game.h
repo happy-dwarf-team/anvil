@@ -1518,7 +1518,8 @@ typedef struct AnvilGameCameraService {
  * strings are this process's memory and change nothing of the campaign. root
  * and date_now only read; what a plugin reads through the root at offsets of
  * its own is its own read, outside the rules anvil-game.world keeps. console
- * is one player's input outside the game's update; see there. */
+ * and console_as are one player's input outside the game's update; see there.
+ * console_as checks its caller as anvil-game.commands does. */
 
 /* The game's std::string (MSVC x64): the text in `buffer` while `capacity` is
  * below 16, else at `pointer`; `length` bytes, then a NUL. An empty string is
@@ -1608,9 +1609,26 @@ typedef struct AnvilGamePrimitivesService {
      * ANVIL_ERROR_INTERNAL when the game's answer is not a string (anvil-game
      * logs it). A fault inside the command goes on to the crash handler, as
      * from the player's console: the command may have changed the game and
-     * allocated, so anvil-game does not swallow it. */
+     * allocated, so anvil-game does not swallow it.
+     *
+     * Prefer console_as, below: this one checks no caller, and the log cannot
+     * name the plugin that ran a command. It stays for plugins built against
+     * it. */
     AnvilResult (*console)(const char *const *tokens, uint32_t count, char *utf8, uint32_t capacity,
                            uint32_t *length, int32_t *success);
+
+    /* console for the plugin `self` (its own handle, or its module's): the
+     * same line, answer, thread and moment, with the checks of
+     * anvil-game.commands' post. Only a plugin with affects_gameplay = true,
+     * and only while Anvil has not suspended it (ironman or multiplayer
+     * without the player's opt-in): ANVIL_ERROR_UNSUPPORTED for a plugin with
+     * affects_gameplay = false or a pointer that is no plugin's, and
+     * ANVIL_ERROR_SUSPENDED for a suspended one, checked first; nothing then
+     * reaches the game. anvil.log names the plugin and the command before the
+     * line runs. Check for it with ANVIL_GAME_PRIMITIVES_HAS(service,
+     * console_as). */
+    AnvilResult (*console_as)(AnvilPlugin *self, const char *const *tokens, uint32_t count, char *utf8,
+                              uint32_t capacity, uint32_t *length, int32_t *success);
 } AnvilGamePrimitivesService;
 
 /* Nonzero when `service` provides `field`. */

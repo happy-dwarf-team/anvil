@@ -12,7 +12,10 @@
 //! In multiplayer and ironman the allocator, the strings and the reads change
 //! nothing of the campaign. A console command is one player's input outside
 //! the game's update: the game refuses most of them there itself, and one it
-//! lets through changes this machine only.
+//! lets through changes this machine only. [`Primitives::console`] runs it for
+//! this plugin, with the checks of [`Commands`](crate::commands::Commands):
+//! only with `affects_gameplay = true`, and not while Anvil suspends the
+//! plugin.
 //!
 //! [`Game::run_on_main_thread`]: crate::game::Game::run_on_main_thread
 //! [`ErrorCode::WrongPhase`]: crate::ErrorCode::WrongPhase
@@ -24,7 +27,7 @@ use crate::error::{check, Result};
 use crate::game::Date;
 use crate::host::Host;
 use crate::sys::{
-    AnvilGameDate, AnvilGamePrimitivesService, ANVIL_GAME_CONSOLE_MAX_TOKENS,
+    AnvilGameDate, AnvilGamePrimitivesService, AnvilPlugin, ANVIL_GAME_CONSOLE_MAX_TOKENS,
     ANVIL_GAME_PRIMITIVES_SERVICE_VERSION,
 };
 use crate::table::Table;
@@ -52,11 +55,19 @@ pub struct ConsoleAnswer {
     pub text: String,
 }
 
-/// The `anvil-game.primitives` service.
+/// The `anvil-game.primitives` service, for this plugin.
 #[derive(Clone, Copy)]
 pub struct Primitives {
     table: Table<AnvilGamePrimitivesService>,
+    plugin: *mut AnvilPlugin,
 }
+
+// SAFETY: the table lives for the process and its functions may be called from
+// any thread (console answers WrongPhase off the main thread); the plugin
+// handle is Anvil's, valid for the process, and only passed back to it.
+unsafe impl Send for Primitives {}
+// SAFETY: as for Send; the value is never written.
+unsafe impl Sync for Primitives {}
 
 impl fmt::Debug for Primitives {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -76,12 +87,16 @@ pub fn empty_string() -> GameString {
 }
 
 impl Primitives {
-    /// The service; `None` without anvil-game 1.29.0 or on a game build whose
-    /// symbols for it are declared absent.
+    /// The service, running console lines for this plugin (or this module,
+    /// for a module's host); `None` without anvil-game 1.29.0 or on a game
+    /// build whose symbols for it are declared absent.
     pub fn get(host: &Host) -> Option<Self> {
         // SAFETY: the table type of anvil-game.primitives version 1.
         let table = unsafe { host.service::<AnvilGamePrimitivesService>(SERVICE, VERSION) }?;
-        Some(Self { table })
+        Some(Self {
+            table,
+            plugin: host.raw_plugin(),
+        })
     }
 
     /// The C table, for what this crate does not wrap, and to hand the game's
@@ -172,30 +187,57 @@ impl Primitives {
         Ok((Date::from_raw(&date), hours))
     }
 
-    /// Runs one console command as the player's console runs a line: its name
-    /// and arguments as `tokens` (1 to [`CONSOLE_MAX_TOKENS`], none empty).
-    /// The game's own gates stay: where it refuses the player a command, it
-    /// answers `success: false` here. `InvalidArgument` for bad tokens,
-    /// `WrongPhase` off the moment above or before the game made its console,
-    /// `Internal` when the game faulted in the command.
+    /// Runs one console command for this plugin, as the player's console runs
+    /// a line: its name and arguments as `tokens` (1 to
+    /// [`CONSOLE_MAX_TOKENS`], none empty). The game's own gates stay: where it
+    /// refuses the player a command, it answers `success: false` here.
+    ///
+    /// Only a plugin with `affects_gameplay = true`, and only while Anvil has
+    /// not suspended it (ironman or multiplayer without the player's opt-in):
+    /// `Unsupported` and `Suspended` otherwise, and nothing reaches the game.
+    /// `anvil.log` names the plugin and the command. With an anvil-game whose
+    /// service has no `console_as` (a build of 1.29.0's development before
+    /// it), the line runs without that check, as its `console` runs it.
+    ///
+    /// `InvalidArgument` for bad tokens, `WrongPhase` off the moment above or
+    /// before the game made its console, `Internal` when the game's answer is
+    /// not a string. A fault inside the command goes on to the crash handler,
+    /// as from the player's console.
     pub fn console(&self, tokens: &[&str]) -> Result<ConsoleAnswer> {
-        let f = function!(self.table, AnvilGamePrimitivesService, console)?;
+        let as_plugin = field!(self.table, AnvilGamePrimitivesService, console_as).flatten();
         let owned: Vec<_> = tokens.iter().map(|t| crate::text::c_string(t)).collect();
         let pointers: Vec<*const c_char> = owned.iter().map(|t| t.as_ptr()).collect();
         let mut buffer = vec![0u8; CONSOLE_ANSWER_LIMIT];
         let mut length = 0u32;
         let mut success = 0i32;
-        // SAFETY: `pointers` holds NUL-terminated strings that outlive the call;
-        // the service writes at most `capacity` bytes into `buffer`.
-        let result = unsafe {
-            f(
-                pointers.as_ptr(),
-                pointers.len() as u32,
-                buffer.as_mut_ptr().cast::<c_char>(),
-                buffer.len() as u32,
-                &mut length,
-                &mut success,
-            )
+        let result = if let Some(f) = as_plugin {
+            // SAFETY: `pointers` holds NUL-terminated strings that outlive the
+            // call; the service writes at most `capacity` bytes into `buffer`;
+            // the plugin handle is Anvil's.
+            unsafe {
+                f(
+                    self.plugin,
+                    pointers.as_ptr(),
+                    pointers.len() as u32,
+                    buffer.as_mut_ptr().cast::<c_char>(),
+                    buffer.len() as u32,
+                    &mut length,
+                    &mut success,
+                )
+            }
+        } else {
+            let f = function!(self.table, AnvilGamePrimitivesService, console)?;
+            // SAFETY: as above, without the plugin.
+            unsafe {
+                f(
+                    pointers.as_ptr(),
+                    pointers.len() as u32,
+                    buffer.as_mut_ptr().cast::<c_char>(),
+                    buffer.len() as u32,
+                    &mut length,
+                    &mut success,
+                )
+            }
         };
         check(result, || {
             format!(
