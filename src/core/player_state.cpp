@@ -331,9 +331,13 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
         }
     }
     if (!s.usable) {
-        // As 1.28 read a file it could not use: a plugin with a selector is on
-        // its profile, which does not look at the lists.
-        if (selector == nullptr) s.pins = in_lists;
+        // A file that is not read leaves the layers underneath it in effect
+        // (ADR 0023, point 7); pins are above it (point 1) and stay, also for
+        // a plugin with a selector (#820). Except where the list entries may
+        // be 1.28's copy of a custom set: the plugin had its selector at the
+        // last start, of an Anvil before 1.29 (point 12), and 1.28 was on its
+        // profile then, which did not look at the lists.
+        if (selector == nullptr || !inputs.earlier_selector) s.pins = in_lists;
         return s;
     }
 
