@@ -75,14 +75,17 @@ void set_taskbar_progress(HWND window, TaskbarState state, double done) {
     if (state == last_state && (state == TaskbarState::None || completed == last_completed)) return;
     ITaskbarList3* list = taskbar();
     if (list == nullptr) return;
+    // Kept only once the shell took it, so a failed call (no button yet, Explorer restarting) is tried again.
+    HRESULT result = S_OK;
+    switch (state) {
+        case TaskbarState::None: result = list->SetProgressState(window, TBPF_NOPROGRESS); break;
+        case TaskbarState::Normal: result = list->SetProgressState(window, TBPF_NORMAL); break;
+        case TaskbarState::Error: result = list->SetProgressState(window, TBPF_ERROR); break;
+    }
+    if (SUCCEEDED(result) && state != TaskbarState::None) result = list->SetProgressValue(window, completed, 1000);
+    if (FAILED(result)) return;
     last_state = state;
     last_completed = completed;
-    switch (state) {
-        case TaskbarState::None: list->SetProgressState(window, TBPF_NOPROGRESS); return;
-        case TaskbarState::Normal: list->SetProgressState(window, TBPF_NORMAL); break;
-        case TaskbarState::Error: list->SetProgressState(window, TBPF_ERROR); break;
-    }
-    list->SetProgressValue(window, completed, 1000);
 }
 
 }  // namespace anvil::manager::ui

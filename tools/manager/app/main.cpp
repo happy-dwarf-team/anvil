@@ -578,6 +578,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         if (done) break;
         if (graphics.occluded && graphics.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
+            // Minimized or covered: no frame, but the taskbar button still follows a series.
+            app->show_work();
             Sleep(10);
             continue;
         }
