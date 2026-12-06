@@ -8,7 +8,9 @@ Status: **accepted** (2026-12-06). On 2026-12-06 the maintainer chose the direct
 - The update is not attached to the crash helper.
 
 The maintainer wants it in 1.29 and chose option (a) of "Order": 1.29 waits until all of it is done and tried.
-The remaining points marked *Open* wait for the maintainer.
+The maintainer answered the open decisions (b)–(g) on 2026-12-06
+([recorded on #828](https://github.com/happy-dwarf-team/anvil/pull/828#issuecomment-7458518329)), and points 10, 13,
+15, 17 and "Order" carry the answers. One question raised by answer (f) stays *Open* (point 17).
 
 Supersedes:
 - the line "Updating Anvil means running a newer Manager" in design §15 (Manager);
@@ -123,6 +125,11 @@ How to read the evidence:
     staged folders in before it takes the inventory, the swap today's install already ends with. Plugins from mods
     keep updating through Steam and their approval (ADR 0016).
 
+    `auto` does not stage catalog plugins (answer (c)): a plugin that changes the game, such as Bellows, must not
+    change in the middle of a campaign or a multiplayer group. A catalog plugin's update gets the notice and one
+    click, "Update at the next start", in every mode but `off`. `auto` for catalog plugins would be a decision of its
+    own.
+
 ### Where updates come from, and trust
 
 11. **A pinned Anvil release in the catalog.** `catalog/anvil.json`, in an ADR 0021 envelope
@@ -156,6 +163,8 @@ How to read the evidence:
 13. **What the envelope's verification needs.**
     - The automatic mode (point 15, `auto`) needs a verified signature by a key in `catalog/keys.json`. It is
       unavailable while that file lists no key.
+    - `auto` does not depend on the team's list (ADR 0016, answer (b)): a player who has not turned the list on gets
+      `auto` too. The signature on the pin guards Anvil's own update; the list is about third-party plugins.
     - "Update now" on a click and the Manager's button accept the pin under the rules plugin installs follow today:
       the pin from `main`, size and SHA-256 over HTTPS. This lets them ship before the key ceremony.
 14. **The Manager updates itself from the same pin.**
@@ -173,7 +182,15 @@ How to read the evidence:
     - **`notify`:** today's notice, with **Update now**. A click downloads and stages in the background and says
       "Anvil <v> will be used from the next start".
     - **`auto`:** download and stage without a click. At the next start the overlay shows "What's new in <v>" from
-      the pin's `notes`, shipped in the package so it works offline.
+      the pin's `notes`, shipped in the package so it works offline. `auto` covers Anvil and its standard plugins,
+      which live in the version folder, and nothing else (answer (c), point 10).
+    - **Offering `auto`.** The new-version notice also lets the player turn on automatic updates, and a player in
+      `notify` gets a gentle suggestion to switch (a maintainer's requirement of 2026-12-06). The offer appears only
+      while `auto` is available (point 13). It writes `updates = auto` through the same setting path as the other
+      answers, from the overlay and from the Manager alike.
+    - **Look.** The update screens are built on Forge 2 ([`docs/ui-forge-2.md`](../ui-forge-2.md)), for the prototype and the implementation alike (answer
+      (g)). The Manager draws the `updates` choice as a list, with a sentence under each option. The game's
+      new-version notice sits at the right, in Forge 2's notice stack.
     - **`off`:** nothing goes to the network for updates. The catalog's own reads keep their consents (ADR 0006,
       ADR 0016).
 16. **Never in a session, never silently elevated.**
@@ -182,8 +199,14 @@ How to read the evidence:
       switched. The notice offers the Manager's "Retry as administrator" (§15), which applies the staged version.
 17. **Multiplayer.** All players change version at their next start, never during a lobby or a game. The update
     notice says that players of one multiplayer game need the same Anvil and plugins. The multiplayer plugin handshake,
-    planned separately, names a mismatch. *Open:* whether `auto` holds back an update for a set time after it is pinned,
-    so that a group updates together.
+    planned separately, names a mismatch. `auto` holds nothing back (answer (f)): it stages a version as soon as its
+    signed pin is on `main`.
+
+    With no hold, the signed pin is the only gate before every `auto` player stages a version. Point 7 rolls back a
+    version that fails to start twice, but not one that starts and misbehaves in the game, and pinning an older
+    version again takes nobody back, since an update only moves forward. Recovery is then a newer fixed release,
+    pinned quickly. *Open, to decide before U5:* a way to withdraw a pinned version, such as a `withdrawn` list in the
+    pin that a staged but unused version and `current` both honour.
 18. **Benchmarks and the lab.** A start with `ANVIL_BENCHMARK` set never checks or stages. The lab's measurement
     copies set `updates = off`, and its series scripts refuse a game folder with `auto`, so a series never changes
     Anvil under its runs.
@@ -253,3 +276,9 @@ How to read the evidence:
 tried on a copy of the game, so that 1.29 is the release that brings the layout. U5's `auto` still waits for the
 maintainer's key: without it, 1.29 offers `notify` and the Manager's update, and `auto` turns on once
 `catalog/keys.json` lists a key.
+
+- **The key ceremony** of ADR 0021 happens during the delay, right after U2 lands (answer (d)), so that U5 is tried
+  on a real signed pin. The maintainer generates the key offline.
+- **Forge 2 comes first for U3.** The update card is Forge 2's step 4, which needs its steps 1–3 (colours, type and
+  components; the window; Overview). The in-game notice is part of its step 8 (notices). U3 therefore waits for
+  those steps, or its PRs build the Forge 2 parts they need first (answer (g)).
