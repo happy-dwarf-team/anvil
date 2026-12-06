@@ -351,11 +351,11 @@ jobs:
             '--screenshot', 'manager-screenshots/en-100-narrow', '--game', "`"$game`"",
             '--build', 'eu4-1.37.5-steam-win64', '--lang', 'en', '--scale', 100, '--select', 'tuning', '--width', 820)
           if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot narrow failed ($($manager.ExitCode))" }
-          # The Anvil page's dialogs over the page, in English.
+          # Overview's dialogs over the page, in English.
           foreach ($dialog in 'install', 'uninstall') {
             $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
               '--screenshot', 'manager-screenshots/en-100', '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-              '--lang', 'en', '--scale', 100, '--tab', 'Anvil', '--dialog', $dialog)
+              '--lang', 'en', '--scale', 100, '--tab', 'Overview', '--dialog', $dialog)
             if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --dialog $dialog failed ($($manager.ExitCode))" }
           }
           # The approval prompt and the zip install dialog with the origin card (ui-guidelines §5),
@@ -407,7 +407,7 @@ jobs:
             if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --tab Catalog --list unsigned $lang failed ($($manager.ExitCode))" }
             $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
               '--screenshot', "manager-screenshots/$lang-100-ask-releases", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-              '--lang', $lang, '--scale', 100, '--tab', 'Anvil', '--ask-releases')
+              '--lang', $lang, '--scale', 100, '--tab', 'Overview', '--ask-releases')
             if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --ask-releases $lang failed ($($manager.ExitCode))" }
           }
           # The Benchmark page's Send line for the receiver's busy and daily-limit answers and an unreadable one,

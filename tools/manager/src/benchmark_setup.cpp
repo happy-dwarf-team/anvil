@@ -215,8 +215,8 @@ std::vector<SetupCheck> setup_checks(const SetupFacts& f) {
     using i18n::trf;
     out.push_back({f.installed_anvil.empty() ? std::string(tr("Anvil is not installed")) : trf("Anvil {0} is installed", {f.installed_anvil}),
                    new_enough, true,
-                   trf("Install this Manager's Anvil on the Anvil page (the benchmark needs Anvil {0} or newer).", {kBenchmarkAnvil})});
-    out.push_back({tr("anvil-game loads"), f.anvil_game_loads, true, tr("Repair Anvil on the Anvil page.")});
+                   trf("Install this Manager's Anvil on the Overview page (the benchmark needs Anvil {0} or newer).", {kBenchmarkAnvil})});
+    out.push_back({tr("anvil-game loads"), f.anvil_game_loads, true, tr("Repair Anvil on the Overview page.")});
     if (f.needs_steam) {
         out.push_back({f.steam_running ? tr("Steam is running") : tr("Steam is not running"), f.steam_running, true,
                        tr("Start Steam and sign in: the game starts with Steam, as you usually play.")});
