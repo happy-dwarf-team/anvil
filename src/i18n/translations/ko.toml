@@ -28,9 +28,13 @@ status = "draft"
 "Acting because you allowed it: {0}" = "허용하여 동작 중: {0}"
 "Add to the Start menu" = "시작 메뉴에 추가"
 "Advanced ({0})" = "고급 ({0})"
+"All changes" = { text = "모든 변경 사항", status = "draft" }
 "An enabled mod carries it (see From mods on the Plugins page). A copy installed here would load instead." = "활성화된 모드에 들어 있습니다(플러그인 페이지의 모드에서 참고). 여기에 설치한 사본이 대신 로드됩니다."
 "An enabled mod carries it too; the copy in anvil/plugins loads." = "활성화된 모드에도 들어 있습니다. anvil/plugins의 사본이 로드됩니다."
 "An update to {0} waits for your approval; the approved {1} loads." = "{0}(으)로의 업데이트가 승인을 기다립니다. 승인된 {1}이(가) 로드됩니다."
+"Anvil was updated from {0} to {1}; its changes are on the release page." = { text = "Anvil이 {0}에서 {1}(으)로 업데이트되었습니다. 변경 사항은 릴리스 페이지에 있습니다.", status = "draft" }
+"Anvil was updated to {0}; its changes are on the release page." = { text = "Anvil이 {0}(으)로 업데이트되었습니다. 변경 사항은 릴리스 페이지에 있습니다.", status = "draft" }
+"Anvil {0}" = { text = "Anvil {0}", status = "draft" }
 "Anvil" = "Anvil"
 "Anvil Manager is in the Start menu." = "Anvil Manager가 시작 메뉴에 있습니다."
 "Anvil Manager is still reading the game folder. Try again in a moment." = "Anvil Manager가 아직 게임 폴더를 읽고 있습니다. 잠시 후 다시 시도하세요."
@@ -47,7 +51,11 @@ status = "draft"
 "Anvil knows this game version, but these plugins do not support it yet. Look for an update of each." = "Anvil은 이 게임 버전을 지원하지만 이 플러그인들은 아직 지원하지 않습니다. 각각의 업데이트를 확인하세요."
 "Anvil never revokes a plugin by itself." = "Anvil은 플러그인을 스스로 철회하지 않습니다."
 "Anvil doesn't load it." = "Anvil은 이 플러그인을 로드하지 않습니다."
+"New" = { text = "신규", status = "draft" }
+"No notes for this version." = { text = "이 버전의 새 소식이 없습니다.", status = "draft" }
 "To load it anyway, use Anvil Manager." = "그래도 로드하려면 Anvil Manager를 사용하세요."
+"What's new in Anvil {0}" = { text = "Anvil {0} 새 소식", status = "draft" }
+"What's new" = { text = "새 소식", status = "draft" }
 "{0} didn't load: the Anvil team's list marks this version as harmful." = "{0}이(가) 로드되지 않았습니다: Anvil 팀의 목록이 이 버전을 유해하다고 표시합니다."
 "{0} is known to be harmful. Anvil stops loading it at the next start." = "{0}은(는) 유해한 것으로 알려져 있습니다. Anvil은 다음 시작부터 로드를 중지합니다."
 "Anvil stopped loading it. It can't undo what the plugin did while it ran." = "Anvil이 이 플러그인의 로드를 중지했습니다. 플러그인이 실행 중에 한 일은 되돌릴 수 없습니다."
@@ -481,6 +489,8 @@ status = "draft"
 "The game restarts." = "게임을 다시 시작합니다."
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "설치된 Anvil이 더 최신입니다. 이것을 설치하면 {0}(으)로 돌아갑니다. 최신 릴리스의 매니저를 사용하세요."
 "The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "최근 {0}번의 실행이 실패해서 이번 실행은 Anvil의 기본 플러그인만 로드합니다. 다음 실행에서는 모든 플러그인을 다시 로드합니다."
+"{0} more change in the panel|{0} more changes in the panel" = { text = "패널에 변경 사항 {0}개가 더 있습니다", status = "draft" }
+"{0} more plugin was updated|{0} more plugins were updated" = { text = "플러그인 {0}개가 더 업데이트되었습니다", status = "draft" }
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "실패한 실행 후 플러그인 {0}개를 제외했습니다"
 "The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "최근 {0}번의 실행이 실패했고 충돌이 이 플러그인들에서 일어나서 이번 실행은 이 플러그인들만 제외합니다. 다른 플러그인은 로드되며, 다음 실행에서는 모든 플러그인을 다시 로드합니다."
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "GitHub의 목록이 Anvil의 서명 검사를 통과하지 못해 사용하지 않았습니다."
@@ -887,6 +897,7 @@ status = "draft"
 "{0} plugin that changes the game acts in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "게임을 변경하는 플러그인 {0}개가 사용자의 허용으로 이 철인 모드 게임에서 작동합니다. 도전 과제는 계속 활성화되지만, 이런 플러그인은 도전 과제에 관한 Paradox의 규칙을 어길 수 있습니다."
 "{0} plugin waits for this game version" = "플러그인 {0}개가 이 게임 버전 지원을 기다리고 있습니다"
 "{0} plugin was not loaded" = "플러그인 {0}개가 로드되지 않았습니다"
+"{0} plugin was updated|{0} plugins were updated" = { text = "플러그인 {0}개가 업데이트되었습니다", status = "draft" }
 "{0} plugins that change the game act in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "게임을 변경하는 플러그인 {0}개가 사용자의 허용으로 이 철인 모드 게임에서 작동합니다. 도전 과제는 계속 활성화되지만, 이런 플러그인은 도전 과제에 관한 Paradox의 규칙을 어길 수 있습니다."
 "{0} plugins wait for this game version" = "플러그인 {0}개가 이 게임 버전 지원을 기다리고 있습니다"
 "{0} plugins were not loaded" = "플러그인 {0}개가 로드되지 않았습니다"

@@ -857,6 +857,49 @@ TEST_CASE("notices: the notification time counts frames the player could see", "
     CHECK((seen_ms(16, false) == 0 && seen_ms(30'000, true) == kMaxSeenFrameMs));
 }
 
+TEST_CASE("notices: What's new is short, names the plugins that changed, and leads to the panel", "[overlay_tests]") {
+    anvil::ui::WhatsNew change;
+    change.anvil_from = "1.29.0";
+    change.anvil_to = "1.30.0";
+    change.anvil_notes = {"One.", "Two.", "Three.", "Four.", "Five.", "Six."};
+    for (const char* id : {"a", "b", "c", "d", "e"}) change.plugins.push_back({id, std::string(id) + " name", "1.0.0", "1.1.0", {}});
+    const Notice n = whats_new_notice(change);
+    CHECK(n.id == "whats-new");
+    CHECK(n.kind == NoticeKind::Info);
+    CHECK(n.title == "What's new in Anvil 1.30.0");
+    CHECK(!n.lasting);
+    CHECK(!n.until_closed);  // it closes by itself, after the notification time
+    CHECK(n.lines == std::vector<std::string>{"One.", "Two.", "Three.", "Four."});
+    REQUIRE(n.rows.size() == kWhatsNewPlugins);
+    CHECK(n.rows[0].icon == NoticeRow::Icon::None);
+    CHECK(n.rows[0].strong == "a name");
+    CHECK(n.rows[0].weak == "1.0.0 \xE2\x86\x92 1.1.0");
+    CHECK(n.weak_lines == std::vector<std::string>{"2 more changes in the panel", "2 more plugins were updated"});
+    REQUIRE(n.actions.size() == 1);
+    CHECK(n.actions[0].type == NoticeAction::Type::OpenPanel);
+    CHECK(n.actions[0].label == "All changes");
+
+    // Plugins only.
+    anvil::ui::WhatsNew plugins;
+    plugins.plugins.push_back({"bellows", "Bellows", "2.2.0", "3.0.0", {"Faster months."}});
+    const Notice p = whats_new_notice(plugins);
+    CHECK(p.title == "1 plugin was updated");
+    CHECK(p.lines.empty());
+    CHECK(p.weak_lines.empty());
+
+    // A version without lines: the release page.
+    anvil::ui::WhatsNew bare;
+    bare.anvil_to = "1.30.1";
+    const Notice b = whats_new_notice(bare);
+    CHECK(b.lines == std::vector<std::string>{"Anvil was updated to 1.30.1; its changes are on the release page."});
+    REQUIRE(b.actions.size() == 2);
+    CHECK(b.actions[0].type == NoticeAction::Type::OpenLink);
+    CHECK(b.actions[0].url == "https://github.com/happy-dwarf-team/anvil/releases/tag/v1.30.1");
+    bare.anvil_from = "1.29.0";
+    CHECK(whats_new_notice(bare).lines ==
+          std::vector<std::string>{"Anvil was updated from 1.29.0 to 1.30.1; its changes are on the release page."});
+}
+
 TEST_CASE("notices: the list's warnings from the overlay's model", "[overlay_tests]") {
     OverlayPlugins plugins;
     anvil::ui::PluginSnap crash;

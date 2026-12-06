@@ -4,10 +4,12 @@
 #pragma once
 
 #include "control_client.hpp"
+#include "ui/whats_new.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace overlay {
@@ -29,7 +31,8 @@ struct NoticeAction {
 // "The in-game notice"): its icon, the count or the names in bold, weak words
 // and at most one button at the right.
 struct NoticeRow {
-    enum class Icon { Withdrawn, Harmful, Waits, Listed };
+    // None: no icon, the text in line with the notice's lines (a plugin's update).
+    enum class Icon { Withdrawn, Harmful, Waits, Listed, None };
     Icon icon = Icon::Waits;
     bool bad = false;  // the bad colour: withdrawn for a security problem, or harmful
     std::string strong;
@@ -39,7 +42,7 @@ struct NoticeRow {
 
 struct Notice {
     // Stable: "safe-mode", "safe-start", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
-    // "plugins-look-quiet", "release-question", "release" (release.hpp), "ironman", "multiplayer".
+    // "plugins-look-quiet", "release-question", "release" (release.hpp), "whats-new", "ironman", "multiplayer".
     std::string id;
     NoticeKind kind = NoticeKind::Info;
     std::string title;
@@ -154,6 +157,19 @@ struct SessionFacts {
     std::vector<std::string> acting;
 };
 std::vector<Notice> session_notices(const SessionFacts& facts);
+
+// "What's new" after an update (design §15): one notice, "What's new in Anvil
+// 1.29.0" with the first kWhatsNewLines lines of the releases since the player
+// was last told, then a row per plugin that changed ("Bellows", "2.2.0 →
+// 3.0.0"), at most kWhatsNewPlugins, how many more lines and plugins the panel
+// has, and [All changes], which opens its What's new tab. Without lines for
+// the new Anvil it says so and links the release page. It closes by itself
+// like any notice, with its "x", or with Esc.
+inline constexpr size_t kWhatsNewLines = 4;
+inline constexpr size_t kWhatsNewPlugins = 3;
+Notice whats_new_notice(const anvil::ui::WhatsNew& change);
+// The release page of Anvil `version`, for a version without lines.
+std::string release_page(std::string_view version);
 
 // The badge in the game's main menu (design §15): where it goes, in the
 // window's client pixels, and what its tooltip says.

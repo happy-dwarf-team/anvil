@@ -314,6 +314,13 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             s.mark_dirty();
             return 0;
         }
+        // Then the "What's new" notice, the one notice Esc closes (design §15):
+        // the game gets the next Esc.
+        if (vk == VK_ESCAPE && !repeat && s.whats_new_shown.exchange(false, std::memory_order_acq_rel)) {
+            s.close_whats_new.store(true, std::memory_order_release);
+            s.mark_dirty();
+            return 0;
+        }
         // Both of ImGui's paste keys read the clipboard copy taken here.
         const bool paste = (vk == 'V' && held(VK_CONTROL)) || (vk == VK_INSERT && held(VK_SHIFT));
         if (paste && s.want_text.load()) overlay::ui_capture_clipboard();
@@ -629,6 +636,7 @@ struct AnvilOverlay : anvil::Plugin {
         s.notification_seconds.store(cfg::notification_seconds.get());
         s.scale.store(cfg::scale.get());
         s.data_dir = host.data_dir();
+        s.plugin_dir = host.plugin_dir();
         s.release_check.store(static_cast<int64_t>(cfg::release_check.get()));
         s.release_check_setting = cfg::release_check.id;
         host.subscribe_setting(cfg::release_check, [](cfg::Types::release_check_value value) {

@@ -3,6 +3,7 @@
 // input, in the window procedure.
 #include <anvil/anvil.hpp>
 
+#include "core/semver.hpp"
 #include "core/withdrawn_kept.hpp"
 #include "i18n/cjk_font.hpp"
 #include "net/https.hpp"
@@ -19,6 +20,7 @@
 #include "ui/plugins_view.hpp"
 #include "ui/setting_field.hpp"
 #include "ui/team_list.hpp"
+#include "ui/whats_new_view.hpp"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -59,7 +61,7 @@ using anvil::i18n::tr;
 using anvil::i18n::trf;
 using anvil::i18n::trn;
 
-enum class Tab { None, Plugins, Crash, Log };
+enum class Tab { None, Plugins, WhatsNew, Crash, Log };
 
 struct ShownNotice {
     Notice notice;
@@ -100,6 +102,14 @@ struct Ui {
     bool release_started = false;     // the worker thread was started
     bool release_questioned = false;  // the question was shown in this start
     std::optional<anvil::net::Release> latest;  // GitHub's answer
+
+    // "What's new" (design §15), read once per start: Anvil's notes (this
+    // plugin's whats-new.json), the other plugins with theirs, what changed
+    // since the player was last told, and the record to write when its notice ends.
+    std::vector<anvil::ui::ReleaseNotes> anvil_notes;
+    std::vector<anvil::ui::InstalledPlugin> installed;
+    anvil::ui::WhatsNew whats_new;
+    std::optional<anvil::ui::SeenVersions> whats_new_record;
 
     // Approve from the team's list (ADR 0016 points 17-23, design §15): one
     // request when the game is ready and one when the player turns it on, each
@@ -339,9 +349,9 @@ ReleaseResult& release_result() {
     return r;
 }
 
-std::string read_small_file(const std::filesystem::path& file) {
+std::string read_small_file(const std::filesystem::path& file, std::uintmax_t limit = 64 * 1024) {
     std::error_code ec;
-    if (file.empty() || std::filesystem::file_size(file, ec) > 64 * 1024 || ec) return "";
+    if (file.empty() || std::filesystem::file_size(file, ec) > limit || ec) return "";
     std::ifstream in(file, std::ios::binary);
     std::ostringstream text;
     text << in.rdbuf();
@@ -456,6 +466,144 @@ void dismiss_release_notice() {
     if (!u.latest || file.empty()) return;
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out << u.latest->tag << "\n";
+}
+
+// ---- "What's new" after an update (design §15) ------------------------------------------
+
+// What the player was told about, in anvil/data/anvil-overlay.
+std::filesystem::path seen_file() {
+    const std::filesystem::path& dir = shared().data_dir;
+    return dir.empty() ? dir : dir / "whats-new-seen.json";
+}
+
+void write_seen(const anvil::ui::SeenVersions& seen) {
+    const std::filesystem::path file = seen_file();
+    if (file.empty()) return;
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out << anvil::ui::seen_text(seen);
+    if (!out) log_warning("what's new: cannot write whats-new-seen.json; the notice may show again at the next start");
+}
+
+// whats-new.json in `folder`, in the player's language; none when there is no
+// file, and a warning in anvil.log when it cannot be used.
+std::vector<anvil::ui::ReleaseNotes> read_notes(const std::filesystem::path& folder, const std::string& plugin) {
+    std::error_code ec;
+    const std::filesystem::path file = folder.empty() ? folder : folder / "whats-new.json";
+    if (file.empty() || !std::filesystem::is_regular_file(file, ec)) return {};
+    std::string error;
+    std::vector<anvil::ui::ReleaseNotes> notes = anvil::ui::parse_whats_new(
+        read_small_file(file, 1024 * 1024), anvil::i18n::language_code(anvil::i18n::language()), error);
+    if (!error.empty()) log_warning((plugin + ": whats-new.json is not used: " + error).c_str());
+    return notes;
+}
+
+// Once per start, with the start's notices: what changed since the player was
+// last told. Nothing to tell writes the record at once; otherwise the notice
+// does when it ends (settle_whats_new). A benchmark start reads and writes nothing.
+void build_whats_new() {
+    Ui& u = ui();
+    Shared& s = shared();
+    if (s.data_dir.empty() || benchmark_start()) return;
+    const std::filesystem::path anvil_dir = s.data_dir.parent_path().parent_path();
+    const std::string running = running_version();
+    u.anvil_notes = read_notes(s.plugin_dir, "anvil-overlay");
+    static const std::vector<std::string> standard = standard_plugin_ids();
+    u.installed.clear();
+    for (const PluginRow& row : s.control.plugins()) {
+        if (row.version.empty() || std::find(standard.begin(), standard.end(), row.id) != standard.end()) continue;
+        anvil::ui::InstalledPlugin plugin{row.id, row.name, row.version, {}};
+        // A local plugin's folder is anvil/plugins/<id>; a plugin from a mod shows its versions only.
+        if (row.mod.empty()) plugin.releases = read_notes(anvil_dir / "plugins" / row.id, row.id);
+        u.installed.push_back(std::move(plugin));
+    }
+    const std::string seen_text = read_small_file(seen_file());
+    const std::optional<anvil::ui::SeenVersions> seen =
+        seen_text.empty() ? std::nullopt : anvil::ui::parse_seen(seen_text);
+    const bool earlier_start =
+        !seen && anvil::ui::journal_has_earlier_start(read_small_file(anvil_dir / "data" / "anvil" / "start-journal.txt"));
+    u.whats_new = anvil::ui::whats_new(seen, earlier_start, running, u.anvil_notes, u.installed);
+    const anvil::ui::SeenVersions now = anvil::ui::seen_now(seen, running, u.installed);
+    if (u.whats_new.empty()) {
+        if (!seen || !(*seen == now)) write_seen(now);
+        return;
+    }
+    const std::string line = "what's new: " +
+                             (u.whats_new.anvil_to.empty()
+                                  ? std::string("Anvil unchanged")
+                                  : "Anvil " + (u.whats_new.anvil_from.empty() ? std::string("?") : u.whats_new.anvil_from) +
+                                        " -> " + u.whats_new.anvil_to + " (" + std::to_string(u.whats_new.anvil_notes.size()) +
+                                        " lines)") +
+                             ", " + std::to_string(u.whats_new.plugins.size()) + " plugin(s) updated";
+    log_info(line.c_str());
+    u.whats_new_record = now;
+    u.start.push_back({whats_new_notice(u.whats_new), 0, false});
+}
+
+bool notice_alive(const ShownNotice& n);
+
+// Each frame, drawn or not: Esc closes the notice, and once it is gone (closed,
+// its time ran out, notifications are off) the record is written, so it does
+// not come back for these versions.
+void settle_whats_new() {
+    Shared& s = shared();
+    Ui& u = ui();
+    bool shown = false;
+    for (ShownNotice& n : u.start) {
+        if (n.notice.id != "whats-new") continue;
+        if (s.close_whats_new.exchange(false)) n.closed = true;
+        if (notice_alive(n)) {
+            shown = true;
+        } else if (u.whats_new_record) {
+            write_seen(*u.whats_new_record);
+            u.whats_new_record.reset();
+        }
+    }
+    s.whats_new_shown.store(shown && s.visible.load());
+}
+
+// The panel's What's new tab: Anvil's releases, newest first, the running one
+// on top, then the plugins that changed at this start and the others with
+// notes for the version they run. A tag marks what changed at this start.
+std::vector<anvil::ui::WhatsNewSection> whats_new_sections() {
+    constexpr size_t kAnvilReleases = 5;
+    const Ui& u = ui();
+    std::vector<anvil::ui::WhatsNewSection> out;
+    const std::string running = running_version();
+    const std::optional<anvil::Version> run = anvil::Version::parse(running);
+    const std::optional<anvil::Version> from = anvil::Version::parse(u.whats_new.anvil_from);
+    const bool anvil_changed = !u.whats_new.anvil_to.empty();
+    bool running_listed = false;
+    for (const anvil::ui::ReleaseNotes& release : u.anvil_notes) {
+        const std::optional<anvil::Version> v = anvil::Version::parse(release.version);
+        if (!v || (run && *run < *v)) continue;
+        if (out.size() == kAnvilReleases) break;
+        running_listed = running_listed || (run && *v == *run);
+        const bool now = anvil_changed && run && (from ? *from < *v : *v == *run);
+        out.push_back({trf("Anvil {0}", {release.version}), release.notes, {}, now});
+    }
+    if (!running_listed && !running.empty()) {
+        out.insert(out.begin(),
+                   anvil::ui::WhatsNewSection{trf("Anvil {0}", {running}), {}, tr("No notes for this version."), anvil_changed});
+    }
+    for (const anvil::ui::PluginChange& p : u.whats_new.plugins) {
+        out.push_back({(p.name.empty() ? p.id : p.name) + " " + p.from + " \xE2\x86\x92 " + p.to, p.notes,
+                       tr("No notes for this version."), true});
+    }
+    for (const anvil::ui::InstalledPlugin& p : u.installed) {
+        const bool changed = std::any_of(u.whats_new.plugins.begin(), u.whats_new.plugins.end(),
+                                         [&](const anvil::ui::PluginChange& c) { return c.id == p.id; });
+        if (changed) continue;
+        std::vector<std::string> notes = anvil::ui::notes_between(p.releases, "", p.version);
+        if (!notes.empty()) out.push_back({(p.name.empty() ? p.id : p.name) + " " + p.version, std::move(notes), {}, false});
+    }
+    return out;
+}
+
+void draw_whats_new_tab() {
+    if (ImGui::BeginChild("whats-new", ImVec2(0, 0))) {
+        anvil::ui::draw_whats_new(whats_new_sections(), tr("New"), tr("No notes for this version."));
+    }
+    ImGui::EndChild();
 }
 
 // Opens `url` in the browser, on a thread of its own: ShellExecute wants COM
@@ -731,6 +879,7 @@ void build_start_notices() {
         u.waiting_for_build = plugins_waiting_for_build(facts.plugins);
         const size_t before = u.start.size();
         for (Notice& n : known_notices(facts)) u.start.push_back({std::move(n), 0, false});
+        build_whats_new();
         u.start_built = true;
         if (u.start.size() > before) {
             const std::string text = std::to_string(u.start.size() - before) + " notice(s) at the start";
@@ -1224,6 +1373,7 @@ void run_action(const Notice& notice, const NoticeAction& action) {
     case NoticeAction::Type::OpenLink:
         open_link(action.url);
         if (notice.id == "release") dismiss_release_notice();
+        if (notice.id == "whats-new") shared().close_whats_new.store(true);
         return;
     case NoticeAction::Type::CopyLink: copy_to_clipboard(action.url); return;
     case NoticeAction::Type::ReleaseCheckOn: answer_release_question(true); return;
@@ -1245,7 +1395,11 @@ void run_action(const Notice& notice, const NoticeAction& action) {
     s.panel_open.store(true);
     Ui& u = ui();
     const bool safe_start = notice.id == "safe-mode" || notice.id == "safe-start";
-    u.requested_tab = notice.id == "crash" || (safe_start && u.crash) ? Tab::Crash : Tab::Plugins;
+    u.requested_tab = notice.id == "crash" || (safe_start && u.crash) ? Tab::Crash
+                      : notice.id == "whats-new"                        ? Tab::WhatsNew
+                                                                         : Tab::Plugins;
+    // [All changes] is the player's answer: the notice has done its work.
+    if (notice.id == "whats-new") s.close_whats_new.store(true);
     refresh(true);
     // Review opens the first plugin of its row.
     if (!action.plugin.empty()) u.plugins_tab.selected = action.plugin;
@@ -1303,15 +1457,18 @@ void draw_notice(const Notice& notice, bool* closed, float& y, int index) {
             const float text_right = right - (row.action ? button_w + ImGui::GetStyle().ItemSpacing.x : 0.0f);
             const float row_x = ImGui::GetCursorPosX();
             const float row_y = ImGui::GetCursorPosY();
-            anvil::ui::draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), glyph, icon, ImGui::GetColorU32(color));
-            ImGui::Indent(indent);
+            const float row_indent = row.icon == NoticeRow::Icon::None ? 0.0f : indent;
+            if (row.icon != NoticeRow::Icon::None) {
+                anvil::ui::draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), glyph, icon, ImGui::GetColorU32(color));
+            }
+            ImGui::Indent(row_indent);
             anvil::ui::strong_wrapped(row.strong.c_str(), text_right);
             if (!row.weak.empty()) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 anvil::ui::text_wrapped_at(row.weak.c_str(), text_right);
                 ImGui::PopStyleColor();
             }
-            ImGui::Unindent(indent);
+            ImGui::Unindent(row_indent);
             if (row.action) {
                 const float end_y = ImGui::GetCursorPosY();
                 ImGui::SetCursorPos(ImVec2(text_right + ImGui::GetStyle().ItemSpacing.x, row_y));
@@ -2054,6 +2211,7 @@ void draw_panel() {
                 look > 0 ? trn(N_("Plugins · {0} needs a look|Plugins · {0} need a look"), static_cast<long long>(look),
                                {std::to_string(look)})
                          : std::string());
+            tab(N_("What's new"), Tab::WhatsNew, draw_whats_new_tab);
             tab(N_("Crashes"), Tab::Crash, draw_crash);
             tab(N_("Log"), Tab::Log, draw_log);
             u.requested_tab = Tab::None;
@@ -2099,6 +2257,7 @@ void ui_frame(IDirect3DDevice9* device) {
     // window procedure would take the next key pressed in the game for it.
     if (!s.panel_open.load() && s.recording_key.exchange(false)) u.record_plugin.clear();
     update_visible();
+    settle_whats_new();
     // The badge is drawn over the menu itself, not over a loading screen that
     // a frame drawn from inside a save load shows (anvil-game says which).
     const MenuKind menu = badge_menu_now();

@@ -13,6 +13,7 @@
 #include "ui/plugins_host.hpp"
 #include "ui/plugins_view.hpp"
 #include "ui/setting_field.hpp"
+#include "ui/whats_new_view.hpp"
 
 #include "test_support.hpp"
 
@@ -1172,6 +1173,54 @@ anvil_test::Sequence main_sequence() {
         }
     });
 
+    co_yield "what's new: the lines wrap inside the pane in every language, and the tag moves under a title it does not fit beside";
+    anvil_test::guarded([] {
+        // The longest lines of the overlay's own whats-new.json, in English, German and Japanese.
+        const std::vector<std::string> notes = {
+            "After an update, a short \"What's new\" notice shows the changes once; the panel's What's new tab keeps them.",
+            "Nach einem Update zeigt ein kurzer Hinweis \xE2\x80\x9ENeuigkeiten\xE2\x80\x9C die \xC3\x84nderungen einmal an; der "
+            "Reiter Neuigkeiten im Panel beh\xC3\xA4lt sie.",
+            "\xE6\x9B\xB4\xE6\x96\xB0\xE5\xBE\x8C\xE3\x80\x81\xE3\x80\x8C\xE6\x9B\xB4\xE6\x96\xB0\xE6\x83\x85"
+            "\xE5\xA0\xB1\xE3\x80\x8D\xE9\x80\x9A\xE7\x9F\xA5\xE3\x81\xA7\xE5\xA4\x89\xE6\x9B\xB4\xE5\x86\x85"
+            "\xE5\xAE\xB9\xE3\x82\x92\xE4\xB8\x80\xE5\xBA\xA6\xE3\x81\xA0\xE3\x81\x91\xE8\xA1\xA8\xE7\xA4\xBA"
+            "\xE3\x81\x97\xE3\x81\xBE\xE3\x81\x99\xE3\x80\x82"};
+        const std::vector<anvil::ui::WhatsNewSection> sections = {
+            {"Anvil 1.30.0", notes, {}, true}, {"Bellows 2.2.0 \xE2\x86\x92 3.0.0", {}, "No notes for this version.", true}};
+        for (float width = 200; width <= 640; width += 40) {
+            float right = 0, inner = 0;
+            frame(ImVec2(-100, -100), [&] {
+                anvil::ui::draw_whats_new(sections, "New", "No notes for this version.");
+                right = ImGui::GetCurrentWindow()->DC.CursorMaxPos.x;
+                inner = ImGui::GetCurrentWindow()->WorkRect.Max.x;
+            }, ImVec2(width, 600));
+            CHECK(right <= inner + 0.5f);
+            if (right > inner + 0.5f) std::printf("  at %g: drawn to %g, the pane ends at %g\n", width, right, inner);
+        }
+        // The tag: beside a title that leaves room, under one that does not.
+        const auto height = [](const std::string& title, float width) {
+            float h = 0;
+            frame(ImVec2(-100, -100), [&] {
+                const float top = ImGui::GetCursorPosY();
+                anvil::ui::draw_whats_new({{title, {}, {}, true}}, "New", "");
+                h = ImGui::GetCursorPosY() - top;
+            }, ImVec2(width, 300));
+            return h;
+        };
+        const std::string title = "Anvil 1.30.0";
+        const float title_w = ImGui::CalcTextSize(title.c_str()).x;
+        const float wide = height(title, 400), narrow = height(title, title_w + 30);
+        CHECK(narrow >= wide + ImGui::GetTextLineHeight() * 0.9f);
+        // No sections: the one line that says so.
+        float empty = 0;
+        frame(ImVec2(-100, -100), [&] {
+            const float top = ImGui::GetCursorPosY();
+            anvil::ui::draw_whats_new({}, "New", "No notes for this version.");
+            empty = ImGui::GetCursorPosY() - top;
+        });
+        CHECK(empty > 0);
+        CHECK(empty < ImGui::GetTextLineHeightWithSpacing() * 1.5f);
+    });
+
     ImGui::DestroyContext();
     co_return 0;
 }
@@ -1202,7 +1251,8 @@ ANVIL_SEQUENCE(main_steps, main_sequence(),
     "host: the approval line under a plugin from a mod",
     "host: the approval prompt and the Revoke question",
     "host: a shell is asked to approve with the question, and to revoke after a yes",
-    "detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw");
+    "detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw",
+    "what's new: the lines wrap inside the pane in every language, and the tag moves under a title it does not fit beside");
 TEST_CASE("toggle: the refusal shows over the track and the word, also disabled", "[ui_widgets_tests]") { main_steps.step("toggle: the refusal shows over the track and the word, also disabled"); }
 TEST_CASE("toggle: without a word the tip shows over the track", "[ui_widgets_tests]") { main_steps.step("toggle: without a word the tip shows over the track"); }
 TEST_CASE("strong_wrapped: a notice's title wraps short of its close button", "[ui_widgets_tests]") { main_steps.step("strong_wrapped: a notice's title wraps short of its close button"); }
@@ -1229,4 +1279,5 @@ TEST_CASE("host: the approval line under a plugin from a mod", "[ui_widgets_test
 TEST_CASE("host: the approval prompt and the Revoke question", "[ui_widgets_tests]") { main_steps.step("host: the approval prompt and the Revoke question"); }
 TEST_CASE("host: a shell is asked to approve with the question, and to revoke after a yes", "[ui_widgets_tests]") { main_steps.step("host: a shell is asked to approve with the question, and to revoke after a yes"); }
 TEST_CASE("detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw", "[ui_widgets_tests]") { main_steps.step("detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw"); }
+TEST_CASE("what's new: the lines wrap inside the pane in every language, and the tag moves under a title it does not fit beside", "[ui_widgets_tests]") { main_steps.step("what's new: the lines wrap inside the pane in every language, and the tag moves under a title it does not fit beside"); }
 

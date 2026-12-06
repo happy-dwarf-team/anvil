@@ -28,9 +28,13 @@ status = "draft"
 "Acting because you allowed it: {0}" = "因你允许而运行：{0}"
 "Add to the Start menu" = "添加到开始菜单"
 "Advanced ({0})" = "高级（{0}）"
+"All changes" = { text = "全部更改", status = "draft" }
 "An enabled mod carries it (see From mods on the Plugins page). A copy installed here would load instead." = "已启用的模组中带有它（见“插件”页面的“来自模组”）。在这里安装的副本会代替它加载。"
 "An enabled mod carries it too; the copy in anvil/plugins loads." = "已启用的模组中也带有它；加载的是 anvil/plugins 中的副本。"
 "An update to {0} waits for your approval; the approved {1} loads." = "更新到 {0} 正在等待你的批准；已批准的 {1} 会加载。"
+"Anvil was updated from {0} to {1}; its changes are on the release page." = { text = "Anvil 已从 {0} 更新到 {1}；更改内容见发布页面。", status = "draft" }
+"Anvil was updated to {0}; its changes are on the release page." = { text = "Anvil 已更新到 {0}；更改内容见发布页面。", status = "draft" }
+"Anvil {0}" = { text = "Anvil {0}", status = "draft" }
 "Anvil" = "Anvil"
 "Anvil Manager is in the Start menu." = "Anvil Manager 已在开始菜单中。"
 "Anvil Manager is still reading the game folder. Try again in a moment." = "Anvil Manager 仍在读取游戏文件夹。请稍后重试。"
@@ -47,7 +51,11 @@ status = "draft"
 "Anvil knows this game version, but these plugins do not support it yet. Look for an update of each." = "Anvil 已支持此游戏版本，但这些插件尚不支持。请查看每个插件的更新。"
 "Anvil never revokes a plugin by itself." = "Anvil 从不自行撤销插件。"
 "Anvil doesn't load it." = "Anvil 不会加载它。"
+"New" = { text = "新", status = "draft" }
+"No notes for this version." = { text = "此版本没有更新说明。", status = "draft" }
 "To load it anyway, use Anvil Manager." = "如仍要加载，请使用 Anvil Manager。"
+"What's new in Anvil {0}" = { text = "Anvil {0} 更新内容", status = "draft" }
+"What's new" = { text = "更新内容", status = "draft" }
 "{0} didn't load: the Anvil team's list marks this version as harmful." = "{0} 未加载：Anvil 团队的列表将此版本标记为有害。"
 "{0} is known to be harmful. Anvil stops loading it at the next start." = "{0} 已知有害。Anvil 将从下次启动起停止加载它。"
 "Anvil stopped loading it. It can't undo what the plugin did while it ran." = "Anvil 已停止加载它，但无法撤销插件运行期间所做的事。"
@@ -481,6 +489,8 @@ status = "draft"
 "The game restarts." = "游戏正在重新启动。"
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "已安装的 Anvil 更新：安装这个会退回到 {0}。请改用更新版本的管理器。"
 "The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "最近 {0} 次启动失败了，所以这次启动只加载 Anvil 的标准插件。下次启动会再次加载所有插件。"
+"{0} more change in the panel|{0} more changes in the panel" = { text = "面板中还有 {0} 项更改", status = "draft" }
+"{0} more plugin was updated|{0} more plugins were updated" = { text = "另有 {0} 个插件已更新", status = "draft" }
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "启动失败后，有 {0} 个插件没有加载"
 "The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "最近 {0} 次启动失败了，而且崩溃发生在这些插件中，所以这次启动只不加载它们。其他插件照常加载，下次启动会再次加载所有插件。"
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "来自 GitHub 的列表未通过 Anvil 的签名检查，因此未被使用。"
@@ -887,6 +897,7 @@ status = "draft"
 "{0} plugin that changes the game acts in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "{0} 个会改变游戏的插件在这局铁人模式游戏中生效，因为你允许了。成就仍然可用，但这类插件可能违反 Paradox 关于成就的规则。"
 "{0} plugin waits for this game version" = "有 {0} 个插件在等待支持此游戏版本"
 "{0} plugin was not loaded" = "有 {0} 个插件未加载"
+"{0} plugin was updated|{0} plugins were updated" = { text = "{0} 个插件已更新", status = "draft" }
 "{0} plugins that change the game act in this ironman game because you allowed it. Achievements stay enabled, but such plugins may break Paradox's rules for them." = "{0} 个会改变游戏的插件在这局铁人模式游戏中生效，因为你允许了。成就仍然可用，但这类插件可能违反 Paradox 关于成就的规则。"
 "{0} plugins wait for this game version" = "有 {0} 个插件在等待支持此游戏版本"
 "{0} plugins were not loaded" = "有 {0} 个插件未加载"
