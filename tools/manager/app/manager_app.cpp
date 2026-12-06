@@ -1206,11 +1206,11 @@ void ManagerApp::draw_overview_tab() {
             ImGui::EndGroup();
             ImGui::EndChild();
         };
-        tile("loads", Tone::Good, loads, trn("plugin loads|plugins load", static_cast<long long>(loads)));
+        tile("count-loads", Tone::Good, loads, trn("plugin loads|plugins load", static_cast<long long>(loads)));
         ImGui::SameLine(0, gap);
-        tile("changes", Tone::Info, changers.size(), trn("changes the game|change the game", static_cast<long long>(changers.size())));
+        tile("count-changes", Tone::Info, changers.size(), trn("changes the game|change the game", static_cast<long long>(changers.size())));
         ImGui::SameLine(0, gap);
-        tile("looks", look.total() == 0 ? Tone::Good : look.bad ? Tone::Bad : Tone::Warn, look.total(),
+        tile("count-looks", look.total() == 0 ? Tone::Good : look.bad ? Tone::Bad : Tone::Warn, look.total(),
              trn("needs a look|need a look", static_cast<long long>(look.total())));
         ImGui::Spacing();
     }
