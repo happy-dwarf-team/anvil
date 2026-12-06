@@ -135,7 +135,9 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
 - **Notes.** An object keyed by language code: `en` is required, the others are optional and are the codes of
   `src/i18n/translations/` (`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `pl`). Each holds at most 20
   entries, each one line of 1 to 300 characters with no control or line-separator character; a list may be empty.
-  A reader shows the player's language and falls back to `en`.
+  A reader shows the player's language and falls back to `en`. `catalog/update.py` fills the map from
+  `plugins/anvil-overlay/whats-new.json`'s entry for the pinned version (its `notes` become `en`, its
+  `translations.<code>` the other keys), so the notes are written once.
 - **Going back.** A pin may name a lower version than before (a withdrawn release). Updaters never downgrade an
   install on their own: a lower pin only stops offering the version above it.
 - **`published`** is the release's date, `YYYY-MM-DD`.
@@ -194,9 +196,17 @@ latest = "1.29.0"            # the pinned version seen at the last check
 staged = "1.29.0"            # switched to, effective at the next start; "" when none
 loader_waiting = ""          # a loader that could not be put in place yet
 error = ""                   # the last failure, in the log's words
-seen_notes = "1.28.0"        # the version whose "What's new" the player closed
-declined = ""                # a version the player rolled back from and did not retry
+declined = ""                # a version the player rolled back from, or kept the old one over ("Keep <old>")
+previous_before_switch = ""  # `previous` as it was before the last switch, for unswitch
 ```
+
+- **`declined`** only stops `notify` and `auto` from offering that version again. A check the player starts (the
+  Manager's card, the overlay's "Check now") still offers it, so declining never leaves the player without a way
+  forward. A newer pin clears it.
+- **"What's new" seen** is not here: the overlay keeps it in `anvil/data/anvil-overlay/whats-new-seen.json`, which only
+  the overlay writes.
+- **Writes** go through a flushed temporary file and `MoveFileExW` with `REPLACE_EXISTING | WRITE_THROUGH`, as
+  `current.toml`'s do; a reader accepts a UTF-8 BOM.
 
 ## 9. The setting
 
