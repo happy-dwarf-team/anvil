@@ -23,10 +23,12 @@ namespace anvil::trusted {
 // The envelope format this reader knows (point 1).
 inline constexpr int64_t kEnvelopeSchema = 1;
 
-enum class CatalogFile { Trusted, Plugins };
-// "trusted.json", "plugins.json": the plain file, and the envelope's `file`.
+// Anvil: catalog/anvil.json, the pinned Anvil release (ADR 0026, spec
+// versioned-install-v1 §5), which anvil_update reads.
+enum class CatalogFile { Trusted, Plugins, Anvil };
+// "trusted.json", "plugins.json", "anvil.json": the plain file, and the envelope's `file`.
 std::string_view plain_name(CatalogFile file);
-// "trusted.signed.json", "plugins.signed.json".
+// "trusted.signed.json", "plugins.signed.json", "anvil.signed.json".
 std::string_view envelope_name(CatalogFile file);
 
 enum class KeyRole { Primary, Recovery };
@@ -68,8 +70,8 @@ inline constexpr const wchar_t* kCatalogFetchHost = L"raw.githubusercontent.com"
 std::wstring catalog_fetch_path(CatalogFile file);
 std::string catalog_fetch_url(CatalogFile file);
 
-// The envelope of `file` built into this build, "" when it carries none, and
-// its sequence (0 then). The built-in envelopes are not verified at run time:
+// The envelope of `file` built into this build, "" when it carries none (never
+// for anvil.json), and its sequence (0 then). The built-in envelopes are not verified at run time:
 // release.yml refuses a release whose envelopes do not verify (point 5).
 std::string_view built_in_envelope(CatalogFile file);
 int64_t built_in_sequence(CatalogFile file);
@@ -122,13 +124,17 @@ Opened open_envelope(std::string_view envelope, CatalogFile file, const std::vec
 // §14.2; the loader and an older Anvil never read it.
 //   trusted = 17
 //   plugins = 17
+//   anvil = 3
 struct Seen {
     int64_t trusted = 0;
     int64_t plugins = 0;
-    int64_t of(CatalogFile file) const { return file == CatalogFile::Trusted ? trusted : plugins; }
+    int64_t anvil = 0;
+    int64_t of(CatalogFile file) const {
+        return file == CatalogFile::Trusted ? trusted : file == CatalogFile::Plugins ? plugins : anvil;
+    }
 };
 std::filesystem::path catalog_seen_file(const std::filesystem::path& anvil_dir);  // anvil_dir: <game>/anvil
-// A line that is not `trusted = N` or `plugins = N` is passed by: a damaged
+// A line that is not `trusted = N`, `plugins = N` or `anvil = N` is passed by: a damaged
 // line lowers the floor to the build's and this run's, never below them.
 Seen parse_catalog_seen(std::string_view text);
 std::string format_catalog_seen(const Seen& seen);

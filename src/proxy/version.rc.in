@@ -22,6 +22,8 @@ BEGIN
             VALUE "OriginalFilename", "version.dll"
             VALUE "ProductName", "Anvil"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
+            // The loader ABI (src/core/loader_abi.h): how anvil_update knows what the installed loader starts.
+            VALUE "AnvilLoaderAbi", "@ANVIL_LOADER_ABI@"
             VALUE "Comments", "Unofficial community project, not affiliated with Paradox Interactive. https://github.com/happy-dwarf-team/anvil"
         END
     END
