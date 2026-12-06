@@ -162,6 +162,10 @@ typedef struct AnvilControlPlugin {
      * mod has them in mod_plugin too. */
     const char *description;
     const char *authors;
+    /* Appended in 1.29 (design §15): the plugin's folder, UTF-8, where its
+     * plugin.toml and whats-new.json are (its folder name need not be its
+     * id); for a plugin from a mod, the folder it loads from. */
+    const char *folder;
 } AnvilControlPlugin;
 
 /* A plugin in <mod>/anvil/<id>/ of an enabled mod, as the start found it

@@ -44,6 +44,7 @@ struct PluginRow {
     // plugin.toml's description, in the player's language, and its authors, ", " between them; "" when
     // plugin.toml is unknown or the core does not give them (appended later in 1.29).
     std::string description, authors;
+    std::string folder;  // UTF-8; "" from a core before 1.29
 
     // The reason in the player's language.
     std::string reason_text() const { return why.empty() ? reason : anvil::i18n::text(why); }

@@ -55,8 +55,13 @@ struct Shared {
     AnvilSetting release_check_setting = 0;
     std::atomic<bool> release_consent_changed{false};  // the next frame plans the check again
     std::atomic<bool> release_done{false};             // the worker thread has an answer
-    // anvil/data/anvil-overlay/, set at load.
+    // anvil/data/anvil-overlay/, and the plugin's own folder (whats-new.json), set at load.
     std::filesystem::path data_dir;
+    std::filesystem::path plugin_dir;
+    // "What's new" (design §15): its notice is on screen, so the window
+    // procedure takes Esc to close it; and that it did.
+    std::atomic<bool> whats_new_shown{false};
+    std::atomic<bool> close_whats_new{false};
 
     // What ImGui wanted at the end of the last frame.
     std::atomic<bool> want_mouse{false};
@@ -95,5 +100,11 @@ void ui_capture_clipboard();
 
 void log_info(const char* text);
 void log_warning(const char* text);
+
+// At load: on a new install (no record of what the player was told, no
+// earlier start in the start journal) records the running Anvil version, so
+// that a start that never gets to the menu does not make the next one look
+// like an update (design §15, "What's new after an update").
+void whats_new_at_load();
 
 }  // namespace overlay
