@@ -123,6 +123,17 @@ if(MSVC)
     target_compile_options(anvil_net PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
 
+# anvil_versions: the versioned install (ADR 0026): current.toml, manifest.txt
+# and the loader's choice. Windows and the C++ library only, so the loader
+# (version.dll) links it without the rest of the core.
+add_library(anvil_versions STATIC src/core/versions.cpp)
+target_include_directories(anvil_versions PUBLIC src)
+target_link_libraries(anvil_versions PUBLIC bcrypt)
+target_compile_definitions(anvil_versions PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(anvil_versions PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
+
 # anvil_core: the rules shared by version.dll and anvil.exe (manifests, SemVer,
 # the resolver, the game build identity, symbols.toml and its verification
 # against a PE image, settings.toml and the player's values, instruction
@@ -165,7 +176,7 @@ add_library(anvil_core STATIC
     src/core/catalog_seen_write.cpp
     src/core/withdrawn_kept_write.cpp)
 target_include_directories(anvil_core PUBLIC include src)
-target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver anvil_trusted tomlplusplus::tomlplusplus Zydis bcrypt)
+target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver anvil_trusted anvil_versions tomlplusplus::tomlplusplus Zydis bcrypt)
 target_compile_definitions(anvil_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     ANVIL_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -200,13 +211,26 @@ add_library(anvil_loader STATIC
     src/core/suspension.cpp)
 target_link_libraries(anvil_loader PUBLIC anvil_core safetyhook::safetyhook)
 
-# version.dll = proxy + loader
+# version.dll = the proxy + the loader (ADR 0026): it chooses the version
+# folder that starts and loads its anvil_core.dll. Nothing else of Anvil.
 # File version shown in the DLL's Properties, from the same version.txt.
 configure_file(src/proxy/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/anvil_version.rc @ONLY)
-add_library(version_dll SHARED src/anvil_main.cpp src/proxy/version_proxy.cpp src/proxy/version.def
+add_library(version_dll SHARED src/loader/loader_main.cpp src/proxy/version_proxy.cpp src/proxy/version.def
     ${CMAKE_CURRENT_BINARY_DIR}/anvil_version.rc)
-target_link_libraries(version_dll PRIVATE anvil_loader)
+target_link_libraries(version_dll PRIVATE anvil_versions)
+target_compile_definitions(version_dll PRIVATE ANVIL_VERSION="${PROJECT_VERSION}")
+if(MSVC)
+    target_compile_options(version_dll PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
 set_target_properties(version_dll PROPERTIES OUTPUT_NAME version)
+
+# anvil_core.dll = the core in a version folder, anvil/versions/<v>/: the
+# plugin loader, changes, host table and crash capture that version.dll held
+# before ADR 0026. Its import library is named apart from the static
+# anvil_core.lib.
+add_library(anvil_core_dll SHARED src/core_dll_main.cpp)
+target_link_libraries(anvil_core_dll PRIVATE anvil_loader)
+set_target_properties(anvil_core_dll PROPERTIES OUTPUT_NAME anvil_core ARCHIVE_OUTPUT_NAME anvil_core_dll_import)
 
 # anvil-crash.exe = the crash helper process (ADR 0022): the game's crash
 # capture starts it, it writes the minidump from outside the game and records
@@ -287,7 +311,7 @@ endif()
 
 # anvil-game, the standard plugin of design §4 and §13.1 (readiness, frames,
 # main-thread work, sessions), built like any plugin repository and released
-# with Anvil in anvil/plugins/anvil-game/.
+# with Anvil in its version folder, anvil/versions/<v>/plugins/anvil-game/ (ADR 0026).
 # The plugins that come with Anvil: the overlay lists them apart (ADR 0013).
 set(ANVIL_STANDARD_PLUGINS anvil-game anvil-overlay anvil-log-throttle anvil-map anvil-script anvil-inspector
     anvil-script-profiler anvil-model-reload)
@@ -383,7 +407,7 @@ if(ANVIL_BUILD_BENCH)
     add_executable(anvil_bench bench/anvil_bench.cpp bench/memory.cpp)
     target_link_libraries(anvil_bench PRIVATE anvil_loader)
     target_compile_definitions(anvil_bench PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    add_dependencies(anvil_bench version_dll)
+    add_dependencies(anvil_bench version_dll anvil_core_dll)
 endif()
 
 if(ANVIL_BUILD_TESTS)
@@ -412,7 +436,7 @@ if(ANVIL_BUILD_TESTS)
     anvil_catch_test(anvil_tests)
     target_link_libraries(anvil_tests PRIVATE anvil_loader anvil_i18n_files)
     target_compile_definitions(anvil_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    add_dependencies(anvil_tests version_dll)
+    add_dependencies(anvil_tests version_dll anvil_core_dll)
     add_test(NAME anvil_tests COMMAND anvil_tests $<TARGET_FILE:version_dll>)
     set_tests_properties(anvil_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The event bus; an executable of its own, as it counts every allocation of the process.
@@ -422,14 +446,31 @@ if(ANVIL_BUILD_TESTS)
     add_test(NAME anvil_event_bus_tests COMMAND anvil_event_bus_tests)
     set_tests_properties(anvil_event_bus_tests PROPERTIES SKIP_RETURN_CODE 4)
     # Crash capture and safe mode; crashes for real in child processes of itself.
-    # version.dll: the stack guarantee its DllMain gives new threads.
+    # anvil_core.dll: the stack guarantee its DllMain gives new threads (version.dll before ADR 0026).
     add_executable(anvil_crash_tests tests/crash_tests.cpp)
     anvil_catch_test(anvil_crash_tests)
     target_link_libraries(anvil_crash_tests PRIVATE anvil_loader)
-    add_dependencies(anvil_crash_tests version_dll anvil_crash)
-    add_test(NAME anvil_crash_tests COMMAND anvil_crash_tests $<TARGET_FILE:version_dll> $<TARGET_FILE:anvil_crash>)
+    add_dependencies(anvil_crash_tests anvil_core_dll anvil_crash)
+    add_test(NAME anvil_crash_tests COMMAND anvil_crash_tests $<TARGET_FILE:anvil_core_dll> $<TARGET_FILE:anvil_crash>)
     set_tests_properties(anvil_crash_tests PROPERTIES SKIP_RETURN_CODE 4)
     # anvil.log opened late, after the game's own restart; the log is one per process.
+    # The versioned install (ADR 0026): current.toml, manifest.txt, the loader's choice.
+    add_executable(anvil_versions_tests tests/versions_tests.cpp)
+    anvil_catch_test(anvil_versions_tests)
+    target_link_libraries(anvil_versions_tests PRIVATE anvil_versions)
+    add_test(NAME anvil_versions_tests COMMAND anvil_versions_tests)
+    set_tests_properties(anvil_versions_tests PROPERTIES SKIP_RETURN_CODE 4)
+    # The loader end to end: loader_probe.exe imports version.dll as eu4.exe does.
+    add_executable(anvil_loader_probe tests/loader_probe.cpp)
+    target_link_libraries(anvil_loader_probe PRIVATE version)
+    target_compile_definitions(anvil_loader_probe PRIVATE UNICODE _UNICODE)
+    add_executable(anvil_loader_tests tests/loader_tests.cpp)
+    anvil_catch_test(anvil_loader_tests)
+    target_link_libraries(anvil_loader_tests PRIVATE anvil_versions)
+    add_dependencies(anvil_loader_tests version_dll anvil_core_dll anvil_loader_probe)
+    add_test(NAME anvil_loader_tests COMMAND anvil_loader_tests $<TARGET_FILE:version_dll>
+        $<TARGET_FILE:anvil_core_dll> $<TARGET_FILE:anvil_loader_probe>)
+    set_tests_properties(anvil_loader_tests PROPERTIES SKIP_RETURN_CODE 4)
     add_executable(anvil_log_tests tests/log_tests.cpp)
     anvil_catch_test(anvil_log_tests)
     target_link_libraries(anvil_log_tests PRIVATE anvil_loader)
@@ -469,7 +510,7 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_game_tests tests/game_tests.cpp)
     anvil_catch_test(anvil_game_tests)
     target_link_libraries(anvil_game_tests PRIVATE anvil_tool)
-    add_dependencies(anvil_game_tests anvil version_dll)
+    add_dependencies(anvil_game_tests anvil version_dll anvil_core_dll)
     add_test(NAME anvil_game_tests COMMAND anvil_game_tests $<TARGET_FILE:anvil> $<TARGET_FILE:version_dll>)
     set_tests_properties(anvil_game_tests PROPERTIES SKIP_RETURN_CODE 4)
 
@@ -533,7 +574,7 @@ if(ANVIL_BUILD_TESTS)
     anvil_catch_test(anvil_manager_tests)
     target_link_libraries(anvil_manager_tests PRIVATE anvil_manager_core anvil_loader)
     target_compile_definitions(anvil_manager_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    add_dependencies(anvil_manager_tests version_dll)
+    add_dependencies(anvil_manager_tests version_dll anvil_core_dll)
     add_test(NAME anvil_manager_tests COMMAND anvil_manager_tests $<TARGET_FILE:version_dll>)
     set_tests_properties(anvil_manager_tests PROPERTIES SKIP_RETURN_CODE 4)
 
@@ -882,52 +923,61 @@ if(ANVIL_BUILD_TESTS)
     set_tests_properties(anvil_cli_gen anvil_cli_check anvil_cli_port anvil_cli_unknown PROPERTIES WILL_FAIL TRUE)
 endif()
 
-# Release layout (cmake --install ... --component anvil): <prefix>/version.dll, <prefix>/anvil/...
+# Release layout (cmake --install ... --component anvil, ADR 0026): <prefix>/version.dll (the loader),
+# <prefix>/anvil/versions/<version>/ (the core, the crash helper, the standard plugins, the docs and
+# manifest.txt), <prefix>/anvil/anvil.toml and anvil/plugins/README.txt. current.toml is not part of it:
+# the installer writes it (and the loader, from the newest folder, when it is missing).
 # anvil.exe is not part of this package; it ships with the SDK archive (component sdk).
+set(ANVIL_VERSION_DEST anvil/versions/${PROJECT_VERSION})
 install(TARGETS version_dll RUNTIME DESTINATION . COMPONENT anvil)
-install(TARGETS anvil_crash RUNTIME DESTINATION anvil COMPONENT anvil)
+install(TARGETS anvil_core_dll RUNTIME DESTINATION ${ANVIL_VERSION_DEST} COMPONENT anvil)
+install(TARGETS anvil_crash RUNTIME DESTINATION ${ANVIL_VERSION_DEST} COMPONENT anvil)
 install(FILES dist/anvil.toml DESTINATION anvil COMPONENT anvil)
 install(FILES dist/plugins-README.txt DESTINATION anvil/plugins RENAME README.txt COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_game> plugins/anvil-game/plugin.toml plugins/anvil-game/symbols.toml
-    DESTINATION anvil/plugins/anvil-game COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-game COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_overlay> plugins/anvil-overlay/plugin.toml plugins/anvil-overlay/settings.toml
     plugins/anvil-overlay/whats-new.json
-    DESTINATION anvil/plugins/anvil-overlay COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-overlay COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_log_throttle> plugins/anvil-log-throttle/plugin.toml
     plugins/anvil-log-throttle/symbols.toml plugins/anvil-log-throttle/settings.toml
-    DESTINATION anvil/plugins/anvil-log-throttle COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-log-throttle COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_map> plugins/anvil-map/plugin.toml plugins/anvil-map/symbols.toml
-    DESTINATION anvil/plugins/anvil-map COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-map COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_script> plugins/anvil-script/plugin.toml plugins/anvil-script/symbols.toml
-    DESTINATION anvil/plugins/anvil-script COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-script COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_inspector> plugins/anvil-inspector/plugin.toml plugins/anvil-inspector/settings.toml
-    DESTINATION anvil/plugins/anvil-inspector COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-inspector COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_script_profiler> plugins/anvil-script-profiler/plugin.toml
     plugins/anvil-script-profiler/symbols.toml plugins/anvil-script-profiler/settings.toml
-    DESTINATION anvil/plugins/anvil-script-profiler COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-script-profiler COMPONENT anvil)
 install(FILES $<TARGET_FILE:anvil_model_reload> plugins/anvil-model-reload/plugin.toml
     plugins/anvil-model-reload/symbols.toml plugins/anvil-model-reload/settings.toml
-    DESTINATION anvil/plugins/anvil-model-reload COMPONENT anvil)
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-model-reload COMPONENT anvil)
 # Their plugin translations (design §5.4).
 foreach(_standard ${ANVIL_STANDARD_PLUGINS})
-    install(DIRECTORY plugins/${_standard}/translations DESTINATION anvil/plugins/${_standard} COMPONENT anvil)
+    install(DIRECTORY plugins/${_standard}/translations DESTINATION ${ANVIL_VERSION_DEST}/plugins/${_standard} COMPONENT anvil)
 endforeach()
-install(FILES LICENSE README.md DESTINATION anvil/docs COMPONENT anvil)
+install(FILES LICENSE README.md DESTINATION ${ANVIL_VERSION_DEST}/docs COMPONENT anvil)
 # Third-party code compiled into version.dll: ship its license texts.
 # Zydis is declared inside SafetyHook's scope; fetch its properties here.
 FetchContent_GetProperties(zydis)
 if(NOT zydis_SOURCE_DIR)
     message(FATAL_ERROR "Zydis sources not found (needed for its license text)")
 endif()
-install(FILES ${tomlplusplus_SOURCE_DIR}/LICENSE DESTINATION anvil/docs/third-party RENAME tomlplusplus-LICENSE.txt COMPONENT anvil)
-install(FILES ${safetyhook_SOURCE_DIR}/LICENSE DESTINATION anvil/docs/third-party RENAME safetyhook-LICENSE.txt COMPONENT anvil)
-install(FILES ${zydis_SOURCE_DIR}/LICENSE DESTINATION anvil/docs/third-party RENAME zydis-LICENSE.txt COMPONENT anvil)
-install(FILES ${zydis_SOURCE_DIR}/dependencies/zycore/LICENSE DESTINATION anvil/docs/third-party RENAME zycore-LICENSE.txt COMPONENT anvil)
-install(FILES ${ANVIL_OVERLAY_IMGUI_LICENSE} DESTINATION anvil/docs/third-party RENAME imgui-LICENSE.txt COMPONENT anvil)
+install(FILES ${tomlplusplus_SOURCE_DIR}/LICENSE DESTINATION ${ANVIL_VERSION_DEST}/docs/third-party RENAME tomlplusplus-LICENSE.txt COMPONENT anvil)
+install(FILES ${safetyhook_SOURCE_DIR}/LICENSE DESTINATION ${ANVIL_VERSION_DEST}/docs/third-party RENAME safetyhook-LICENSE.txt COMPONENT anvil)
+install(FILES ${zydis_SOURCE_DIR}/LICENSE DESTINATION ${ANVIL_VERSION_DEST}/docs/third-party RENAME zydis-LICENSE.txt COMPONENT anvil)
+install(FILES ${zydis_SOURCE_DIR}/dependencies/zycore/LICENSE DESTINATION ${ANVIL_VERSION_DEST}/docs/third-party RENAME zycore-LICENSE.txt COMPONENT anvil)
+install(FILES ${ANVIL_OVERLAY_IMGUI_LICENSE} DESTINATION ${ANVIL_VERSION_DEST}/docs/third-party RENAME imgui-LICENSE.txt COMPONENT anvil)
 # miniz is compiled into AnvilManager.exe, which ships next to version.dll.
-install(FILES ${ANVIL_MINIZ_LICENSE} DESTINATION anvil/docs/third-party RENAME miniz-LICENSE.txt COMPONENT anvil)
+install(FILES ${ANVIL_MINIZ_LICENSE} DESTINATION ${ANVIL_VERSION_DEST}/docs/third-party RENAME miniz-LICENSE.txt COMPONENT anvil)
 # The CJK fonts are resources of anvil_overlay.dll and AnvilManager.exe (src/i18n/fonts).
-install(FILES src/i18n/fonts/OFL.txt DESTINATION anvil/docs/third-party RENAME SourceHanSans-OFL.txt COMPONENT anvil)
+install(FILES src/i18n/fonts/OFL.txt DESTINATION ${ANVIL_VERSION_DEST}/docs/third-party RENAME SourceHanSans-OFL.txt COMPONENT anvil)
+# Last: the version folder's manifest.txt (docs/spec/versioned-install-v1.md §2), over what was installed.
+install(CODE "set(ANVIL_MANIFEST_DIR \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${ANVIL_VERSION_DEST}\")
+set(ANVIL_MANIFEST_VERSION \"${PROJECT_VERSION}\")" COMPONENT anvil)
+install(SCRIPT cmake/write-version-manifest.cmake COMPONENT anvil)
 
 # AnvilManager.exe (cmake --install ... --component manager): next to eu4.exe in
 # the release zip, and a release asset of its own. Not in component anvil: the

@@ -27,16 +27,31 @@ Non-goals: Linux/macOS, 32-bit, other Paradox games, game builds other than 1.37
 
 This is verified for direct starts and through the Paradox launcher (EU4 engine lab, `docs/anvil-real-folder.md`).
 
+Since ADR 0026 `version.dll` is the **loader** and holds only the steps above. At the entry point it reads
+`anvil/versions/current.toml`, chooses the **version folder** to start (rollback and the fallbacks in
+[the versioned install spec](../spec/versioned-install-v1.md) §4), checks the folder's `manifest.txt` (the sizes of
+its files, the SHA-256 of `anvil_core.dll`), loads that folder's `anvil_core.dll` and calls its `anvil_core_start`
+with an `anvil_loader_info` (loader ABI 1). The core then runs the `early` phase as before. When no core starts, the
+loader writes `anvil.log` itself and the game runs without Anvil. The development layout of a test copy has no
+`anvil/versions` and `anvil_core.dll` next to `version.dll` (a build's `Release` folder as it is): the loader
+starts that core in the layout before, with the standard plugins in `anvil/plugins`. The Manager never installs it.
+
 ## 3. Folder layout
 
 ```
 <EU4>/eu4.exe
-<EU4>/version.dll                      Anvil (proxy + core)
+<EU4>/version.dll                      the loader (§2, ADR 0026)
 <EU4>/AnvilManager.exe                 player tool, also the installer (§15)
 <EU4>/anvil/
     anvil.toml                         enabled, disabled_plugins, profile, log_level, allow_ironman/allow_multiplayer (§13)
     anvil.log, anvil.prev.log
-    anvil-crash.exe                    the crash helper process: minidumps, how a start ended (§12, ADR 0022)
+    versions/current.toml              the version that starts, the one before, whether it is still pending (ADR 0026)
+    versions/<version>/                a version folder: Anvil's own files, which the player never edits
+        anvil_core.dll                 the core: everything Anvil does after the loader
+        anvil-crash.exe                the crash helper process: minidumps, how a start ended (§12, ADR 0022)
+        plugins/<standard plugin>/     the standard plugins of that version
+        docs/                          licenses and the plugin examples
+        manifest.txt                   every file of the folder with its size and SHA-256
     trust.toml                         approvals of plugins from mods (§14)
     crashes/<time>.json|.txt|.dmp      last 10 crash reports with minidumps (§12)
     plugins/<plugin-id>/               local plugins: trusted by placement

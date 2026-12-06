@@ -18,6 +18,14 @@ _Avoid_: shared plugin, dependency plugin, framework plugin
 A library plugin maintained by the Anvil project and released together with Anvil. It loads, fails and can be disabled or replaced like any other plugin.
 _Avoid_: built-in plugin, core plugin, official module
 
+**Loader**:
+Anvil's `version.dll` since ADR 0026: the proxy that forwards the system's exports, chooses a version folder from `anvil/versions/current.toml`, checks it against its manifest and starts that folder's `anvil_core.dll`. It changes rarely, only together with the loader ABI it offers the core.
+_Avoid_: Anvil (for the file), proxy (for the whole of `version.dll`)
+
+**Version folder**:
+`anvil/versions/<version>/`: one Anvil version's `anvil_core.dll`, crash helper, standard plugins and docs, with the `manifest.txt` that lists them. `current.toml` names the one that starts; the one before stays as `previous`, so a version that fails to reach the main menu three times is rolled back (ADR 0026).
+_Avoid_: install folder, release folder
+
 **Service**:
 A named set of functions with a major version that one plugin publishes under its own id and other plugins look up.
 _Avoid_: interface, API (for one plugin's offer), export

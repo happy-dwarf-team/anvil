@@ -53,7 +53,7 @@ struct CrashSources {
     uint32_t image_size = 0;
     const char* image_name = "eu4.exe";
     const char* build_id = nullptr;  // the known game build, null if unknown
-    uintptr_t anvil_base = 0;        // version.dll, named "anvil" in frames
+    uintptr_t anvil_base = 0;        // anvil_core.dll (ADR 0026), named "anvil" in frames
 };
 
 struct ModuleInfo {

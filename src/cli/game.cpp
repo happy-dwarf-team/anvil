@@ -8,6 +8,7 @@
 #include "core/plugin_hash.hpp"
 #include "core/resolver.hpp"
 #include "core/start_plan.hpp"
+#include "core/versions.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -82,13 +83,21 @@ std::vector<OverlapWarning> find_overlaps(const std::vector<const CheckReport*>&
 }
 
 // The Anvil version the loader installed in the folder checks the plugins'
-// `anvil` ranges against: --host-version, else its version.dll's
-// ProductVersion, else this build's own (issue #544).
+// `anvil` ranges against: --host-version, else the version folder of
+// current.toml (ADR 0026), else its version.dll's ProductVersion (the layout
+// before), else this build's own (issue #544).
 void take_host_version(const GameOptions& options, GameReport& report) {
     if (options.host_version) {
         report.host_version = options.host_version->to_string();
         report.host_source = HostVersionSource::Option;
         return;
+    }
+    if (const auto folder = versions::installed_version(options.game_dir / "anvil")) {
+        if (const auto version = Version::parse(*folder)) {
+            report.host_version = version->to_string();
+            report.host_source = HostVersionSource::VersionFolder;
+            return;
+        }
     }
     const std::filesystem::path dll = options.game_dir / "version.dll";
     std::error_code ec;
@@ -159,6 +168,7 @@ void take_list_facts(const GameOptions& options, GameReport& report) {
 const char* host_source_name(HostVersionSource source) {
     switch (source) {
         case HostVersionSource::Option: return "option";
+        case HostVersionSource::VersionFolder: return "current.toml";
         case HostVersionSource::VersionDll: return "version.dll";
         case HostVersionSource::Tool: break;
     }
@@ -199,7 +209,9 @@ GameReport check_game(const GameOptions& options) {
 
     // The inventory, the choices as saved and the plan of the next start.
     const std::filesystem::path user_dir = options.user_dir.empty() ? eu4_user_dir(options.game_dir) : options.user_dir;
-    report.inventory = take_inventory(anvil_dir, user_dir, game);
+    const auto folder = versions::installed_version(anvil_dir);
+    report.inventory = take_inventory(anvil_dir, user_dir, game,
+                                      folder ? versions::installed_standard_plugins(anvil_dir) : std::filesystem::path());
     report.choices = read_player_choices(report.inventory);
     report.next_start = read_next_start(anvil_dir).record;
     take_host_version(options, report);
@@ -502,6 +514,7 @@ std::string host_line(const GameReport& report) {
     const std::string head = "plugins checked against Anvil " + report.host_version;
     switch (report.host_source) {
         case HostVersionSource::Option: return head + " (--host-version)";
+        case HostVersionSource::VersionFolder: return head + " (anvil/versions/current.toml in " + report.game_dir + ")";
         case HostVersionSource::VersionDll: return head + " (the version.dll installed in " + report.game_dir + ")";
         case HostVersionSource::Tool: break;
     }
