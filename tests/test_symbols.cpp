@@ -1182,6 +1182,13 @@ TEST_CASE("unknown build: the evidence comes from the game folder", "[test_symbo
     CHECK(anvil::unknown_build_reason(steam.dir).code == "build_modified");
     steam.file("winmm.dll", "MZ");
     CHECK(anvil::read_build_evidence(steam.dir).foreign_dlls == std::vector<std::string>{"winmm.dll"});
+    // A name that is not valid UTF-16 (a lone surrogate, which NTFS keeps) is
+    // skipped: converting it throws, and the start must not end there.
+    const std::filesystem::path odd = steam.dir / std::wstring(L"odd\xD800.dll");
+    { std::ofstream(odd, std::ios::binary) << "MZ"; }
+    REQUIRE(std::filesystem::exists(odd));
+    CHECK_NOTHROW(e = anvil::read_build_evidence(steam.dir));
+    CHECK(e.foreign_dlls == std::vector<std::string>{"winmm.dll"});
 
     // Only "version": its first word that is a version.
     const TempGame old("old");

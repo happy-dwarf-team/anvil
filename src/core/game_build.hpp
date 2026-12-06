@@ -63,7 +63,7 @@ struct BuildEvidence {
 BuildEvidence read_build_evidence(const std::filesystem::path& game_dir);
 
 // The DLL names of `files` (any case) that are neither EU4's own (Steam's or
-// GOG's) nor Anvil's version.dll, sorted.
+// GOG's, and d3dx9_43.dll, which eu4.exe imports) nor Anvil's version.dll, sorted.
 std::vector<std::string> foreign_dlls(const std::vector<std::string>& files);
 
 // How `version` ("1.37.5.0", "1.36.2") stands to 1.37.5, the version Anvil runs

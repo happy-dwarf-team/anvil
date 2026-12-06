@@ -955,7 +955,7 @@ void ManagerApp::draw_notices() {
         for (const i18n::Message& part : i18n::unknown_build_parts(snapshot_->folder.unknown_build)) {
             if (!part.empty()) wrapped(i18n::text(part));
         }
-        if (snapshot_->folder.gog &&!snapshot_->folder.gog_version.empty()) {
+        if (snapshot_->folder.gog && !snapshot_->folder.gog_version.empty()) {
             weak(trf("GOG calls this version {0}.", {snapshot_->folder.gog_version}));
         }
         end_banner(Tone::Warn);
