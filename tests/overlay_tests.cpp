@@ -966,6 +966,40 @@ TEST_CASE("menu badge: clear of the main menu's widgets at the usual resolutions
     CHECK(menu_badge_rect(MenuKind::Main, 40, 20, 100, 30).y == 12);  // never above the top
 }
 
+TEST_CASE("menu badge: clear of the in-game menu", "[overlay_tests]") {
+    // The in-game menu's frame (menu/menu, GFX_menu with its lions and crown),
+    // measured with Tongs on Steam 1.37.5 (6.12.2026): 473x524 at (406, 92) in
+    // 1280x720 at game scale 1, and 568x629 at (1434, 398) in 3440x1440, whose
+    // scale is 1.2. It is centred, give or take 8 px; the rect below is wider by
+    // that. The game caps its interface scale at height/720.
+    const auto menu_frame = [](float w, float h, float s) {
+        return BadgeRect{w / 2 - 245 * s, h / 2 - 275 * s, 490 * s, 550 * s};
+    };
+    const auto overlap = [](const BadgeRect& a, const BadgeRect& b) {
+        return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    };
+    const float sizes[][2] = {{1280, 720},  {1366, 768},  {1600, 900},  {1920, 1080}, {1920, 1200},
+                              {2560, 1080}, {2560, 1440}, {2560, 1600}, {3440, 1440}, {3840, 2160}};
+    int clear = 0, cases = 0;
+    for (const auto& size : sizes) {
+        for (float s = 1.0f; s <= size[1] / 720.0f + 0.001f; s += 0.25f) {
+            for (float k = 0.75f; k <= 2.5f; k += 0.25f) {
+                const BadgeRect r = menu_badge_rect(MenuKind::InGame, size[0], size[1], 150.0f * k, 40.0f * k);
+                const bool ok = r.x >= 0 && r.y >= 0 && r.x + r.w <= size[0] && r.y + r.h <= size[1] &&
+                                !overlap(r, menu_frame(size[0], size[1], s));
+                if (!ok) std::printf("  covers the in-game menu at %gx%g, game scale %g, overlay scale %g\n", size[0], size[1], s, k);
+                clear += ok ? 1 : 0;
+                ++cases;
+            }
+        }
+    }
+    CHECK((clear == cases && cases > 10 * 8));
+    // Where the main menu has it, as measured in the game (12, 345 at 1280x720).
+    const BadgeRect in_game = menu_badge_rect(MenuKind::InGame, 1280, 720, 108, 30);
+    const BadgeRect main = menu_badge_rect(MenuKind::Main, 1280, 720, 108, 30);
+    CHECK((in_game.x == main.x && in_game.y == main.y && in_game.x == 12 && in_game.y == 345));
+}
+
 TEST_CASE("menu badge: the tooltip", "[overlay_tests]") {
     AnvilControlStatus status{};
     status.loaded = 4;
