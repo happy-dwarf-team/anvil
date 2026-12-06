@@ -8,6 +8,7 @@
 // CLI and the Manager, so it depends on Windows and the C++ library only: no
 // TOML or JSON library, no log. Its readers are strict and small; anything
 // they do not understand counts as missing.
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -132,6 +133,15 @@ std::optional<std::string> installed_version(const std::filesystem::path& anvil_
 // The standard plugins of that version, <version folder>/plugins; without
 // one, anvil/plugins (the layout before ADR 0026).
 std::filesystem::path installed_standard_plugins(const std::filesystem::path& anvil_dir);
+
+// Retention (spec §6): removes the version folders of anvil/versions other
+// than current.toml's `current` and `previous`, and `.staging` folders last
+// written more than `staging_age` ago. It follows no junction and leaves a
+// folder whose anvil_core.dll cannot be opened for delete (another game runs
+// it). Returns one line per folder removed or left, for anvil.log. Without a
+// readable current.toml it removes nothing.
+std::vector<std::string> remove_old_versions(const std::filesystem::path& anvil_dir,
+                                             std::chrono::seconds staging_age = std::chrono::hours(24));
 
 std::string mark_reached_menu(const std::filesystem::path& anvil_dir, std::string_view version);
 

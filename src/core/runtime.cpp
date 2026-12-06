@@ -290,6 +290,8 @@ void on_game_ready(const char*, const void*, void*) {
     if (!g_runtime->version.version_dir.empty()) {
         const std::string error = versions::mark_reached_menu(g_runtime->anvil_dir, g_runtime->version.version);
         if (!error.empty()) log_warning("anvil/versions/current.toml: " + error);
+        // Retention (spec §6), once this version is confirmed.
+        for (const std::string& line : versions::remove_old_versions(g_runtime->anvil_dir)) log_info(line);
     }
     std::string by;
     if (!crash::check_filter(by)) {

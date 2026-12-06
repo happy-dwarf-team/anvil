@@ -208,3 +208,37 @@ TEST_CASE("versions: reaching the menu clears pending, and folders are listed", 
     CHECK(after->pending_starts == 0);
     CHECK(after->previous == "1.28.0");
 }
+
+TEST_CASE("versions: retention keeps current and previous, old staging folders go", "[versions]") {
+    Temp t;
+    const fs::path anvil = t.dir / "anvil";
+    make_version(anvil, "1.29.0");
+    make_version(anvil, "1.28.0");
+    make_version(anvil, "1.27.0");
+    write(versions_dir(anvil) / "1.30.0.staging" / "anvil_core.dll", "half");
+    write(versions_dir(anvil) / "notes" / "keep.txt", "not a version");
+    // Without current.toml nothing goes.
+    CHECK(remove_old_versions(anvil).empty());
+    CHECK(fs::exists(version_dir(anvil, "1.27.0")));
+
+    std::string error;
+    REQUIRE(write_current(current_file(anvil), CurrentFile{"1.29.0", "1.28.0", false, 0, ""}, error));
+    // A core in use stays.
+    const HANDLE held = CreateFileW((version_dir(anvil, "1.27.0") / "anvil_core.dll").c_str(), GENERIC_READ,
+                                    FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    auto log = remove_old_versions(anvil);
+    CloseHandle(held);
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].find("1.27.0 is kept") != std::string::npos);
+    CHECK(fs::exists(version_dir(anvil, "1.27.0")));
+    CHECK(fs::exists(versions_dir(anvil) / "1.30.0.staging"));  // younger than a day
+
+    log = remove_old_versions(anvil, std::chrono::seconds(0));
+    CHECK(log.size() == 2);
+    CHECK_FALSE(fs::exists(version_dir(anvil, "1.27.0")));
+    CHECK_FALSE(fs::exists(versions_dir(anvil) / "1.30.0.staging"));
+    CHECK(fs::exists(version_dir(anvil, "1.29.0")));
+    CHECK(fs::exists(version_dir(anvil, "1.28.0")));
+    CHECK(fs::exists(versions_dir(anvil) / "notes" / "keep.txt"));
+}

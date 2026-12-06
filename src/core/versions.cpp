@@ -611,6 +611,72 @@ fs::path installed_standard_plugins(const fs::path& anvil_dir) {
     return anvil_dir / "plugins";
 }
 
+namespace {
+
+bool is_junction(const fs::path& path) {
+    const DWORD a = GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
+// Whether no process has `file` open: it opens for delete with no sharing.
+bool free_to_delete(const fs::path& file) {
+    std::error_code ec;
+    if (!fs::exists(file, ec)) return true;
+    const HANDLE h = CreateFileW(file.c_str(), DELETE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h);
+    return true;
+}
+
+// Removes a folder's tree without following a junction inside it: a link
+// goes, never what it points to.
+bool remove_tree_here(const fs::path& folder) {
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path p = it->path();
+        if (is_junction(p)) {
+            if (!RemoveDirectoryW(p.c_str()) && !DeleteFileW(p.c_str())) return false;
+        } else if (it->is_directory(ec)) {
+            if (!remove_tree_here(p)) return false;
+        } else {
+            SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+            if (!DeleteFileW(p.c_str())) return false;
+        }
+    }
+    return RemoveDirectoryW(folder.c_str()) != 0;
+}
+
+}  // namespace
+
+std::vector<std::string> remove_old_versions(const fs::path& anvil_dir, std::chrono::seconds staging_age) {
+    std::vector<std::string> log;
+    const auto cur = read_current(current_file(anvil_dir));
+    if (!cur) return log;
+    std::error_code ec;
+    const auto now = fs::file_time_type::clock::now();
+    for (fs::directory_iterator it(versions_dir(anvil_dir), ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path p = it->path();
+        const std::string name = to_utf8(p.filename());
+        std::error_code e;
+        if (!it->is_directory(e) || is_junction(p)) continue;
+        const bool staging = name.size() > 8 && name.ends_with(".staging") && valid_version_name(name.substr(0, name.size() - 8));
+        if (staging) {
+            const auto written = fs::last_write_time(p, e);
+            if (e || now - written < staging_age) continue;
+        } else if (!valid_version_name(name) || name == cur->current || name == cur->previous) {
+            continue;
+        }
+        if (!free_to_delete(p / kCoreDll)) {
+            log.push_back("anvil/versions/" + name + " is kept: its anvil_core.dll is in use");
+            continue;
+        }
+        log.push_back(remove_tree_here(p) ? "anvil/versions/" + name + " removed (neither current nor previous)"
+                                          : "anvil/versions/" + name + " could not be removed whole (error " +
+                                                std::to_string(GetLastError()) + ")");
+    }
+    return log;
+}
+
 std::string mark_reached_menu(const fs::path& anvil_dir, std::string_view version) {
     const fs::path file = current_file(anvil_dir);
     std::optional<CurrentFile> cur = read_current(file);
