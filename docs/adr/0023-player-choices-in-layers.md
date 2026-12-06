@@ -154,6 +154,7 @@ How to read the evidence. **[code]**: read in this repository on `main` of 2026-
 - Nothing of this is built when the ADR is accepted, and no game was started for it. The implementation tries the migration in the game on a private copy of a player's folder and reports the files before and after.
 - The shapes of point 12 were read from the code of the tags and of `main`, not collected from players' folders [hypothesis: no released Anvil wrote a shape that is not in the table].
 - A plugin whose files do not parse at the first start of 1.29 is migrated when they parse again. If it has a selector, no file and list entries, those entries are read as pins from the second start on (the exception of point 12 looks only at the last start).
+- A player file that is not read (it does not parse, cannot be read or is newer) leaves the pins of `anvil.toml` in effect, for a plugin with a selector too (points 1 and 7, #820). Its shape is unknown then, so list entries that 1.28 held as a custom set are pins while it cannot be read; once a 1.28 file can be read they leave the pins (point 12): set aside where it names a profile, whose modules then follow the profile again, and own entries where its line is `custom`.
 - Going back to 1.28 puts a plugin with a selector on its profile and loses the effect of switches made in 1.29 (point 15). The backup gives the earlier files back; nothing does that for the player.
 
 ## Amendment: a selector the plugin did not have at the last start (2026-12-03)

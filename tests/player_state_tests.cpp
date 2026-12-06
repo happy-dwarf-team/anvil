@@ -627,17 +627,50 @@ anvil_test::Sequence player_state_tests_sequence() {
 
     co_yield "player state: a file Anvil cannot use is left alone (points 7 and 12)";
     anvil_test::guarded([&] {
-        // Does not parse: nothing of the player's own applies, and nothing may rewrite it.
+        // Does not parse: nothing of the file applies, and nothing may rewrite
+        // it. The pin of anvil.toml stays, so the player's layer is not empty:
+        // Custom over Automatic's mt3 (#820).
         Read r = read({"", &chooser(), "budget_mb = = 4\n", lists({"big"}, {}), {}}, with_mt3);
         CHECK((r.file.read == PlayerFile::Read::Invalid && !r.file.usable() && !r.state.usable && !r.state.migrates));
         CHECK(warns(r.file.warnings, "the file is ignored and every setting has its default"));
-        CHECK((r.effective.profile->selected == "auto" && r.effective.profile->resolved == "mt3" && r.effective.modules_on[kBig] &&
-              !r.effective.modules_on[kFast] && r.state.dropped_pins.empty()));
+        CHECK((r.effective.profile->selected == "custom" && r.effective.profile->resolved == "custom" && r.effective.modules_on[kBig] &&
+              !r.effective.modules_on[kFast] && r.state.dropped_pins.empty() && r.effective.module_from[kBig] == ChoiceFrom::Pin));
         // A newer format: not read, with what to do.
         r = read({"", &plain(), "anvil-format = 3\nbudget_mb = 4096\n", lists({"big"}, {}), {}}, no_mods);
         CHECK((r.file.read == PlayerFile::Read::Newer && r.file.format == 3 && !r.state.usable));
         CHECK(warns(r.file.warnings, "format 3 is newer than this Anvil reads (2): update Anvil"));
         CHECK((value(plain(), r.effective, "budget_mb") == 1024 && r.effective.modules_on[kBig]));  // without a selector the lists hold
+        // With a selector the pins hold too: they are above the file (points 1
+        // and 7, #820). Automatic gives mt3 (big on, fast off) underneath.
+        // Also where the last start was an Anvil before 1.29 with the plugin's
+        // selector: the next start would read the entries as pins anyway, so
+        // they hold from this one on, not one start later.
+        for (const char* text : {"budget_mb = = 4\n", "anvil-format = 3\nbudget_mb = 4096\n"}) {
+            for (const bool earlier_selector : {false, true}) {
+                r = read({"", &chooser(), text, lists({"fast"}, {"big"}), {}}, with_mt3, earlier_selector);
+                CHECK((!r.state.usable && r.state.pins[kFast] == std::optional<bool>(true) &&
+                       r.state.pins[kBig] == std::optional<bool>(false) && r.state.dropped_pins.empty()));
+                CHECK((r.effective.modules_on[kFast] && !r.effective.modules_on[kBig] &&
+                       r.effective.profile->resolved == "custom" && value(chooser(), r.effective, "budget_mb") == 2048));
+            }
+        }
+        // A file that exists and cannot be read (locked, no access): the same.
+        PlayerFileText locked;
+        locked.unreadable = true;
+        const PlayerFile unread = player_file_of(chooser(), plugin(), locked);
+        const AnvilSettings pinned = lists({"fast"}, {"big"});
+        for (const bool earlier_selector : {false, true}) {
+            PlayerInputs locked_inputs;
+            locked_inputs.lists = &pinned;
+            locked_inputs.mods = &with_mt3;
+            locked_inputs.earlier_selector = earlier_selector;
+            const PlayerState locked_state = read_player_state(chooser(), plugin(), unread, locked_inputs);
+            CHECK((unread.read == PlayerFile::Read::Unreadable && !locked_state.usable &&
+                   locked_state.pins[kFast] == std::optional<bool>(true) && locked_state.pins[kBig] == std::optional<bool>(false)));
+            const EffectiveChoices in_effect = effective_choices(chooser(), plugin(), locked_state, std::nullopt);
+            CHECK((in_effect.modules_on[kFast] && !in_effect.modules_on[kBig] && in_effect.profile->resolved == "custom" &&
+                   value(chooser(), in_effect, "budget_mb") == 2048));
+        }
         // A marker that is not a format.
         r = read({"", &plain(), "anvil-format = \"two\"\n", {}, {}}, no_mods);
         CHECK((r.file.read == PlayerFile::Read::Invalid && warns(r.file.warnings, "anvil-format must be 1 or 2")));
