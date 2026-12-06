@@ -423,26 +423,36 @@ release becomes what players update to only when the maintainer moves the pin;
 signed envelope, `catalog/anvil.signed.json`, is the go-ahead for automatic
 updates (`updates = auto`).
 
+**A pin may go back.** Pinning a lower version withdraws a bad release: updaters
+stop offering the newer one, and an install already on it stays on it, since an
+updater never downgrades an install by itself. Players who want the older
+version back install it with its Manager. Neither `--anvil-pin` nor CI refuses
+a lower version; the pull request body says that the pin goes back.
+
 The maintainer's steps, after a release is published and `mirror.yml` has
 copied it (its run in the release workflow passed):
 
 1. On a branch from `main`, pin it:
 
    ```powershell
-   python -X utf8 -I catalog/update.py --anvil-pin 1.29.0 [--notes notes.txt]
+   python -X utf8 -I catalog/update.py --anvil-pin 1.29.0 [--notes notes.json]
    ```
 
    It reads the release's assets with `gh`, downloads `anvil-windows-x64.zip`
    and `AnvilManager.exe`, writes their mirror `url`
    (`https://dl.happydwarf.dev/anvil/<version>/`), GitHub `fallback_url`,
    `size` and SHA-256, `min_loader_abi` from the package's `manifest.txt`
-   (`core_min_loader_abi`), `published` from the release, and `notes`: the
-   lines of `--notes` (one per line, blank lines skipped), or else the
-   release's `CHANGELOG.md` section without its links. The notes are what
-   players read in "What's new": at most 20 lines of at most 300 characters,
-   so a long section needs `--notes`. It verifies the pin as CI does before it
-   writes anything, and refuses a pre-release, a version not newer than the
-   pin and a package without the versioned layout.
+   (`core_min_loader_abi`), `published` from the release, and `notes`. The
+   notes are what players read in "What's new", by language:
+   `{"en": [...], "de": [...]}`, with `"en"` required and the other codes
+   those of `src/i18n/translations/` (`fr`, `de`, `es`, `zh-Hans`, `zh-Hant`,
+   `ja`, `ko`, `pl`); a missing language shows English. Without `--notes` it
+   writes `"en"` from the release's `CHANGELOG.md` section without its links;
+   `--notes` takes a JSON file of that object, for translations or a section
+   longer than 20 lines of at most 300 characters. It verifies the pin as CI
+   does before it writes anything, and refuses a pre-release or build
+   metadata, the version already pinned and a package without the versioned
+   layout.
 2. Read the notes in the body it writes, open the pull request titled
    `chore(catalog): pin Anvil <version>` with that body, and let CI pass.
 3. Once `keys.json` lists a key, sign it (`update.py --sign`, above) as the
@@ -450,15 +460,21 @@ copied it (its run in the release workflow passed):
    the Manager's button use the pin (ADR 0026 point 13).
 4. Merge it. Players' updaters read the pin from `main`.
 
-The `Catalog` step (`update.py --check`) and the weekly check check the pin:
+The `Catalog` step (`update.py --check`) checks the form on every run, and
+downloads the files only when `anvil.json` or `anvil.signed.json` differs from
+the base, so that a mirror outage does not fail unrelated pull requests; the
+weekly check (`--check --all`) always downloads them:
 
 - the form, strictly: `schema` 1; `anvil` `null` or an object with `version`
-  (SemVer), `tag` (`v<version>`), `package` and `manager` (each `url` exactly
+  (SemVer, without a pre-release or build metadata), `tag` (`v<version>`),
+  `package` and `manager` (each `url` exactly
   `https://dl.happydwarf.dev/anvil/<version>/<file>`, `fallback_url` exactly
   `https://github.com/happy-dwarf-team/anvil/releases/download/<tag>/<file>`,
   `size` from 1 byte to 256 MB, `sha256` of 64 lower-case hex digits),
-  `min_loader_abi` (a positive whole number), `notes` (at most 20 lines of 1
-  to 300 characters) and `published` (a date); an unknown key fails;
+  `min_loader_abi` (a positive whole number), `notes` (an object of
+  languages, `"en"` required, an unknown code refused, each at most 20 lines of
+  1 to 300 characters without a C0 or C1 control, DEL, U+2028 or U+2029) and
+  `published` (a date); an unknown key fails;
 - with a release pinned, both files are downloaded from the mirror and from
   GitHub and have the pin's size and SHA-256;
 - the GitHub copies pass
@@ -469,8 +485,11 @@ The `Catalog` step (`update.py --check`) and the weekly check check the pin:
   (spec §2), whose `version` is the pin's, whose `core_min_loader_abi` is
   `min_loader_abi` and at most its `loader_abi`, and whose files are exactly
   the version folder's, sorted, with their sizes and SHA-256, `anvil_core.dll`
-  among them; the zip passes the plugin zip's name checks, at most 4096
-  entries and 256 MB.
+  among them; besides the version folder it holds only `version.dll`,
+  `anvil/anvil.toml` and `anvil/plugins/README.txt` (spec §6), so no
+  `anvil/versions/current.toml` and no second version folder; paths compare
+  without case, as Windows unpacks them; the zip passes the plugin zip's name
+  checks, at most 4096 entries and 256 MB.
 
 `anvil.json` is signed with `trusted.json` and `plugins.json`: `--sign` writes
 the three envelopes with one sequence, and a change to any of the three needs

@@ -1288,7 +1288,7 @@ class AnvilPin(unittest.TestCase):
 
     def pin(self, version=ANVIL_VERSION):
         result = {"version": version, "tag": f"v{version}", "min_loader_abi": 1,
-                  "notes": ["One line for players."], "published": "2026-12-08"}
+                  "notes": {"en": ["One line for players."]}, "published": "2026-12-08"}
         for key, data in (("package", self.package), ("manager", self.manager)):
             url, fallback = update.anvil_urls(version, f"v{version}", update.ANVIL_ASSETS[key])
             result[key] = {"url": url, "fallback_url": fallback, "size": len(data),
@@ -1334,17 +1334,70 @@ class AnvilPin(unittest.TestCase):
             "anvil.manager: sha256 is missing": dict(good, manager={k: v for k, v in manager.items()
                                                                     if k != "sha256"}),
             "min_loader_abi is not a positive": dict(good, min_loader_abi=0),
-            "notes is not a list of at most 20": dict(good, notes=["x"] * 21),
-            "note 1 is not one line of 1 to 300": dict(good, notes=["x" * 301]),
-            "note 2 is not one line": dict(good, notes=["fine", "two\nlines"]),
-            "note 1 is not one line ": dict(good, notes=[""]),
+            "version 1.30.0-rc.1 is a pre-release or has build metadata": dict(good, version="1.30.0-rc.1"),
+            "version 1.29.0+build.5 is a pre-release or has build metadata": dict(good, version="1.29.0+build.5"),
+            "notes is not an object of languages": dict(good, notes=["One line for players."]),
+            "notes.en is missing; English is required": dict(good, notes={"de": ["Eine Zeile."]}),
+            "notes.xx: not a language of Anvil": dict(good, notes={"en": [], "xx": []}),
+            "notes.zh-hans: not a language": dict(good, notes={"en": [], "zh-hans": []}),
+            "notes.en is not a list of at most 20": dict(good, notes={"en": ["x"] * 21}),
+            "notes.de is not a list of at most 20": dict(good, notes={"en": [], "de": "Eine Zeile."}),
+            "notes.en: note 1 is not one line of 1 to 300": dict(good, notes={"en": ["x" * 301]}),
+            "notes.pl: note 2 is not one line": dict(good, notes={"en": [], "pl": ["fine", "two\nlines"]}),
+            "notes.en: note 1 is not one line ": dict(good, notes={"en": [""]}),
             "published is not a date": dict(good, published="2026-12-32"),
         }
         for expected, pin in cases.items():
             document = pin if "schema" in pin else {"schema": 1, "anvil": pin}
             problems = update.anvil_pin_problems(document)
             self.assertTrue(any(expected in p for p in problems), (expected, problems))
-        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": dict(good, notes=["x" * 300] * 20)}), [])
+        every = {code: ["x" * 300] * 20 for code in update.NOTE_LANGUAGES}
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": dict(good, notes=every)}), [])
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": dict(good, notes={"en": []})}), [])
+        # A note is one line: no control (C0, DEL, C1) and no Unicode line or paragraph separator.
+        for character in ("\n", "\t", "\x7f", "\x85", "\x9b", "\u2028", "\u2029"):
+            with self.subTest(character=hex(ord(character))):
+                problems = update.anvil_pin_problems(
+                    {"schema": 1, "anvil": dict(good, notes={"en": [f"one{character}two"]})})
+                self.assertTrue(any("note 1 is not one line" in p for p in problems), problems)
+        self.assertTrue(update.valid_note("Ünïcode, 中文 and a — dash are fine"))
+
+    def test_a_pin_may_go_back(self):
+        """Withdrawing a bad release: a lower version validates and, against a base that pins a newer one, passes."""
+        base = Path(tempfile.mkdtemp())
+        newer = dict(self.pin(), version="1.30.0", tag="v1.30.0")
+        for key, asset in update.ANVIL_ASSETS.items():
+            url, fallback = update.anvil_urls("1.30.0", "v1.30.0", asset)
+            newer[key] = dict(newer[key], url=url, fallback_url=fallback)
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": newer}), [])
+        update.write_json(base / "anvil.json", {"schema": 1, "anvil": newer})
+        head = self.folder / "anvil.json"
+        update.write_json(head, {"schema": 1, "anvil": self.pin()})
+        self.assertTrue(update.anvil_pin_changed(head, base))
+        out = io.StringIO()
+        with self.net.installed(), contextlib.redirect_stdout(out):
+            self.assertTrue(update.check_anvil_pin(head, update.anvil_pin_changed(head, base)))
+        self.assertIn("anvil.json (Anvil 1.29.0): ok", out.getvalue())
+
+    def test_the_pull_request_check_downloads_only_a_changed_pin(self):
+        head = self.folder / "anvil.json"
+        update.write_json(head, {"schema": 1, "anvil": self.pin()})
+        base = Path(tempfile.mkdtemp())
+        (base / "anvil.json").write_bytes(head.read_bytes())
+        self.assertFalse(update.anvil_pin_changed(head, base))
+        out = io.StringIO()
+        with self.net.installed(), contextlib.redirect_stdout(out):
+            self.assertTrue(update.check_anvil_pin(head, update.anvil_pin_changed(head, base)))
+        self.assertIn("unchanged against the base: its files are not downloaded here", out.getvalue())
+        self.assertEqual(self.net.calls, [])
+        # An envelope that appears or changes counts as a change; no base (--all, the weekly check) always downloads.
+        (self.folder / "anvil.signed.json").write_text("{}", encoding="utf-8")
+        self.assertTrue(update.anvil_pin_changed(head, base))
+        (base / "anvil.signed.json").write_text("{}", encoding="utf-8")
+        self.assertFalse(update.anvil_pin_changed(head, base))
+        self.assertTrue(update.anvil_pin_changed(head, None))
+        (base / "anvil.json").write_text('{"schema": 1, "anvil": null}\n', encoding="utf-8")
+        self.assertTrue(update.anvil_pin_changed(head, base))
 
     def test_a_valid_pin_is_downloaded_from_both_hosts_and_attested(self):
         pin = self.pin()
@@ -1422,10 +1475,31 @@ class AnvilPin(unittest.TestCase):
                 files, order=sorted(files) + ["plugins/anvil-game/plugin.toml"])),
             "has an empty, '.' or '..' part": make_zip({"version.dll": b"x", "anvil/AA/evil.txt": b""},
                                                        renames={"anvil/AA/evil.txt": b"anvil/../evil.txt"}),
+            # Windows unpacks a case variant into the version folder: it is part of it, and unlisted.
+            "the version folder holds extra.dll, which manifest.txt does not list": anvil_package(
+                top={"version.dll": b"x", f"anvil/Versions/{ANVIL_VERSION}/extra.dll": b"extra"}),
+            "anvil_core.dll twice (or in two cases)": anvil_package(
+                top={"version.dll": b"x", f"anvil/versions/{ANVIL_VERSION}/ANVIL_CORE.DLL": b"core"}),
+            "manifest.txt: ANVIL_CORE.DLL is listed twice (or in two cases)": anvil_package(manifest=anvil_manifest(
+                files, order=sorted(files)) + f"file {hashlib.sha256(b'core').hexdigest()} 4 ANVIL_CORE.DLL\n"),
+            # Only version.dll, the version folder, anvil/anvil.toml and anvil/plugins/README.txt (spec §6).
+            "the package holds anvil/versions/9.9.9/anvil_core.dll, outside": anvil_package(
+                top={"version.dll": b"x", "anvil/versions/9.9.9/anvil_core.dll": b"core"}),
+            "the package holds anvil/versions/current.toml, outside": anvil_package(
+                top={"version.dll": b"x", "anvil/versions/current.toml": b'current = "1.29.0"\n'}),
+            "the package holds anvil/plugins/anvil-game/plugin.toml, outside": anvil_package(
+                top={"version.dll": b"x", "anvil/plugins/anvil-game/plugin.toml": b""}),
+            "the package holds readme.md, outside": anvil_package(top={"version.dll": b"x", "readme.md": b""}),
         }
         for expected, data in cases.items():
             problems, _ = update.package_problems(data, ANVIL_VERSION)
             self.assertTrue(any(expected in p for p in problems), (expected, problems))
+        # Case differences that land on the same files pass, and folder entries are allowed.
+        mixed = {("Anvil_Core.dll" if p == "anvil_core.dll" else p): c for p, c in files.items()}
+        self.assertEqual(update.package_problems(anvil_package(
+            files=mixed, manifest=anvil_manifest(files),
+            top={"Version.dll": b"x", "anvil/": b"", "anvil/versions/": b"", "anvil/plugins/": b"",
+                 "Anvil/Plugins/ReadMe.txt": b"", "anvil/anvil.toml": b""}), ANVIL_VERSION), ([], 1))
 
     def test_notes_from_the_changelog(self):
         text = ("# Changelog\n\n## [1.29.0](https://github.com/happy-dwarf-team/anvil/compare/v1.28.0...v1.29.0) "
@@ -1464,25 +1538,55 @@ class AnvilPin(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn(f"pull request title: chore(catalog): pin Anvil {ANVIL_VERSION}", out)
         written = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))
-        self.assertEqual(written, {"schema": 1, "anvil": dict(self.pin(), notes=["core: versioned install"])})
+        self.assertEqual(written, {"schema": 1, "anvil": dict(self.pin(), notes={"en": ["core: versioned install"]})})
         body = (self.folder / "body.md").read_text(encoding="utf-8")
         for expected in ("Only the maintainer merges this pull request", "none → 1.29.0", "- core: versioned install",
-                         "`.github/workflows/release.yml`"):
+                         "`.github/workflows/release.yml`", "en (1)"):
             self.assertIn(expected, body)
-        # Not newer than the pin.
-        with self.assertRaisesRegex(SystemExit, "is not newer than the pinned 1.29.0"):
+        with self.assertRaisesRegex(SystemExit, "1.29.0 is pinned already"):
             self.run_tool("--anvil-pin", ANVIL_VERSION)
 
+    def test_the_pin_command_goes_back(self):
+        """A lower release withdraws a bad one: allowed, and the body says what players see."""
+        older = "1.28.5"
+        self.net.tags[f"v{older}"] = "d" * 40
+        self.serve(older, anvil_package(older), self.manager)
+        update.write_json(self.folder / "anvil.json", {"schema": 1, "anvil": self.pin()})
+        self.net.changelog = f"## [{older}](https://x)\n\n* fine\n"
+        release = {"tagName": f"v{older}", "url": "u", "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z",
+                   "assets": [{"name": a, "url": update.anvil_urls(older, f"v{older}", a)[1]}
+                              for a in ("anvil-windows-x64.zip", "AnvilManager.exe")]}
+        code, out = self.run_tool("--anvil-pin", older, release=release)
+        self.assertEqual(code, 0, out)
+        self.assertIn("(was 1.29.0, going back)", out)
+        self.assertEqual(json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))["anvil"]["version"],
+                         older)
+        self.assertIn("**going back**: updaters stop offering 1.29.0; an install on 1.29.0 stays on it",
+                      (self.folder / "body.md").read_text(encoding="utf-8"))
+
     def test_notes_from_a_file_and_refusals(self):
-        notes = self.folder / "notes.txt"
-        notes.write_text("Anvil installs each version in a folder of its own.\n\nIt can update itself.\n",
-                         encoding="utf-8")
+        notes = self.folder / "notes.json"
+        given = {"en": ["Anvil installs each version in a folder of its own.", "It can update itself."],
+                 "de": ["Anvil installiert jede Version in einen eigenen Ordner."]}
+        notes.write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
         code, out = self.run_tool("--anvil-pin", f"v{ANVIL_VERSION}", "--notes", str(notes))
         self.assertEqual(code, 0, out)
         written = json.loads((self.folder / "anvil.json").read_text(encoding="utf-8"))
-        self.assertEqual(written["anvil"]["notes"], ["Anvil installs each version in a folder of its own.",
-                                                     "It can update itself."])
+        self.assertEqual(written["anvil"]["notes"], given)
+        self.assertIn("en (2), de (1)", (self.folder / "body.md").read_text(encoding="utf-8"))
         (self.folder / "anvil.json").unlink()
+        # A notes file without English, or as plain lines: nothing is written.
+        for text, expected in ((json.dumps({"de": ["Eine Zeile."]}), "notes.en is missing"),
+                               ("One line.\nAnother.\n", "--notes: cannot read")):
+            notes.write_text(text, encoding="utf-8")
+            with self.subTest(text=text):
+                try:
+                    code, out = self.run_tool("--anvil-pin", ANVIL_VERSION, "--notes", str(notes))
+                except SystemExit as error:
+                    code, out = 1, str(error)
+                self.assertEqual(code, 1)
+                self.assertIn(expected, out)
+            (self.folder / "anvil.json").unlink()
         # A changelog section too long for players: nothing is written, and --notes is named.
         self.net.changelog = f"## [{ANVIL_VERSION}](https://x)\n\n* " + "x" * 301 + "\n"
         code, out = self.run_tool("--anvil-pin", ANVIL_VERSION)
@@ -1502,6 +1606,7 @@ class AnvilPin(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("cannot download https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip", out)
         for argv, expected in ((("--anvil-pin", "1.29.0-rc.1"), "is a pre-release"),
+                               (("--anvil-pin", "1.29.0+build.5"), "has build metadata"),
                                (("--anvil-pin", "latest"), "is not a SemVer version")):
             with self.subTest(argv=argv), self.assertRaisesRegex(SystemExit, expected):
                 self.run_tool(*argv)

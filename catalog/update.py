@@ -64,7 +64,9 @@ The Anvil pin (ADR 0026): catalog/anvil.json validates strictly (`"anvil": null`
 release is pinned); a pin's package and Manager are downloaded from the mirror and from the
 GitHub release, compared with their size and SHA-256, the GitHub copies verified with `gh
 attestation verify` (repository, release.yml, a GitHub-hosted runner and the tag's commit
-pinned), and the package's manifest.txt checked against the zip's version folder.
+pinned), and the package's manifest.txt checked against the zip's version folder. With
+`--base-signed` the files are downloaded only when anvil.json or its envelope changed; --all
+always downloads them.
 
 They need the GitHub CLI (`gh`), signed in or with GH_TOKEN set, and Python
 3.11 or newer.
@@ -1394,6 +1396,9 @@ MAX_NOTES = 20
 MAX_NOTE = 300
 MAX_PACKAGE_ENTRIES = 4096  # the zip check of the spec's §6
 MANIFEST_FILE = re.compile(r"file ([0-9a-f]{64}) (0|[1-9][0-9]*) (.+)")
+# What a package holds besides its version folder (spec §6), in lower case, and the folder entries around them.
+PACKAGE_OUTSIDE = {"version.dll", "anvil/anvil.toml", "anvil/plugins/readme.txt"}
+PACKAGE_FOLDERS = {"anvil/", "anvil/versions/", "anvil/plugins/"}
 
 
 def anvil_urls(version: str, tag: str, asset: str) -> tuple[str, str]:
@@ -1402,9 +1407,35 @@ def anvil_urls(version: str, tag: str, asset: str) -> tuple[str, str]:
             f"https://github.com/{ANVIL_REPO}/releases/download/{urllib.parse.quote(tag, safe='')}/{asset}")
 
 
+NOTE_LANGUAGES = ["en", *LANGUAGES]  # "en" required; the others are src/i18n/translations/
+
+
+def breaks_a_line(c: str) -> bool:
+    """A C0 or C1 control, DEL, or a Unicode line or paragraph separator: a note is one line."""
+    return ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or c in "  "
+
+
 def valid_note(text: object) -> bool:
     return (isinstance(text, str) and text.strip() == text and 0 < len(text) <= MAX_NOTE
-            and not any(ord(c) < 32 for c in text))
+            and not any(breaks_a_line(c) for c in text))
+
+
+def notes_problems(notes: object, where: str = "anvil.json: notes") -> list[str]:
+    """`notes`: {"en": [...], "<code>": [...]}, "en" required, the other codes the overlay's languages; each list
+    at most MAX_NOTES lines of 1 to MAX_NOTE characters."""
+    if not isinstance(notes, dict):
+        return [f"{where} is not an object of languages ({', '.join(NOTE_LANGUAGES)})"]
+    problems = [] if "en" in notes else [f"{where}.en is missing; English is required"]
+    for code, lines in notes.items():
+        if code not in NOTE_LANGUAGES:
+            problems.append(f"{where}.{code}: not a language of Anvil ({', '.join(NOTE_LANGUAGES)})")
+        elif not isinstance(lines, list) or len(lines) > MAX_NOTES:
+            problems.append(f"{where}.{code} is not a list of at most {MAX_NOTES} lines")
+        else:
+            for n, note in enumerate(lines, 1):
+                if not valid_note(note):
+                    problems.append(f"{where}.{code}: note {n} is not one line of 1 to {MAX_NOTE} characters")
+    return problems
 
 
 def anvil_pin_problems(document: object) -> list[str]:
@@ -1425,6 +1456,9 @@ def anvil_pin_problems(document: object) -> list[str]:
     version, tag = pin["version"], pin["tag"]
     if version_key(version) is None:
         return [f"anvil.json: version {version!r} is not a SemVer version"]
+    if "-" in version or "+" in version:
+        return [f"anvil.json: version {version} is a pre-release or has build metadata; the pin is a stable "
+                "release (ADR 0026 point 11)"]
     if tag != f"v{version}":
         problems.append(f"anvil.json: tag is {tag!r}, not 'v{version}'")
         tag = f"v{version}"
@@ -1446,21 +1480,15 @@ def anvil_pin_problems(document: object) -> list[str]:
             problems.append(f"{where}: sha256 is not 64 lower-case hex digits")
     if type(pin["min_loader_abi"]) is not int or pin["min_loader_abi"] < 1:
         problems.append("anvil.json: min_loader_abi is not a positive whole number")
-    notes = pin["notes"]
-    if not isinstance(notes, list) or len(notes) > MAX_NOTES:
-        problems.append(f"anvil.json: notes is not a list of at most {MAX_NOTES} lines")
-    else:
-        for n, note in enumerate(notes, 1):
-            if not valid_note(note):
-                problems.append(f"anvil.json: note {n} is not one line of 1 to {MAX_NOTE} characters")
+    problems += notes_problems(pin["notes"])
     if not valid_date(pin["published"]):
         problems.append("anvil.json: published is not a date (YYYY-MM-DD)")
     return problems
 
 
 def manifest_problems(text: str, files: dict[str, bytes], version: str) -> tuple[list[str], int | None]:
-    """A version folder's manifest.txt (spec §2) against the folder's files (relative path -> bytes). (problems,
-    core_min_loader_abi)."""
+    """A version folder's manifest.txt (spec §2) against the folder's files (relative path in lower case -> bytes);
+    paths compare without case, as on Windows. (problems, core_min_loader_abi)."""
     lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")
     head = [("anvil-manifest", "1"), ("version", version)]
     problems: list[str] = []
@@ -1480,6 +1508,7 @@ def manifest_problems(text: str, files: dict[str, bytes], version: str) -> tuple
         problems.append(f"manifest.txt: core_min_loader_abi {numbers['core_min_loader_abi']} is above the package's "
                         f"own loader_abi {numbers['loader_abi']}")
     listed: list[str] = []
+    lowered: set[str] = set()
     for n, line in enumerate(lines[4:], 5):
         match = MANIFEST_FILE.fullmatch(line)
         if not match:
@@ -1490,33 +1519,38 @@ def manifest_problems(text: str, files: dict[str, bytes], version: str) -> tuple
                 or any(part in ("", ".", "..") for part in path.split("/"))):
             problems.append(f"manifest.txt: line {n}: {path!r} is not a relative path with forward slashes")
             continue
-        if path == "manifest.txt" or path in listed:
-            problems.append(f"manifest.txt: {path} is listed {'twice' if path in listed else 'in itself'}")
+        key = path.lower()
+        if key == "manifest.txt" or key in lowered:
+            what = "twice (or in two cases)" if key in lowered else "in itself"
+            problems.append(f"manifest.txt: {path} is listed {what}")
             continue
         listed.append(path)
-        if path not in files:
+        lowered.add(key)
+        if key not in files:
             problems.append(f"manifest.txt lists {path}, which the version folder does not hold")
-        elif len(files[path]) != size or hashlib.sha256(files[path]).hexdigest() != digest:
+        elif len(files[key]) != size or hashlib.sha256(files[key]).hexdigest() != digest:
             problems.append(f"manifest.txt: {path} has another size or SHA-256 in the version folder")
     if listed != sorted(listed, key=lambda p: p.encode("utf-8")):
         problems.append("manifest.txt: the paths are not sorted bytewise")
-    for path in sorted(set(files) - set(listed) - {"manifest.txt"}):
+    for path in sorted(set(files) - lowered - {"manifest.txt"}):
         problems.append(f"the version folder holds {path}, which manifest.txt does not list")
-    if "anvil_core.dll" not in listed:
+    if "anvil_core.dll" not in lowered:
         problems.append("manifest.txt does not list anvil_core.dll, which the loader hashes at every start")
     return problems, numbers["core_min_loader_abi"]
 
 
 def package_problems(data: bytes, version: str) -> tuple[list[str], int | None]:
-    """The release's anvil-windows-x64.zip in the versioned layout (spec §6): the zip check, the loader at the top,
-    and anvil/versions/<version>/ against its manifest.txt. (problems, the manifest's core_min_loader_abi)."""
+    """The release's anvil-windows-x64.zip in the versioned layout (spec §6): the zip check, only the entries §6
+    lists, the loader at the top, and anvil/versions/<version>/ against its manifest.txt. Paths compare without case,
+    as Windows unpacks them. (problems, the manifest's core_min_loader_abi)."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
         infos = archive.infolist()
     except (zipfile.BadZipFile, UnicodeDecodeError, ValueError) as error:
         return [f"the package is not a zip that can be read: {error}"], None
-    folder = f"anvil/versions/{version}/"
-    files: dict[str, bytes] = {}
+    folder = f"anvil/versions/{version}/".lower()
+    files: dict[str, bytes] = {}  # by the path relative to the version folder, in lower case
+    problems: list[str] = []
     with archive:
         if len(infos) > MAX_PACKAGE_ENTRIES:
             return [f"the package has more than {MAX_PACKAGE_ENTRIES} entries"], None
@@ -1529,16 +1563,21 @@ def package_problems(data: bytes, version: str) -> tuple[list[str], int | None]:
                 return [f"the package's {info.orig_filename!r} {problem}"], None
             if (info.external_attr >> 16) & 0o170000 == 0o120000:
                 return [f"the package's {info.filename} is a link"], None
-            if info.filename.lower() in names:
+            lower = info.filename.lower()
+            if lower in names:
                 return [f"the package holds {info.filename} twice (or in two cases)"], None
-            names.add(info.filename.lower())
-            if info.filename.startswith(folder) and not info.filename.endswith("/"):
+            names.add(lower)
+            if lower.startswith(folder):
+                if lower.endswith("/"):
+                    continue
                 try:
-                    files[info.filename[len(folder):]] = archive.read(info)
+                    files[lower[len(folder):]] = archive.read(info)
                 except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError,
                         zlib.error) as error:
                     return [f"cannot read the package's {info.filename}: {error}"], None
-    problems: list[str] = []
+            elif lower not in PACKAGE_OUTSIDE and lower not in PACKAGE_FOLDERS:
+                problems.append(f"the package holds {info.filename}, outside version.dll, {folder}, "
+                                "anvil/anvil.toml and anvil/plugins/README.txt (spec §6)")
     if "version.dll" not in names:
         problems.append("the package has no version.dll (the loader) at its top level")
     if "manifest.txt" not in files:
@@ -1596,8 +1635,18 @@ def verify_anvil_pin(pin: dict) -> list[str]:
     return problems
 
 
-def check_anvil_pin(path: pathlib.Path) -> bool:
-    """--check: catalog/anvil.json's form and, with a pin, its files."""
+def anvil_pin_changed(path: pathlib.Path, base: pathlib.Path | None) -> bool:
+    """Whether anvil.json or its envelope differs from the base's copies (`--base-signed`); True without a base."""
+    if base is None:
+        return True
+    envelope = path.with_name(envelope_name(path.name))
+    return any(read_optional(base, file.name) != (file.read_bytes() if file.exists() else None)
+               for file in (path, envelope))
+
+
+def check_anvil_pin(path: pathlib.Path, download_files: bool = True) -> bool:
+    """--check: catalog/anvil.json's form and, with a pin and `download_files`, its files. The pull request check
+    downloads them only when the pin or its envelope changed; the weekly check (--all) always does."""
     if not path.exists():
         print("anvil.json: FAIL\n  it is missing; it is {\"schema\": 1, \"anvil\": null} while no release is pinned")
         return False
@@ -1611,8 +1660,11 @@ def check_anvil_pin(path: pathlib.Path) -> bool:
     if not problems:
         pin = document["anvil"]
         pinned = f" (Anvil {pin['version']})" if pin else " (no release pinned)"
-        if pin:
+        if pin and download_files:
             problems = verify_anvil_pin(pin)
+        elif pin:
+            pinned = (f" (Anvil {pin['version']}, unchanged against the base: its files are not downloaded here; the "
+                      "weekly check downloads them)")
     print(f"anvil.json{pinned}: {'ok' if not problems else 'FAIL'}")
     for problem in problems:
         print(f"  {problem}")
@@ -1650,16 +1702,19 @@ def anvil_pin(args: argparse.Namespace) -> int:
     key = version_key(version)
     if key is None:
         raise SystemExit(f"--anvil-pin: {args.anvil_pin} is not a SemVer version")
-    if key[3] != (1,):
-        raise SystemExit(f"--anvil-pin: {version} is a pre-release; the pin is the stable release (ADR 0026)")
+    if "-" in version or "+" in version:
+        raise SystemExit(f"--anvil-pin: {version} is a pre-release or has build metadata; the pin is a stable "
+                         "release (ADR 0026)")
     tag = f"v{version}"
     current = load_json(args.anvil, "anvil.json") if args.anvil.exists() else {"schema": ANVIL_PIN_SCHEMA,
                                                                               "anvil": None}
     if anvil_pin_problems(current):
         raise SystemExit("anvil.json does not validate; run --check")
     old = current["anvil"]["version"] if current["anvil"] else None
-    if old is not None and version_key(old) >= key:
-        raise SystemExit(f"--anvil-pin: {version} is not newer than the pinned {old}")
+    if old == version:
+        raise SystemExit(f"--anvil-pin: {version} is pinned already")
+    # A lower version withdraws a bad release: updaters stop offering the newer one and never downgrade by themselves.
+    backwards = old is not None and version_key(old) > key
     release = release_of(ANVIL_REPO, tag)
     pin: dict = {"version": version, "tag": tag}
     for name_, asset in ANVIL_ASSETS.items():
@@ -1679,18 +1734,19 @@ def anvil_pin(args: argparse.Namespace) -> int:
                 return 1
             pin["min_loader_abi"] = minimum
     if args.notes:
-        notes = [line.strip() for line in args.notes.read_text(encoding="utf-8").splitlines() if line.strip()]
+        notes = load_json(args.notes, "--notes")
         source = f"`{args.notes.name}`, written for players"
     else:
-        notes = notes_from_changelog(changelog_at(ANVIL_REPO, tag), version)
-        source = f"the {version} section of CHANGELOG.md, without its links"
+        notes = {"en": notes_from_changelog(changelog_at(ANVIL_REPO, tag), version)}
+        source = f"the {version} section of CHANGELOG.md, without its links (English only)"
     pin["notes"] = notes
     pin["published"] = str(release.get("publishedAt") or today())[:10]
     document = {"schema": ANVIL_PIN_SCHEMA, "anvil": pin}
     problems = anvil_pin_problems(document)
-    if any(" note " in p or "notes is" in p for p in problems):
-        problems.append(f"the notes come from {source}; write at most {MAX_NOTES} lines of at most {MAX_NOTE} "
-                        "characters for players to a file and pass it with --notes")
+    if any("anvil.json: notes" in p for p in problems):
+        problems.append(f"the notes come from {source}; write a JSON object of languages ({', '.join(NOTE_LANGUAGES)}"
+                        f", \"en\" required), each at most {MAX_NOTES} lines of at most {MAX_NOTE} characters for "
+                        "players, to a file and pass it with --notes")
     if not problems:
         problems = verify_anvil_pin(pin)
     if problems:
@@ -1699,15 +1755,20 @@ def anvil_pin(args: argparse.Namespace) -> int:
             print(f"  {problem}")
         return 1
     write_json(args.anvil, document)
-    print(f"anvil.json: pinned Anvil {version}" + (f" (was {old})" if old else ""))
-    rows = [("Release", f"[{tag}]({release['url']}), published {pin['published']}"),
-            ("Pin", f"{old} → {version}" if old else f"none → {version}")]
+    print(f"anvil.json: pinned Anvil {version}" + (f" (was {old}{', going back' if backwards else ''})" if old else ""))
+    change = f"{old} → {version}" if old else f"none → {version}"
+    if backwards:
+        change += (f" (**going back**: updaters stop offering {old}; an install on {old} stays on it, since an "
+                   "updater never downgrades by itself)")
+    rows = [("Release", f"[{tag}]({release['url']}), published {pin['published']}"), ("Pin", change)]
     for name_ in ANVIL_ASSETS:
         file = pin[name_]
         rows.append((name_.capitalize(), f"{file['url']}<br>{file['fallback_url']}<br>{file['size']} bytes, "
                                          f"SHA-256 `{file['sha256']}`"))
-    rows += [("min_loader_abi", str(pin["min_loader_abi"])), ("Notes", f"{len(notes)}, from {source}")]
-    note_list = "\n".join(f"- {note}" for note in notes) or "_none_"
+    languages = ", ".join(f"{code} ({len(lines)})" for code, lines in notes.items())
+    rows += [("min_loader_abi", str(pin["min_loader_abi"])), ("Notes", f"{languages}, from {source}")]
+    note_list = "\n\n".join(f"**{code}**\n\n" + ("\n".join(f"- {note}" for note in lines) or "_none_")
+                            for code, lines in notes.items())
     write_pr(args, f"chore(catalog): pin Anvil {version}", f"""`catalog/update.py --anvil-pin {version}` pins Anvil {version} in `catalog/anvil.json`, the release Anvil's updater installs ([ADR 0026]({MAIN_BLOB}docs/adr/0026-versioned-install-and-updates.md) point 11).
 
 **Only the maintainer merges this pull request** (`.github/CODEOWNERS`): it changes the Anvil every player who updates gets. Once `catalog/keys.json` lists a key, the maintainer signs it (`update.py --sign`) as its last commit; the signed envelope is the go-ahead for automatic updates.
@@ -2233,7 +2294,7 @@ def check(args: argparse.Namespace, catalog: dict) -> int:
         for problem in problems:
             print(f"  {problem}")
         ok &= not problems
-    ok &= check_anvil_pin(args.anvil)
+    ok &= check_anvil_pin(args.anvil, anvil_pin_changed(args.anvil, args.base_signed))
     try:
         ok &= check_signatures(signed_paths(args), args.keys, args.base_signed)
     except Problem as problem:
