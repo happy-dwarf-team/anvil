@@ -642,6 +642,11 @@ if(ANVIL_BUILD_TESTS)
     add_dependencies(anvil_manager_tests version_dll anvil_core_dll)
     add_test(NAME anvil_manager_tests COMMAND anvil_manager_tests $<TARGET_FILE:version_dll>)
     set_tests_properties(anvil_manager_tests PROPERTIES SKIP_RETURN_CODE 4)
+    # The Manager's own update (ADR 0026 point 14).
+    add_executable(anvil_self_update_tests tests/self_update_tests.cpp)
+    anvil_catch_test(anvil_self_update_tests)
+    target_link_libraries(anvil_self_update_tests PRIVATE anvil_manager_core)
+    add_test(NAME anvil_self_update_tests COMMAND anvil_self_update_tests)
 
     # AnvilManager.exe carries the package of this build and reads it back.
     add_test(NAME anvil_manager_check_package COMMAND anvil_manager --check-package)
