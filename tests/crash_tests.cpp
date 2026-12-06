@@ -1507,6 +1507,26 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         }
         const auto kept = parse_journal(read_file(file));
         CHECK((kept.size() == kJournalKept && kept.back().start == "999999999-0000000000000018"));
+
+        // Two games of one anvil folder (#817): each write keeps the other
+        // start's line as the file has it now, not as it was at its own begin,
+        // and so does a helper process's record of an end.
+        fs::remove_all(dir, ignored);
+        {
+            const std::string running = current_start_id();  // a process that runs: B's begin leaves A running
+            StartJournal a, b;
+            a.begin(dir, running);
+            b.begin(dir, kGone2);
+            a.stage(StartStage::menu);         // A's begin knew no B
+            b.stage(StartStage::early_plugins);  // B's begin saw A at the loader
+            CHECK(record_end(dir, kGone2, StartEnd::outside));  // B's helper process
+            a.end(StartEnd::clean);
+            const std::string text = read_file(file);
+            CHECK(contains(text, "start " + running + " stage menu end clean safe none\n"));
+            CHECK(contains(text, "start " + std::string(kGone2) + " stage early_plugins end outside safe none\n"));
+            const auto both = parse_journal(text);
+            CHECK((both.size() == 2 && both[0].start == running));  // in the order they began
+        }
         fs::remove_all(dir, ignored);
     });
 
