@@ -501,7 +501,14 @@ anvil_test::Sequence core_sequence(int argc, char** argv) {
         CHECK((service->in_game_menu() == 0 && heard.events.size() == 1));  // a closed menu: no event
         window[0xF5] = 1;
         frame(game.app, 1);
-        CHECK((heard.events.size() == 2 && heard.events[0] == "in-game menu 1" && service->in_game_menu() == 1));
+        {
+            std::string seen;
+            for (const std::string& e : heard.events) seen += "[" + e + "]";
+            INFO("events: " << seen << ", main_menu " << service->main_menu());
+            CHECK(service->in_game_menu() == 1);
+            CHECK(heard.events.size() == 2);
+            CHECK((!heard.events.empty() && heard.events[0] == "in-game menu 1"));
+        }
         heard.events.clear();
         frame(game.app, 1);
         CHECK(heard.events.size() == 1);  // no change, no event
