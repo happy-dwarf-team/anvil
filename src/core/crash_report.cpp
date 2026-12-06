@@ -96,7 +96,7 @@ void find_module(uintptr_t address, const CrashSources& s, ModuleInfo& out) {
         return;
     }
     if (out.base == s.anvil_base) {
-        copy_name(out.name, "version.dll (anvil)");
+        copy_name(out.name, "anvil_core.dll (anvil)");
         return;
     }
     const IMAGE_DATA_DIRECTORY& dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];

@@ -3,6 +3,7 @@
 #include "core/anvil_toml_edit.hpp"
 #include "core/crash_history.hpp"
 #include "core/game_build.hpp"
+#include "core/versions.hpp"
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "core/semver.hpp"
@@ -59,7 +60,7 @@ LocalTime local_time_now() {
 
 // The `language` setting of the overlay in that game folder, when it names one.
 std::optional<i18n::Language> overlay_language(const fs::path& game) {
-    const SettingsFileResult schema = load_settings(game / "anvil" / "plugins" / "anvil-overlay" / "settings.toml");
+    const SettingsFileResult schema = load_settings(versions::installed_standard_plugins(game / "anvil") / "anvil-overlay" / "settings.toml");
     if (!schema.file) return std::nullopt;
     const PlayerSettings player = load_player_settings(*schema.file, game / "anvil" / "data" / "anvil-overlay" / "settings.toml");
     for (const Setting& setting : schema.file->settings) {
@@ -74,7 +75,7 @@ std::optional<i18n::Language> overlay_language(const fs::path& game) {
 // The overlay's `release_check` setting in that game folder: true for "on",
 // false for "off", nullopt for "ask" (it follows the Manager) or no overlay.
 std::optional<bool> overlay_release_answer(const fs::path& game) {
-    const SettingsFileResult schema = load_settings(game / "anvil" / "plugins" / "anvil-overlay" / "settings.toml");
+    const SettingsFileResult schema = load_settings(versions::installed_standard_plugins(game / "anvil") / "anvil-overlay" / "settings.toml");
     if (!schema.file) return std::nullopt;
     const PlayerSettings player = load_player_settings(*schema.file, game / "anvil" / "data" / "anvil-overlay" / "settings.toml");
     for (const Setting& setting : schema.file->settings) {

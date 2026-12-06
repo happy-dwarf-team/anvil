@@ -125,6 +125,14 @@ std::vector<std::string> version_folders(const std::filesystem::path& anvil_dir)
 
 // The core, once a start reaches the main menu: clears `pending` of
 // current.toml when it names `version`. "" or the reason it could not.
+// The version current.toml names, when its folder is there: what the next
+// start loads (tools read it; the loader's own choice is choose_version).
+// nullopt in the layout before ADR 0026.
+std::optional<std::string> installed_version(const std::filesystem::path& anvil_dir);
+// The standard plugins of that version, <version folder>/plugins; without
+// one, anvil/plugins (the layout before ADR 0026).
+std::filesystem::path installed_standard_plugins(const std::filesystem::path& anvil_dir);
+
 std::string mark_reached_menu(const std::filesystem::path& anvil_dir, std::string_view version);
 
 }  // namespace anvil::versions

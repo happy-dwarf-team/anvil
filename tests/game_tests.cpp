@@ -275,6 +275,18 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(run_anvil(anvil, "check --game " + quoted(game.dir) + " --host-version one").exit_code == 2);
         CHECK(run_anvil(anvil, "check " + quoted(game.dir) + " --host-version 1.0.0").exit_code == 2);
         CHECK(contains(run_anvil(anvil, "--help").out, "[--host-version <x.y.z>]"));
+
+        // ADR 0026: current.toml names the version folder that starts, over version.dll (the loader);
+        // a name without its folder falls back to version.dll.
+        write(game.dir / "anvil" / "versions" / "current.toml", "schema = 1\ncurrent = \"0.0.3\"\npending = false\npending_starts = 0\n");
+        const GameReport no_folder = game.check();
+        CHECK((no_folder.host_source == HostVersionSource::VersionDll && no_folder.host_version == "0.0.1"));
+        fs::create_directories(game.dir / "anvil" / "versions" / "0.0.3" / "plugins");
+        const GameReport folder = game.check();
+        CHECK((folder.host_source == HostVersionSource::VersionFolder && folder.host_version == "0.0.3"));
+        CHECK(contains(format_game_report(folder, Format::Text), "Anvil 0.0.3 (anvil/versions/current.toml in "));
+        CHECK(contains(format_game_report(folder, Format::Json), "\"source\": \"current.toml\""));
+        fs::remove_all(game.dir / "anvil" / "versions");
     });
 
     co_yield "a game folder without plugins is fine, one that is not a game folder cannot be checked";

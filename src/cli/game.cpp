@@ -82,17 +82,6 @@ std::vector<OverlapWarning> find_overlaps(const std::vector<const CheckReport*>&
     return warnings;
 }
 
-// The version folder the next start loads (ADR 0026): current.toml's, when
-// it names a folder that is there. nullopt in the layout before ADR 0026.
-std::optional<std::string> installed_version_folder(const std::filesystem::path& anvil_dir) {
-    const auto current = versions::read_current(versions::current_file(anvil_dir));
-    std::error_code ec;
-    if (!current || !std::filesystem::is_directory(versions::version_dir(anvil_dir, current->current), ec)) {
-        return std::nullopt;
-    }
-    return current->current;
-}
-
 // The Anvil version the loader installed in the folder checks the plugins'
 // `anvil` ranges against: --host-version, else the version folder of
 // current.toml (ADR 0026), else its version.dll's ProductVersion (the layout
@@ -103,7 +92,7 @@ void take_host_version(const GameOptions& options, GameReport& report) {
         report.host_source = HostVersionSource::Option;
         return;
     }
-    if (const auto folder = installed_version_folder(options.game_dir / "anvil")) {
+    if (const auto folder = versions::installed_version(options.game_dir / "anvil")) {
         if (const auto version = Version::parse(*folder)) {
             report.host_version = version->to_string();
             report.host_source = HostVersionSource::VersionFolder;
@@ -220,9 +209,9 @@ GameReport check_game(const GameOptions& options) {
 
     // The inventory, the choices as saved and the plan of the next start.
     const std::filesystem::path user_dir = options.user_dir.empty() ? eu4_user_dir(options.game_dir) : options.user_dir;
-    const auto folder = installed_version_folder(anvil_dir);
+    const auto folder = versions::installed_version(anvil_dir);
     report.inventory = take_inventory(anvil_dir, user_dir, game,
-                                      folder ? versions::version_dir(anvil_dir, *folder) / "plugins" : std::filesystem::path());
+                                      folder ? versions::installed_standard_plugins(anvil_dir) : std::filesystem::path());
     report.choices = read_player_choices(report.inventory);
     report.next_start = read_next_start(anvil_dir).record;
     take_host_version(options, report);

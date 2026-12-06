@@ -599,6 +599,18 @@ std::vector<std::string> version_folders(const fs::path& anvil_dir) {
     return out;
 }
 
+std::optional<std::string> installed_version(const fs::path& anvil_dir) {
+    const auto current = read_current(current_file(anvil_dir));
+    std::error_code ec;
+    if (!current || !fs::is_directory(version_dir(anvil_dir, current->current), ec)) return std::nullopt;
+    return current->current;
+}
+
+fs::path installed_standard_plugins(const fs::path& anvil_dir) {
+    if (const auto version = installed_version(anvil_dir)) return version_dir(anvil_dir, *version) / "plugins";
+    return anvil_dir / "plugins";
+}
+
 std::string mark_reached_menu(const fs::path& anvil_dir, std::string_view version) {
     const fs::path file = current_file(anvil_dir);
     std::optional<CurrentFile> cur = read_current(file);
