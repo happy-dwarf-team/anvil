@@ -433,19 +433,7 @@ void ManagerApp::draw_plugins_tab() {
         end_banner(Tone::Warn);
     }
     if (!report->choices.anvil_toml.enabled) banner("disabled", Tone::Warn, tr("anvil.toml says enabled = false: no plugin loads."));
-    // The next start as its plan says it (ADR 0014): safe mode, and what it writes first.
-    if (report->next_start.safe_mode) banner("safe-mode", Tone::Warn, tr("The next start would be in safe mode"));
-    if (const StartWrites& writes = report->plan.writes; !writes.empty()) {
-        begin_banner("next-start-writes", Tone::Info);
-        for (const PlannedCopy& copy : writes.copies) wrapped(trf("The next start first makes the approved copy of {0}.", {copy.id}));
-        for (const PlannedPlayerFile& file : writes.player_files) {
-            wrapped(trf("The next start first writes your choices for {0} in the format of this Anvil; it copies the files it "
-                        "replaces to anvil/data/anvil/backup.",
-                        {file.plugin}));
-        }
-        if (!writes.remove.empty()) wrapped(tr("The next start first removes approved copies that are no longer approved."));
-        end_banner(Tone::Info);
-    }
+    // Safe mode and what the next start writes first are on Overview ("At the next start").
     if (snapshot_->installation && !snapshot_->installation->installed()) {
         banner("not-installed", Tone::Warn, tr("version.dll is not Anvil's or missing: nothing below loads until Anvil is installed."));
     }
@@ -481,7 +469,7 @@ std::string ManagerApp::choices_locked() const {
     const std::optional<Version> version = Version::parse(snapshot_->installation->dll_version);
     if (!version || reads_player_layers(*version)) return {};
     return trf("Anvil {0} in this folder is older than this Manager and would not apply settings or module switches "
-               "changed here. Update Anvil on the Anvil page first.",
+               "changed here. Update Anvil on the Overview page first.",
                {snapshot_->installation->dll_version});
 }
 
@@ -493,7 +481,7 @@ std::string ManagerApp::list_locked() const {
     const std::optional<Version> version = Version::parse(snapshot_->installation->dll_version);
     if (!version || reads_list_approvals(*version)) return {};
     return trf("Anvil {0} in this folder is older than this Manager and can't read approvals by the team's list. "
-               "Update Anvil on the Anvil page first.",
+               "Update Anvil on the Overview page first.",
                {snapshot_->installation->dll_version});
 }
 

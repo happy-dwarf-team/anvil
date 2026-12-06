@@ -247,20 +247,50 @@ Decided on 2026-11-14 as variant B1 of the throwaway page
   caption, the taskbar and Alt+Tab, and a `window` background, so no white shows before the
   first frame or while resizing. A caption drawn by the app (borderless, its own buttons)
   was rejected: it loses Snap Layouts and accessibility for little gain.
-- **A sidebar replaces the seven tabs.** 12 font sizes wide on `background`, a `line` at
-  its edge. On top the primary button "Play EU4", under it the game in `text_weak` ("Steam
-  1.37.5", the folder and the `eu4.exe` build in its tooltip) with "Change...". Then the
-  pages a player uses (Anvil, Plugins, Catalog), the heading "Tools" over Benchmark, Crashes
-  and Log, and About at the bottom. Each entry has a line icon drawn with `ImDrawList` (no
-  font needs it, as with the status glyphs).
+- **A sidebar replaces the seven tabs** (Forge 2, step 3). 12 font sizes wide on
+  `background`, a `line` at its edge. On top the solid button "Play EU4" ("EU4 is running"
+  while the game runs), under it one state line at the meta size with its tone's glyph
+  ("Nothing waits for you", "4 plugins need a look"). Then three groups of entries parted
+  by a gap and no heading: Overview, Plugins, Catalog; Crashes, Benchmark, Log; About. An
+  entry carries a counter when something in it waits: Plugins the plugins that need a look,
+  Catalog its updates, Crashes 1 when the last start crashed. The foot names the game and
+  the installed Anvil in `text_dim` ("EU4 1.37.5, Steam", the folder in its tooltip, and
+  "Anvil 1.28.0"); the game's "Change..." is on Overview. Each entry has a line icon drawn
+  with `ImDrawList` (no font needs it, as with the status glyphs).
 - **A rail when narrow.** Below 53 font sizes of width (about 900 px at 100 %) the sidebar
   folds to 3.3 font sizes: the icons alone with their names in tooltips, a play triangle
-  for Play EU4, "..." for Change, a line instead of the heading and the counts as corner
-  glyphs. The Plugins list and detail keep their room down to the window's minimum of 720 px.
-- **The page.** It scrolls on its own. It starts with the notices that concern every page
-  (a build Anvil does not know, the game running, a benchmark series running, Anvil not
-  loaded at the last start), then the page title. While a series runs, every entry but
-  Benchmark is disabled.
+  for Play EU4, a line between the groups and the counts as corner glyphs; the state line
+  and the foot are left out. The Plugins list and detail keep their room down to the
+  window's minimum of 720 px.
+- **The page.** It scrolls on its own, with 20 by 24 px of padding. It starts with the
+  notices that concern every page (a build Anvil does not know, the game running, a
+  benchmark series running, Anvil not loaded at the last start), then the page title.
+  While a series runs, every entry but Benchmark is disabled.
+- **Overview** is the first page and has no page title: its headline is one.
+  1. The headline: the state's glyph in a 48 px square of its tone, the title at the
+     title's size ("Ready to play", "Ready, with 4 things to look at", "EU4 is running",
+     "Anvil is not installed") and one weak line ("Anvil 1.29.0 is installed for EU4 1.37.5
+     (Steam). 12 plugins load at the next start.").
+  2. While this Manager's Anvil is not installed complete, the banner that installs,
+     repairs or replaces it, with its solid button; then the release check's question while
+     it is unanswered.
+  3. Three counts in `panel` tiles: the plugins that load, those that change the game, those
+     that need a look.
+  4. **Needs a look:** a card with one row per plugin of the strip (`needs_look`): the tone's
+     square, a semibold title ("Trade Fix 1.3.0 was withdrawn"), a weak line that says what
+     it means and what still happens, and a tonal "Review" that opens the plugin on Plugins.
+  5. **Since last time:** the last start's crash ("Open the report"), a plugin update in the
+     catalog ("Open the catalog") and a newer Anvil ("Open its page"), each with one button;
+     "Nothing new since the last start." when there is none. The last start crashed when the
+     newest crash report is younger than `last-start.toml`.
+  6. **At the next start:** a glyph and a line each for what loads (and how many of them
+     come with Anvil), what changes the game, what waits for approval, whether the team's
+     list approves for the player, safe mode and what the start writes first. These lines
+     stood above the Plugins list. Under them "In multiplayer every player needs the same
+     plugins that change the game." and "Open Plugins".
+  7. **Installation:** the facts Game (with "Change..."), Folder, Anvil, Loader and Team's
+     list, the Start menu entry, then "Repair...", "Open the folder" and, quiet at the right
+     in `bad`, "Uninstall...".
 - **Before the shell**, while no game folder is chosen or it cannot be read, the page fills
   the window with "Anvil Manager" and its version as its title.
 
