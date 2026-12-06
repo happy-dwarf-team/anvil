@@ -4,29 +4,9 @@
 # carries, plugin zips (checked with anvil check's own code, anvil_tool), the
 # release check, the problem report and the start-up benchmark (its series,
 # result, report, and the runner that starts the game) and the plugin
-# catalog. The release check is anvil_net's, shared with anvil-overlay. The
+# catalog. The release check is anvil_net's, shared with anvil-overlay, and
+# the zip reader anvil_zip's, shared with anvil_update. The
 # tests link it directly.
-
-# miniz, pinned to the commit of a release tag and compiled here from its
-# sources (its own CMakeLists.txt is not used): reads and, for the tests,
-# writes zip archives.
-include(FetchContent)
-FetchContent_Declare(miniz
-    GIT_REPOSITORY https://github.com/richgel999/miniz.git
-    GIT_TAG 77d0dce8627735138c51770d1799a1ef48f2117d # 3.1.2
-    SOURCE_SUBDIR no-cmake)
-FetchContent_MakeAvailable(miniz)
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/miniz/miniz_export.h "#pragma once\n#define MINIZ_EXPORT\n")
-add_library(anvil_miniz STATIC
-    ${miniz_SOURCE_DIR}/miniz.c
-    ${miniz_SOURCE_DIR}/miniz_tdef.c
-    ${miniz_SOURCE_DIR}/miniz_tinfl.c
-    ${miniz_SOURCE_DIR}/miniz_zip.c)
-target_include_directories(anvil_miniz PUBLIC ${miniz_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/miniz)
-# Archives are read from memory: no stdio, no time functions.
-target_compile_definitions(anvil_miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
-set_target_properties(anvil_miniz PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
-set(ANVIL_MINIZ_LICENSE ${miniz_SOURCE_DIR}/LICENSE CACHE INTERNAL "")
 
 add_library(anvil_manager_core STATIC
     src/benchmark_report.cpp
@@ -45,12 +25,11 @@ add_library(anvil_manager_core STATIC
     src/problem_report.cpp
     src/start_menu.cpp
     src/team_list.cpp
-    src/write_gate.cpp
-    src/zip.cpp)
+    src/write_gate.cpp)
 target_include_directories(anvil_manager_core PUBLIC src)
 # wbemuuid, ole32, oleaut32: the antivirus names from Security Center (WMI).
 # shell32, uuid: the Start menu shortcut.
-target_link_libraries(anvil_manager_core PUBLIC anvil_tool anvil_versions anvil_i18n anvil_net anvil_ui_model PRIVATE anvil_miniz advapi32 wbemuuid ole32 oleaut32 shell32 uuid)
+target_link_libraries(anvil_manager_core PUBLIC anvil_tool anvil_versions anvil_i18n anvil_net anvil_ui_model anvil_zip PRIVATE advapi32 wbemuuid ole32 oleaut32 shell32 uuid)
 if(MSVC)
     target_compile_options(anvil_manager_core PRIVATE /W4 /WX)
 endif()

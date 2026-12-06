@@ -3,9 +3,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace anvil::net {
@@ -55,6 +58,22 @@ bool set_timeouts(void* session, const Timeouts& timeouts);
 std::optional<std::string> https_get(const wchar_t* host, const wchar_t* path, const wchar_t* headers, size_t limit,
                                      const Timeouts& timeouts, const std::string& name, const std::wstring& agent,
                                      std::string& error, std::string* english_error = nullptr);
+
+// The same GET, handing the body to `sink` piece by piece as it arrives
+// instead of keeping it (an update package of up to 256 MB written to a
+// file). `sink` returning false ends the request: the call then returns false
+// with `cancelled` set (when given) and no error. True when the answer was 200
+// and its whole body, at most `limit` bytes, went to `sink`. On a failure,
+// `failure` (when given) gets the HTTP status of an answer other than 200, or
+// the Windows error of a request that got none.
+struct GetFailure {
+    int http_status = 0;
+    uint32_t win32 = 0;
+};
+bool https_get_to(const wchar_t* host, const wchar_t* path, const wchar_t* headers, uint64_t limit,
+                  const Timeouts& timeouts, const std::string& name, const std::wstring& agent,
+                  const std::function<bool(std::string_view)>& sink, std::string& error,
+                  std::string* english_error = nullptr, bool* cancelled = nullptr, GetFailure* failure = nullptr);
 
 // A WinHTTP request handle (from WinHttpOpenRequest) that cancel_all() or
 // close() may close from another thread, which ends a blocking WinHTTP call on
