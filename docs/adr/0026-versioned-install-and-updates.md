@@ -1,13 +1,14 @@
 # Anvil installs each version in a folder of its own and updates itself, opt-in, at the next start
 
-Status: **proposed** (2026-12-06). On 2026-12-06 the maintainer chose the direction:
+Status: **accepted** (2026-12-06). On 2026-12-06 the maintainer chose the direction:
 - Anvil updates itself, for the players who opt in.
 - Nobody downloads a new Manager for each version.
 - A rebuild is acceptable as long as it does not hurt players.
 - The update does not come through the Steam Workshop, because players would need one more subscription.
 - The update is not attached to the crash helper.
 
-The maintainer wants it in 1.29. Points marked *Open* wait for the maintainer.
+The maintainer wants it in 1.29 and chose option (a) of "Order": 1.29 waits until all of it is done and tried.
+The remaining points marked *Open* wait for the maintainer.
 
 Supersedes:
 - the line "Updating Anvil means running a newer Manager" in design §15 (Manager);
@@ -242,10 +243,7 @@ How to read the evidence:
 | U4 | Rollback (point 7), retention (point 8), staged catalog plugins (point 10) | M |
 | U5 | `auto`, once `catalog/keys.json` holds the maintainer's key (ADR 0021) | S |
 
-**For 1.29.** U1 is the step every install goes through once, and it changes how the game loads Anvil. It cannot be
-built, tried on a copy of the game and reviewed in the hours before the 1.29 release planned for the evening of
-2026-12-06. *Open, for the maintainer:*
-- **(a)** delay 1.29 until U0–U3 are done and tried (about two weeks);
-- **(b)** release 1.29 as planned with this ADR accepted, and ship U0–U3 as 1.30;
-- **(c)** delay 1.29 a few days for point 20's bridge alone (Update now starts the next release's Manager), so that
-  1.30's layout reaches players without a manual download.
+**For 1.29.** The maintainer chose to delay 1.29 (planned for the evening of 2026-12-06) until U0–U5 are done and
+tried on a copy of the game, so that 1.29 is the release that brings the layout. U5's `auto` still waits for the
+maintainer's key: without it, 1.29 offers `notify` and the Manager's update, and `auto` turns on once
+`catalog/keys.json` lists a key.
