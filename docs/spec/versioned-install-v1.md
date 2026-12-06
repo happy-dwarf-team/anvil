@@ -86,6 +86,7 @@ typedef struct anvil_loader_info {
     uint32_t pending;              /* 1: this is a pending version's start (§3) */
     uint32_t rolled_back;          /* 1: the loader rolled back at this start */
     const char* rolled_back_from;  /* the failed version, or "" */
+    const char* loader_log;        /* what the loader decided, lines separated by '\n'; "" when nothing */
 } anvil_loader_info;
 
 /* Exported by anvil_core.dll. Called once, on the game's main thread at its entry point, outside the loader lock.
@@ -94,6 +95,8 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
 ```
 
 - The struct only grows; the core reads a field only when `size` covers it.
+- The loader writes no log of its own while a core starts: the core writes `loader_log`'s lines to `anvil.log`
+  at its start, each prefixed `loader: `.
 - `anvil_core.dll` exports `anvil_core_min_loader_abi` (a `uint32_t`). The loader reads it with `GetProcAddress`
   before calling `anvil_core_start` and refuses the core when its own ABI is lower.
 - The core's `DllMain` handles thread attach, the thread guarantee and process detach, which `version.dll`'s
