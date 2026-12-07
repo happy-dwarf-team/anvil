@@ -429,7 +429,7 @@ jobs:
           # German, Japanese and Polish, and the offer at 150 %.
           foreach ($lang in 'en', 'de', 'ja', 'pl') {
             foreach ($update in 'ready', 'blocked', 'running', 'done', 'newer', 'later', 'pin-ready', 'pin-running',
-                                'pin-cancelled', 'pin-failed-denied', 'pin-failed-offline', 'pin-done', 'pin-newer') {
+                                'pin-cancelled', 'pin-failed-denied', 'pin-failed-offline', 'pin-done', 'pin-newer', 'rolled') {
               $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
                 '--screenshot', "manager-screenshots/$lang-100-update-$update", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
                 '--lang', $lang, '--scale', 100, '--tab', 'Overview', '--update', $update)
@@ -440,6 +440,17 @@ jobs:
             '--screenshot', 'manager-screenshots/en-150-update-ready', '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
             '--lang', 'en', '--scale', 150, '--tab', 'Overview', '--update', 'ready')
           if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --update ready 150 failed ($($manager.ExitCode))" }
+          # After a rollback (ADR 0026 point 7): the card's Try again confirmation, and Go back from the Installation
+          # card's kept version, in English and Polish.
+          foreach ($lang in 'en', 'pl') {
+            foreach ($shot in @('rolled:try-again', 'kept:go-back')) {
+              $update, $dialog = $shot -split ':'
+              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+                '--screenshot', "manager-screenshots/$lang-100-update-$update-$dialog", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
+                '--lang', $lang, '--scale', 100, '--tab', 'Overview', '--update', $update, '--dialog', $dialog, '--height', 2000)
+              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --update $update --dialog $dialog $lang failed ($($manager.ExitCode))" }
+            }
+          }
           # The Installation card's Updates block (spec §9) with each choice.
           foreach ($updates in 'off', 'notify') {
             $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(

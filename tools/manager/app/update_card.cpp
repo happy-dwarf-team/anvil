@@ -186,8 +186,12 @@ ManagerApp::UpdateView ManagerApp::update_view() const {
                                                                : UpdateState::Ready;
         return view;
     }
-    // A replace of a legacy patch that was interrupted is the install banner's to finish.
-    if (inst.dll != Installation::Dll::Anvil || inst.dll_version == view.to || !inst.legacy.empty()) return view;
+    // A replace of a legacy patch that was interrupted is the install banner's to finish. A version
+    // that failed to start here is the rollback card's to offer again.
+    if (inst.dll != Installation::Dll::Anvil || inst.dll_version == view.to || !inst.legacy.empty() ||
+        view.to == inst.rolled_back_from) {
+        return view;
+    }
     view.from = inst.dll_version;
     const std::optional<Version> installed = Version::parse(view.from);
     const std::optional<Version> carried = Version::parse(view.to);
@@ -449,6 +453,77 @@ void ManagerApp::draw_update_card(const UpdateView& view) {
     }
     }
     ImGui::Spacing();
+}
+
+void ManagerApp::draw_rollback_card(const std::string& installed, const std::string& from) {
+    ImGui::Spacing();
+    begin_banner("rollback", Tone::Bad);
+    title_with_tag(trf("Anvil went back to {0}", {installed}), from + " → " + installed, true);
+    wrapped(trf("{0} stopped twice before the main menu.", {from}));
+    weak_wrapped(trf("{0} isn't offered again until a newer version is out.", {from}));
+    ImGui::Spacing();
+    if (::anvil::ui::tonal_button(tr("Open the crash report"))) {
+        page_ = "Crashes";
+        crash_selected_.clear();  // the newest report
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(read_only());
+    if (ImGui::Button((trf("Try {0} again", {from}) + "###retry").c_str())) ask_switch({from, installed, true});
+    ImGui::EndDisabled();
+    end_banner(Tone::Bad);
+    ImGui::Spacing();
+}
+
+void ManagerApp::ask_switch(VersionSwitch s) {
+    switch_ = std::move(s);
+    open_switch_ = true;
+}
+
+void ManagerApp::draw_switch_modal() {
+    if (open_switch_) ImGui::OpenPopup("###switch");
+    open_switch_ = false;
+    next_modal(36);
+    const std::string title = !switch_        ? std::string()
+                              : switch_->retry ? trf("Try {0} at the next start?", {switch_->version})
+                                               : trf("Go back to {0} at the next start?", {switch_->version});
+    if (!begin_dialog("###switch", title)) return;
+    if (switch_) {
+        wrapped(switch_->retry ? trf("If it stops twice again, Anvil goes back to {0}.", {switch_->from})
+                               : trf("{0} stays on disk. You can return to it here.", {switch_->from}));
+    }
+    const DialogAnswer answer = dialog_row(tr("Cancel"), switch_ && switch_->retry ? tr("Try at the next start") : tr("Go back"),
+                                           ActStyle::Primary, switch_.has_value() && !read_only());
+    if (answer != DialogAnswer::None) {
+        ImGui::CloseCurrentPopup();
+        std::optional<VersionSwitch> s = std::move(switch_);
+        switch_.reset();
+        if (answer == DialogAnswer::Act && s) switch_version(*s);
+    }
+    ImGui::EndPopup();
+}
+
+void ManagerApp::switch_version(const VersionSwitch& s) {
+    if (screenshot_) return;  // the screenshot mode writes nothing
+    const std::string what = s.retry ? trf("Anvil couldn't switch to {0}", {s.version}) : trf("Anvil couldn't go back to {0}", {s.version});
+    // The game may have started since the dialog opened: it reads current.toml at its start.
+    if (!may_write_now(tr("Nothing changed"))) return;
+    const std::string error = switch_shown_version(game_, s.version, s.retry);
+    // The version left is still offered (spec §8: the Manager's card is a check the player starts),
+    // as after Not now: a row of Needs a look rather than the card.
+    if (error.empty() && !s.retry) update_not_now(s.from);
+    refresh();
+    if (error.empty()) return;
+    std::optional<Elevation> retry;
+    if (error.find("(error 5)") != std::string::npos) {
+        Elevation e;
+        e.step.kind = ElevatedStep::Kind::SwitchVersion;
+        e.step.game = game_;
+        e.step.version = s.version;
+        e.step.retry = s.retry;
+        e.what = what;
+        retry = std::move(e);
+    }
+    failed(what, error, std::move(retry));
 }
 
 void ManagerApp::update_not_now(std::string version) {

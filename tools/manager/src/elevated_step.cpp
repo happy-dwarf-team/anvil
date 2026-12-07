@@ -12,6 +12,8 @@
 #include "i18n/translate.hpp"
 #include "mods.hpp"
 #include "plugin_zip.hpp"
+#include "core/versions.hpp"
+#include "update/update.hpp"
 
 #include <windows.h>
 
@@ -77,6 +79,7 @@ const char* kind_name(ElevatedStep::Kind kind) {
     case ElevatedStep::Kind::KeepWithdrawn: return "keep_withdrawn";
     case ElevatedStep::Kind::RemovePlugin: return "remove_plugin";
     case ElevatedStep::Kind::Overrule: return "overrule";
+    case ElevatedStep::Kind::SwitchVersion: return "switch_version";
     }
     return "";
 }
@@ -84,7 +87,7 @@ const char* kind_name(ElevatedStep::Kind kind) {
 std::optional<ElevatedStep::Kind> kind_named(std::string_view name) {
     using Kind = ElevatedStep::Kind;
     for (const auto kind : {Kind::Plan, Kind::PluginZip, Kind::WriteFile, Kind::Approve, Kind::Revoke, Kind::KeepWithdrawn,
-                            Kind::RemovePlugin, Kind::Overrule}) {
+                            Kind::RemovePlugin, Kind::Overrule, Kind::SwitchVersion}) {
         if (name == kind_name(kind)) return kind;
     }
     return std::nullopt;
@@ -236,12 +239,31 @@ ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package)
     return result;
 }
 
+// SwitchVersion: the update library's own call, under its folder lock.
+ElevatedResult run_switch_version(const ElevatedStep& step) {
+    ElevatedResult result;
+    result.error = switch_shown_version(step.game, step.version, step.retry);
+    result.ok = result.error.empty();
+    // The library's write errors carry the Windows code: elevation helps with 5 only.
+    result.access_denied = !result.ok && result.error.find("(error 5)") != std::string::npos;
+    return result;
+}
+
 template <typename T>
 T value_or(const toml::table& table, std::string_view key, T fallback) {
     return table[key].value_or(fallback);
 }
 
 }  // namespace
+
+std::string switch_shown_version(const fs::path& game, const std::string& version, bool retry) {
+    const update::InstallState state = update::read_state(game);
+    if (retry && state.rolled_back_from != version) return "Anvil did not go back from " + version + "; nothing was changed";
+    if (!retry && state.previous != version) {
+        return "current.toml no longer keeps " + version + " to go back to; nothing was changed";
+    }
+    return retry ? update::retry_rolled_back(game, version) : update::go_back(game);
+}
 
 std::string write_target_problem(std::string_view target) {
     if (target == kPlayerToml) return {};
@@ -313,6 +335,10 @@ std::string write_step_request(const fs::path& folder, ElevatedStep step, const 
         break;
     case ElevatedStep::Kind::KeepWithdrawn: table.insert("plugin_hash", step.plugin_hash); break;
     case ElevatedStep::Kind::RemovePlugin: table.insert("plugin_folder", step.plugin_folder); break;
+    case ElevatedStep::Kind::SwitchVersion:
+        table.insert("version", step.version);
+        table.insert("retry", step.retry);
+        break;
     }
     std::ostringstream text;
     text << table << "\n";
@@ -427,6 +453,14 @@ std::optional<ElevatedStep> read_step_request(const fs::path& folder, std::strin
             return std::nullopt;
         }
         break;
+    case ElevatedStep::Kind::SwitchVersion:
+        step.version = value_or<std::string>(table, "version", "");
+        step.retry = value_or(table, "retry", false);
+        if (!versions::valid_version_name(step.version)) {
+            error = "the request's version is not one";
+            return std::nullopt;
+        }
+        break;
     }
     return step;
 }
@@ -445,6 +479,7 @@ ElevatedResult run_step(const ElevatedStep& step, const fs::path& folder, const 
     case ElevatedStep::Kind::KeepWithdrawn:
     case ElevatedStep::Kind::RemovePlugin:
     case ElevatedStep::Kind::Overrule: return run_plugin_step(step, package);
+    case ElevatedStep::Kind::SwitchVersion: return run_switch_version(step);
     }
     return refused("unknown step");
 }

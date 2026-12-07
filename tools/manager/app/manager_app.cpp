@@ -708,6 +708,13 @@ void ManagerApp::draw() {
         show_message(tr("Not now"), write_block_reason(block));
         shot_dialog_.clear();
     }
+    if ((shot_dialog_ == "try-again" || shot_dialog_ == "go-back") && settled()) {
+        // With --update rolled or kept: the confirmation of the card's or the Installation card's switch.
+        const UpdateView view = update_view();
+        if (shot_dialog_ == "try-again") ask_switch({view.to, view.from, true});
+        if (shot_dialog_ == "go-back") ask_switch({view.from, view.to, false});
+        shot_dialog_.clear();
+    }
     if (shot_dialog_ == "elevating" && settled()) {
         shot_elevating_ = true;
         shot_dialog_.clear();
@@ -1178,7 +1185,12 @@ void ManagerApp::draw_overview_tab() {
         ImGui::Spacing();
     }
 
-    // 2. The update card while the folder has an Anvil of another version (after Not now, a row
+    // 2. After a rollback (ADR 0026 point 7), its card first.
+    const bool rolled_shot = screenshot_ && screenshot_->update == "rolled";
+    const std::string rolled_from = rolled_shot ? update.to : installed ? inst.rolled_back_from : std::string();
+    if (!rolled_from.empty()) draw_rollback_card(rolled_shot ? update.from : inst.current_version, rolled_from);
+
+    // The update card while the folder has an Anvil of another version (after Not now, a row
     // of Needs a look); else installing, repairing or replacing, while there is something to do.
     if (update.state != UpdateState::None && update.state != UpdateState::Later) {
         draw_update_card(update);
@@ -1336,7 +1348,8 @@ void ManagerApp::draw_overview_tab() {
         }
     }
     if (const ::anvil::update::Pin* pin = pin_offer();
-        pin != nullptr && !update.pin && ::anvil::update::pin_is_newer(*pin, version) && update.state != UpdateState::Newer) {
+        pin != nullptr && !update.pin && ::anvil::update::pin_is_newer(*pin, version) && update.state != UpdateState::Newer &&
+        pin->version != inst.rolled_back_from) {
         any = true;
         if (row("release", Tone::Info, trf("Anvil {0} is out", {pin->version}), trf("This Manager carries {0}.", {version}),
                 tr("Update the Manager"), false) && !pin_run_ && !update_run_) {
@@ -1421,7 +1434,23 @@ void ManagerApp::draw_overview_tab() {
         fact("Anvil", !installed                    ? std::string("-")
                       : inst.dll_version != version ? trf("{0} · this Manager carries {1}", {inst.dll_version, version})
                                                     : inst.dll_version);
-        if (installed && !inst.previous_version.empty()) fact(tr("Kept to go back to"), inst.previous_version);
+        // The version current.toml keeps, and the way back to it (ADR 0026 point 7).
+        const bool kept_shot = screenshot_ && screenshot_->update == "kept";
+        const std::string kept = kept_shot ? update.from : installed ? inst.previous_version : std::string();
+        if (!kept.empty()) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextColored(kTextWeak, "%s", tr("Kept to go back to"));
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(kept.c_str());
+            ImGui::SameLine();
+            ImGui::BeginDisabled(read_only() || running_ || updating());
+            if (text_button((trf("Go back to {0}...", {kept}) + "###go-back").c_str())) {
+                ask_switch({kept, kept_shot ? update.to : inst.current_version, false});
+            }
+            ImGui::EndDisabled();
+        }
         fact(tr("Loader"), inst.dll == Installation::Dll::Anvil     ? tr("version.dll is in place")
                            : inst.dll == Installation::Dll::Missing ? tr("no version.dll")
                                                                     : tr("version.dll is not Anvil's"));
@@ -2373,6 +2402,7 @@ void ManagerApp::draw_modals() {
     draw_approve_modal();
     draw_overrule_modal();
     draw_plugins_confirm();
+    draw_switch_modal();
 
     next_modal(36);
     if (begin_dialog("###message", message_title_)) {

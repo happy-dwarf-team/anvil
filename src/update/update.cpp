@@ -263,4 +263,32 @@ std::string unswitch(const fs::path& game_dir) {
     return {};
 }
 
+std::string go_back(const fs::path& game_dir) {
+    const fs::path anvil_dir = game_dir / L"anvil";
+    const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
+    if (!lock.held()) return detail::kFolderBusy;
+    const fs::path file = versions::current_file(anvil_dir);
+    const std::optional<versions::CurrentFile> now = versions::read_current(file);
+    if (!now) return "current.toml cannot be read";
+    if (now->previous.empty() || now->previous == now->current) return "current.toml names no previous version to go back to";
+    const fs::path folder = versions::version_dir(anvil_dir, now->previous);
+    if (const std::string why = versions::check_at_start(folder, now->previous); !why.empty()) {
+        return "the folder of " + now->previous + " cannot start: " + why;
+    }
+    versions::CurrentFile back;
+    back.current = now->previous;
+    back.previous = now->current;
+    back.pending = false;
+    back.pending_starts = 0;
+    std::string error;
+    if (!versions::write_current(file, back, error)) return "cannot switch current.toml: " + error;
+    UpdateState state = read_update_state(anvil_dir);
+    state.declined = now->current;
+    state.staged.clear();
+    state.loader_waiting.clear();
+    state.previous_before_switch.clear();
+    if (!write_update_state(anvil_dir, state, error)) return error;
+    return {};
+}
+
 }  // namespace anvil::update

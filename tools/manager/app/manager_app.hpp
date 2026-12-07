@@ -75,7 +75,9 @@ public:
         // whats-new.json is the carried one, the installed one is a minor version older (newer
         // for "newer"). The card on the pin (ADR 0026, U3): pin-ready, pin-running,
         // pin-cancelled, pin-failed-<offline|damaged|denied|disk|list>, pin-done, pin-newer,
-        // with a pinned version a minor version above the carried one.
+        // with a pinned version a minor version above the carried one. After a rollback (ADR 0026
+        // point 7): rolled, the carried version gone back from to the older one; kept, the older one
+        // kept to go back to (with --dialog try-again or go-back, its confirmation).
         std::string update;
         // The `updates` value the screenshot shows (--updates ask|off|notify|auto); "" for notify.
         std::string updates;
@@ -241,6 +243,19 @@ private:
     bool update_notes_open_ = false;    // Done's "What's new in ..."
     UpdateCounts update_counts() const;
     void draw_update_card(const UpdateView& view);
+    // ADR 0026 point 7: after a rollback, "Try <new> again"; with a previous version kept,
+    // "Go back to <previous>". Both switch current.toml for the next start, after a confirmation.
+    struct VersionSwitch {
+        std::string version;  // the version the next start loads
+        std::string from;     // the one it replaces, which stays on disk
+        bool retry = false;   // "Try <version> again"; else "Go back to <version>"
+    };
+    void draw_rollback_card(const std::string& installed, const std::string& from);
+    void ask_switch(VersionSwitch s);
+    void draw_switch_modal();
+    void switch_version(const VersionSwitch& s);
+    std::optional<VersionSwitch> switch_;
+    bool open_switch_ = false;
     void start_update();
     void poll_update();
     // "Not now": the version put aside until another is offered ("" takes it back).

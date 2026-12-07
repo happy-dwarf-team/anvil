@@ -9,6 +9,7 @@
 #include "elevated_step.hpp"
 #include "core/game_build.hpp"
 #include "core/versions.hpp"
+#include "update/update.hpp"
 #include "files.hpp"
 #include "game.hpp"
 #include "install.hpp"
@@ -2352,6 +2353,67 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(!read_step_request(step_dir, write_step_request(step_dir, approve, nullptr, error), error));
         keep.plugin_hash = "short";
         CHECK(!read_step_request(step_dir, write_step_request(step_dir, keep, nullptr, error), error));
+    });
+
+    co_yield "elevated step: a version switch goes back to the previous version or tries the rolled-back one again";
+    anvil_test::guarded([&] {
+        const auto package = make_package(version_dll);
+        CHECK(package.has_value());
+        if (!package) return;
+        const TempDir temp("elevated_switch");
+        const fs::path game = make_game(temp.dir / "game");
+        const fs::path anvil = game / "anvil";
+        std::string error;
+        for (const std::string v : {"1.28.0", "1.29.0"}) {
+            const fs::path folder = versions::version_dir(anvil, v);
+            write(folder / "anvil_core.dll", "core " + v);
+            const auto manifest = versions::manifest_of_folder(folder, v, error);
+            CHECK(manifest.has_value());
+            if (!manifest) return;
+            write(folder / "manifest.txt", versions::format_manifest(*manifest));
+        }
+        const fs::path current = versions::current_file(anvil);
+        CHECK(versions::write_current(current, versions::CurrentFile{"1.29.0", "1.28.0", false, 0, ""}, error));
+        const fs::path step_dir = temp.dir / "step";
+        fs::create_directories(step_dir);
+        const auto elevated = [&](const ElevatedStep& step) {
+            const auto request = read_step_request(step_dir, write_step_request(step_dir, step, nullptr, error), error);
+            CHECK(request.has_value());
+            return request ? run_step(*request, step_dir, *package, {}) : ElevatedResult{};
+        };
+
+        // Go back: only to the version current.toml keeps, which becomes current; the one left is declined.
+        ElevatedStep back;
+        back.kind = ElevatedStep::Kind::SwitchVersion;
+        back.game = game;
+        back.version = "1.27.0";
+        ElevatedResult r = elevated(back);
+        CHECK((!r.ok && !r.access_denied && contains(r.error, "no longer keeps 1.27.0")));
+        back.version = "1.28.0";
+        r = elevated(back);
+        CHECK((r.ok && r.error.empty()));
+        auto now = versions::read_current(current);
+        CHECK((now && now->current == "1.28.0" && now->previous == "1.29.0" && !now->pending));
+        CHECK(update::read_state(game).update.declined == "1.29.0");
+
+        // Try again: only the version Anvil went back from, which is current again and pending.
+        CHECK(versions::write_current(current, versions::CurrentFile{"1.28.0", "", false, 0, "1.29.0"}, error));
+        ElevatedStep retry = back;
+        retry.retry = true;
+        r = elevated(retry);  // 1.28.0 is not the version Anvil went back from
+        CHECK((!r.ok && contains(r.error, "did not go back from 1.28.0")));
+        retry.version = "1.29.0";
+        r = elevated(retry);
+        CHECK(r.ok);
+        now = versions::read_current(current);
+        CHECK((now && now->current == "1.29.0" && now->previous == "1.28.0" && now->pending && now->rolled_back_from.empty()));
+        CHECK(update::read_state(game).update.declined.empty());
+
+        // A request that names no version is refused before anything runs.
+        for (const char* bad : {"", "..", "1.29.0/../x"}) {
+            retry.version = bad;
+            CHECK(!read_step_request(step_dir, write_step_request(step_dir, retry, nullptr, error), error));
+        }
     });
 
     co_yield "write gate: one reason per state, and the game looked for again at the click";

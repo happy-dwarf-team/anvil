@@ -8,10 +8,10 @@
 //   AnvilManager.exe --elevated-step <folder> <sha256>   (internal: one step as administrator, elevation.hpp)
 //   AnvilManager.exe --screenshot <dir> --game <folder> [--lang <code>] [--scale <percent>]
 //                    [--tab <name>] [--select <plugin>|#mods] [--build <id>]
-//                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed|denied|denied-approve|elevating|not-now:<why>]
+//                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed|denied|denied-approve|elevating|not-now:<why>|try-again|go-back]
 //                    [--origin <case>] [--list fetched|failed|unsigned] [--team-list <file>]... [--ask-releases]
 //                    [--update ready|blocked|running|done|newer|later|pin-ready|pin-running|pin-cancelled|
-//                              pin-failed-<offline|damaged|denied|disk|list>|pin-done|pin-newer]
+//                              pin-failed-<offline|damaged|denied|disk|list>|pin-done|pin-newer|rolled|kept]
 //                    [--updates ask|off|notify|auto]
 //                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
