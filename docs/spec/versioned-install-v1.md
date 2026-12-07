@@ -217,7 +217,7 @@ The updater's own record, read by the overlay and the Manager:
 schema = 1
 last_check = "2026-12-08T18:00:00Z"
 latest = "1.29.0"            # the pinned version seen at the last check
-staged = "1.29.0"            # switched to, effective at the next start; "" when none
+staged = "1.29.0"            # switched to, effective at the next start; "" when none or rolled back from
 loader_waiting = ""          # a loader that could not be put in place yet
 error = ""                   # the last failure, in the log's words
 declined = ""                # a version the player rolled back from, or kept the old one over ("Keep <old>")
