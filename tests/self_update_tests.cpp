@@ -133,7 +133,8 @@ TEST_CASE("self update: an old copy that cannot go makes the new Manager start f
     const Layout l = layout("anvil-self-update-held-old");
     const fs::path old = l.dir / "manager" / "AnvilManager.old.exe";
     fs::copy_file(built_manager(), old);
-    const HANDLE held = CreateFileW(old.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    // Held like the image of a Manager that has not exited: it can be read, not removed.
+    const HANDLE held = CreateFileW(old.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     REQUIRE(held != INVALID_HANDLE_VALUE);
     std::vector<Launched> calls;
     const Relaunch r = replace_and_relaunch(l.running, l.downloaded, l.sha, "1.28.0", {}, recording(calls));
