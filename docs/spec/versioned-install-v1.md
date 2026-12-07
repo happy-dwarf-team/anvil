@@ -50,7 +50,7 @@ current = "1.29.0"
 previous = "1.28.3"      # optional: the version to roll back to
 pending = true           # optional, default false: `current` has not reached the main menu yet
 pending_starts = 0       # starts of `current` begun while pending
-rolled_back_from = ""    # optional: set by a rollback, read and cleared by the overlay's notice
+rolled_back_from = ""    # optional: set by a rollback, kept until a newer version or "Try again"
 ```
 
 - Only these keys, each on one line as `key = value`, values a quoted string, `true`/`false` or a decimal integer.
@@ -69,6 +69,10 @@ rolled_back_from = ""    # optional: set by a rollback, read and cleared by the 
   hang ended from outside, or the player closing the game before the menu. This rule is coarser than the start
   journal's (design §10), because the loader decides before the core and its journal are loaded.
 - **The core** writes `pending = false` and `pending_starts = 0` when the start reaches `menu` (`anvil-game.ready`).
+- **`rolled_back_from`** stays until a switch installs a newer version than it (§6), or until "Try again"
+  (`anvil-update`'s `retry_rolled_back`) names it as `current` again, which writes the file without it. Until
+  then retention keeps that folder and "Try again" stays possible. The overlay's notice of the rollback reads
+  it and keeps its own record that it was shown; nothing clears it for the notice.
 - **No `current.toml`.** The loader falls back to the highest usable version folder; failing that, it writes
   `anvil.log` and the game starts without Anvil.
 
@@ -213,7 +217,7 @@ The updater's own record, read by the overlay and the Manager:
 schema = 1
 last_check = "2026-12-08T18:00:00Z"
 latest = "1.29.0"            # the pinned version seen at the last check
-staged = "1.29.0"            # switched to, effective at the next start; "" when none
+staged = "1.29.0"            # switched to, effective at the next start; "" when none or rolled back from
 loader_waiting = ""          # a loader that could not be put in place yet
 error = ""                   # the last failure, in the log's words
 declined = ""                # a version the player rolled back from, or kept the old one over ("Keep <old>")

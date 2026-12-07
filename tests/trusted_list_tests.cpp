@@ -258,6 +258,7 @@ TEST_CASE("source levels (#643 and its amendment): verified, declared, none; sta
     CHECK((s.standard && s.level == trusted::Level::Declared));
     CHECK((trusted::is_standard_plugin("anvil-game") && trusted::is_standard_plugin("anvil-overlay")));
     CHECK((trusted::is_standard_plugin("anvil-model-reload") && !trusted::is_standard_plugin("bellows")));
+    CHECK(trusted::is_standard_plugin("anvil-update"));
     CHECK(!trusted::is_standard_plugin(""));
     CHECK((std::string(trusted::level_name(trusted::Level::Verified)) == "verified" &&
           std::string(trusted::level_name(trusted::Level::Declared)) == "declared" &&

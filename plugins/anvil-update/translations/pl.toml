@@ -1,0 +1,6 @@
+# anvil-update's texts in Polish (design §5.4), looked up by their English
+# words in plugin.toml. Machine-drafted by the agent; a native speaker has not checked it yet.
+status = "draft"
+
+[text]
+"Standard plugin: checks the release of Anvil that the team pinned and, when you ask for it, downloads it and puts it beside the running version, so the next start uses it. It asks nothing on its own: the overlay's Updates setting decides whether it checks, and nothing goes to the network while it is off." = "Wtyczka standardowa: sprawdza wydanie Anvila przypięte przez zespół, a gdy o to poprosisz, pobiera je i kładzie obok działającej wersji, żeby następne uruchomienie go użyło. Sama o nic nie pyta: o sprawdzaniu decyduje ustawienie Aktualizacje nakładki, a gdy jest wyłączone, nic nie idzie do sieci."

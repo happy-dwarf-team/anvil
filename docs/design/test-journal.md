@@ -46,6 +46,18 @@ Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md
 
 - **Tried in the game** (lab run, 2026-11-12, Steam 1.37.5 and GOG 1.37.5.2 and 1.37.5.0, eu4-engine-lab#164): `0 change(s)` at every load; the window's switch, Start, Stop and Measure 30 days; owner names as the prototype's on vanilla and Anbennar; a load gave `interrupted_session`, Exit Game `interrupted_exit`; −1.7% days per second on vanilla and −1.0% on Anbennar during a span; GOG 1.37.5.0 (the merged build) loaded idle, named the same owners and wrote `interrupted_session` at a load. Not tried: ironman, multiplayer.
 
+### `anvil-update`
+
+Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md#tried-anvil-update).
+
+- **Tried in the game** (lab run, 2026-12-07, Steam 1.37.5, a copy of the game, with the overlay's update notices of
+  ADR 0026 step U3 and `ANVIL_UPDATE_TEST_SOURCE`): one series of six starts. A check offered 1.29.0 and "Update now"
+  staged it. Two starts of 1.29.0 ended before the main menu, and the loader went back to 1.28.0 in safe mode, where
+  `anvil-update` does not load. The next start reported `rolled_back_from` and offered nothing, and "Try again" switched
+  back. 1.29.0 then reached the main menu. A stale `versions/1.27.0` was removed at a later start. The run found a stale
+  `staged` after the rollback, fixed in the same change. Not tried: the network (the test source stands in for it), a
+  waiting loader, ironman, multiplayer.
+
 ## 13.1 `anvil-game`
 
 ### Commands: game speed

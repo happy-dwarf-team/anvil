@@ -1,0 +1,122 @@
+#pragma once
+
+// The updater behind anvil-update.updater (src/update/updater_service.h): a
+// state machine over anvil_update's check(), run() and retry_rolled_back() on
+// a worker thread of its own, so the game's threads never wait for the
+// network or the disk. The plugin (plugin.cpp) makes one for the process and
+// never destroys it; the tests drive one with a fake network.
+#include "update/update.hpp"
+#include "update/updater_service.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace anvil_update {
+
+struct UpdaterConfig {
+    std::filesystem::path game_dir;  // <EU4>
+    std::string running;             // the Anvil of this process
+    anvil::update::Fetch fetch;      // https_fetch, the test source, or a test's
+    // Tests: keys and signatures_required in place of the build's.
+    std::optional<std::vector<anvil::trusted::PublicKey>> keys;
+    bool signatures_required = false;
+    std::function<uint32_t(const std::filesystem::path& version_dll)> loader_abi_of;  // tests
+    bool benchmark = false;       // ANVIL_BENCHMARK: never check or stage
+    bool auto_available = false;  // the build knows a catalog signing key
+    // Before the first request: called once on the worker; false when the
+    // network cannot be used (winhttp.dll cannot be loaded), with the reason.
+    std::function<bool(std::string& why)> network_ready;
+    // The status changed: on the thread that changed it, outside the updater's lock.
+    std::function<void()> changed;
+    // A line for anvil.log, in English: `warning` or info.
+    std::function<void(bool warning, const std::string& line)> log;
+};
+
+class Updater {
+public:
+    explicit Updater(UpdaterConfig config);
+    ~Updater();  // cancels and joins the worker (the tests)
+    Updater(const Updater&) = delete;
+    Updater& operator=(const Updater&) = delete;
+
+    void status(AnvilUpdateStatus* out) const;
+    AnvilResult check(uint32_t mode, bool by_player);
+    AnvilResult update_now();
+    AnvilResult cancel();
+    uint32_t notes(std::string_view language, AnvilUpdateNoteLine line, void* context) const;
+    AnvilResult retry_rolled_back();
+
+    // anvil-game.ready: a check asked for before it starts now. The plugin
+    // calls it at load when anvil-game is not there or is ready already.
+    void game_ready();
+
+    // Tests: waits until the worker has nothing to do.
+    void wait_idle();
+
+private:
+    enum class Job { None, Check, Update, Retry };
+
+    // Under the lock: hands `job` to the worker (started at the first job).
+    void start_locked(Job job);
+    void run_worker();
+    void do_check(uint32_t mode, bool by_player);
+    void do_update();
+    void do_retry();
+    bool network_usable();
+    anvil::update::Options options(bool by_player) const;
+    // Changes the status under the lock and tells the subscribers after it.
+    template <class F> void change(F&& mutate);
+    void log(bool warning, const std::string& line) const;
+
+    UpdaterConfig config_;
+    mutable std::mutex mutex_;
+    std::condition_variable wake_;  // a job or the stop for the worker
+    std::condition_variable idle_;  // the worker finished its job
+    std::thread worker_;
+    Job job_ = Job::None;
+    uint32_t job_mode_ = 0;
+    bool job_by_player_ = false;
+    bool busy_ = false;  // a job is queued or runs
+    bool stop_ = false;
+    bool ready_ = false;          // anvil-game.ready seen (or no anvil-game)
+    bool waiting_check_ = false;  // a check asked for before ready
+    bool checked_ = false;        // the start's own check was asked for
+    bool network_checked_ = false;
+    std::string network_error_;
+    std::atomic<bool> cancel_{false};
+
+    // What status() reports.
+    AnvilUpdatePhase phase_ = ANVIL_UPDATE_IDLE;
+    uint64_t generation_ = 0;
+    uint32_t mode_ = ANVIL_UPDATE_MODE_OFF;
+    bool by_player_ = false;
+    anvil::update::Step step_ = anvil::update::Step::Download;
+    uint64_t done_ = 0, total_ = 0;
+    anvil::update::Outcome failure_;
+    bool newer_ = false;  // the last check found a newer version
+    bool pin_signed_ = false;
+    int64_t sequence_ = 0;
+    std::string latest_;
+    std::string retried_;  // the version "Try again" switched back to
+    std::map<std::string, std::vector<std::string>> notes_;
+    anvil::update::InstallState install_;
+};
+
+// The test source (ANVIL_UPDATE_TEST_SOURCE): every URL is served from
+// `folder`/<the URL's last path component>; a missing file answers 404.
+anvil::update::Fetch folder_fetch(std::filesystem::path folder);
+// The name a URL maps to there: its last path component, "" for none or one
+// that is not a plain file name.
+std::string url_file_name(std::string_view url);
+
+}  // namespace anvil_update
