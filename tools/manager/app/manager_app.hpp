@@ -29,6 +29,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <string>
@@ -40,6 +41,9 @@ namespace anvil::manager {
 std::string mod_source(const cli::GameModPlugin& p);
 // A plugin from a mod as the shared host logic reads it (src/ui/plugins_host.hpp).
 anvil::ui::ModEntry mod_entry_of(const cli::GameReport& report, const cli::GameModPlugin& p);
+// A step of an install plan in the player's words, with {0} for its path and
+// {1} for where a move goes: "write {0}" (the install dialog and the update card).
+const char* step_text(Step::Kind kind);
 
 // The Manager's window contents (design §15, issue #59): one ImGui frame per
 // draw(). Everything that reads the game folder at length (hashes, anvil
@@ -63,6 +67,11 @@ public:
         std::string list;
         // Draw the release check's question on Overview (--ask-releases).
         bool ask_releases = false;
+        // A state of the update card (--update ready|blocked|running|done|newer|later), whatever
+        // the folder holds. Its versions are made up: the newest release of the package's
+        // whats-new.json is the carried one, the installed one is a minor version older (newer
+        // for "newer").
+        std::string update;
     };
 
     ManagerApp(HWND window, std::optional<Package> package, std::string package_error, std::filesystem::path game,
@@ -162,6 +171,54 @@ private:
 
     void start_plan(bool uninstall);
     void run_plan();
+
+    // The update card (docs/ui-design-system.md, "Update card"): under Overview's
+    // headline while the game folder has an Anvil of another version than this
+    // Manager carries, and while it installs that one, step by step, on a worker.
+    enum class UpdateState { None, Ready, Blocked, Running, Done, Newer, Later };
+    struct UpdateView {
+        UpdateState state = UpdateState::None;
+        std::string from;  // the Anvil in the game folder before
+        std::string to;    // the one this Manager carries
+        bool offered() const { return state == UpdateState::Ready || state == UpdateState::Blocked || state == UpdateState::Later; }
+    };
+    UpdateView update_view() const;
+    // The update's steps as the card counts them; the worker fills them in.
+    struct UpdateCounts {
+        size_t steps = 0, done = 0;
+        size_t plugins = 0, plugins_done = 0;  // folders of the plugins that come with Anvil
+        size_t files = 0, files_done = 0;      // Anvil's other files below anvil/
+        bool manager = false, manager_done = false;
+        bool dll = false, dll_done = false;
+        bool checking = false;  // every step done: the files are read again
+    };
+    // What the card says of the snapshot it is drawn from.
+    struct UpdateFacts {
+        uint64_t generation = 0;
+        std::string from, to;
+        std::vector<std::string> changes;  // the plan's writes, as the install dialog words them
+        size_t own = 0;                    // the player's plugins: anvil/plugins and from mods
+        std::vector<std::string> misfits;  // those whose `anvil` range leaves out `to`
+        std::vector<std::string> notes;    // the players' lines of the releases after `from` up to `to`
+    };
+    const UpdateFacts& update_facts(const UpdateView& view);
+    std::optional<UpdateFacts> update_facts_;
+    struct UpdateProgress;  // shared with the worker (update_card.cpp)
+    struct UpdateRun {
+        std::string from;
+        std::shared_ptr<UpdateProgress> progress;
+        std::future<void> worker;
+    };
+    std::optional<UpdateRun> update_run_;
+    std::string update_done_from_;  // the Done state: the version the folder had; "" when it is not shown
+    bool update_changes_open_ = false;  // "Show the file changes"
+    bool update_notes_open_ = false;    // Done's "What's new in ..."
+    UpdateCounts update_counts() const;
+    void draw_update_card(const UpdateView& view);
+    void start_update();
+    void poll_update();
+    void update_not_now(bool put_aside);
+    void open_game_manager();
     void open_zip(const std::filesystem::path& file);
     // A zip from the picker, a drop or the catalog; `pin` is the catalog
     // entry it was downloaded for, whose id and version it must hold.
