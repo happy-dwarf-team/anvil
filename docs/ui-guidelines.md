@@ -163,7 +163,10 @@ order: what does this do to my game, is it on now, and when does my change take 
 - **Notices are for decisions.** The overlay opens a notice only when the player should do or
   know something now (safe mode, an approval waiting, a plugin kept out of an ironman game
   by opt-in). One notice per issue, closable, and not shown again in the same session once
-  closed.
+  closed. At most three stand; the rest wait behind one line, "2 more in the Anvil panel".
+  One that closes by itself shows its time left as a bar and in words, and stops it under the
+  pointer. Closing one loses nothing: the panel's Notices tab keeps every notice of the
+  start.
 
 ## 4. Interaction
 

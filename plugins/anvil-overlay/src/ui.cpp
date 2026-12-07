@@ -37,6 +37,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -61,7 +62,7 @@ using anvil::i18n::tr;
 using anvil::i18n::trf;
 using anvil::i18n::trn;
 
-enum class Tab { None, Plugins, WhatsNew, Crash, Log };
+enum class Tab { None, Plugins, Notices, WhatsNew, Crash, Log };
 
 struct ShownNotice {
     Notice notice;
@@ -1512,132 +1513,335 @@ void run_action(const Notice& notice, const NoticeAction& action) {
     if (!action.plugin.empty()) u.plugins_tab.selected = action.plugin;
 }
 
-void draw_notice(const Notice& notice, bool* closed, float& y, int index) {
-    const float k = scale();
+// A notice's close button (Forge 2 `.btn.ghost.sq`): a square as high as a
+// button, no frame until hovered, a weak cross. True when clicked.
+bool close_button(const char* id) {
+    const float side = ImGui::GetFrameHeight();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton(id, ImVec2(side, side));
+    const bool hovered = ImGui::IsItemHovered();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (hovered) {
+        draw->AddRectFilled(at, ImVec2(at.x + side, at.y + side),
+                            ImGui::GetColorU32(ImGui::IsItemActive() ? anvil::ui::kFrameActive : anvil::ui::kFrameHovered),
+                            anvil::ui::px(6));
+    }
+    const float icon = std::round(side * 0.6f);
+    const float inset = std::round((side - icon) * 0.5f);
+    anvil::ui::draw_icon(draw, ImVec2(at.x + inset, at.y + inset), icon, anvil::ui::Icon::Close,
+                         ImGui::GetColorU32(hovered ? anvil::ui::kText : anvil::ui::kTextWeak));
+    if (hovered) ImGui::SetTooltip("%s", tr("Close this notice"));
+    return clicked;
+}
+
+// A notice that waits for the player: it stays until answered or closed, and
+// its first step is the tonal button (Forge 2 §1, decision 3).
+bool notice_decides(const Notice& notice) { return notice.until_closed || notice.always || !notice.rows.empty(); }
+
+// What a notice says, in a notice's window (`toast`) or in its card in the
+// Notices tab: the icon in its square, the title with the close button
+// (`closed`, null when it cannot be closed here), the lines, the rows, the
+// steps, and `footer` after them in the meta size ("Closes in 9 s. It stays in
+// Notices.").
+void draw_notice_body(const Notice& notice, bool* closed, const std::string& footer, bool toast) {
+    const Tone tone = kind_tone(notice.kind);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    anvil::ui::draw_icon_square(draw, ImGui::GetCursorScreenPos(), tone);
+    const float indent = anvil::ui::banner_indent();
+    const float glyph = ImGui::GetTextLineHeight();
+    ImGui::Indent(indent);
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+    const float button = ImGui::GetFrameHeight();
+    // The title stands in the middle of the icon's square, and wraps short of
+    // the close button, in every language.
+    const float top = ImGui::GetCursorPosY();
+    ImGui::SetCursorPosY(top + std::max(0.0f, std::round((anvil::ui::icon_square_size() - glyph) * 0.5f)));
+    anvil::ui::strong_wrapped(notice.title.c_str(), closed != nullptr ? right - button - ImGui::GetStyle().ItemSpacing.x : 0.0f);
+    const float below_title = ImGui::GetCursorPosY();
+    if (closed != nullptr) {
+        ImGui::SetCursorPos(ImVec2(right - button, top + std::round((anvil::ui::icon_square_size() - button) * 0.5f)));
+        if (close_button("close")) *closed = true;
+        ImGui::SetCursorPosY(std::max(below_title, ImGui::GetCursorPosY()));
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, anvil::ui::kTextWeak);
+    for (const std::string& line : notice.lines) anvil::ui::text_wrapped(line);
+    ImGui::PopStyleColor();
+    // The rows of the plugins that need a look: icon, the count or names in
+    // bold, weak words, and the row's button at the right.
+    bool acted = false;
+    for (size_t r = 0; r < notice.rows.size() && !acted; ++r) {
+        const NoticeRow& row = notice.rows[r];
+        ImGui::PushID(static_cast<int>(r));
+        const bool info = row.icon == NoticeRow::Icon::Waits || row.icon == NoticeRow::Icon::Listed;
+        const ImVec4 color = info ? anvil::ui::kInfo : row.bad ? anvil::ui::kBad : anvil::ui::kWarn;
+        const anvil::ui::Icon icon = row.icon == NoticeRow::Icon::Harmful    ? anvil::ui::Icon::Harmful
+                                     : row.icon == NoticeRow::Icon::Withdrawn ? anvil::ui::Icon::Withdrawn
+                                     : row.icon == NoticeRow::Icon::Listed    ? anvil::ui::Icon::Listed
+                                                                              : anvil::ui::Icon::Clock;
+        const float button_w = row.action ? anvil::ui::button_width(row.action->label.c_str()) : 0.0f;
+        const float text_right = right - (row.action ? button_w + ImGui::GetStyle().ItemSpacing.x : 0.0f);
+        const float row_x = ImGui::GetCursorPosX();
+        const float row_y = ImGui::GetCursorPosY();
+        const float row_indent = row.icon == NoticeRow::Icon::None ? 0.0f : glyph + ImGui::GetStyle().ItemInnerSpacing.x * 2;
+        if (row.icon != NoticeRow::Icon::None) {
+            anvil::ui::draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), glyph, icon, ImGui::GetColorU32(color));
+        }
+        ImGui::Indent(row_indent);
+        anvil::ui::strong_wrapped(row.strong.c_str(), text_right);
+        if (!row.weak.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            anvil::ui::text_wrapped_at(row.weak.c_str(), text_right);
+            ImGui::PopStyleColor();
+        }
+        ImGui::Unindent(row_indent);
+        if (row.action) {
+            const float end_y = ImGui::GetCursorPosY();
+            ImGui::SetCursorPos(ImVec2(text_right + ImGui::GetStyle().ItemSpacing.x, row_y));
+            if (ImGui::Button(row.action->label.c_str())) {
+                run_action(notice, *row.action);
+                acted = true;
+            }
+            ImGui::SetCursorPos(ImVec2(row_x, std::max(end_y, ImGui::GetCursorPosY())));
+        }
+        ImGui::PopID();
+    }
+    for (const std::string& line : notice.weak_lines) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        anvil::ui::text_wrapped(line);
+        ImGui::PopStyleColor();
+    }
+    // The steps: the first step of a decision tonal, the others plain, a
+    // link to copy a text button, and Later quiet. In the Notices tab Later
+    // has nothing left to close.
+    bool first = true, tonal_drawn = false;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    if (!acted && !notice.actions.empty()) ImGui::Dummy(ImVec2(0.0f, std::round(anvil::ui::px(2))));
+    for (const NoticeAction& action : notice.actions) {
+        if (acted) break;
+        if (!toast && action.type == NoticeAction::Type::Close) continue;
+        const char* label = action.label.c_str();
+        const float width = action.type == NoticeAction::Type::CopyLink ? ImGui::CalcTextSize(label).x + style.FramePadding.x * 2
+                                                                        : anvil::ui::button_width(label);
+        if (!first) {
+            ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
+        }
+        first = false;
+        bool clicked = false;
+        if (action.type == NoticeAction::Type::Close) {
+            clicked = anvil::ui::ghost_button(label);
+        } else if (action.type == NoticeAction::Type::CopyLink) {
+            clicked = anvil::ui::text_button(label);
+        } else if (!tonal_drawn && notice_decides(notice)) {
+            tonal_drawn = true;
+            clicked = anvil::ui::tonal_button(label);
+        } else {
+            clicked = ImGui::Button(label);
+        }
+        if (clicked) {
+            run_action(notice, action);
+            acted = true;  // the actions may have changed
+        }
+    }
+    if (!footer.empty()) {
+        anvil::ui::begin_meta();
+        const float width = ImGui::CalcTextSize(footer.c_str()).x;
+        if (!first) {
+            ImGui::SameLine(0.0f, std::round(anvil::ui::px(10)));
+            if (ImGui::GetContentRegionAvail().x < width) {
+                ImGui::NewLine();
+            } else {
+                ImGui::AlignTextToFramePadding();
+            }
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, anvil::ui::kTextWeak);
+        anvil::ui::text_wrapped(footer);
+        ImGui::PopStyleColor();
+        anvil::ui::end_meta();
+    }
+    ImGui::Unindent(indent);
+}
+
+// One notice at the right of the screen, `y` below the top, as Forge 2's
+// `.toast`: 400 px wide on `panel`, radius 10, a border in its tone when it
+// warns, and for a notice that closes by itself (`left` below 1) a 3 px bar at
+// the bottom with the time left. `y` moves past it. True while the pointer is
+// over it: its time stops.
+bool draw_notice(const Notice& notice, bool* closed, float& y, int index, float left, const std::string& footer) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float width = 440.0f * k;
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 12.0f * k, viewport->WorkPos.y + y),
+    const float margin = std::round(anvil::ui::px(16));
+    const float width = std::min(std::round(anvil::ui::px(400)), viewport->WorkSize.x - 2.0f * margin);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + y),
                             ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, FLT_MAX));
-    ImGui::SetNextWindowBgAlpha(0.92f);
+    const Tone tone = kind_tone(notice.kind);
+    const ImVec4 border = tone == Tone::Bad    ? anvil::ui::with_alpha(anvil::ui::kBad, 0.55f)
+                          : tone == Tone::Warn ? anvil::ui::with_alpha(anvil::ui::kWarn, 0.50f)
+                                               : anvil::ui::kBorder;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, anvil::ui::with_alpha(anvil::ui::kPanel, 0.97f));
+    ImGui::PushStyleColor(ImGuiCol_Border, border);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, std::round(anvil::ui::px(10)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::round(anvil::ui::px(12)), std::round(anvil::ui::px(12))));
     char name[64];
     std::snprintf(name, sizeof(name), "##notice-%s-%d", notice.id.c_str(), index);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
                                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize;
+    bool hovered = false;
     if (ImGui::Begin(name, nullptr, flags)) {
-        // A banner (docs/ui-design-system.md): a bar in the state's colour at the
-        // left edge and its glyph before the title; the text stays the text's colour.
-        const Tone tone = kind_tone(notice.kind);
-        const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), false);
-        draw->AddRectFilled(pos, ImVec2(pos.x + std::round(3.0f * k), pos.y + size.y), ImGui::GetColorU32(anvil::ui::tone_color(tone)),
-                            ImGui::GetStyle().WindowRounding, ImDrawFlags_RoundLeft);
-        draw->PopClipRect();
-        const float glyph = ImGui::GetTextLineHeight();
-        const float indent = glyph + ImGui::GetStyle().ItemInnerSpacing.x * 2;
-        anvil::ui::tone_glyph(draw, ImGui::GetCursorScreenPos(), glyph, tone);
-        ImGui::Indent(indent);
-        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-        const float button = ImGui::GetFrameHeight();
-        // A closable notice's title wraps short of its "x", in every language.
-        anvil::ui::strong_wrapped(notice.title.c_str(), closed != nullptr ? right - button - ImGui::GetStyle().ItemSpacing.x : 0.0f);
-        if (closed != nullptr) {
-            ImGui::SameLine(right - button);
-            if (ImGui::SmallButton("x")) *closed = true;
+        draw_notice_body(notice, closed, footer, true);
+        hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        if (left < 1.0f) {
+            // The time left, at the bottom edge, short of the window's rounded corners.
+            const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+            const float bar = std::max(2.0f, std::round(anvil::ui::px(3)));
+            const float r = ImGui::GetStyle().WindowRounding;
+            const float inset = r - std::sqrt(std::max(0.0f, r * r - (r - bar) * (r - bar)));
+            const float x0 = pos.x + inset, x1 = pos.x + size.x - inset, y1 = pos.y + size.y - 1.0f;
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), false);
+            draw->AddRectFilled(ImVec2(x0, y1 - bar), ImVec2(x1, y1), ImGui::GetColorU32(anvil::ui::kLine));
+            draw->AddRectFilled(ImVec2(x0, y1 - bar), ImVec2(x0 + (x1 - x0) * std::clamp(left, 0.0f, 1.0f), y1),
+                                ImGui::GetColorU32(anvil::ui::kTextWeak));
+            draw->PopClipRect();
         }
-        for (const std::string& line : notice.lines) anvil::ui::text_wrapped(line);
-        // The rows of the plugins that need a look: icon, the count or names in
-        // bold, weak words, and the row's button at the right.
-        bool acted = false;
-        for (size_t r = 0; r < notice.rows.size() && !acted; ++r) {
-            const NoticeRow& row = notice.rows[r];
-            ImGui::PushID(static_cast<int>(r));
-            const bool info = row.icon == NoticeRow::Icon::Waits || row.icon == NoticeRow::Icon::Listed;
-            const ImVec4 color = info ? anvil::ui::kInfo : row.bad ? anvil::ui::kBad : anvil::ui::kWarn;
-            const anvil::ui::Icon icon = row.icon == NoticeRow::Icon::Harmful    ? anvil::ui::Icon::Harmful
-                                         : row.icon == NoticeRow::Icon::Withdrawn ? anvil::ui::Icon::Withdrawn
-                                         : row.icon == NoticeRow::Icon::Listed    ? anvil::ui::Icon::Listed
-                                                                                  : anvil::ui::Icon::Clock;
-            const float button_w = row.action ? anvil::ui::button_width(row.action->label.c_str()) : 0.0f;
-            const float text_right = right - (row.action ? button_w + ImGui::GetStyle().ItemSpacing.x : 0.0f);
-            const float row_x = ImGui::GetCursorPosX();
-            const float row_y = ImGui::GetCursorPosY();
-            const float row_indent = row.icon == NoticeRow::Icon::None ? 0.0f : indent;
-            if (row.icon != NoticeRow::Icon::None) {
-                anvil::ui::draw_icon(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), glyph, icon, ImGui::GetColorU32(color));
-            }
-            ImGui::Indent(row_indent);
-            anvil::ui::strong_wrapped(row.strong.c_str(), text_right);
-            if (!row.weak.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                anvil::ui::text_wrapped_at(row.weak.c_str(), text_right);
-                ImGui::PopStyleColor();
-            }
-            ImGui::Unindent(row_indent);
-            if (row.action) {
-                const float end_y = ImGui::GetCursorPosY();
-                ImGui::SetCursorPos(ImVec2(text_right + ImGui::GetStyle().ItemSpacing.x, row_y));
-                if (ImGui::Button(row.action->label.c_str())) {
-                    run_action(notice, *row.action);
-                    acted = true;
-                }
-                ImGui::SetCursorPos(ImVec2(row_x, std::max(end_y, ImGui::GetCursorPosY())));
-            }
-            ImGui::PopID();
-        }
-        for (const std::string& line : notice.weak_lines) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            anvil::ui::text_wrapped(line);
-            ImGui::PopStyleColor();
-        }
-        // The steps as buttons, the links as text buttons; the notice's own
-        // buttons (Later) at the right, as a dialog's (ui-guidelines §4).
-        if (!notice.rows.empty() && !notice.actions.empty()) {
-            float buttons = 0.0f;
-            for (const NoticeAction& action : notice.actions) buttons += anvil::ui::button_width(action.label.c_str()) + ImGui::GetStyle().ItemSpacing.x;
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - buttons + ImGui::GetStyle().ItemSpacing.x));
-        }
-        bool first = true;
-        for (const NoticeAction& action : notice.actions) {
-            if (acted) break;
-            if (!first) ImGui::SameLine();
-            first = false;
-            const bool link = action.type == NoticeAction::Type::OpenLink || action.type == NoticeAction::Type::CopyLink;
-            if (link ? anvil::ui::text_button(action.label.c_str()) : ImGui::Button(action.label.c_str())) {
-                run_action(notice, action);
-                break;  // the actions may have changed
-            }
-        }
-        ImGui::Unindent(indent);
-        y += ImGui::GetWindowHeight() + 8.0f * k;
+        y += ImGui::GetWindowHeight() + std::round(anvil::ui::px(10));
     }
     ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+    return hovered;
+}
+
+// The notices the stack holds back: one line, "2 more in the Anvil panel", a
+// pill under the stack that opens the Notices tab (Forge 2 `.snack`).
+void draw_more_notices(size_t more, float y) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float margin = std::round(anvil::ui::px(16));
+    const std::string text = more_notices_text(more);
+    const float height = std::round(anvil::ui::px(40));
+    const float icon = ImGui::GetTextLineHeight();
+    const float pad = std::round(anvil::ui::px(14));
+    const float width = pad * 2.0f + icon + std::round(anvil::ui::px(10)) + ImGui::CalcTextSize(text.c_str()).x;
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + y),
+                            ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, anvil::ui::with_alpha(anvil::ui::kPanel, 0.97f));
+    ImGui::PushStyleColor(ImGuiCol_Border, anvil::ui::kBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, height * 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse;
+    if (ImGui::Begin("##notices-more", nullptr, flags)) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const bool clicked = ImGui::InvisibleButton("more", ImVec2(width, height));
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        if (ImGui::IsItemHovered()) {
+            draw->AddRect(at, ImVec2(at.x + width, at.y + height), ImGui::GetColorU32(anvil::ui::kEmber), height * 0.5f);
+        }
+        const float text_y = at.y + std::round((height - icon) * 0.5f);
+        anvil::ui::draw_icon(draw, ImVec2(at.x + pad, text_y), icon, anvil::ui::Icon::Bell, ImGui::GetColorU32(anvil::ui::kText));
+        draw->AddText(ImVec2(at.x + pad + icon + std::round(anvil::ui::px(10)), text_y), ImGui::GetColorU32(anvil::ui::kText),
+                      text.c_str());
+        if (clicked) {
+            shared().panel_open.store(true);
+            ui().requested_tab = Tab::Notices;
+            shared().mark_dirty();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+}
+
+// What a start notice says under its steps: the time left of one that closes
+// by itself, or that it stays for one with rows (the grouped start notice).
+std::string notice_footer(const ShownNotice& n) {
+    const Notice& notice = n.notice;
+    if (notice.until_closed || notice.always || notice.lasting) {
+        return notice.rows.empty() ? std::string() : tr("It stays until you close it.");
+    }
+    const int64_t seconds = shared().notification_seconds.load();
+    if (seconds <= 0) return notice.rows.empty() ? std::string() : tr("It stays until you close it.");
+    return closes_in_text(n.seen, seconds);
+}
+
+float notice_left(const ShownNotice& n) {
+    const Notice& notice = n.notice;
+    if (notice.until_closed || notice.always || notice.lasting || notice.without_notifications) return 1.0f;
+    return time_left(n.seen, shared().notification_seconds.load());
 }
 
 // `frame_ms`: since the previous frame, which the notices drawn now count as
-// seen when the game window is in the foreground.
+// seen when the game window is in the foreground and the pointer is not over
+// them. At most kMaxStackedNotices stand; the rest wait behind one line.
 void draw_notices(ULONGLONG frame_ms) {
     Ui& u = ui();
     const ULONGLONG seen = seen_ms(frame_ms, u.win32_window != nullptr && GetForegroundWindow() == u.win32_window);
-    float y = 12.0f * scale();
+    float y = std::round(anvil::ui::px(16));
     int index = 0;
+    size_t stacked = 0, more = 0;
     for (size_t i = 0; i < u.session.size(); ++i) {
         if (!session_notice_shown(i)) continue;
+        if (stacked == kMaxStackedNotices) {
+            ++more;
+            continue;
+        }
         const Notice& n = u.session[i];
         bool closed = false;
-        draw_notice(n, n.closable ? &closed : nullptr, y, index++);
+        draw_notice(n, n.closable ? &closed : nullptr, y, index++, 1.0f, {});
+        ++stacked;
         if (closed && i < u.session_closed.size()) u.session_closed[i] = true;
     }
     bool release_closed = false;
-    for (ShownNotice& n : u.start) {
-        if (!notice_alive(n)) continue;
-        draw_notice(n.notice, &n.closed, y, index++);
-        n.seen += seen;
+    // By index: a step may add a notice (an answer plans the release check).
+    for (size_t i = 0; i < u.start.size(); ++i) {
+        if (!notice_alive(u.start[i])) continue;
+        if (stacked == kMaxStackedNotices) {
+            ++more;
+            continue;
+        }
+        bool closed = false;
+        const Notice shown = u.start[i].notice;
+        const bool hovered = draw_notice(shown, &closed, y, index++, notice_left(u.start[i]), notice_footer(u.start[i]));
+        ++stacked;
+        ShownNotice& n = u.start[i];
+        if (closed) n.closed = true;
+        if (!hovered) n.seen += seen;
         release_closed = release_closed || (n.closed && n.notice.id == "release");
     }
+    if (more > 0) draw_more_notices(more, y);
     if (release_closed) dismiss_release_notice();
+}
+
+// The Notices tab: the notices of this start, those that closed too, newest
+// first, each in a card with its steps (docs/ui-design-system.md, "Notices").
+void draw_notices_tab() {
+    Ui& u = ui();
+    if (ImGui::BeginChild("notices", ImVec2(0, 0), ImGuiChildFlags_None)) {
+        size_t drawn = 0;
+        for (size_t i = u.start.size(); i-- > 0;) {
+            const ShownNotice& n = u.start[i];
+            // The copy for a player with notifications off repeats a part of a notice that is here.
+            if (n.notice.without_notifications) continue;
+            ImGui::PushID(static_cast<int>(i));
+            anvil::ui::begin_card("notice");
+            const Notice copy = n.notice;  // its steps may change the list
+            draw_notice_body(copy, nullptr, {}, false);
+            anvil::ui::end_card();
+            ImGui::PopID();
+            ++drawn;
+        }
+        if (drawn == 0) {
+            ImGui::PushStyleColor(ImGuiCol_Text, anvil::ui::kTextWeak);
+            anvil::ui::text_wrapped(tr("No notices in this start."));
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::EndChild();
 }
 
 // ---- the badge in the main menu ----------------------------------------------------------
@@ -2323,6 +2527,7 @@ void draw_panel() {
                 look > 0 ? trn(N_("Plugins · {0} needs a look|Plugins · {0} need a look"), static_cast<long long>(look),
                                {std::to_string(look)})
                          : std::string());
+            tab(N_("Notices"), Tab::Notices, draw_notices_tab);
             tab(N_("What's new"), Tab::WhatsNew, draw_whats_new_tab);
             tab(N_("Crashes"), Tab::Crash, draw_crash);
             tab(N_("Log"), Tab::Log, draw_log);

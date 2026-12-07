@@ -133,6 +133,18 @@ std::vector<Notice> start_notices(const StartFacts& facts);
 constexpr uint64_t kMaxSeenFrameMs = 250;
 uint64_t seen_ms(uint64_t frame_ms, bool foreground);
 
+// At most this many notices stand at the right of the screen (docs/ui-design-system.md,
+// "Notices"); the others wait behind one line, "2 more in the Anvil panel", and
+// come up as those above them close. Their time counts only once they show.
+inline constexpr size_t kMaxStackedNotices = 3;
+// The share of a notice's time that is left after `seen` of `seconds` (0 and below:
+// it stays until closed, and the share is 1).
+float time_left(uint64_t seen, int64_t seconds);
+// "Closes in 9 s. It stays in Notices.": the whole seconds left, rounded up.
+std::string closes_in_text(uint64_t seen, int64_t seconds);
+// "2 more in the Anvil panel": the notices the stack holds back.
+std::string more_notices_text(size_t more);
+
 // The crash in one sentence, in the player's language, for each level of the
 // report: "The crash was in plugin x's code.", "Plugin x was on the stack when
 // the game crashed.", "No plugin was involved."; another Anvil's words as they are.

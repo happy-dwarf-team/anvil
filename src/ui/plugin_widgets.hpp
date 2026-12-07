@@ -30,7 +30,9 @@ enum class Icon {
     NoSource,   // the triangle: no source code, needs a look
     Anvil,      // comes with Anvil
     Pc,         // the footer line: plugins run with full access to your PC
-    Folder      // the plugin's own folder (the opt-in's confirmation)
+    Folder,     // the plugin's own folder (the opt-in's confirmation)
+    Bell,       // notices: the line of those the stack holds back
+    Close       // a cross: a notice's close button
 };
 
 // Draws `icon` in a square of side `size` with its top-left corner at `at`, on
@@ -107,6 +109,21 @@ inline void draw_icon(ImDrawList* draw, ImVec2 at, float size, Icon icon, ImU32 
             draw->AddLine(p(4, 14), p(28, 14), color, t);
             break;
         }
+        case Icon::Bell:
+            // The bell's dome and sides, its rim, and the clapper under it.
+            draw->PathLineTo(p(8, 22.5f));
+            draw->PathLineTo(p(8, 14.5f));
+            draw->PathArcTo(p(16, 14.5f), 8 * u, 3.1415927f, 2 * 3.1415927f);
+            draw->PathLineTo(p(24, 22.5f));
+            draw->PathLineTo(p(26, 25));
+            draw->PathLineTo(p(6, 25));
+            draw->PathStroke(color, t, ImDrawFlags_Closed);
+            draw->AddLine(p(13.5f, 28.5f), p(18.5f, 28.5f), color, t);
+            break;
+        case Icon::Close:
+            draw->AddLine(p(8, 8), p(24, 24), color, t);
+            draw->AddLine(p(24, 8), p(8, 24), color, t);
+            break;
     }
 }
 

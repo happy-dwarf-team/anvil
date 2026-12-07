@@ -413,6 +413,23 @@ uint64_t seen_ms(uint64_t frame_ms, bool foreground) {
     return foreground ? std::min<uint64_t>(frame_ms, kMaxSeenFrameMs) : 0;
 }
 
+float time_left(uint64_t seen, int64_t seconds) {
+    if (seconds <= 0) return 1.0f;
+    const uint64_t total = static_cast<uint64_t>(seconds) * 1000;
+    return seen >= total ? 0.0f : static_cast<float>(total - seen) / static_cast<float>(total);
+}
+
+std::string closes_in_text(uint64_t seen, int64_t seconds) {
+    const uint64_t total = seconds > 0 ? static_cast<uint64_t>(seconds) * 1000 : 0;
+    const uint64_t left = seen >= total ? 0 : (total - seen + 999) / 1000;
+    return trf("Closes in {0} s. It stays in Notices.", {std::to_string(std::max<uint64_t>(left, 1))});
+}
+
+std::string more_notices_text(size_t more) {
+    return trn(N_("{0} more in the Anvil panel|{0} more in the Anvil panel"), static_cast<long long>(more),
+               {std::to_string(more)});
+}
+
 std::string list_warning_log_line(const ListWarning& w) {
     const char* kind = "";
     switch (w.kind) {

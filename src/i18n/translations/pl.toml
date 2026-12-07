@@ -62,17 +62,22 @@ status = "checked"
 "Approving from it: on" = { text = "Zatwierdzanie z niej: włączone", status = "draft" }
 "At the next start" = { text = "Przy następnym uruchomieniu", status = "draft" }
 "Cannot check the plugins" = { text = "Nie można sprawdzić wtyczek", status = "draft" }
+"Close this notice" = { text = "Zamknij to powiadomienie", status = "draft" }
+"Closes in {0} s. It stays in Notices." = { text = "Zamknie się za {0} s. Zostanie w Powiadomieniach.", status = "draft" }
 "Game" = { text = "Gra", status = "draft" }
 "In multiplayer every player needs the same plugins that change the game." = { text = "W grze wieloosobowej każdy gracz potrzebuje tych samych wtyczek, które zmieniają grę.", status = "draft" }
 "Installation" = { text = "Instalacja", status = "draft" }
 "It is on the Anvil team's list. Approve it, or let the list approve listed versions for you." = { text = "Jest na liście zespołu Anvila. Zatwierdź ją albo pozwól liście zatwierdzać za ciebie wersje z listy.", status = "draft" }
 "It isn't on the team's list. It doesn't load until you approve it." = { text = "Nie ma jej na liście zespołu. Nie wczyta się, dopóki jej nie zatwierdzisz.", status = "draft" }
+"It stays until you close it." = { text = "Zostaje, dopóki go nie zamkniesz.", status = "draft" }
 "Loader" = { text = "Loader", status = "draft" }
 "Needs a look" = { text = "Do sprawdzenia", status = "draft" }
 "New" = { text = "Nowe", status = "draft" }
 "No notes for this version." = { text = "Brak informacji o tej wersji.", status = "draft" }
+"No notices in this start." = { text = "Brak powiadomień w tym uruchomieniu.", status = "draft" }
 "Nothing new since the last start." = { text = "Nic nowego od ostatniego uruchomienia.", status = "draft" }
 "Nothing waits for you" = { text = "Nic na ciebie nie czeka", status = "draft" }
+"Notices" = { text = "Powiadomienia", status = "draft" }
 "Open Plugins" = { text = "Otwórz Wtyczki", status = "draft" }
 "Open the catalog" = { text = "Otwórz katalog", status = "draft" }
 "Open the report" = { text = "Otwórz raport", status = "draft" }
@@ -536,6 +541,7 @@ status = "checked"
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "Zainstalowany Anvil jest nowszy: instalacja tego cofnęłaby go do {0}. Użyj zamiast tego Managera z nowszego wydania."
 "The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "Ostatnie uruchomienia ({0}) się nie powiodły, więc to uruchomienie ładuje tylko standardowe wtyczki Anvila. Następne znowu załaduje wszystkie wtyczki.", status = "draft" }
 "{0} more change in the panel|{0} more changes in the panel" = { text = "Jeszcze {0} zmiana w panelu|Jeszcze {0} zmiany w panelu|Jeszcze {0} zmian w panelu", status = "draft" }
+"{0} more in the Anvil panel|{0} more in the Anvil panel" = { text = "Jeszcze {0} w panelu Anvil|Jeszcze {0} w panelu Anvil|Jeszcze {0} w panelu Anvil", status = "draft" }
 "{0} more plugin was updated|{0} more plugins were updated" = { text = "Zaktualizowano jeszcze {0} wtyczkę|Zaktualizowano jeszcze {0} wtyczki|Zaktualizowano jeszcze {0} wtyczek", status = "draft" }
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = { text = "{0} wtyczka pominięta po nieudanych uruchomieniach|{0} wtyczki pominięte po nieudanych uruchomieniach|{0} wtyczek pominiętych po nieudanych uruchomieniach", status = "draft" }
 "The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "Ostatnie uruchomienia ({0}) się nie powiodły, a awaria nastąpiła w tych wtyczkach, więc to uruchomienie pomija tylko je. Pozostałe wtyczki się ładują, a następne uruchomienie znowu załaduje wszystkie.", status = "draft" }

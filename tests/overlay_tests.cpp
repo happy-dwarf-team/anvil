@@ -884,6 +884,21 @@ TEST_CASE("notices: the notification time counts frames the player could see", "
     CHECK((seen_ms(16, false) == 0 && seen_ms(30'000, true) == kMaxSeenFrameMs));
 }
 
+TEST_CASE("notices: the bar and the words say the time left; three stand, the rest wait", "[overlay_tests]") {
+    CHECK(time_left(0, 30) == 1.0f);
+    CHECK(time_left(15'000, 30) == 0.5f);
+    CHECK(time_left(30'000, 30) == 0.0f);
+    CHECK(time_left(90'000, 30) == 0.0f);
+    CHECK(time_left(5'000, 0) == 1.0f);  // 0: it stays until closed
+    CHECK(closes_in_text(0, 30) == "Closes in 30 s. It stays in Notices.");
+    CHECK(closes_in_text(20'001, 30) == "Closes in 10 s. It stays in Notices.");  // rounded up
+    CHECK(closes_in_text(29'999, 30) == "Closes in 1 s. It stays in Notices.");
+    CHECK(closes_in_text(31'000, 30) == "Closes in 1 s. It stays in Notices.");  // never "0 s"
+    CHECK(more_notices_text(1) == "1 more in the Anvil panel");
+    CHECK(more_notices_text(2) == "2 more in the Anvil panel");
+    CHECK(kMaxStackedNotices == 3);
+}
+
 TEST_CASE("notices: What's new is short, names the plugins that changed, and leads to the panel", "[overlay_tests]") {
     anvil::ui::WhatsNew change;
     change.anvil_from = "1.29.0";
