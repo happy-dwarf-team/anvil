@@ -100,9 +100,9 @@ TEST_CASE("self update: the new Manager takes the running one's place and starts
     CHECK_FALSE(fs::exists(l.downloaded));
 
     // Only the copy of the version it updated from goes.
-    CHECK_FALSE(remove_old_manager(l.running, "0.0.1", std::chrono::milliseconds(0)));
+    CHECK(remove_old_manager(l.running, "0.0.1", std::chrono::milliseconds(0)) == OldManager::NotOurs);
     CHECK(fs::exists(l.dir / "manager" / "AnvilManager.old.exe"));
-    CHECK(remove_old_manager(l.running, ANVIL_VERSION, std::chrono::milliseconds(0)));
+    CHECK(remove_old_manager(l.running, ANVIL_VERSION, std::chrono::milliseconds(0)) == OldManager::Gone);
     CHECK_FALSE(fs::exists(l.dir / "manager" / "AnvilManager.old.exe"));
 }
 
@@ -137,7 +137,7 @@ TEST_CASE("self update: an old copy that cannot go makes the new Manager start f
     REQUIRE(held != INVALID_HANDLE_VALUE);
     std::vector<Launched> calls;
     const Relaunch r = replace_and_relaunch(l.running, l.downloaded, l.sha, "1.28.0", {}, recording(calls));
-    CHECK_FALSE(remove_old_manager(l.running, ANVIL_VERSION, std::chrono::milliseconds(200)));
+    CHECK(remove_old_manager(l.running, ANVIL_VERSION, std::chrono::milliseconds(200)) == OldManager::InUse);
     CloseHandle(held);
     CHECK(r.ok);
     CHECK_FALSE(r.in_place);
@@ -145,7 +145,7 @@ TEST_CASE("self update: an old copy that cannot go makes the new Manager start f
     CHECK(calls[0].exe == l.downloaded);
     CHECK(calls[0].arguments == L"--updated-from 1.28.0");
     CHECK(read(l.running) == l.old_bytes);
-    CHECK(remove_old_manager(l.running, ANVIL_VERSION, std::chrono::milliseconds(0)));
+    CHECK(remove_old_manager(l.running, ANVIL_VERSION, std::chrono::milliseconds(0)) == OldManager::Gone);
 }
 
 TEST_CASE("self update: the running exe of a real process can be renamed while it runs", "[self_update]") {
@@ -164,7 +164,42 @@ TEST_CASE("self update: the running exe of a real process can be renamed while i
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     CHECK(renamed);
-    CHECK(remove_old_manager(dir / "AnvilManager.exe", ANVIL_VERSION, std::chrono::milliseconds(2000)));
+    CHECK(remove_old_manager(dir / "AnvilManager.exe", ANVIL_VERSION, std::chrono::milliseconds(2000)) == OldManager::Gone);
+}
+
+TEST_CASE("self update: a real process starts while the new Manager is held from its hash", "[self_update]") {
+    // CreateProcessW opens the exe itself; the hold (FILE_SHARE_READ only) must not keep it out.
+    const fs::path dir = fresh("anvil-self-update-real-start");
+    const fs::path running = dir / "manager" / "AnvilManager.exe";
+    const fs::path downloaded = dir / "download" / "AnvilManager-1.29.0.exe";
+    fs::create_directories(running.parent_path());
+    fs::create_directories(downloaded.parent_path());
+    write(running, "old manager");
+    fs::copy_file(built_manager(), downloaded);
+    const std::string sha = anvil::versions::sha256_file(downloaded);
+    std::vector<fs::path> started;
+    const Launch suspended = [&](const fs::path& exe, const std::wstring& arguments) -> DWORD {
+        std::wstring command = L"\"" + exe.wstring() + L"\" " + arguments;
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
+                            exe.parent_path().c_str(), &startup, &process)) {
+            return GetLastError();
+        }
+        started.push_back(exe);
+        TerminateProcess(process.hProcess, 0);
+        WaitForSingleObject(process.hProcess, 5000);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 0;
+    };
+    const Relaunch r = replace_and_relaunch(running, downloaded, sha, "1.28.0", {}, suspended);
+    INFO(r.error);
+    CHECK(r.ok);
+    CHECK(r.in_place);
+    CHECK(started == std::vector<fs::path>{running});
+    CHECK(anvil::versions::sha256_file(running) == sha);
+    CHECK(read(dir / "manager" / "AnvilManager.old.exe") == "old manager");
 }
 
 TEST_CASE("self update: relaunch arguments quote what CommandLineToArgvW must read back", "[self_update]") {
@@ -180,6 +215,6 @@ TEST_CASE("self update: relaunch arguments quote what CommandLineToArgvW must re
 TEST_CASE("self update: an AnvilManager.old.exe that is no Anvil Manager is left alone", "[self_update]") {
     const fs::path dir = fresh("anvil-self-update-foreign-old");
     write(dir / "AnvilManager.old.exe", "not a Manager");
-    CHECK_FALSE(remove_old_manager(dir / "AnvilManager.exe", ANVIL_VERSION, std::chrono::milliseconds(0)));
+    CHECK(remove_old_manager(dir / "AnvilManager.exe", ANVIL_VERSION, std::chrono::milliseconds(0)) == OldManager::NotOurs);
     CHECK(fs::exists(dir / "AnvilManager.old.exe"));
 }

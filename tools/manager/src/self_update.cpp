@@ -62,12 +62,17 @@ class HeldFile {
 public:
     explicit HeldFile(const fs::path& file)
         : handle_(CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_SEQUENTIAL_SCAN, nullptr)) {}
+                              FILE_FLAG_SEQUENTIAL_SCAN, nullptr)),
+          open_error_(handle_ == INVALID_HANDLE_VALUE ? GetLastError() : 0) {}
     ~HeldFile() {
         if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
     }
     HeldFile(const HeldFile&) = delete;
     HeldFile& operator=(const HeldFile&) = delete;
+
+    // Windows' error when the file could not be opened (a scanner or a sync
+    // client holding it, say); 0 when it is held.
+    DWORD open_error() const { return open_error_; }
 
     // The SHA-256 of the whole file as upper-case hex; "" when it cannot be read.
     std::string sha256() const {
@@ -87,14 +92,28 @@ public:
 
 private:
     HANDLE handle_;
+    DWORD open_error_ = 0;
 };
+
+// Why a held file cannot start: it could not be opened, or its hash differs.
+std::string not_startable(const HeldFile& held, const fs::path& file, std::string_view sha256, DWORD& win32,
+                          const std::string& changed) {
+    if (held.open_error() != 0) {
+        win32 = held.open_error();
+        return "cannot open " + utf8(file) + " to check it (error " + std::to_string(win32) +
+               "); nothing was started";
+    }
+    return same_hex(held.sha256(), sha256) ? std::string() : changed;
+}
 
 // Starts `exe` from where it is, held from its hash to its start.
 Relaunch start_downloaded(Relaunch r, const fs::path& downloaded, std::string_view sha256, const std::wstring& arguments,
                           const Launch& launch) {
     const HeldFile held(downloaded);
-    if (!same_hex(held.sha256(), sha256)) {
-        r.error = "the downloaded Manager changed after its check; nothing was started";
+    if (std::string why = not_startable(held, downloaded, sha256, r.win32,
+                                        "the downloaded Manager changed after its check; nothing was started");
+        !why.empty()) {
+        r.error = std::move(why);
         return r;
     }
     if (const DWORD code = launch(downloaded, arguments); code != 0) {
@@ -185,13 +204,17 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
     const auto put_back = [&](bool new_in_place) -> std::string {
         std::string problem;
         if (new_in_place &&
-            !MoveFileExW(running_exe.c_str(), downloaded.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH) &&
-            !DeleteFileW(running_exe.c_str())) {
-            problem = "the new Manager is still at " + utf8(running_exe) + " (error " + std::to_string(GetLastError()) + ")";
-            return problem;  // the old one cannot go back over it
+            !MoveFileExW(running_exe.c_str(), downloaded.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) {
+            if (!DeleteFileW(running_exe.c_str())) {
+                problem = "the new Manager is still at " + utf8(running_exe) + " (error " + std::to_string(GetLastError()) + ")";
+                return problem;  // the old one cannot go back over it
+            }
+            // It could not go back to the download folder: a retry downloads it again.
+            r.log.push_back("the new Manager could not go back to " + utf8(downloaded) + " and was removed");
+            problem = "the download is gone; updating again downloads it";
         }
         if (!MoveFileExW(old.c_str(), running_exe.c_str(), MOVEFILE_WRITE_THROUGH)) {
-            problem = utf8(running_exe) + " is missing; the old Manager is " + utf8(old) + " (error " +
+            problem = (problem.empty() ? "" : problem + "; ") + utf8(running_exe) + " is missing; the old Manager is " + utf8(old) + " (error " +
                       std::to_string(GetLastError()) + ")";
         }
         return problem;
@@ -218,8 +241,10 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
         // the download's folder was the player's to write. The hold ends
         // before anything is put back, since it keeps renames out too.
         const HeldFile held(running_exe);
-        if (!same_hex(held.sha256(), sha256)) {
-            start_error = "the new Manager changed while it was moved; nothing was started";
+        if (std::string why = not_startable(held, running_exe, sha256, r.win32,
+                                            "the new Manager changed while it was moved; nothing was started");
+            !why.empty()) {
+            start_error = std::move(why);
         } else if (const DWORD code = launch(running_exe, arguments); code != 0) {
             r.win32 = code;
             start_error = "cannot start the new Manager";
@@ -233,17 +258,17 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
     return r;
 }
 
-bool remove_old_manager(const fs::path& running_exe, std::string_view old_version, std::chrono::milliseconds wait) {
+OldManager remove_old_manager(const fs::path& running_exe, std::string_view old_version, std::chrono::milliseconds wait) {
     const fs::path old = running_exe.parent_path() / kOldManagerName;
     // Only the copy this update left: an Anvil Manager of the version it updated from.
     if (on_disk(old)) {
         const std::optional<DllProduct> product = read_dll_product(old);
-        if (!product || product->name != "Anvil Manager" || product->version != old_version) return false;
+        if (!product || product->name != "Anvil Manager" || product->version != old_version) return OldManager::NotOurs;
     }
     const auto until = std::chrono::steady_clock::now() + wait;
     while (true) {
-        if (!on_disk(old) || DeleteFileW(old.c_str())) return true;
-        if (std::chrono::steady_clock::now() >= until) return false;
+        if (!on_disk(old) || DeleteFileW(old.c_str())) return OldManager::Gone;
+        if (std::chrono::steady_clock::now() >= until) return OldManager::InUse;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 }

@@ -84,8 +84,13 @@ Relaunch replace_and_relaunch(const std::filesystem::path& running_exe, const st
 // After --updated-from <old_version>: removes AnvilManager.old.exe beside
 // `running_exe` when its version resource says Anvil Manager <old_version>
 // (any other file of that name stays), trying again while the old Manager is
-// still exiting, for at most `wait`. True when no old copy is left.
-bool remove_old_manager(const std::filesystem::path& running_exe, std::string_view old_version,
+// still exiting, for at most `wait`.
+enum class OldManager {
+    Gone,     // no old copy is left
+    NotOurs,  // AnvilManager.old.exe is not the Anvil Manager this update left: it stays
+    InUse,    // it is ours and still held (the old Manager has not exited) after `wait`
+};
+OldManager remove_old_manager(const std::filesystem::path& running_exe, std::string_view old_version,
                         std::chrono::milliseconds wait = std::chrono::milliseconds(5000));
 
 }  // namespace anvil::manager
