@@ -46,6 +46,12 @@ Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md
 
 - **Tried in the game** (lab run, 2026-11-12, Steam 1.37.5 and GOG 1.37.5.2 and 1.37.5.0, eu4-engine-lab#164): `0 change(s)` at every load; the window's switch, Start, Stop and Measure 30 days; owner names as the prototype's on vanilla and Anbennar; a load gave `interrupted_session`, Exit Game `interrupted_exit`; −1.7% days per second on vanilla and −1.0% on Anbennar during a span; GOG 1.37.5.0 (the merged build) loaded idle, named the same owners and wrote `interrupted_session` at a load. Not tried: ironman, multiplayer.
 
+### `anvil-update`
+
+Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md#tried-anvil-update).
+
+- **Not tried in the game yet** (2026-12-07): the plugin came without the overlay's notices, so nothing in the game calls its service. `tests/update_tests.cpp` drives its updater headless with a fake network and with `ANVIL_UPDATE_TEST_SOURCE`'s folder. The game run on a copy of the game comes with the overlay's update notices (ADR 0026 step U3).
+
 ## 13.1 `anvil-game`
 
 ### Commands: game speed

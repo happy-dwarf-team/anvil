@@ -350,7 +350,7 @@ endif()
 # with Anvil in its version folder, anvil/versions/<v>/plugins/anvil-game/ (ADR 0026).
 # The plugins that come with Anvil: the overlay lists them apart (ADR 0013).
 set(ANVIL_STANDARD_PLUGINS anvil-game anvil-overlay anvil-log-throttle anvil-map anvil-script anvil-inspector
-    anvil-script-profiler anvil-model-reload)
+    anvil-script-profiler anvil-model-reload anvil-update)
 
 # The team's list built into anvil_core (ADR 0016 point 18): catalog/trusted.json
 # of this build, which the Manager, anvil-overlay and anvil check read, and the
@@ -436,6 +436,9 @@ add_subdirectory(plugins/anvil-script-profiler)
 # anvil-model-reload, the standard plugin that reloads a model modder's saved
 # meshes, textures, animations, entities and .gfx mesh entries (docs/model-reload.md).
 add_subdirectory(plugins/anvil-model-reload)
+# anvil-update, the standard plugin that checks the Anvil pin and stages a newer
+# release beside the running one (ADR 0026 point 12); the overlay asks it.
+add_subdirectory(plugins/anvil-update)
 unset(CMAKE_COMPILE_WARNING_AS_ERROR)
 # The standard plugins ship only inside the package, so their version is
 # Anvil's: release-please bumps their manifests with version.txt.
@@ -520,9 +523,11 @@ if(ANVIL_BUILD_TESTS)
     # anvil_update (ADR 0026): the pin, the download, staging, the loader's renames,
     # the switch, the update state, staged plugins, the setting and the facade,
     # with zips made in the test and a fake fetch; version.dll's AnvilLoaderAbi.
-    add_executable(anvil_update_tests tests/update_tests.cpp)
+    add_executable(anvil_update_tests tests/update_tests.cpp plugins/anvil-update/src/updater.cpp)
     anvil_catch_test(anvil_update_tests)
     target_link_libraries(anvil_update_tests PRIVATE anvil_update)
+    # The updater of the anvil-update plugin, driven with the same fake network.
+    target_include_directories(anvil_update_tests PRIVATE include plugins/anvil-update/src)
     add_dependencies(anvil_update_tests version_dll)
     add_test(NAME anvil_update_tests COMMAND anvil_update_tests $<TARGET_FILE:version_dll>)
     set_tests_properties(anvil_update_tests PROPERTIES SKIP_RETURN_CODE 4)
@@ -949,6 +954,7 @@ if(ANVIL_BUILD_TESTS)
     add_test(NAME anvil_inspector_manifest COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/plugins/anvil-inspector --complete-translations)
     add_test(NAME anvil_script_profiler_symbols_lock COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/plugins/anvil-script-profiler --complete-translations)
     add_test(NAME anvil_model_reload_symbols_lock COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/plugins/anvil-model-reload --complete-translations)
+    add_test(NAME anvil_update_manifest COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/plugins/anvil-update --complete-translations)
     foreach(example hello-c hello-cpp hello-rust)
         add_test(NAME anvil_${example}_symbols_lock COMMAND anvil check ${CMAKE_CURRENT_SOURCE_DIR}/examples/${example})
     endforeach()
@@ -1026,6 +1032,8 @@ install(FILES $<TARGET_FILE:anvil_script_profiler> plugins/anvil-script-profiler
 install(FILES $<TARGET_FILE:anvil_model_reload> plugins/anvil-model-reload/plugin.toml
     plugins/anvil-model-reload/symbols.toml plugins/anvil-model-reload/settings.toml
     DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-model-reload COMPONENT anvil)
+install(FILES $<TARGET_FILE:anvil_update_plugin> plugins/anvil-update/plugin.toml
+    DESTINATION ${ANVIL_VERSION_DEST}/plugins/anvil-update COMPONENT anvil)
 # Their plugin translations (design §5.4).
 foreach(_standard ${ANVIL_STANDARD_PLUGINS})
     install(DIRECTORY plugins/${_standard}/translations DESTINATION ${ANVIL_VERSION_DEST}/plugins/${_standard} COMPONENT anvil)

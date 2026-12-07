@@ -17,6 +17,7 @@
 #include "update/staged_plugins.hpp"
 #include "update/state.hpp"
 #include "update/update.hpp"
+#include "updater.hpp"
 #include "zip/zip.hpp"
 
 #include <windows.h>
@@ -25,10 +26,13 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1689,4 +1693,399 @@ TEST_CASE("update: the loader is replaced while the game has it mapped", "[updat
     CHECK(read_update_state(temp.anvil()).loader_waiting.empty());
     FreeLibrary(mapped);
     CHECK(DeleteFileW(retired.c_str()));
+}
+
+// ---- the anvil-update plugin's updater (anvil-update.updater) ---------------
+
+namespace {
+
+// An Updater over a fake network, with what it logged and told.
+struct UpdaterRig {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+    std::vector<uint32_t> phases;  // each status() seen at a change
+    std::vector<uint32_t> steps;   // the steps seen while RUNNING
+    std::atomic<int> changes{0};
+    anvil_update::Updater* updater = nullptr;
+
+    anvil_update::UpdaterConfig config(const Temp& temp, Fetch fetch) {
+        anvil_update::UpdaterConfig c;
+        c.game_dir = temp.dir;
+        c.running = "1.28.0";
+        c.fetch = std::move(fetch);
+        c.keys = std::vector<trusted::PublicKey>{};
+        c.signatures_required = false;
+        c.loader_abi_of = [](const fs::path&) { return 1u; };
+        c.log = [this](bool warning, const std::string& line) {
+            std::lock_guard lock(mutex);
+            lines.push_back(std::string(warning ? "warn " : "info ") + line);
+        };
+        // As the overlay's subscriber: read the status again, nothing more.
+        c.changed = [this] {
+            ++changes;
+            if (updater == nullptr) return;
+            AnvilUpdateStatus s{};
+            s.size = sizeof(s);
+            updater->status(&s);
+            std::lock_guard lock(mutex);
+            if (phases.empty() || phases.back() != s.phase) phases.push_back(s.phase);
+            if (s.phase == ANVIL_UPDATE_RUNNING && (steps.empty() || steps.back() != s.step)) steps.push_back(s.step);
+        };
+        return c;
+    }
+    bool logged(std::string_view part) {
+        std::lock_guard lock(mutex);
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+    }
+};
+
+AnvilUpdateStatus status_of(const anvil_update::Updater& updater) {
+    AnvilUpdateStatus s{};
+    s.size = sizeof(s);
+    updater.status(&s);
+    return s;
+}
+
+std::vector<std::string> notes_of(const anvil_update::Updater& updater, const char* language) {
+    std::vector<std::string> lines;
+    const uint32_t count = updater.notes(language, +[](const char* line, void* context) {
+        static_cast<std::vector<std::string>*>(context)->push_back(line);
+    }, &lines);
+    CHECK(count == lines.size());
+    return lines;
+}
+
+}  // namespace
+
+TEST_CASE("anvil-update: the updater checks, stages and says where it stands", "[update][updater]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    FakeNet net;
+    net.piece = 4096;
+    const std::string package = make_package({});
+    const std::string pin_url = std::string(kCatalog) + "anvil.json";
+    const Artifact artifact = artifact_of("1.29.0", "anvil-windows-x64.zip", package);
+    net.bodies[pin_url] = pin_json("1.29.0", package);
+    net.bodies[artifact.url] = package;
+    UpdaterRig rig;
+
+    SECTION("off sends nothing") {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        rig.updater = &u;
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_OFF, 0) == ANVIL_OK);
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_OFF);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_OFF);
+        CHECK(std::string(s.installed) == "1.28.0");
+        CHECK(std::string(s.running) == "1.28.0");
+        CHECK(net.asked.empty());
+        CHECK(rig.logged("update check: updates are off, nothing is sent"));
+        CHECK(u.update_now() == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(u.check(3, 0) == ANVIL_ERROR_INVALID_ARGUMENT);
+    }
+    SECTION("a check asked for before ready and then turned off sends nothing") {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        CHECK(u.check(ANVIL_UPDATE_MODE_OFF, 1) == ANVIL_OK);
+        u.game_ready();
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_OFF);
+        CHECK(net.asked.empty());
+    }
+    SECTION("a benchmark start never checks") {
+        anvil_update::UpdaterConfig config = rig.config(temp, net.fetch());
+        config.benchmark = true;
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 1) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_OFF);
+        CHECK(net.asked.empty());
+        CHECK(rig.logged("none in a benchmark start (ANVIL_BENCHMARK)"));
+    }
+    SECTION("newer: offered with its notes, then staged") {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        rig.updater = &u;
+        const uint64_t before = status_of(u).generation;
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        // The check waits for anvil-game.ready: nothing runs yet.
+        CHECK(status_of(u).phase == ANVIL_UPDATE_IDLE);
+        CHECK(net.asked.empty());
+        u.game_ready();
+        u.wait_idle();
+        AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_NEWER);
+        CHECK(s.generation > before);
+        CHECK(rig.changes.load() > 0);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_NOTIFY);
+        CHECK(s.by_player == 0);
+        CHECK(s.error == ANVIL_UPDATE_ERROR_NONE);
+        CHECK(std::string(s.latest) == "1.29.0");
+        CHECK(std::string(s.installed) == "1.28.0");
+        CHECK(std::string(s.staged).empty());
+        CHECK(s.pin_signed == 0);
+        CHECK(s.sequence == 0);
+        CHECK(notes_of(u, "de") == std::vector<std::string>{"Schneller."});
+        CHECK(notes_of(u, "fr") == std::vector<std::string>{"Faster starts.", "Fixes."});  // en
+        CHECK(u.notes("en", nullptr, nullptr) == 2);
+        CHECK(rig.logged("update check (notify): reading the Anvil pin"));
+        CHECK(rig.logged("update check: the pin is Anvil 1.29.0, installed 1.28.0: newer, offered"));
+
+        // Once per start, unless the player asks.
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(net.count(pin_url) == 1);
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 1) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(net.count(pin_url) == 2);
+        CHECK(status_of(u).by_player == 1);
+        CHECK(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK(u.cancel() == ANVIL_ERROR_NOT_FOUND);
+        CHECK(u.retry_rolled_back() == ANVIL_ERROR_NOT_FOUND);
+
+        CHECK(u.update_now() == ANVIL_OK);
+        u.wait_idle();
+        s = status_of(u);
+        INFO(s.message);
+        CHECK(s.phase == ANVIL_UPDATE_STAGED);
+        CHECK(s.error == ANVIL_UPDATE_ERROR_NONE);
+        CHECK(std::string(s.staged) == "1.29.0");
+        CHECK(std::string(s.installed) == "1.29.0");
+        CHECK(std::string(s.previous) == "1.28.0");
+        CHECK(std::string(s.running) == "1.28.0");
+        CHECK(s.pending == 1);
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+        CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+        CHECK(rig.logged("update: downloading and staging Anvil 1.29.0"));
+        CHECK(rig.logged("update: Anvil 1.29.0 is staged and starts at the next start"));
+        {
+            std::lock_guard lock(rig.mutex);
+            CHECK(std::find(rig.phases.begin(), rig.phases.end(), uint32_t(ANVIL_UPDATE_RUNNING)) != rig.phases.end());
+            CHECK(rig.phases.back() == ANVIL_UPDATE_STAGED);
+            CHECK(rig.steps.front() == ANVIL_UPDATE_STEP_DOWNLOAD);
+            CHECK(rig.steps.back() == ANVIL_UPDATE_STEP_SWITCH);
+            CHECK(std::is_sorted(rig.steps.begin(), rig.steps.end()));
+        }
+        CHECK(u.update_now() == ANVIL_ERROR_WRONG_PHASE);
+    }
+    SECTION("up to date") {
+        net.bodies[pin_url] = pin_json("1.28.0", package);
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_UP_TO_DATE);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_AUTO);
+        CHECK(std::string(s.latest) == "1.28.0");
+        CHECK(u.update_now() == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(net.count(artifact.url) == 0);
+        CHECK(rig.logged("installed 1.28.0: not offered"));
+    }
+    SECTION("offline") {
+        net.bodies.clear();
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_FAILED);
+        CHECK(s.error == ANVIL_UPDATE_ERROR_OFFLINE);
+        CHECK(s.win32 == 12007);
+        CHECK_FALSE(std::string(s.message).empty());
+        CHECK(u.update_now() == ANVIL_ERROR_WRONG_PHASE);  // no newer version was found
+        CHECK(rig.logged("warn update check: offline: "));
+    }
+    SECTION("a network that cannot be used is not asked") {
+        anvil_update::UpdaterConfig config = rig.config(temp, net.fetch());
+        int asked = 0;
+        config.network_ready = [&](std::string& why) {
+            ++asked;
+            why = "winhttp.dll cannot be loaded (error 126)";
+            return false;
+        };
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 1) == ANVIL_OK);
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_FAILED);
+        CHECK(s.error == ANVIL_UPDATE_ERROR_OFFLINE);
+        CHECK(std::string(s.message) == "winhttp.dll cannot be loaded (error 126)");
+        CHECK(asked == 1);
+        CHECK(net.asked.empty());
+    }
+    SECTION("cancel stops the download; the version is still offered") {
+        net.piece = 64;  // the first piece is not the whole package
+        std::atomic<bool> started{false}, release{false}, gate{true};
+        Fetch inner = net.fetch();
+        Fetch gated = [&, inner](const std::string& url, uint64_t limit, FetchKind kind, const Sink& sink) {
+            if (url != artifact.url || !gate.exchange(false)) return inner(url, limit, kind, sink);
+            bool first = true;
+            return inner(url, limit, kind, [&](std::string_view piece) {
+                if (first) {
+                    first = false;
+                    if (!sink(piece)) return false;
+                    started = true;
+                    while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    return true;
+                }
+                return sink(piece);
+            });
+        };
+        anvil_update::Updater u(rig.config(temp, gated));
+        u.game_ready();
+        CHECK(u.cancel() == ANVIL_ERROR_NOT_FOUND);
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        REQUIRE(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK(u.update_now() == ANVIL_OK);
+        while (!started.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_RUNNING);
+        CHECK(s.step == ANVIL_UPDATE_STEP_DOWNLOAD);
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 1) == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(u.update_now() == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(u.retry_rolled_back() == ANVIL_ERROR_WRONG_PHASE);
+        CHECK(u.cancel() == ANVIL_OK);
+        release = true;
+        u.wait_idle();
+        s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_NEWER);
+        CHECK(s.error == ANVIL_UPDATE_ERROR_NONE);
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK_FALSE(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
+
+        // And again, to the end.
+        CHECK(u.update_now() == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_STAGED);
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+    }
+    SECTION("a short status is filled up to its size") {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        AnvilUpdateStatus s;
+        std::memset(&s, 0x7F, sizeof(s));
+        s.size = static_cast<uint32_t>(offsetof(AnvilUpdateStatus, running));
+        u.status(&s);
+        CHECK(s.size == offsetof(AnvilUpdateStatus, running));
+        CHECK(s.phase == ANVIL_UPDATE_IDLE);
+        CHECK(static_cast<unsigned char>(s.running[0]) == 0x7F);
+    }
+}
+
+TEST_CASE("anvil-update: Try again after a rollback", "[update][updater]") {
+    Temp temp;
+    FakeNet net;
+    UpdaterRig rig;
+    {
+        anvil_update::Updater nothing(rig.config(temp, net.fetch()));
+        CHECK(nothing.retry_rolled_back() == ANVIL_ERROR_NOT_FOUND);
+    }
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+
+    anvil_update::Updater u(rig.config(temp, net.fetch()));
+    AnvilUpdateStatus s = status_of(u);
+    CHECK(std::string(s.rolled_back_from) == "1.29.0");
+    CHECK(std::string(s.installed) == "1.28.0");
+    CHECK(u.retry_rolled_back() == ANVIL_OK);
+    u.wait_idle();
+    s = status_of(u);
+    INFO(s.message);
+    CHECK(s.phase == ANVIL_UPDATE_STAGED);
+    CHECK(std::string(s.staged) == "1.29.0");
+    CHECK(std::string(s.installed) == "1.29.0");
+    CHECK(std::string(s.previous) == "1.28.0");
+    CHECK(std::string(s.rolled_back_from).empty());
+    CHECK(s.pending == 1);
+    CHECK(current_of(temp.anvil()).current == "1.29.0");
+    CHECK(u.retry_rolled_back() == ANVIL_ERROR_NOT_FOUND);
+    CHECK(net.asked.empty());
+    CHECK(rig.logged("update: Anvil 1.29.0 is tried again from the next start"));
+}
+
+TEST_CASE("anvil-update: Try again when the version folder is gone", "[update][updater]") {
+    Temp temp;
+    FakeNet net;
+    UpdaterRig rig;
+    install_version(temp.anvil(), "1.28.0");
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    anvil_update::Updater u(rig.config(temp, net.fetch()));
+    CHECK(u.retry_rolled_back() == ANVIL_OK);
+    u.wait_idle();
+    const AnvilUpdateStatus s = status_of(u);
+    CHECK(s.phase == ANVIL_UPDATE_FAILED);
+    CHECK(s.error == ANVIL_UPDATE_ERROR_FILE_ERROR);
+    CHECK_FALSE(std::string(s.message).empty());
+    CHECK(current_of(temp.anvil()).current == "1.28.0");
+    CHECK(rig.logged("warn update: cannot try Anvil 1.29.0 again: "));
+}
+
+TEST_CASE("anvil-update: the test source serves a folder by file name", "[update][updater]") {
+    CHECK(anvil_update::url_file_name(std::string(kCatalog) + "anvil.json") == "anvil.json");
+    CHECK(anvil_update::url_file_name(std::string(kCatalog) + "anvil.signed.json?x=1#y") == "anvil.signed.json");
+    CHECK(anvil_update::url_file_name(std::string(kPrimary) + "1.29.0/anvil-windows-x64.zip") ==
+          "anvil-windows-x64.zip");
+    CHECK(anvil_update::url_file_name("anvil.json") == "anvil.json");
+    CHECK(anvil_update::url_file_name(std::string(kCatalog)).empty());
+    CHECK(anvil_update::url_file_name("https://x/..").empty());
+    CHECK(anvil_update::url_file_name("https://x/.").empty());
+    CHECK(anvil_update::url_file_name("https://x/a\\b.zip").empty());
+    CHECK(anvil_update::url_file_name("https://x/c:b.zip").empty());
+
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    PackageSpec spec;
+    spec.files["big.bin"] = std::string(200 * 1024 + 3, 'b');  // several 64 KB pieces
+    const std::string package = make_package(spec);
+    const fs::path source = temp.dir / "source";
+    write(source / "anvil.json", pin_json("1.29.0", package));
+    write(source / "anvil-windows-x64.zip", package);
+    const Fetch fetch = anvil_update::folder_fetch(source);
+
+    std::string got;
+    FetchResult r = fetch(std::string(kCatalog) + "anvil.json", 1 << 20, FetchKind::Small, [&](std::string_view p) {
+        got.append(p);
+        return true;
+    });
+    CHECK(r.ok);
+    CHECK(got == read(source / "anvil.json"));
+    r = fetch(std::string(kCatalog) + "anvil.signed.json", 1 << 20, FetchKind::Small, [](std::string_view) { return true; });
+    CHECK_FALSE(r.ok);
+    CHECK(r.http_status == 404);
+    r = fetch(std::string(kCatalog) + "anvil.json", 3, FetchKind::Small, [](std::string_view) { return true; });
+    CHECK_FALSE(r.ok);
+    r = fetch(std::string(kCatalog) + "anvil.json", 1 << 20, FetchKind::Small, [](std::string_view) { return false; });
+    CHECK(r.cancelled);
+
+    UpdaterRig rig;
+    anvil_update::Updater u(rig.config(temp, fetch));
+    u.game_ready();
+    CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 1) == ANVIL_OK);
+    u.wait_idle();
+    REQUIRE(status_of(u).phase == ANVIL_UPDATE_NEWER);
+    CHECK(u.update_now() == ANVIL_OK);
+    u.wait_idle();
+    const AnvilUpdateStatus s = status_of(u);
+    INFO(s.message);
+    CHECK(s.phase == ANVIL_UPDATE_STAGED);
+    CHECK(read(versions::version_dir(temp.anvil(), "1.29.0") / "big.bin") == spec.files["big.bin"]);
 }

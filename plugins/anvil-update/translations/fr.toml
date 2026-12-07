@@ -1,0 +1,6 @@
+# anvil-update's texts in French (design §5.4), looked up by their English
+# words in plugin.toml. Machine-drafted by the agent; a native speaker has not checked it yet.
+status = "draft"
+
+[text]
+"Standard plugin: checks the release of Anvil that the team pinned and, when you ask for it, downloads it and puts it beside the running version, so the next start uses it. It asks nothing on its own: the overlay's Updates setting decides whether it checks, and nothing goes to the network while it is off." = "Plugin standard : vérifie la version d'Anvil que l'équipe a épinglée et, quand vous le demandez, la télécharge et la place à côté de la version en cours, pour que le prochain démarrage l'utilise. Il ne demande rien de lui-même : le réglage Mises à jour de l'overlay décide s'il vérifie, et rien ne passe par le réseau tant qu'il est désactivé."

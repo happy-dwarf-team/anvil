@@ -1,0 +1,6 @@
+# anvil-update's texts in Japanese (design §5.4), looked up by their English
+# words in plugin.toml. Machine-drafted by the agent; a native speaker has not checked it yet.
+status = "draft"
+
+[text]
+"Standard plugin: checks the release of Anvil that the team pinned and, when you ask for it, downloads it and puts it beside the running version, so the next start uses it. It asks nothing on its own: the overlay's Updates setting decides whether it checks, and nothing goes to the network while it is off." = "標準プラグイン：チームが選んだ Anvil のリリースを確認し、必要なときにダウンロードして実行中のバージョンの隣に置き、次回の起動でそれを使います。自分では何も決めません：オーバーレイの「更新」設定が確認するかどうかを決め、オフの間はネットワークに何も送りません。"

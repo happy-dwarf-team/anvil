@@ -52,5 +52,26 @@ The core never shows a blocking dialog.
   - <a id="tried-anvil-script-profiler"></a>Tried in the game: see [`anvil-script-profiler`](test-journal.md#anvil-script-profiler) in the test journal.
 - `anvil-model-reload` (1.25, [docs/model-reload.md](../model-reload.md), #470): for model modders, a window of `anvil-overlay.panel` that lists the files of the enabled mods saved since the last reload (`.mesh`, `.anim`, `.asset`, model and particle textures, `interface/**/*.gfx`) and reloads them in the running game: the console's `reloadtexture`, `reload anim`, `reload particle` and `reload assets`, the game's mesh type reload for each mesh type whose `file` changed, and the `pdxmesh` entries of a `.gfx` written into the existing mesh types (`file`, `scale`, `cull_distance`, animation types) before their reload.
   - **How it is built** (`plugins/anvil-model-reload`, `affects_gameplay = false`: it changes only draw data, a required dependency on `anvil-game` and an optional one on `anvil-overlay`, symbols for the 3D type table, the mesh type reload, the game's `std::string::assign`, the console, the provinces' graphics, the clear of a province's graphics and the creation of its city and port sprites): a short thread of the plugin looks at the mods' files (size and write time) once after the game's first frame and then at the panel's SHOWN and at a REFRESH every 2 seconds while the window is shown, so a hidden window costs nothing; a reload runs as one piece of main-thread work (`run_on_main_thread`), refused in the menu, ironman and multiplayer, with every read and write of game memory guarded and checked against the mesh type's vtable and type id. New mesh types, changed animation ids and `meshsettings` need a restart. After a `reload assets` the same work clears every province's map objects with the game's clear of a province's graphics (units, city buildings, flag, map icons) and its creation of city and port sprites with the remove-only flag (city and port), as the graphical map's province graphics update does for a province in its clear queue, and the game creates them again from the reloaded entities when it next draws each province.
+- `anvil-update` (1.29, [ADR 0026](../adr/0026-versioned-install-and-updates.md) point 12, step U3): the in-game
+  updater. It reads the pin `catalog/anvil.json`, and on the player's **Update now** downloads the pinned package,
+  checks it and stages it beside the running version, so the next start uses it
+  ([docs/spec/versioned-install-v1.md](../spec/versioned-install-v1.md)). It has no settings and no UI: the
+  overlay owns the `updates` setting (spec §9), calls it and words every notice (§15, "Updates in the game").
+  - **How it is built** (`plugins/anvil-update`, `affects_gameplay = false`, an optional dependency on
+    `anvil-game`, no symbols): the library `anvil_update` (`src/update`, the Manager's too) does the chain; the
+    plugin is a state machine over it (`plugins/anvil-update/src/updater.hpp`) with one worker thread of its own,
+    started at the first request and never stopped, so no game thread waits for the network or the disk. It
+    registers the internal service `anvil-update.updater` version 1
+    ([`src/update/updater_service.h`](../../src/update/updater_service.h)): `status`, `check(mode, by_player)`,
+    `update_now`, `cancel`, `notes(language)` and `retry_rolled_back`, and publishes `anvil-update.changed`
+    whenever the status moves. Like `anvil.control` it is not in the SDK: the overlay and the updater ship in one
+    version folder. Nothing is sent until `check` comes with `notify` or `auto`; the check waits for
+    `anvil-game.ready` and runs once per start unless the player asks; a benchmark start never checks.
+    `winhttp.dll` is delay-loaded and loaded from System32 before the first request, only when a check
+    runs. Until step U5 `auto` checks as `notify` does and stages nothing by itself.
+  - `ANVIL_UPDATE_TEST_SOURCE=<folder>` (for a test on a copy of the game): every request is answered from
+    that folder by the URL's file name (`anvil.json` or `anvil.signed.json`, `anvil-windows-x64.zip`), never
+    the network, and `anvil.log` warns that it is set.
+  - <a id="tried-anvil-update"></a>Tried in the game: see [`anvil-update`](test-journal.md#anvil-update) in the test journal.
 
 Knowledge that only some plugins need (GUI tree, console, text) stays in those plugins and their services.

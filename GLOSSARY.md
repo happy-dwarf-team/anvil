@@ -26,6 +26,10 @@ _Avoid_: Anvil (for the file), proxy (for the whole of `version.dll`)
 `anvil/versions/<version>/`: one Anvil version's `anvil_core.dll`, crash helper, standard plugins and docs, with the `manifest.txt` that lists them. `current.toml` names the one that starts; the one before stays as `previous`, so a version that fails to reach the main menu three times is rolled back (ADR 0026).
 _Avoid_: install folder, release folder
 
+**Staged update**:
+A newer Anvil version unpacked into its version folder, checked against its manifest and named in `current.toml` as the pending `current` while the older one still runs; it takes effect at the next start. The standard plugin `anvil-update` stages one on the player's "Update now", the Manager on "Update Anvil" (ADR 0026).
+_Avoid_: installed update, pending update (`pending` is `current.toml`'s flag until the version reaches the main menu)
+
 **Service**:
 A named set of functions with a major version that one plugin publishes under its own id and other plugins look up.
 _Avoid_: interface, API (for one plugin's offer), export

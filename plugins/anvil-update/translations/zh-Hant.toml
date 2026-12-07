@@ -1,0 +1,6 @@
+# anvil-update's texts in Traditional Chinese (design §5.4), looked up by their English
+# words in plugin.toml. Machine-drafted by the agent; a native speaker has not checked it yet.
+status = "draft"
+
+[text]
+"Standard plugin: checks the release of Anvil that the team pinned and, when you ask for it, downloads it and puts it beside the running version, so the next start uses it. It asks nothing on its own: the overlay's Updates setting decides whether it checks, and nothing goes to the network while it is off." = "標準外掛：檢查團隊選定的 Anvil 版本；在你需要時下載該版本並放在正在執行的版本旁邊，下次啟動時使用它。它不會自行詢問：由疊加層的「更新」設定決定是否檢查；關閉時不會存取網路。"

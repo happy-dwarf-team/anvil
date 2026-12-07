@@ -1,0 +1,6 @@
+# anvil-update's texts in Korean (design §5.4), looked up by their English
+# words in plugin.toml. Machine-drafted by the agent; a native speaker has not checked it yet.
+status = "draft"
+
+[text]
+"Standard plugin: checks the release of Anvil that the team pinned and, when you ask for it, downloads it and puts it beside the running version, so the next start uses it. It asks nothing on its own: the overlay's Updates setting decides whether it checks, and nothing goes to the network while it is off." = "표준 플러그인: 팀이 고정한 Anvil 릴리스를 확인하고, 원하면 내려받아 실행 중인 버전 옆에 두어 다음 시작 때 사용합니다. 스스로 묻지 않습니다: 오버레이의 업데이트 설정이 확인 여부를 정하며, 꺼져 있는 동안에는 외부로 아무것도 보내지 않습니다."
