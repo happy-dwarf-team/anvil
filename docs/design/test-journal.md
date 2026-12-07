@@ -50,7 +50,13 @@ Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md
 
 Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md#tried-anvil-update).
 
-- **Not tried in the game yet** (2026-12-07): the plugin came without the overlay's notices, so nothing in the game calls its service. `tests/update_tests.cpp` drives its updater headless with a fake network and with `ANVIL_UPDATE_TEST_SOURCE`'s folder. The game run on a copy of the game comes with the overlay's update notices (ADR 0026 step U3).
+- **Tried in the game** (lab run, 2026-12-07, Steam 1.37.5, a copy of the game, with the overlay's update notices of
+  ADR 0026 step U3 and `ANVIL_UPDATE_TEST_SOURCE`): one series of six starts. A check offered 1.29.0 and "Update now"
+  staged it. Two starts of 1.29.0 ended before the main menu, and the loader went back to 1.28.0 in safe mode, where
+  `anvil-update` does not load. The next start reported `rolled_back_from` and offered nothing, and "Try again" switched
+  back. 1.29.0 then reached the main menu. A stale `versions/1.27.0` was removed at a later start. The run found a stale
+  `staged` after the rollback, fixed in the same change. Not tried: the network (the test source stands in for it), a
+  waiting loader, ironman, multiplayer.
 
 ## 13.1 `anvil-game`
 
