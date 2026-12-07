@@ -212,12 +212,12 @@ const ManagerApp::UpdateFacts& ManagerApp::update_facts(const UpdateView& view) 
     for (const Step& step : plan_install(*package_, inst, game_, exe_, false).steps) {
         facts.changes.push_back(i18n::format(step_text(step.kind), {step.path, step.to}));
     }
-    // The player's plugins and whether each says it works with `to`: a manifest
-    // whose `anvil` range leaves `to` out, or one refused for its range alone.
+    // The player's plugins and whether each says it works with `to`: a plugin.toml that
+    // reads and whose `anvil` range, if any, holds `to`. A broken one says nothing.
     const std::optional<Version> to = Version::parse(view.to);
     const auto fits = [&](const ManifestResult& m) {
-        if (m.anvil_requirement) return false;
-        return !m.manifest || !m.manifest->anvil || !to || m.manifest->anvil->matches(*to);
+        if (m.anvil_requirement || !m.manifest) return false;
+        return !m.manifest->anvil || !to || m.manifest->anvil->matches(*to);
     };
     if (snapshot_->report) {
         const std::vector<std::string>& standard = package_->standard_plugins;
