@@ -83,6 +83,6 @@ values = [
     { name = "off", label = "Off" },
 ]
 default = "ask"
-label = "Check for new Anvil releases (older)"
+label = "Check for new Anvil releases"
 description = "The older setting, used only while Updates is Ask, and without the anvil-update plugin. When the game is ready, ask GitHub (api.github.com) once for Anvil's latest release and, when it is newer, show a notice with a link to its page. Nothing is downloaded. Ask: follow your answer in Anvil Manager, or ask once in the game. A Manager that never asked follows On or Off here, and then also reads the catalog and the team's list at its start, to show plugin updates and withdrawn versions."
 restart = false
