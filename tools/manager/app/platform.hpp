@@ -29,6 +29,10 @@ struct ManagerSettings {
     // The arm the last start-up benchmark series began with ("with" or
     // "without"; "" before the first): the next one begins with the other.
     std::string benchmark_first_arm;
+    // The Anvil version whose update card the player put aside with "Not now"
+    // (Forge 2 §6.4): Overview offers it as a row of "Needs a look" until another
+    // Manager carries another version. "" for none.
+    std::string update_not_now;
 };
 ManagerSettings load_manager_settings();
 bool save_manager_settings(const ManagerSettings& settings, std::string& error);

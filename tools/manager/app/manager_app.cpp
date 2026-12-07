@@ -186,19 +186,6 @@ bool listed(const std::vector<std::string>& list, const std::string& id) {
     return std::find(list.begin(), list.end(), id) != list.end();
 }
 
-const char* step_text(Step::Kind kind) {
-    switch (kind) {
-    case Step::Kind::Write: return tr("write {0}");
-    case Step::Kind::CopyManager: return tr("copy the Manager to {0}");
-    case Step::Kind::Remove: return tr("remove {0}");
-    case Step::Kind::RemoveTree: return tr("remove the folder {0}");
-    case Step::Kind::RemoveIfEmpty: return tr("remove {0} if empty");
-    case Step::Kind::RemoveManager: return tr("remove {0}");
-    case Step::Kind::Move: return tr("move {0} to {1}");
-    }
-    return "";
-}
-
 constexpr const char* kTroubleshootingUrl = "https://anvil.happydwarf.dev/docs/troubleshooting/#if-anvil-does-not-run-at-all";
 // A plan's changes are listed open up to this many; more are folded.
 constexpr size_t kOpenChangesUpTo = 8;
@@ -308,6 +295,10 @@ void ManagerApp::choose_game(const fs::path& dir) {
     plugins_.reset();
     crash_selected_.clear();
     crash_summaries_.clear();
+    // The update card's Done and facts are the old folder's.
+    update_done_from_.clear();
+    update_facts_.reset();
+    update_changes_open_ = update_notes_open_ = false;
     crash_text_.clear();
     // A catalog download asked for in the folder before ends unused: its zip is
     // not offered for this one (downloaded() needs download_).
@@ -340,7 +331,8 @@ void ManagerApp::choose_game(const fs::path& dir) {
 }
 
 void ManagerApp::refresh() {
-    if (game_.empty() || !package_) return;
+    // During an update the folder is half written; poll_update reads it again at its end.
+    if (game_.empty() || !package_ || update_run_) return;
     if (pending_.valid()) pending_.wait();
     const std::string build = screenshot_ ? screenshot_->build : std::string();
     pending_ = std::async(std::launch::async, [game = game_, package = &*package_, exe = exe_, build] {
@@ -410,6 +402,7 @@ void ManagerApp::poll() {
     if (elevated_pending_.valid() && elevated_pending_.wait_for(0s) == std::future_status::ready) {
         elevated(elevated_pending_.get());
     }
+    poll_update();
     const auto now = steady_clock::now();
     // The screenshot mode draws the folder alone: another game running on this machine would change the
     // picture and show its private path.
@@ -477,7 +470,7 @@ void ManagerApp::list_step() {
         for (const ListApproved& a : run.failed) log_to_folder(ANVIL_LOG_WARNING, list_approval_line(a));
         if (!run.approved.empty() || !run.failed.empty()) refresh();
     }
-    if (!list_due_ || list_requests_.busy() || list_approving_.valid() || elevated_pending_.valid()) return;
+    if (!list_due_ || list_requests_.busy() || list_approving_.valid() || elevated_pending_.valid() || update_run_) return;
     // The folder read, its processes checked: the Manager approves only while the game of the folder
     // does not run and no benchmark series is on (ADR 0013 point 6).
     const bool checked = running_checked_ != steady_clock::time_point{};
@@ -520,7 +513,7 @@ void ManagerApp::holds_step() {
     // The folder read and its processes checked: written only while the game of the folder does not run and
     // no benchmark series or elevated step is on (ADR 0013 point 6); a later snapshot tries again.
     const bool checked = running_checked_ != steady_clock::time_point{};
-    if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid() || list_approving_.valid()) return;
+    if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid() || list_approving_.valid() || update_run_) return;
     holds_generation_ = snapshot_generation_;
     // An Anvil before 1.29 refuses a trust.toml with [[held]], and with it every plugin from a mod; it holds
     // nothing either. A later snapshot, after Anvil is updated, writes the holds.
@@ -617,6 +610,7 @@ FolderActivity ManagerApp::folder_activity(bool needs_anvil) const {
     a.series = benchmark_.busy();
     a.game_running = running_;
     a.elevating = elevated_pending_.valid();
+    a.updating = update_run_.has_value();
     // A list approval writes trust.toml from its own thread: no other write meanwhile.
     a.reading = pending_.valid() || list_approving_.valid();
     a.anvil_read = !needs_anvil || (snapshot_ && snapshot_->report);
@@ -640,7 +634,12 @@ bool ManagerApp::anvil_installed() const {
 void ManagerApp::show_work() {
     // The window's title and its taskbar button show the running work (Forge 2, §6.1).
     if (screenshot_) return;
-    if (const std::optional<double> series = benchmark_.series_progress()) {
+    if (update_run_) {
+        const UpdateCounts counts = update_counts();
+        ui::set_window_work(window_, tr("Updating Anvil"));
+        ui::set_taskbar_progress(window_, ui::TaskbarState::Normal,
+                                 counts.steps == 0 ? 0.0 : static_cast<double>(counts.done) / static_cast<double>(counts.steps));
+    } else if (const std::optional<double> series = benchmark_.series_progress()) {
         ui::set_window_work(window_, tr("Benchmark series running"));
         ui::set_taskbar_progress(window_, ui::TaskbarState::Normal, *series);
     } else {
@@ -830,13 +829,20 @@ void ManagerApp::draw_sidebar(bool rail) {
 
     // Play EU4: the window's main action, on top of everything else.
     const bool no_game = snapshot_ && !snapshot_->folder.error.empty();  // nothing here to start
+    // It yields to the update card (Forge 2 §6.2): plain while an update is offered or runs, and
+    // off while it runs.
+    const UpdateView update = update_view();
+    const bool yields = update.state == UpdateState::Ready || update.state == UpdateState::Blocked ||
+                        update.state == UpdateState::Running;
     ImGui::SetCursorPosX(pad);
-    ImGui::BeginDisabled(running_ || no_game || benchmark_.busy() || !steam_elsewhere_.empty());
+    ImGui::BeginDisabled(running_ || no_game || benchmark_.busy() || !steam_elsewhere_.empty() ||
+                         update.state == UpdateState::Running);
     const fs::path gog_start = gog_ ? gog_program(game_) : fs::path();
     const char* play_word = running_ ? tr("EU4 is running") : tr("Play EU4");
     const std::string play = rail ? std::string("###play") : std::string(play_word) + "###play";
     const float play_width = ImGui::GetContentRegionAvail().x - pad;
-    if (primary_button(play.c_str(), ImVec2(play_width, ImGui::GetFrameHeight() + style.FramePadding.y))) {
+    const ImVec2 play_size(play_width, ImGui::GetFrameHeight() + style.FramePadding.y);
+    if (yields ? ImGui::Button(play.c_str(), play_size) : primary_button(play.c_str(), play_size)) {
         const bool started = launch_game(gog_start);
         launcher_opened_ = started && gog_;
         if (!started && gog_) {
@@ -848,7 +854,7 @@ void ManagerApp::draw_sidebar(bool rail) {
     if (rail) {
         const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
         draw_play_glyph(ImGui::GetWindowDrawList(), ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f),
-                        ImGui::GetTextLineHeight() * 0.62f, ImGui::GetColorU32(kOnEmber));
+                        ImGui::GetTextLineHeight() * 0.62f, ImGui::GetColorU32(yields ? kText : kOnEmber));
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -888,12 +894,15 @@ void ManagerApp::draw_sidebar(bool rail) {
 
     // The pages in three groups parted by a gap: what a player uses, the tools, About.
     // While a benchmark series runs, every page but Benchmark is locked.
+    // While an Anvil update runs, every page but Overview, where its card is (no series starts meanwhile).
     const bool locked = benchmark_.busy();
+    const bool updating = update.state == UpdateState::Running;
     if (locked) page_ = "Benchmark";
+    if (updating) page_ = "Overview";
     const size_t updates = snapshot_ ? catalog_updates_here().size() : 0;
     const size_t crashed = snapshot_ && snapshot_->last_start_crashed ? 1 : 0;
     const auto entry = [&](NavEntry e) {
-        ImGui::BeginDisabled(locked && std::string_view(e.id) != "Benchmark");
+        ImGui::BeginDisabled((locked && std::string_view(e.id) != "Benchmark") || (updating && std::string_view(e.id) != "Overview"));
         if (nav_item(e, page_ == e.id, rail)) page_ = e.id;
         ImGui::EndDisabled();
     };
@@ -909,7 +918,9 @@ void ManagerApp::draw_sidebar(bool rail) {
         }
     };
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, std::round(2 * px)));
-    entry({N_("Overview"), NavIcon::Overview});
+    // An Anvil update this Manager offers counts on Overview, where its card is.
+    entry({N_("Overview"), NavIcon::Overview, update.offered() ? size_t{1} : size_t{0}, false,
+           update.offered() ? trf("Anvil {0} is ready to install", {update.to}) : std::string()});
     // What waits for the player rides on the entry (ui-guidelines §5): plugins
     // to approve, and updates in the catalog (ADR 0006).
     entry({N_("Plugins"), NavIcon::Plugins, look.total(), true,
@@ -932,9 +943,11 @@ void ManagerApp::draw_sidebar(bool rail) {
     const std::string build = snapshot_ && snapshot_->folder.error.empty() ? snapshot_->folder.build : std::string();
     const std::string game = "EU4" + (build.empty() ? std::string() : " " + build_version(build)) + ", " + (gog_ ? "GOG" : "Steam");
     const Installation* inst = snapshot_ && snapshot_->installation ? &*snapshot_->installation : nullptr;
-    const std::string anvil_words = inst != nullptr && inst->dll == Installation::Dll::Anvil ? "Anvil " + inst->dll_version
-                              : inst != nullptr                                    ? std::string(tr("Anvil is not installed"))
-                                                                                   : std::string();
+    const std::string anvil_words = inst != nullptr && inst->dll == Installation::Dll::Anvil
+                                        ? "Anvil " + (update.offered() ? update.from : update.state == UpdateState::Done ? update.to : inst->dll_version) +
+                                              (update.offered() ? std::string(" · ") + tr("update ready") : std::string())
+                                    : inst != nullptr ? std::string(tr("Anvil is not installed"))
+                                                      : std::string();
     ::anvil::ui::begin_meta();
     const float lines = ImGui::GetTextLineHeightWithSpacing() * (anvil_words.empty() ? 1.0f : 2.0f);
     const float bottom = ImGui::GetWindowHeight() - style.WindowPadding.y - lines - std::round(4 * px);
@@ -1107,7 +1120,12 @@ void ManagerApp::draw_overview_tab() {
     // Manager's copy) is one more thing to look at: its banner follows the headline.
     const bool nothing = inst.intact() && inst.dll_version == version && inst.manager_current;
     const bool unchecked = installed && report && !report->cannot_check.empty();
-    const size_t to_look = look.total() + (installed && !nothing ? 1 : 0);
+    // The update card's state; its versions are the ones the page names (the screenshot mode makes them up).
+    const UpdateView update = update_view();
+    const std::string installed_version = update.state == UpdateState::None ? inst.dll_version
+                                          : update.state == UpdateState::Done ? update.to
+                                                                              : update.from;
+    const size_t to_look = look.total() + ((installed && !nothing) || update.offered() ? 1 : 0);
     Tone tone = Tone::Good;
     std::string headline;
     if (running_) {
@@ -1129,7 +1147,7 @@ void ManagerApp::draw_overview_tab() {
         unchecked   ? report->cannot_check
         : installed ? trn("Anvil {1} is installed for {2}. {0} plugin loads at the next start.|"
                           "Anvil {1} is installed for {2}. {0} plugins load at the next start.",
-                          static_cast<long long>(loads), {inst.dll_version, game_words})
+                          static_cast<long long>(loads), {installed_version, game_words})
                     : trf("{0} starts as usual (vanilla). Install Anvil to load plugins.", {game_words});
     {
         ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -1151,9 +1169,13 @@ void ManagerApp::draw_overview_tab() {
         ImGui::Spacing();
     }
 
-    // 2. Installing, repairing or replacing, while there is something to do; the
-    // update card of §6.4 takes this place in the next step.
-    if (!nothing) draw_install_state();
+    // 2. The update card while the folder has an Anvil of another version (after Not now, a row
+    // of Needs a look); else installing, repairing or replacing, while there is something to do.
+    if (update.state != UpdateState::None && update.state != UpdateState::Later) {
+        draw_update_card(update);
+    } else if (update.state == UpdateState::None && !nothing) {
+        draw_install_state();
+    }
 
     if (!settings_.asked_releases) {
         begin_banner("ask-releases", Tone::Info);
@@ -1240,12 +1262,18 @@ void ManagerApp::draw_overview_tab() {
         ImGui::Spacing();
     }
 
-    // 4. Needs a look: one row per plugin, with what it means and what still happens.
-    if (model != nullptr) {
-        const std::vector<mui::LookItem> items = mui::needs_look(*model);
-        if (!items.empty()) {
+    // 4. Needs a look: the update put aside with Not now first, then one row per plugin, with
+    // what it means and what still happens.
+    {
+        const std::vector<mui::LookItem> items = model != nullptr ? mui::needs_look(*model) : std::vector<mui::LookItem>{};
+        const bool later = update.state == UpdateState::Later;
+        if (!items.empty() || later) {
             ::anvil::ui::section(tr("Needs a look"));
             begin_card("looks");
+            if (later && row("update", Tone::Info, trf("Anvil {0} is ready to install", {update.to}),
+                             trf("This Manager carries it. The game still starts with {0}.", {update.from}), tr("Update..."), true)) {
+                update_not_now(false);
+            }
             for (const mui::LookItem& item : items) {
                 const mui::PluginSnap& p = model->plugins[item.index];
                 const std::string name = p.name + " " + item.version;
@@ -1391,7 +1419,7 @@ void ManagerApp::draw_overview_tab() {
             glyph_item(anvil::ui::Glyph::Attention);  // a build Anvil does not know: the banner above says more
         }
         ImGui::SameLine();
-        ImGui::BeginDisabled(running_ || benchmark_.busy());
+        ImGui::BeginDisabled(running_ || benchmark_.busy() || update_run_.has_value());
         if (ImGui::SmallButton(tr("Change..."))) {
             if (const auto dir = pick_folder(window_, game_)) choose_game(*dir);
         }

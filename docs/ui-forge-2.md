@@ -127,9 +127,8 @@ focus ring is a 2 px ember outline, 2 px away from the control.
 
 ### 6.1 The window and its title bar
 
-Built in step 2 (§10): [ui-design-system.md](ui-design-system.md), "Shell". The install's title
-("Updating Anvil - Anvil Manager") and taskbar progress come with the update card (step 4),
-which calls `set_window_work` and `set_taskbar_progress`. The CI screenshots are taken
+Built in steps 2 and 4 (§10): [ui-design-system.md](ui-design-system.md), "Shell" and "Update
+card". The CI screenshots are taken
 without a caption (`WS_POPUP`), so the title bar needs a screenshot from a real window.
 
 ### 6.2 The shell and 6.3 Overview
@@ -137,30 +136,15 @@ without a caption (`WS_POPUP`), so the title bar needs a screenshot from a real 
 Built in step 3: [ui-design-system.md](ui-design-system.md), "Shell", has the sidebar, the
 page's padding and Overview. What is left for later steps:
 
-- Play EU4 is plain while the update card is ready, blocked or running, the foot says
-  "Anvil 1.28.0 · update ready" and Overview carries a counter while an update is ready
-  (step 4, with the card of §6.4).
 - Below 45 font sizes the Plugins page shows one pane, the list or the detail, with
   "‹ All plugins", and a page's padding is 16 px in the single pane (step 5).
-- After "Not now" the update is the first row of "Needs a look" (step 4).
 
 ### 6.4 The Anvil update
 
-Boards `ManagerUpdate`, `ManagerUpdateRun`, `ManagerUpdateDone`, `ManagerUpdateBlocked`,
-`ManagerUpdateNewer`. The card stands under the headline when the Anvil in the game folder
-differs from the one this Manager carries.
-
-| State | The card shows |
-|---|---|
-| Ready | An ember edge. "Update Anvil to 1.29.0", "The game folder has Anvil 1.28.0. This Manager carries 1.29.0.", a tag "1.28.0 → 1.29.0". Two columns: "New in 1.29.0" (three points and "All changes") and "What the update does" ("Replaces version.dll, the 8 plugins that come with Anvil and the Manager in the game folder.", "Keeps your 5 plugins, their settings, your approvals and anvil.toml.", "All 5 of your plugins say they work with Anvil 1.29.0."). The solid "Update to 1.29.0", a quiet "Not now", the hint "Takes a few seconds. Until then the game starts with Anvil 1.28.0.", and "Show the file changes", which opens the list of writes as mono text |
-| Blocked | The same, with the button disabled, a warning line "EU4 is running from this folder. Close the game, then update." and the hint "The running game keeps Anvil 1.28.0 until you close it." |
-| Running | A plain edge. "Updating Anvil to 1.29.0", the folder, the progress bar, the steps ("The game is not running", "version.dll", "Plugins that come with Anvil: 5 of 8", "Anvil Manager in the game folder", "Check of the installed files") and "Don't close this window. The Manager's button on the taskbar shows the progress too." The window title and the taskbar button follow (§6.1) |
-| Done | "Anvil 1.29.0 is installed", "The game starts with it from now on.", a tag "updated just now", then what stayed ("Your 5 plugins, their settings and your approvals are as they were."), what is new ("New here: the team's list. Siege Overview 2.1.0 is on it.", or "None of your plugins from mods is on it yet.") and "Nothing changes in the game until you play." Buttons: the tonal "See the team's list", "What's new in 1.29.0", "Close". Play EU4 is solid again. Started from the Downloads folder, the card adds that the copy in the game folder is current and the download can be deleted |
-| Newer in the game folder | A warning edge. "The game folder has a newer Anvil", "Anvil 1.30.0 is installed. This Manager carries 1.29.0.", a tag "1.30.0 installed", "Installing from this Manager would go back to 1.29.0." and "Use the Manager of 1.30.0 instead: its copy is in the game folder, and the Start menu opens that one." Buttons: the tonal "Open the Manager in the game folder" and, quiet and in the bad colour, "Go back to 1.29.0...", which confirms. Play EU4 stays solid |
-| After "Not now" | No card. The first row of "Needs a look" is "Anvil 1.29.0 is ready to install", "This Manager carries it. The game still starts with 1.28.0.", with the button "Update...". Play EU4 is solid and the player keeps playing on 1.28 |
-
-The dialog with the tree of file changes is no longer the way in: the list of writes is behind
-"Show the file changes" on the card. Repair and Uninstall keep their dialogs.
+Built in step 4: [ui-design-system.md](ui-design-system.md), "Update card". Left for later: in
+Done, what is new with the team's list ("New here: the team's list. Siege Overview 2.1.0 is on
+it.") and "See the team's list", and the line that a Manager started from the Downloads folder
+can be deleted.
 
 ### 6.5 Plugins: the list and a plugin's detail
 
@@ -362,8 +346,6 @@ To add to the table of ui-guidelines §1 when each is built.
 | Word | Means | Not |
 |---|---|---|
 | Overview | the Manager's first page | Anvil, Home, Dashboard |
-| update (of Anvil) | a Manager installing the Anvil it carries over an older one | upgrade, reinstall |
-| Not now | puts an offer aside; it stays reachable | Later, Skip, Dismiss |
 | changed by you | a switch or a value the player set against the active profile | modified, custom, overridden |
 | on by Default, on by M&T 3.0 | a module the named profile turned on over the plugin's own default | enabled by profile |
 | prototype | a module or a setting its author marks as not proven yet | experimental, beta |
@@ -373,16 +355,8 @@ To add to the table of ui-guidelines §1 when each is built.
 
 ## 8. What needs more than drawing
 
-**The update card.**
-
-- The install runs on the UI thread today (`run_plan` calls `apply_plan`), with no progress and
-  a "Done" message. The card needs it on a worker thread that reports its steps.
-- "All 4 of your plugins say they work with Anvil 1.29.0." needs the plugins' `anvil`
-  requirement compared with the carried version before the install. A plugin that does not fit
-  is named in the card's warning line.
-- "New in 1.29.0" needs three points per release inside the Manager, as translatable strings.
-- "Not now" needs a place that remembers it for that version, and the row in "Needs a look".
-- The line about the Downloads folder needs the Manager to know where it was started from.
+**The update card.** Built in step 4, but for the line about the Downloads folder, which needs
+the Manager to know where it was started from.
 
 **The window.** `SetWindowTextW` for the title, `WM_NCACTIVATE` for the two colours,
 `ITaskbarList3` for the progress. None exists today.
@@ -473,15 +447,15 @@ steps ship in one release, as Forge did in 1.23.0, is the maintainer's call when
 
 Steps 2, 3 and 5 need only step 1. Step 4 needs 2 and 3. Step 7 needs 6.
 
-**Built:** steps 1 (#839), 2 (#840) and 3 (#841). The overlay's 19 px text of step 1 still waits
-for its look in the game.
+**Built:** steps 1 (#839), 2 (#840), 3 (#841) and 4 (#842). The overlay's 19 px text of step 1
+still waits for its look in the game.
 
 **What the update UI (ADR 0026, U3) still waits for.** Forge 2 comes first for U3 (ADR 0026,
-"Order"), and steps 1 to 3 are in. U3 now needs:
+"Order"), and steps 1 to 4 are in: the Manager's card updates from the Anvil it carries. U3
+now needs:
 
-- **Step 4, the update card**, in full: the card under Overview's headline with its states, the
-  worker thread and its steps, the requirement check, "New in" and "Not now". It takes the place
-  where Overview draws the install banner today.
+- **The card on the pin**: today it offers the Anvil the Manager carries; U3 makes it offer the
+  pinned release that `anvil_update` stages, and its "Not now" and steps follow that.
 - **The notices part of step 8**: up to three stacked notices with a bar for the time left, and
   the in-game "update ready" notice with Update now. The rest of step 8 (the panel's size, the
   footer, the Notices tab, the badge) can follow U3. Step 8 also makes the release check's notice

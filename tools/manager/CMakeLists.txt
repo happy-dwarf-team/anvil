@@ -105,6 +105,7 @@ add_executable(anvil_manager WIN32
     app/manager_app.cpp
     app/plugins_tab.cpp
     app/sidebar.cpp
+    app/update_card.cpp
     app/window_chrome.cpp
     # The Plugins tab both apps draw; each compiles it with its own Dear ImGui.
     ${PROJECT_SOURCE_DIR}/src/ui/plugins_view.cpp

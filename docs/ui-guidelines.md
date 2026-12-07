@@ -43,6 +43,8 @@ order: what does this do to my game, is it on now, and when does my change take 
   | kept | a choice that stays while what it belongs to is off | saved, remembered |
   | skipped / failed | did not load: a check refused it / it crashed or returned an error | broken |
   | waits for you | a plugin or an update that waits for the player's approval (list entries) | pending, waits for approval |
+  | update (of Anvil) | a Manager installing the Anvil it carries over an older one | upgrade, reinstall |
+  | Not now | puts an offer aside; it stays reachable | Later, Skip, Dismiss |
   | the team's list | the plugin versions the Anvil team lists by folder hash ([ADR 0016](adr/0016-team-reviewed-plugin-list.md)) | whitelist, verified list, trusted list |
   | on the Anvil team's list | a listed version that is not withdrawn | verified, trusted, safe |
   | approved by the team's list | a list approval, made for the player who turned the switch on | approved from the team's list, auto-approved |

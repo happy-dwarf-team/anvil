@@ -2272,6 +2272,9 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         a.reading = true;
         CHECK(write_block(a) == WriteBlock::Reading);
         CHECK(contains(write_block_reason(WriteBlock::Reading), "still reading"));  // not "Install Anvil first"
+        a.updating = true;  // the update card's worker writes the folder
+        CHECK(write_block(a) == WriteBlock::Updating);
+        CHECK(contains(write_block_reason(WriteBlock::Updating), "being updated"));
         a.elevating = true;
         CHECK(write_block(a) == WriteBlock::Elevating);
         a.game_running = true;

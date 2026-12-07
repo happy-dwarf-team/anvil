@@ -980,3 +980,45 @@ status = "checked"
 "{0}: {2} (now {1})" = { text = "{0}: {2} (teraz {1})", status = "draft" }
 "{0}; the approved {1} is gone (no approved copy)" = "{0}; zatwierdzonej wersji {1} już nie ma (brak zatwierdzonej kopii)"
 "{1} is on the Anvil team's list. Let Anvil approve listed versions for you, now and later?|{1} are on the Anvil team's list. Let Anvil approve listed versions for you, now and later?" = { text = "{1} jest na liście zespołu Anvila. Pozwolić Anvilowi zatwierdzać za ciebie wersje z listy, teraz i później?|{1} są na liście zespołu Anvila. Pozwolić Anvilowi zatwierdzać za ciebie wersje z listy, teraz i później?|{1} są na liście zespołu Anvila. Pozwolić Anvilowi zatwierdzać za ciebie wersje z listy, teraz i później?", status = "draft" }
+"This release has no notes for players." = { text = "To wydanie nie ma opisu dla graczy.", status = "draft" }
+"What the update does" = { text = "Co robi aktualizacja", status = "draft" }
+"New in {0}" = { text = "Nowości w {0}", status = "draft" }
+"Update Anvil to {0}" = { text = "Zaktualizuj Anvila do {0}", status = "draft" }
+"The game folder has Anvil {0}. This Manager carries {1}." = { text = "W folderze gry jest Anvil {0}. Ten Manager zawiera {1}.", status = "draft" }
+"Replaces version.dll, the Manager in the game folder and the {0} plugin that comes with Anvil.|Replaces version.dll, the Manager in the game folder and the {0} plugins that come with Anvil." = { text = "Zastępuje version.dll, Managera w folderze gry i {0} wtyczkę dołączoną do Anvila.|Zastępuje version.dll, Managera w folderze gry i {0} wtyczki dołączone do Anvila.|Zastępuje version.dll, Managera w folderze gry i {0} wtyczek dołączonych do Anvila.", status = "draft" }
+"Keeps your settings, your approvals and anvil.toml." = { text = "Zachowuje twoje ustawienia, zatwierdzenia i anvil.toml.", status = "draft" }
+"Keeps your {0} plugin, its settings, your approvals and anvil.toml.|Keeps your {0} plugins, their settings, your approvals and anvil.toml." = { text = "Zachowuje twoją wtyczkę ({0}), jej ustawienia, twoje zatwierdzenia i anvil.toml.|Zachowuje twoje wtyczki ({0}), ich ustawienia, twoje zatwierdzenia i anvil.toml.|Zachowuje twoje wtyczki ({0}), ich ustawienia, twoje zatwierdzenia i anvil.toml.", status = "draft" }
+"Your {0} plugin says it works with Anvil {1}.|All {0} of your plugins say they work with Anvil {1}." = { text = "Twoja wtyczka ({0}) deklaruje, że działa z Anvilem {1}.|Wszystkie {0} twoje wtyczki deklarują, że działają z Anvilem {1}.|Wszystkich {0} twoich wtyczek deklaruje, że działa z Anvilem {1}.", status = "draft" }
+"{0} of your plugins doesn't say it works with Anvil {1}: {2}. It may not load after the update.|{0} of your plugins don't say they work with Anvil {1}: {2}. They may not load after the update." = { text = "{0} z twoich wtyczek nie deklaruje, że działa z Anvilem {1}: {2}. Po aktualizacji może się nie wczytać.|{0} z twoich wtyczek nie deklarują, że działają z Anvilem {1}: {2}. Po aktualizacji mogą się nie wczytać.|{0} z twoich wtyczek nie deklaruje, że działa z Anvilem {1}: {2}. Po aktualizacji mogą się nie wczytać.", status = "draft" }
+"EU4 is running from this folder. Close the game, then update." = { text = "EU4 działa z tego folderu. Zamknij grę, a potem zaktualizuj.", status = "draft" }
+"Update to {0}" = { text = "Zaktualizuj do {0}", status = "draft" }
+"The running game keeps Anvil {0} until you close it." = { text = "Uruchomiona gra używa Anvila {0}, dopóki jej nie zamkniesz.", status = "draft" }
+"Takes a few seconds. Until then the game starts with Anvil {0}." = { text = "Trwa kilka sekund. Do tego czasu gra uruchamia się z Anvilem {0}.", status = "draft" }
+"Hide the file changes" = { text = "Ukryj zmiany w plikach", status = "draft" }
+"Show the file changes" = { text = "Pokaż zmiany w plikach", status = "draft" }
+"Updating Anvil to {0}" = { text = "Aktualizacja Anvila do {0}", status = "draft" }
+"The game is not running" = { text = "Gra nie jest uruchomiona", status = "draft" }
+"Anvil's other files: {0} of {1}" = { text = "Pozostałe pliki Anvila: {0} z {1}", status = "draft" }
+"Plugins that come with Anvil: {0} of {1}" = { text = "Wtyczki dołączone do Anvila: {0} z {1}", status = "draft" }
+"Anvil Manager in the game folder" = { text = "Anvil Manager w folderze gry", status = "draft" }
+"Check of the installed files" = { text = "Sprawdzenie zainstalowanych plików", status = "draft" }
+"Don't close this window. The Manager's button on the taskbar shows the progress too." = { text = "Nie zamykaj tego okna. Przycisk Managera na pasku zadań też pokazuje postęp.", status = "draft" }
+"updated just now" = { text = "zaktualizowano przed chwilą", status = "draft" }
+"The game starts with it from now on." = { text = "Od teraz gra uruchamia się z nim.", status = "draft" }
+"Your {0} plugin, its settings and your approvals are as they were.|Your {0} plugins, their settings and your approvals are as they were." = { text = "Twoja wtyczka ({0}), jej ustawienia i twoje zatwierdzenia są takie, jak były.|Twoje wtyczki ({0}), ich ustawienia i twoje zatwierdzenia są takie, jak były.|Twoje wtyczki ({0}), ich ustawienia i twoje zatwierdzenia są takie, jak były.", status = "draft" }
+"Nothing changes in the game until you play." = { text = "Nic w grze się nie zmienia, dopóki nie zagrasz.", status = "draft" }
+"What's new in {0}" = { text = "Co nowego w {0}", status = "draft" }
+"The game folder has a newer Anvil" = { text = "W folderze gry jest nowszy Anvil", status = "draft" }
+"{0} installed" = { text = "zainstalowany {0}", status = "draft" }
+"Anvil {0} is installed. This Manager carries {1}." = { text = "Zainstalowany jest Anvil {0}. Ten Manager zawiera {1}.", status = "draft" }
+"Installing from this Manager would go back to {0}." = { text = "Instalacja z tego Managera cofnęłaby do {0}.", status = "draft" }
+"Use the Manager of {0} instead: its copy is in the game folder, and the Start menu opens that one." = { text = "Użyj zamiast tego Managera {0}: jego kopia jest w folderze gry i to ją otwiera menu Start.", status = "draft" }
+"Open the Manager in the game folder" = { text = "Otwórz Managera z folderu gry", status = "draft" }
+"Go back to {0}..." = { text = "Wróć do {0}...", status = "draft" }
+"After the update some files still differ from this Manager's package. Repair... writes them again." = { text = "Po aktualizacji niektóre pliki nadal różnią się od paczki tego Managera. Napraw... zapisze je ponownie.", status = "draft" }
+"The Manager did not start" = { text = "Manager się nie uruchomił", status = "draft" }
+"Updating Anvil" = { text = "Aktualizacja Anvila", status = "draft" }
+"Anvil {0} is ready to install" = { text = "Anvil {0} jest gotowy do instalacji", status = "draft" }
+"update ready" = { text = "aktualizacja gotowa", status = "draft" }
+"This Manager carries it. The game still starts with {0}." = { text = "Zawiera go ten Manager. Gra nadal uruchamia się z {0}.", status = "draft" }
+"Anvil is being updated in this folder. Try again when it is done." = { text = "Anvil jest właśnie aktualizowany w tym folderze. Spróbuj ponownie, gdy skończy.", status = "draft" }

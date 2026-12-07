@@ -258,10 +258,12 @@ Decided on 2026-11-14 as variant B1 of the throwaway page
   while the game runs), under it one state line at the meta size with its tone's glyph
   ("Nothing waits for you", "4 plugins need a look"). Then three groups of entries parted
   by a gap and no heading: Overview, Plugins, Catalog; Crashes, Benchmark, Log; About. An
-  entry carries a counter when something in it waits: Plugins the plugins that need a look,
-  Catalog its updates, Crashes 1 when the last start crashed. The foot names the game and
-  the installed Anvil in `text_dim` ("EU4 1.37.5, Steam", the folder in its tooltip, and
-  "Anvil 1.28.0"); the game's "Change..." is on Overview. Each entry has a line icon drawn
+  entry carries a counter when something in it waits: Overview 1 while it offers an Anvil
+  update, Plugins the plugins that need a look, Catalog its updates, Crashes 1 when the last
+  start crashed. The foot names the game and the installed Anvil in `text_dim` ("EU4 1.37.5,
+  Steam", the folder in its tooltip, and "Anvil 1.28.0", or "Anvil 1.28.0 · update ready"
+  while an update is offered); the game's "Change..." is on Overview. Play EU4 yields to the
+  update card: plain while the card offers the update or runs it, and off while it runs. Each entry has a line icon drawn
   with `ImDrawList` (no font needs it, as with the status glyphs).
 - **A rail when narrow.** Below 53 font sizes of width (about 900 px at 100 %) the sidebar
   folds to 3.3 font sizes: the icons alone with their names in tooltips, a play triangle
@@ -279,12 +281,16 @@ Decided on 2026-11-14 as variant B1 of the throwaway page
      is installed for EU4 1.37.5 (Steam). 12 plugins load at the next start.", or why the
      plugins cannot be checked). An installation that differs from this Manager's package
      counts as one thing to look at, so "Ready to play" never stands over its banner.
-  2. While this Manager's Anvil is not installed complete, the banner that installs,
-     repairs or replaces it, with its solid button; then the release check's question while
-     it is unanswered.
+  2. While the game folder has an Anvil of another version, the update card ("Update card",
+     below). Else, while this Manager's Anvil is not installed complete, the banner that
+     installs, repairs or replaces it, with its solid button. Then the release check's
+     question while it is unanswered.
   3. Three counts in `panel` tiles: the plugins that load, those that change the game, those
      that need a look.
-  4. **Needs a look:** a card with one row per plugin of the strip (`needs_look`): the tone's
+  4. **Needs a look:** a card whose first row is the Anvil update the player put aside with
+     "Not now" ("Anvil 1.29.0 is ready to install", "This Manager carries it. The game still
+     starts with 1.28.0.", a tonal "Update..." that brings the card back), then one row per
+     plugin of the strip (`needs_look`): the tone's
      square, a semibold title ("Trade Fix 1.3.0 was withdrawn"), a weak line that says what
      it means and what still happens, and a tonal "Review" that opens the plugin on Plugins.
   5. **Since last time:** the last start's crash ("Open the report"), a plugin update in the
@@ -301,6 +307,32 @@ Decided on 2026-11-14 as variant B1 of the throwaway page
      in `bad`, "Uninstall...".
 - **Before the shell**, while no game folder is chosen or it cannot be read, the page fills
   the window with "Anvil Manager" and its version as its title.
+
+## Update card
+
+The Anvil update (Forge 2, step 4; `tools/manager/app/update_card.cpp`). The card stands under
+Overview's headline while the game folder has an Anvil of another version than this Manager
+carries. It replaces the install banner and its dialog for that case: the plan's writes are
+behind "Show the file changes" on the card, and Repair and Uninstall keep their dialogs.
+
+| State | The card shows |
+|---|---|
+| Ready | A `panel` card with an ember edge. "Update Anvil to 1.29.0", the tag "1.28.0 → 1.29.0" at the right, "The game folder has Anvil 1.28.0. This Manager carries 1.29.0.". Two columns, one under the other in a narrow window: "New in 1.29.0" (the first three lines for players of the releases after 1.28.0, from the package's `whats-new.json` in the player's language, and "All changes", which opens the release page) and "What the update does" ("Replaces version.dll, the Manager in the game folder and the 8 plugins that come with Anvil.", "Keeps your 5 plugins, their settings, your approvals and anvil.toml.", and "All 5 of your plugins say they work with Anvil 1.29.0." or, in `warn`, the ones whose `anvil` range leaves 1.29.0 out). The solid "Update to 1.29.0", a ghost "Not now", the hint "Takes a few seconds. Until then the game starts with Anvil 1.28.0." and "Show the file changes", the plan's writes in mono |
+| Blocked | The same while EU4 runs from the folder: the button off, the warning row "EU4 is running from this folder. Close the game, then update." and the hint "The running game keeps Anvil 1.28.0 until you close it." |
+| Running | A plain card: "Updating Anvil to 1.29.0", the folder, a 6 px progress bar and the steps in the order they run, each with its glyph: "The game is not running", "Anvil's other files: 3 of 3", "Plugins that come with Anvil: 5 of 8", "Anvil Manager in the game folder", "version.dll" (written last, so an update stopped on its way leaves the game on the Anvil it had), "Check of the installed files". Under them "Don't close this window. The Manager's button on the taskbar shows the progress too.". The window's title reads "Updating Anvil - Anvil Manager" and the taskbar button shows the progress |
+| Done | A `good` banner: "Anvil 1.29.0 is installed" with the tag "updated just now", "The game starts with it from now on.", "Your 5 plugins, their settings and your approvals are as they were.", "Nothing changes in the game until you play.", the tonal "What's new in 1.29.0", which unfolds every line since 1.28.0, and "Close" |
+| Newer | A `warn` banner: "The game folder has a newer Anvil", the tag "1.30.0 installed", "Anvil 1.30.0 is installed. This Manager carries 1.29.0.", "Installing from this Manager would go back to 1.29.0." and, when the game folder has another Manager, "Use the Manager of 1.30.0 instead: its copy is in the game folder, and the Start menu opens that one." with the tonal "Open the Manager in the game folder" (this Manager closes). "Go back to 1.29.0...", quiet in `bad`, opens the install dialog, which confirms |
+| After Not now | No card. The first row of Needs a look offers it again; the Manager remembers the version in `manager.toml` (`update_not_now`), so a Manager that carries another version offers that one |
+
+The update runs `apply_plan` on a worker, one step of the plan at a time; the pages are read
+only meanwhile (the write gate's "Anvil is being updated in this folder."), every page but Overview
+is locked, the game folder cannot be changed and the window does not close. A step Windows
+refuses ends it with the message and "Retry as administrator", as the install does. After
+the last step the worker reads the folder again; files that still differ from the package end
+it with a message that names Repair.
+
+Not built yet: the line about the team's list and "See the team's list" in Done, and the line
+that a Manager started from the Downloads folder can be deleted.
 
 ## UX changes that come with it
 
