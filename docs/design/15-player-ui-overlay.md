@@ -25,7 +25,8 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
       language. A staged update takes effect at the next start, where "What's new after an update" (below) tells it;
     - after a rollback (`rolled_back_from` in the status) the notice offers "Try again", `retry_rolled_back`,
       which ends in `staged`. The notice keeps its own record that it was shown: `current.toml` keeps
-      `rolled_back_from` until a newer version is installed (spec §3).
+      `rolled_back_from` until a switch installs a newer version, or until "Try again" names it as `current`
+      again (spec §3).
 
     The overlay's notices, the update card and the question are the next step of U3; until it lands the plugin is
     loaded and idle, since nothing calls `check`.
