@@ -5,6 +5,7 @@
 #include "install.hpp"
 #include "net/release_check.hpp"
 #include "team_list.hpp"
+#include "update/fetch.hpp"
 
 #include <windows.h>
 
@@ -24,8 +25,12 @@ std::optional<Package> load_embedded_package(std::string& error);
 // The Manager's own settings, per Windows user: %LOCALAPPDATA%\Anvil\manager.toml.
 struct ManagerSettings {
     std::filesystem::path game_folder;  // the folder the player chose last
-    bool check_releases = false;        // opt-in (design §15)
-    bool asked_releases = false;        // the player answered the question once
+    // `updates` (ADR 0026 point 15, spec §9): "ask", "off", "notify" or "auto";
+    // "" before the player chose here. The Manager writes the older keys
+    // with it, as their meaning allows, for the Managers and overlays before 1.29.
+    std::string updates;
+    bool check_releases = false;        // the older opt-in (design §15)
+    bool asked_releases = false;        // the player answered the older question once
     // The arm the last start-up benchmark series began with ("with" or
     // "without"; "" before the first): the next one begins with the other.
     std::string benchmark_first_arm;
@@ -62,13 +67,12 @@ bool remove_after_exit(const std::filesystem::path& exe);
 int run_remove_after_exit(const std::filesystem::path& exe, DWORD pid);
 void remove_stale_copies();
 
-// The opt-in release check (anvil_net), sent as AnvilManager/<version>.
-// Runs on a worker thread; nothing is downloaded but this reply.
-using net::Release;
-using net::ReleaseCheck;
-using net::newer_release;
-using net::kReleasesUrl;
-ReleaseCheck fetch_latest_release();
+// The Anvil pin and its files (anvil_update, ADR 0026), fetched as
+// AnvilManager/<version>. With ANVIL_UPDATE_TEST_SOURCE set (a test on a copy
+// of the game, as the anvil-update plugin reads it) that folder answers
+// instead, and update_test_source() names it; never the network then.
+update::Fetch update_fetch();
+std::wstring update_test_source();
 
 // The catalog of this build (resource ANVIL_CATALOG, ADR 0002).
 std::optional<Catalog> load_embedded_catalog(std::string& error);

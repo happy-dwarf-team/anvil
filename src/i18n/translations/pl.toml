@@ -20,7 +20,6 @@ status = "checked"
 "A Workshop update of {0} waits for approval" = "Aktualizacja {0} z Warsztatu czeka na zatwierdzenie"
 "A change of your own makes it Custom; the rest keeps following the profile." = { text = "Twoja własna zmiana przełącza na Własny; reszta nadal podąża za profilem.", status = "draft" }
 "A cold difference needs a cold start in both arms." = "Różnica na zimno wymaga zimnego startu w obu wariantach."
-"A newer Anvil, when the game or Manager starts." = { text = "Nowszy Anvil – przy starcie gry lub Managera.", status = "draft" }
 "A start did not quit by itself and had to be ended; later starts would begin from a changed settings.txt, so the series ended." = "Jedno uruchomienie nie zakończyło się samo i trzeba było je przerwać; kolejne zaczynałyby od zmienionego settings.txt, więc seria się zakończyła."
 "A start did not reach the menu within 10 minutes." = "Jedno uruchomienie nie doszło do menu w ciągu 10 minut."
 "A start-up benchmark series is running: EU4 starts and quits by itself. The other pages are locked until the series ends." = { text = "Trwa seria testu uruchamiania: EU4 uruchamia się i zamyka sam. Pozostałe strony są zablokowane do końca serii.", status = "draft" }
@@ -34,6 +33,14 @@ status = "checked"
 "An enabled mod carries it (see From mods on the Plugins page). A copy installed here would load instead." = { text = "Ma ją włączony mod (zobacz Z modów na stronie Wtyczki). Kopia zainstalowana tutaj załadowałaby się zamiast niej.", status = "draft" }
 "An enabled mod carries it too; the copy in anvil/plugins loads." = "Ma ją też włączony mod; ładuje się kopia z anvil/plugins."
 "An update to {0} waits for your approval; the approved {1} loads." = { text = "Aktualizacja do {0} czeka na twoje zatwierdzenie; ładuje się zatwierdzona wersja {1}.", status = "draft" }
+"Anvil Manager restarted in {0}." = { text = "Anvil Manager uruchomił się ponownie w wersji {0}.", status = "draft" }
+"Anvil Manager stays {0}: {1}" = { text = "Anvil Manager zostaje w wersji {0}: {1}", status = "draft" }
+"Anvil Manager updates too and restarts." = { text = "Anvil Manager też się zaktualizuje i uruchomi ponownie.", status = "draft" }
+"Anvil Manager {0}" = { text = "Anvil Manager {0}", status = "draft" }
+"Anvil Manager {0} installs it as administrator, and restarts." = { text = "Anvil Manager {0} zainstaluje ją jako administrator i uruchomi się ponownie.", status = "draft" }
+"Anvil Manager {0} is out: it carries Anvil {0}." = { text = "Jest już Anvil Manager {0}: zawiera Anvila {0}.", status = "draft" }
+"Anvil Manager {0} was not installed" = { text = "Anvil Manager {0} nie został zainstalowany", status = "draft" }
+"Anvil checks for updates, so the Manager reads this list from the anvil repository when it starts (Updates on Overview turns it off). A plugin's zip is downloaded from its GitHub release only when you click, and installed only if its SHA-256 equals the list's." = { text = "Anvil sprawdza aktualizacje, więc Manager przy starcie czyta tę listę z repozytorium anvil (wyłączysz to w Aktualizacjach na stronie Przegląd). Zip wtyczki jest pobierany z jej wydania na GitHubie dopiero po kliknięciu i instalowany tylko wtedy, gdy jego SHA-256 zgadza się z listą.", status = "draft" }
 "Anvil checks once per start and tells you. It downloads only when you click." = { text = "Anvil sprawdza raz przy uruchomieniu i daje znać. Pobiera dopiero po kliknięciu.", status = "draft" }
 "Anvil downloads and installs updates by itself and tells you. They start at the next game start." = { text = "Anvil sam pobiera i instaluje aktualizacje, i daje znać. Działają od następnego uruchomienia gry.", status = "draft" }
 "Anvil never checks. Nothing goes online for updates." = { text = "Anvil nigdy nie sprawdza. Nic nie łączy się z internetem w sprawie aktualizacji.", status = "draft" }
@@ -67,21 +74,27 @@ status = "checked"
 "Approving from it: off" = { text = "Zatwierdzanie z niej: wyłączone", status = "draft" }
 "Approving from it: on" = { text = "Zatwierdzanie z niej: włączone", status = "draft" }
 "At the next start" = { text = "Przy następnym uruchomieniu", status = "draft" }
+"Automatic" = { text = "Automatycznie", status = "draft" }
+"Automatic needs releases signed by the Anvil team. It comes with a later update." = { text = "Automatyczne wymaga wydań podpisanych przez zespół Anvila. Przyjdzie z późniejszą aktualizacją.", status = "draft" }
 "Can't reach the download" = { text = "Nie można połączyć się z serwerem pobierania", status = "draft" }
 "Cannot check the plugins" = { text = "Nie można sprawdzić wtyczek", status = "draft" }
 "Check every file" = { text = "Sprawdzenie każdego pliku", status = "draft" }
 "Check the download" = { text = "Sprawdzenie pobranego pliku", status = "draft" }
 "Check your connection, then try again." = { text = "Sprawdź połączenie i spróbuj ponownie.", status = "draft" }
+"Checking..." = { text = "Sprawdzanie...", status = "draft" }
 "Close this notice" = { text = "Zamknij to powiadomienie", status = "draft" }
 "Closes in {0} s. It stays in Notices." = { text = "Zamknie się za {0} s. Zostanie w Powiadomieniach.", status = "draft" }
 "Downloading Anvil {0}" = { text = "Pobieranie Anvila {0}", status = "draft" }
+"Downloads {0} MB and checks it." = { text = "Pobiera {0} MB i je sprawdza.", status = "draft" }
 "Finishing. It can't be cancelled now." = { text = "Kończenie. Teraz nie da się już anulować.", status = "draft" }
 "Game" = { text = "Gra", status = "draft" }
 "How should Anvil update?" = { text = "Jak Anvil ma się aktualizować?", status = "draft" }
 "If it stops twice again, Anvil goes back to {0}." = { text = "Jeśli znów dwa razy się zatrzyma, Anvil wróci do {0}.", status = "draft" }
+"If {0} fails to start twice, Anvil goes back to {1}." = { text = "Jeśli {0} dwa razy się nie uruchomi, Anvil wróci do {1}.", status = "draft" }
 "In multiplayer every player needs the same plugins that change the game." = { text = "W grze wieloosobowej każdy gracz potrzebuje tych samych wtyczek, które zmieniają grę.", status = "draft" }
 "In multiplayer, every player needs the same Anvil and plugins." = { text = "W multiplayerze każdy gracz potrzebuje tego samego Anvila i wtyczek.", status = "draft" }
 "Installation" = { text = "Instalacja", status = "draft" }
+"Installs {0} beside {1}. Your plugins, settings and approvals stay." = { text = "Instaluje {0} obok {1}. Twoje wtyczki, ustawienia i zatwierdzenia zostają.", status = "draft" }
 "It asks for administrator rights to finish." = { text = "Do dokończenia poprosi o uprawnienia administratora.", status = "draft" }
 "It differs from the file the Anvil team checked, so Anvil deleted it." = { text = "Różni się od pliku sprawdzonego przez zespół Anvila, więc Anvil go usunął.", status = "draft" }
 "It failed its checks, so nothing was downloaded." = { text = "Nie przeszła sprawdzenia, więc nic nie zostało pobrane.", status = "draft" }
@@ -89,15 +102,19 @@ status = "checked"
 "It isn't on the team's list. It doesn't load until you approve it." = { text = "Nie ma jej na liście zespołu. Nie wczyta się, dopóki jej nie zatwierdzisz.", status = "draft" }
 "It starts with the next game start. This game keeps {0}." = { text = "Zadziała od następnego uruchomienia gry. Ta gra zostaje przy {0}.", status = "draft" }
 "It stays until you close it." = { text = "Zostaje, dopóki go nie zamkniesz.", status = "draft" }
+"Kept to go back to" = { text = "Zachowany do powrotu", status = "draft" }
+"Last check: {0}" = { text = "Ostatnie sprawdzenie: {0}", status = "draft" }
 "Loader" = { text = "Loader", status = "draft" }
 "Needs a look" = { text = "Do sprawdzenia", status = "draft" }
 "Never check" = { text = "Nigdy nie sprawdzaj", status = "draft" }
 "New" = { text = "Nowe", status = "draft" }
 "No notes for this version." = { text = "Brak informacji o tej wersji.", status = "draft" }
 "No notices in this start." = { text = "Brak powiadomień w tym uruchomieniu.", status = "draft" }
+"Not checked since the Manager started." = { text = "Nie sprawdzano od uruchomienia Managera.", status = "draft" }
 "Not chosen yet. Anvil asks at the next start." = { text = "Jeszcze nie wybrano. Anvil zapyta przy następnym uruchomieniu.", status = "draft" }
 "Nothing changed." = { text = "Nic się nie zmieniło.", status = "draft" }
 "Nothing changed. The game starts with Anvil {0}." = { text = "Nic się nie zmieniło. Gra uruchamia się z Anvilem {0}.", status = "draft" }
+"Nothing changes until you click." = { text = "Nic się nie zmieni, dopóki nie klikniesz.", status = "draft" }
 "Nothing new since the last start." = { text = "Nic nowego od ostatniego uruchomienia.", status = "draft" }
 "Nothing waits for you" = { text = "Nic na ciebie nie czeka", status = "draft" }
 "Notices" = { text = "Powiadomienia", status = "draft" }
@@ -115,6 +132,7 @@ status = "checked"
 "Step {0} of {1}" = { text = "Krok {0} z {1}", status = "draft" }
 "Switch to {0} for the next start" = { text = "Przełączenie na {0} od następnego uruchomienia", status = "draft" }
 "Team's list" = { text = "Lista zespołu", status = "draft" }
+"Tell me" = { text = "Tylko powiadom", status = "draft" }
 "The Anvil team marks it harmful. It doesn't load." = { text = "Zespół Anvila oznacza ją jako szkodliwą. Nie wczytuje się.", status = "draft" }
 "The Anvil team marks it harmful. It loads until you disable it." = { text = "Zespół Anvila oznacza ją jako szkodliwą. Wczytuje się, dopóki jej nie wyłączysz.", status = "draft" }
 "The Anvil team pulled it for a security problem. It still loads until you disable it." = { text = "Zespół Anvila wycofał ją z powodu problemu z bezpieczeństwem. Nadal się wczytuje, dopóki jej nie wyłączysz.", status = "draft" }
@@ -123,26 +141,36 @@ status = "checked"
 "The disk of the game folder is full." = { text = "Dysk folderu gry jest pełny.", status = "draft" }
 "The download didn't match" = { text = "Pobrany plik się nie zgadzał", status = "draft" }
 "The game is in a protected folder, such as Program Files." = { text = "Gra jest w chronionym folderze, np. Program Files.", status = "draft" }
+"The game uses {0} from its next start." = { text = "Gra używa {0} od następnego uruchomienia.", status = "draft" }
 "The team's list approves listed versions from mods" = { text = "Lista zespołu zatwierdza wersje z listy pochodzące z modów", status = "draft" }
 "The team's list approves nothing for you (the switch is off)" = { text = "Lista zespołu niczego za ciebie nie zatwierdza (przełącznik jest wyłączony)", status = "draft" }
 "This Manager carries {0}." = { text = "Ten Manager zawiera {0}.", status = "draft" }
 "To load it anyway, use Anvil Manager." = { text = "Aby ją mimo to ładować, użyj Anvil Managera.", status = "draft" }
+"Today, {0}" = { text = "Dziś, {0}", status = "draft" }
 "Try again" = { text = "Spróbuj ponownie", status = "draft" }
 "Try at the next start" = { text = "Spróbuj przy następnym uruchomieniu", status = "draft" }
 "Try {0} again" = { text = "Spróbuj {0} ponownie", status = "draft" }
 "Try {0} at the next start?" = { text = "Spróbować {0} przy następnym uruchomieniu?", status = "draft" }
 "Uninstall..." = { text = "Odinstaluj...", status = "draft" }
 "Unpack" = { text = "Rozpakowanie", status = "draft" }
+"Update Anvil Manager to {0}" = { text = "Zaktualizuj Anvil Managera do {0}", status = "draft" }
 "Update automatically" = { text = "Aktualizuj automatycznie", status = "draft" }
 "Update cancelled" = { text = "Aktualizacja anulowana", status = "draft" }
 "Update now" = { text = "Aktualizuj teraz", status = "draft" }
+"Update the Manager" = { text = "Zaktualizuj Managera", status = "draft" }
+"Updates" = { text = "Aktualizacje", status = "draft" }
+"Updating Anvil Manager to {0}" = { text = "Aktualizowanie Anvil Managera do {0}", status = "draft" }
 "What's new in Anvil {0}" = { text = "Co nowego w Anvilu {0}", status = "draft" }
 "What's new" = { text = "Co nowego", status = "draft" }
+"Windows asks you to confirm." = { text = "Windows poprosi o potwierdzenie.", status = "draft" }
 "Windows didn't let Anvil write to the game folder" = { text = "Windows nie pozwolił Anvilowi zapisać w folderze gry", status = "draft" }
+"With either check, the Manager also reads plugin updates and withdrawn versions when it starts." = { text = "Przy każdym z tych sprawdzeń Manager czyta też przy starcie aktualizacje wtyczek i wycofane wersje.", status = "draft" }
+"You can cancel until the switch. Nothing changes before it." = { text = "Możesz anulować aż do przełączenia. Wcześniej nic się nie zmienia.", status = "draft" }
 "You can change it later in the settings." = { text = "Możesz to później zmienić w ustawieniach.", status = "draft" }
 "You can keep playing." = { text = "Możesz grać dalej.", status = "draft" }
 "You have {0}." = { text = "Masz {0}.", status = "draft" }
 "You have {0}. The Anvil team checked and signed this release." = { text = "Masz {0}. Zespół Anvila sprawdził i podpisał to wydanie.", status = "draft" }
+"Your plugins, settings and approvals are as they were." = { text = "Twoje wtyczki, ustawienia i zatwierdzenia są bez zmian.", status = "draft" }
 "changes the game|change the game" = { text = "zmienia grę|zmieniają grę|zmienia grę", status = "draft" }
 "needs a look|need a look" = { text = "do sprawdzenia|do sprawdzenia|do sprawdzenia", status = "draft" }
 "no version.dll" = { text = "brak version.dll", status = "draft" }
@@ -208,9 +236,7 @@ status = "checked"
 "Change..." = "Zmień..."
 "Changed settings" = { text = "Zmienione ustawienia", status = "draft" }
 "Changes the game" = { text = "Zmienia grę", status = "draft" }
-"Check GitHub for updates?" = { text = "Sprawdzać aktualizacje na GitHubie?", status = "draft" }
 "Check again" = "Sprawdź ponownie"
-"Check for new releases" = { text = "Sprawdzaj nowe wydania", status = "draft" }
 "Check it before you post it. If a plugin is skipped or named in a crash, report it to that plugin's author instead." = "Przejrzyj go przed wysłaniem. Jeśli wtyczka jest pominięta albo wymieniona przy awarii, zgłoś to raczej autorowi tej wtyczki."
 "Check now" = "Sprawdź teraz"
 "Chinese, Japanese and Korean text uses subsets of Source Han Sans by Adobe (SIL Open Font License 1.1, Reserved Font Name 'Source'). The license is in anvil/docs/third-party after installing." = "Teksty chińskie, japońskie i koreańskie używają podzbiorów kroju Source Han Sans firmy Adobe (SIL Open Font License 1.1, zastrzeżona nazwa kroju „Source”). Licencja jest po instalacji w anvil/docs/third-party."
@@ -376,11 +402,9 @@ status = "checked"
 "Neither Steam nor GOG lists the game." = "Ani Steam, ani GOG nie wykazuje tej gry."
 "Never on the Anvil team's list. Flagged on {0}." = { text = "Nigdy nie była na liście zespołu Anvila. Oznaczona {0}.", status = "draft" }
 "New plugin from a mod" = { text = "Nowa wtyczka z moda", status = "draft" }
-"New releases" = "Nowe wydania"
 "New series" = "Nowa seria"
 "New versions still wait for you until they're listed." = { text = "Nowe wersje nadal czekają na ciebie, dopóki nie trafią na listę.", status = "draft" }
 "Next time, skip this? {0} is on the Anvil team's list. Anvil can approve listed versions like this one for you." = { text = "Następnym razem bez pytania? {0} jest na liście zespołu Anvila. Anvil może zatwierdzać za ciebie wersje z listy, takie jak ta.", status = "draft" }
-"No" = "Nie"
 "No Workshop mods." = "Brak modów z Warsztatu."
 "No Workshop update waits for approval" = "Żadna aktualizacja z Warsztatu nie czeka na zatwierdzenie"
 "No cold start in this series." = "W tej serii nie było zimnego startu."
@@ -415,8 +439,6 @@ status = "checked"
 "Not on the team's list yet" = { text = "Jeszcze nie na liście zespołu", status = "draft" }
 "Nothing changed" = "Nic się nie zmieniło"
 "Nothing is downloaded until you click: the list from the anvil repository on GitHub, and a plugin's zip from its GitHub release, installed only if its SHA-256 equals the list's." = "Nic nie jest pobierane, dopóki nie klikniesz: ani lista z repozytorium anvil na GitHubie, ani zip wtyczki z jej wydania na GitHubie, instalowany tylko wtedy, gdy jego SHA-256 zgadza się z listą."
-"Nothing is downloaded, installed or approved until you click. Change it later in About." = { text = "Nic nie jest pobierane, instalowane ani zatwierdzane, dopóki nie klikniesz. Zmienisz to później w zakładce O programie.", status = "draft" }
-"Nothing is downloaded, installed or approved until you click. One answer counts here and in Anvil Manager; change it later in the panel's settings." = { text = "Nic nie jest pobierane, instalowane ani zatwierdzane, dopóki nie klikniesz. Jedna odpowiedź działa tu i w Anvil Manager; zmienisz ją później w ustawieniach panelu.", status = "draft" }
 "Nothing to change." = "Nie ma nic do zmiany."
 "OK" = "OK"
 "Off" = { text = "Wyłączone", status = "draft" }
@@ -449,7 +471,6 @@ status = "checked"
 "Plugin" = "Wtyczka"
 "Plugin state in each start" = "Stan wtyczki w każdym uruchomieniu"
 "Plugin update from a mod" = { text = "Aktualizacja wtyczki z moda", status = "draft" }
-"Plugin updates and withdrawn versions, in the Manager." = { text = "Aktualizacje wtyczek i wycofane wersje – w Managerze.", status = "draft" }
 "Plugin versions on the Anvil team's list load without asking you. The team reads each one's code first." = { text = "Wersje wtyczek z listy zespołu Anvila wczytują się bez pytania. Zespół najpierw czyta kod każdej z nich.", status = "draft" }
 "Plugin zip (*.zip)" = "Zip wtyczki (*.zip)"
 "Plugin {0} was on the stack when the game crashed (also {1})." = "W chwili awarii wtyczka {0} była na stosie (także {1})."
@@ -580,7 +601,6 @@ status = "checked"
 "The game closes and starts again, with the same mods and launch options." = { text = "Gra zamknie się i uruchomi ponownie, z tymi samymi modami i opcjami uruchamiania.", status = "draft" }
 "The game crashed last time" = "Ostatnim razem gra uległa awarii"
 "The game crashed." = "Gra uległa awarii."
-"The game follows this answer unless the Anvil panel's setting \"Check for new Anvil releases\" says On or Off." = { text = "Gra stosuje tę odpowiedź, chyba że ustawienie „Sprawdzaj nowe wydania Anvila” w panelu Anvila ma wartość Włączone albo Wyłączone.", status = "draft" }
 "The game is running: change plugins in the game's overlay, or here after it closes." = { text = "Gra działa: zmieniaj wtyczki w nakładce w grze albo tutaj po jej zamknięciu.", status = "draft" }
 "The game ran, but Anvil did not load." = "Gra działała, ale Anvil się nie załadował."
 "The game restarts." = { text = "Gra uruchamia się ponownie.", status = "draft" }
@@ -689,7 +709,6 @@ status = "checked"
 "Warnings ({0})" = "Ostrzeżenia ({0})"
 "What changed: {0}." = "Co się zmieniło: {0}."
 "What to check" = "Co sprawdzić"
-"When the game or Manager starts: a newer Anvil, plugin updates and withdrawn versions. Nothing is downloaded or approved until you click." = { text = "Przy starcie gry lub Managera: nowszy Anvil, aktualizacje wtyczek i wycofane wersje. Nic nie jest pobierane ani zatwierdzane, dopóki nie klikniesz.", status = "draft" }
 "Where it runs" = { text = "Gdzie działa", status = "draft" }
 "Windows build {0}; antivirus: {1}" = "Windows w kompilacji {0}; antywirus: {1}"
 "Windows could not open steam://rungameid/236850. Is Steam installed?" = "Windows nie mógł otworzyć steam://rungameid/236850. Czy Steam jest zainstalowany?"
@@ -707,8 +726,6 @@ status = "checked"
 "Withdrawn · you kept it" = { text = "Wycofana · zachowujesz ją", status = "draft" }
 "Without version.dll the game starts vanilla at once." = "Bez version.dll gra od razu uruchamia się bez modyfikacji."
 "Workshop {0}" = "Warsztat {0}"
-"Yes" = { text = "Tak", status = "draft" }
-"You agreed that Anvil asks GitHub for new releases, so the Manager reads this list from the anvil repository when it starts (About turns it off). A plugin's zip is downloaded from its GitHub release only when you click, and installed only if its SHA-256 equals the list's." = "Sprawdzanie nowych wydań na GitHubie jest włączone, więc Manager przy uruchomieniu wczytuje tę listę z repozytorium anvil (wyłączysz to w O programie). Zip wtyczki jest pobierany z jej wydania na GitHubie tylko wtedy, gdy klikniesz, i instalowany tylko wtedy, gdy jego SHA-256 zgadza się z listą."
 "You approve a plugin from a mod for its exact files. An update waits for you again, unless it's on the team's list and the switch below is on." = { text = "Wtyczkę z moda zatwierdzasz dla jej dokładnych plików. Aktualizacja znów czeka na ciebie, chyba że jest na liście zespołu, a przełącznik poniżej jest włączony.", status = "draft" }
 "You can also drop a plugin zip on this window." = "Możesz też upuścić zip wtyczki na to okno."
 "You have the latest release ({0})." = "Masz najnowsze wydanie ({0})."
@@ -1015,6 +1032,7 @@ status = "checked"
 "{0} starts as usual (vanilla). Install Anvil to load plugins." = { text = "{0} uruchamia się jak zwykle (vanilla). Zainstaluj Anvila, aby wczytywać wtyczki.", status = "draft" }
 "{0} start|{0} starts" = { text = "{0} uruchomienie|{0} uruchomienia|{0} uruchomień", status = "draft" }
 "{0} stays in the backup: the game folder has another file there." = "{0} zostaje w kopii zapasowej: w folderze gry jest w tym miejscu inny plik."
+"{0} stays on disk, to go back to." = { text = "{0} zostaje na dysku, żeby można było do niego wrócić.", status = "draft" }
 "{0} stopped twice before the main menu." = { text = "{0} dwa razy zatrzymał się przed menu głównym.", status = "draft" }
 "{0} waits for approval: {1}|{0} wait for approval: {1}" = { text = "{0} czeka na zatwierdzenie: {1}|{0} czekają na zatwierdzenie: {1}|{0} czeka na zatwierdzenie: {1}", status = "draft" }
 "{0} waits for your approval" = { text = "{0} czeka na twoje zatwierdzenie", status = "draft" }

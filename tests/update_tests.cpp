@@ -1196,6 +1196,20 @@ TEST_CASE("update: the updates setting and the older ones", "[update][setting]")
     CHECK(read_updates(std::nullopt, std::nullopt, false) == Updates::Off);
 }
 
+TEST_CASE("update: the Manager's updates and the overlay's choice", "[update][setting]") {
+    // Its own choice first, then its older answer, then the overlay's.
+    CHECK(manager_updates("off", true, "automatic", "on") == Updates::Off);
+    CHECK(manager_updates("auto", std::nullopt, std::nullopt, std::nullopt) == Updates::Auto);
+    CHECK(manager_updates(std::nullopt, true, "off", "off") == Updates::Notify);
+    CHECK(manager_updates(std::nullopt, false, "notify", std::nullopt) == Updates::Off);
+    CHECK(manager_updates("ask", std::nullopt, "automatic", std::nullopt) == Updates::Auto);
+    CHECK(manager_updates("bogus", std::nullopt, "notify", "off") == Updates::Notify);
+    CHECK(manager_updates(std::nullopt, std::nullopt, "ask", "on") == Updates::Notify);
+    CHECK(manager_updates(std::nullopt, std::nullopt, "ask", "off") == Updates::Off);
+    CHECK(manager_updates(std::nullopt, std::nullopt, "ask", "ask") == Updates::Ask);
+    CHECK(manager_updates(std::nullopt, std::nullopt, std::nullopt, std::nullopt) == Updates::Ask);
+}
+
 // ---- staged catalog plugins (§7) -------------------------------------------
 
 TEST_CASE("update: staged catalog plugins are swapped in", "[update][plugins]") {
@@ -2043,16 +2057,16 @@ TEST_CASE("anvil-update: Try again when the version folder is gone", "[update][u
 }
 
 TEST_CASE("anvil-update: the test source serves a folder by file name", "[update][updater]") {
-    CHECK(anvil_update::url_file_name(std::string(kCatalog) + "anvil.json") == "anvil.json");
-    CHECK(anvil_update::url_file_name(std::string(kCatalog) + "anvil.signed.json?x=1#y") == "anvil.signed.json");
-    CHECK(anvil_update::url_file_name(std::string(kPrimary) + "1.29.0/anvil-windows-x64.zip") ==
+    CHECK(anvil::update::url_file_name(std::string(kCatalog) + "anvil.json") == "anvil.json");
+    CHECK(anvil::update::url_file_name(std::string(kCatalog) + "anvil.signed.json?x=1#y") == "anvil.signed.json");
+    CHECK(anvil::update::url_file_name(std::string(kPrimary) + "1.29.0/anvil-windows-x64.zip") ==
           "anvil-windows-x64.zip");
-    CHECK(anvil_update::url_file_name("anvil.json") == "anvil.json");
-    CHECK(anvil_update::url_file_name(std::string(kCatalog)).empty());
-    CHECK(anvil_update::url_file_name("https://x/..").empty());
-    CHECK(anvil_update::url_file_name("https://x/.").empty());
-    CHECK(anvil_update::url_file_name("https://x/a\\b.zip").empty());
-    CHECK(anvil_update::url_file_name("https://x/c:b.zip").empty());
+    CHECK(anvil::update::url_file_name("anvil.json") == "anvil.json");
+    CHECK(anvil::update::url_file_name(std::string(kCatalog)).empty());
+    CHECK(anvil::update::url_file_name("https://x/..").empty());
+    CHECK(anvil::update::url_file_name("https://x/.").empty());
+    CHECK(anvil::update::url_file_name("https://x/a\\b.zip").empty());
+    CHECK(anvil::update::url_file_name("https://x/c:b.zip").empty());
 
     Temp temp;
     install_version(temp.anvil(), "1.28.0");
@@ -2064,7 +2078,7 @@ TEST_CASE("anvil-update: the test source serves a folder by file name", "[update
     const fs::path source = temp.dir / "source";
     write(source / "anvil.json", pin_json("1.29.0", package));
     write(source / "anvil-windows-x64.zip", package);
-    const Fetch fetch = anvil_update::folder_fetch(source);
+    const Fetch fetch = anvil::update::folder_fetch(source);
 
     std::string got;
     FetchResult r = fetch(std::string(kCatalog) + "anvil.json", 1 << 20, FetchKind::Small, [&](std::string_view p) {

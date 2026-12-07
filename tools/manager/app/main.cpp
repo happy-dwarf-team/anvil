@@ -2,7 +2,7 @@
 // management tool. One exe with the Anvil package of its own version in its
 // resources; Dear ImGui on Direct3D 11.
 //
-//   AnvilManager.exe [--game <EU4 folder>]
+//   AnvilManager.exe [--game <EU4 folder>] [--updated-from <version> [--retry-elevated]]   (the last two: from the Manager it replaced)
 //   AnvilManager.exe --check-package          exit code 0 when the package and the catalog it carries are sound
 //   AnvilManager.exe --remove-after-exit <exe> <pid>   (internal: the uninstall's last step)
 //   AnvilManager.exe --elevated-step <folder> <sha256>   (internal: one step as administrator, elevation.hpp)
@@ -10,7 +10,9 @@
 //                    [--tab <name>] [--select <plugin>|#mods] [--build <id>]
 //                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed|denied|denied-approve|elevating|not-now:<why>]
 //                    [--origin <case>] [--list fetched|failed|unsigned] [--team-list <file>]... [--ask-releases]
-//                    [--update ready|blocked|running|done|newer|later]
+//                    [--update ready|blocked|running|done|newer|later|pin-ready|pin-running|pin-cancelled|
+//                              pin-failed-<offline|damaged|denied|disk|list>|pin-done|pin-newer]
+//                    [--updates ask|off|notify|auto]
 //                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
 //       writes <dir>/<tab>.png and exits; it reads the folder and writes nothing
@@ -19,7 +21,8 @@
 //       --list the From mods line a sample copy of the team's list (unsigned: the list and the
 //       Catalog tab's catalog failed the signature check), --team-list hands a
 //       copy of the team's list over as a fetch would (its warnings), --ask-releases the
-//       Overview page the release check's question, --update Overview's update card in that state.
+//       Overview page the question of how Anvil updates, --update Overview's update card in that state,
+//       --updates the value of Updates it shows.
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "core/trusted_list.hpp"
@@ -417,7 +420,8 @@ struct ShotOptions {
     std::string origin;  // ManagerApp::Screenshot::origin
     std::string list;    // ManagerApp::Screenshot::list
     bool ask_releases = false;
-    std::string update;  // ManagerApp::Screenshot::update
+    std::string update;   // ManagerApp::Screenshot::update
+    std::string updates;  // ManagerApp::Screenshot::updates
     std::vector<fs::path> team_lists;  // copies of the team's list, offered in order as if fetched (--team-list)
     int scale = 100;
     int width = 1280;  // the window's width at 100 % (docs/ui-forge-2.md §4): a narrower one shows the sidebar's rail
@@ -444,6 +448,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     std::vector<std::wstring> args(argv, argv + argc);
     LocalFree(argv);
     fs::path game;
+    ManagerApp::Relaunched relaunched;
     std::optional<ShotOptions> shot;
     const auto shot_options = [&]() -> ShotOptions& {
         if (!shot) shot.emplace();
@@ -466,6 +471,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (args[i] == L"--list" && i + 1 < args.size()) shot_options().list = anvil::narrow(args[++i]);
         if (args[i] == L"--ask-releases") shot_options().ask_releases = true;
         if (args[i] == L"--update" && i + 1 < args.size()) shot_options().update = anvil::narrow(args[++i]);
+        if (args[i] == L"--updates" && i + 1 < args.size()) shot_options().updates = anvil::narrow(args[++i]);
+        // Started by the Manager it replaces (self_update.hpp, ADR 0026 point 14).
+        if (args[i] == L"--updated-from" && i + 1 < args.size()) relaunched.updated_from = anvil::narrow(args[++i]);
+        if (args[i] == L"--retry-elevated") relaunched.retry_elevated = true;
         if (args[i] == L"--team-list" && i + 1 < args.size()) shot_options().team_lists.push_back(args[++i]);
         if (args[i] == L"--scale" && i + 1 < args.size()) shot_options().scale = std::max(50, _wtoi(args[++i].c_str()));
         if (args[i] == L"--width" && i + 1 < args.size()) shot_options().width = std::max(720, _wtoi(args[++i].c_str()));
@@ -554,8 +563,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ImGui_ImplDX11_Init(graphics.device, graphics.context);
 
     std::optional<ManagerApp::Screenshot> screenshot;
-    if (shot) screenshot = ManagerApp::Screenshot{shot->build, shot->origin, shot->list, shot->ask_releases, shot->update};
-    auto app = std::make_unique<ManagerApp>(window, std::move(package), package_error, game, screenshot);
+    if (shot) screenshot = ManagerApp::Screenshot{shot->build, shot->origin, shot->list, shot->ask_releases, shot->update,
+                                                         shot->updates};
+    auto app = std::make_unique<ManagerApp>(window, std::move(package), package_error, game, screenshot,
+                                            shot ? ManagerApp::Relaunched{} : relaunched);
     g_app = app.get();
 
     // The screenshot mode: the tabs to draw, each given frames to settle after

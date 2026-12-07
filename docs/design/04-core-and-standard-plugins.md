@@ -70,8 +70,9 @@ The core never shows a blocking dialog.
     `winhttp.dll` is delay-loaded and loaded from System32 before the first request, only when a check
     runs. Until step U5 `auto` checks as `notify` does and stages nothing by itself.
   - `ANVIL_UPDATE_TEST_SOURCE=<folder>` (for a test on a copy of the game): every request is answered from
-    that folder by the URL's file name (`anvil.json` or `anvil.signed.json`, `anvil-windows-x64.zip`), never
-    the network, and `anvil.log` warns that it is set.
+    that folder by the URL's file name (`anvil.json` or `anvil.signed.json`, `anvil-windows-x64.zip`,
+    `AnvilManager.exe`), never the network, and `anvil.log` warns that it is set. The Manager reads the same
+    variable (`update::folder_fetch`, `src/update/fetch.hpp`) and logs that it is set.
   - <a id="tried-anvil-update"></a>Tried in the game: see [`anvil-update`](test-journal.md#anvil-update) in the test journal.
 
 Knowledge that only some plugins need (GUI tree, console, text) stays in those plugins and their services.

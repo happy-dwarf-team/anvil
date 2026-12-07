@@ -173,16 +173,18 @@ Launch launch_process() {
     };
 }
 
-std::wstring relaunch_arguments(std::string_view old_version, const fs::path& game_dir) {
+std::wstring relaunch_arguments(std::string_view old_version, const fs::path& game_dir, bool retry_elevated) {
     std::wstring out = L"--updated-from " + quoted(widen(old_version));
     if (!game_dir.empty()) out += L" --game " + quoted(game_dir.wstring());
+    if (retry_elevated) out += L" --retry-elevated";
     return out;
 }
 
 Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downloaded, std::string_view sha256,
-                              std::string_view old_version, const fs::path& game_dir, const Launch& launch) {
+                              std::string_view old_version, const fs::path& game_dir, const Launch& launch,
+                              bool retry_elevated) {
     Relaunch r;
-    const std::wstring arguments = relaunch_arguments(old_version, game_dir);
+    const std::wstring arguments = relaunch_arguments(old_version, game_dir, retry_elevated);
     if (!same_hex(versions::sha256_file(downloaded), sha256)) {
         r.error = "the downloaded Manager does not have the pinned SHA-256; nothing was started";
         return r;

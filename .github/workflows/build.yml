@@ -424,10 +424,12 @@ jobs:
               if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --dialog $dialog $lang failed ($($manager.ExitCode))" }
             }
           }
-          # Overview's update card (docs/ui-design-system.md, "Update card") in each of its states, in English,
+          # Overview's update card (docs/ui-design-system.md, "Update card") in each of its states, the card on the pin's
+          # (pin-*, ADR 0026) too, in English,
           # German, Japanese and Polish, and the offer at 150 %.
           foreach ($lang in 'en', 'de', 'ja', 'pl') {
-            foreach ($update in 'ready', 'blocked', 'running', 'done', 'newer', 'later') {
+            foreach ($update in 'ready', 'blocked', 'running', 'done', 'newer', 'later', 'pin-ready', 'pin-running',
+                                'pin-cancelled', 'pin-failed-denied', 'pin-failed-offline', 'pin-done', 'pin-newer') {
               $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
                 '--screenshot', "manager-screenshots/$lang-100-update-$update", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
                 '--lang', $lang, '--scale', 100, '--tab', 'Overview', '--update', $update)
@@ -438,6 +440,13 @@ jobs:
             '--screenshot', 'manager-screenshots/en-150-update-ready', '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
             '--lang', 'en', '--scale', 150, '--tab', 'Overview', '--update', 'ready')
           if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --update ready 150 failed ($($manager.ExitCode))" }
+          # The Installation card's Updates block (spec §9) with each choice.
+          foreach ($updates in 'off', 'notify') {
+            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
+              '--screenshot', "manager-screenshots/en-100-updates-$updates", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
+              '--lang', 'en', '--scale', 100, '--tab', 'Overview', '--updates', $updates, '--height', 2000)
+            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --updates $updates failed ($($manager.ExitCode))" }
+          }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

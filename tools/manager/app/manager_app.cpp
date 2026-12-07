@@ -30,6 +30,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -72,24 +73,6 @@ std::optional<i18n::Language> overlay_language(const fs::path& game) {
         const SettingValue value = player.values[setting.id].value_or(setting.default_value);
         if (value.integer < 0 || static_cast<size_t>(value.integer) >= setting.options.size()) return std::nullopt;
         return i18n::language_of_setting(setting.options[static_cast<size_t>(value.integer)].name);
-    }
-    return std::nullopt;
-}
-
-// The overlay's `release_check` setting in that game folder: true for "on",
-// false for "off", nullopt for "ask" (it follows the Manager) or no overlay.
-std::optional<bool> overlay_release_answer(const fs::path& game) {
-    const SettingsFileResult schema = load_settings(versions::installed_standard_plugins(game / "anvil") / "anvil-overlay" / "settings.toml");
-    if (!schema.file) return std::nullopt;
-    const PlayerSettings player = load_player_settings(*schema.file, game / "anvil" / "data" / "anvil-overlay" / "settings.toml");
-    for (const Setting& setting : schema.file->settings) {
-        if (setting.name != "release_check" || setting.type != SettingType::Enum) continue;
-        const SettingValue value = player.values[setting.id].value_or(setting.default_value);
-        if (value.integer < 0 || static_cast<size_t>(value.integer) >= setting.options.size()) return std::nullopt;
-        const std::string& name = setting.options[static_cast<size_t>(value.integer)].name;
-        if (name == "on") return true;
-        if (name == "off") return false;
-        return std::nullopt;
     }
     return std::nullopt;
 }
@@ -215,10 +198,10 @@ ManagerSettings screenshot_settings() {
 }  // namespace
 
 ManagerApp::ManagerApp(HWND window, std::optional<Package> package, std::string package_error, fs::path game,
-                       std::optional<Screenshot> screenshot)
+                       std::optional<Screenshot> screenshot, Relaunched relaunched)
     : window_(window), package_(std::move(package)), package_error_(std::move(package_error)), exe_(own_exe_path()),
       settings_(screenshot ? screenshot_settings() : load_manager_settings()), benchmark_(window, settings_),
-      screenshot_(std::move(screenshot)) {
+      screenshot_(std::move(screenshot)), relaunched_(std::move(relaunched)) {
     const fs::path steam = steam_root_from_registry();
     if (!steam.empty()) steam_games_ = find_steam_games(steam);
     gog_game_ = find_gog_game();
@@ -232,14 +215,25 @@ ManagerApp::ManagerApp(HWND window, std::optional<Package> package, std::string 
     follow_language(game);
     catalog_ = load_embedded_catalog(catalog_error_);
     if (screenshot_) {
-        settings_.asked_releases = !screenshot_->ask_releases;
         // The From mods line's sample cases; nothing is fetched in this mode.
         if (screenshot_->list == "fetched") list_requests_.state.fetched_at = LocalTime{2026, 12, 2, 18, 2};
         if (screenshot_->list == "failed") list_requests_.state.error = trf("cannot reach {0} (error {1})", {"GitHub", "12007"});
         if (screenshot_->list == "unsigned") list_requests_.state.signature_refused = catalog_signature_refused_ = true;
     }
+    if (!relaunched_.updated_from.empty() && !screenshot_) {
+        // The Manager before this one is exiting: its renamed copy goes once it has (self_update.hpp).
+        std::thread([exe = exe_, from = relaunched_.updated_from] { remove_old_manager(exe, from); }).detach();
+        if (relaunched_.retry_elevated) {
+            retry_elevated_due_ = true;
+        } else {
+            // The pin's update staged this version; the card says so once more, here.
+            pin_end_.state = UpdateState::Done;
+            pin_end_.to = package_ ? package_->version : std::string(ANVIL_VERSION);
+            pin_end_.manager_restarted = true;
+        }
+    }
     if (!game.empty() && package_) choose_game(game);
-    if (settings_.check_releases) check_for_updates();
+    if (checks_updates()) check_for_updates();
     else log_to_folder(ANVIL_LOG_INFO, team_list_not_requested_log(ANVIL_VERSION));
 }
 
@@ -249,7 +243,8 @@ LocalTime ManagerApp::shown_now() const {
 }
 
 void ManagerApp::check_for_updates() {
-    if (!release_pending_.valid()) release_pending_ = std::async(std::launch::async, fetch_latest_release);
+    if (screenshot_) return;  // nothing is fetched in the screenshot mode
+    if (!pin_pending_.valid() && !pin_) check_pin();
     if (!catalog_pending_.valid()) {
         catalog_by_check_ = true;
         catalog_pending_ = std::async(std::launch::async, fetch_catalog, seen_floor(trusted::CatalogFile::Plugins));
@@ -298,6 +293,7 @@ void ManagerApp::choose_game(const fs::path& dir) {
     crash_summaries_.clear();
     // The update card's Done and facts are the old folder's.
     update_done_from_.clear();
+    if (!pin_run_ && snapshot_generation_ > 0) pin_end_ = {};  // not the relaunched Manager's first folder
     update_facts_.reset();
     update_changes_open_ = update_notes_open_ = false;
     crash_text_.clear();
@@ -314,15 +310,9 @@ void ManagerApp::choose_game(const fs::path& dir) {
     list_approved_.clear();
     holds_lifted_.clear();
     overrule_.reset();
-    // A player who answered the release question in the game (the overlay's
-    // setting) is not asked again here (design §15).
-    if (!settings_.asked_releases) {
-        if (const auto answer = overlay_release_answer(game_)) {
-            settings_.asked_releases = true;
-            settings_.check_releases = *answer;
-            if (*answer) check_for_updates();
-        }
-    }
+    // The overlay's choice of this folder counts while the Manager has none (spec §9).
+    overlay_choice_ = read_overlay_choice();
+    if (checks_updates()) check_for_updates();
     if (settings_.game_folder != game_ && !screenshot_) {
         settings_.game_folder = game_;
         std::string error;
@@ -372,9 +362,19 @@ void ManagerApp::poll() {
         translations_.clear();   // a plugin installed or updated may bring other translations
         follow_language(game_);  // the overlay's setting may be new: the folder was installed or changed
         rebuild_plugins();       // its sources point into the new report
+        overlay_choice_ = read_overlay_choice();  // the player may have chosen in the game meanwhile
+        if (retry_elevated_due_) {
+            // --retry-elevated: this Manager's package into the folder as administrator, once.
+            retry_elevated_due_ = false;
+            install_carried_as_administrator();
+        }
     }
-    if (release_pending_.valid() && release_pending_.wait_for(0s) == std::future_status::ready) {
-        release_ = release_pending_.get();
+    if (pin_pending_.valid() && pin_pending_.wait_for(0s) == std::future_status::ready) {
+        pin_ = pin_pending_.get();
+        pin_checked_at_ = local_time_now();
+        if (!pin_->log.empty()) log_to_folder(pin_->ok() ? ANVIL_LOG_INFO : ANVIL_LOG_WARNING, "Manager: the Anvil pin: " + pin_->log);
+        if (!pin_->ok()) log_to_folder(ANVIL_LOG_WARNING, "Manager: the Anvil pin was not read: " + pin_->message);
+        if (pin_->ok() && pin_->sequence > 0) record_seen(trusted::CatalogFile::Anvil, pin_->sequence);
     }
     if (catalog_pending_.valid() && catalog_pending_.wait_for(0s) == std::future_status::ready) {
         CatalogFetch fetch = catalog_pending_.get();
@@ -404,6 +404,7 @@ void ManagerApp::poll() {
         elevated(elevated_pending_.get());
     }
     poll_update();
+    poll_pin();
     const auto now = steady_clock::now();
     // The screenshot mode draws the folder alone: another game running on this machine would change the
     // picture and show its private path.
@@ -635,7 +636,10 @@ bool ManagerApp::anvil_installed() const {
 void ManagerApp::show_work() {
     // The window's title and its taskbar button show the running work (Forge 2, §6.1).
     if (screenshot_) return;
-    if (update_run_) {
+    if (pin_run_) {
+        ui::set_window_work(window_, tr("Updating Anvil"));
+        ui::set_taskbar_progress(window_, ui::TaskbarState::Normal, pin_progress_fraction());
+    } else if (update_run_) {
         const UpdateCounts counts = update_counts();
         ui::set_window_work(window_, tr("Updating Anvil"));
         ui::set_taskbar_progress(window_, ui::TaskbarState::Normal,
@@ -811,7 +815,7 @@ void ManagerApp::draw() {
     ImGui::PopStyleColor();
     if (!package_) {
         ::anvil::ui::title("Anvil Manager " ANVIL_VERSION);
-        banner("broken", Tone::Bad, trf("This AnvilManager.exe is broken: {0}. Download it again from {1}.", {package_error_, kReleasesUrl}));
+        banner("broken", Tone::Bad, trf("This AnvilManager.exe is broken: {0}. Download it again from {1}.", {package_error_, net::kReleasesUrl}));
     } else if (!shell) {
         ::anvil::ui::title("Anvil Manager " ANVIL_VERSION);
         draw_first_run();
@@ -830,11 +834,11 @@ void ManagerApp::draw_sidebar(bool rail) {
 
     // Play EU4: the window's main action, on top of everything else.
     const bool no_game = snapshot_ && !snapshot_->folder.error.empty();  // nothing here to start
-    // It yields to the update card (Forge 2 §6.2): plain while an update is offered or runs, and
+    // It yields to the update card (Forge 2 §6.2): plain while an update is offered, runs or failed, and
     // off while it runs.
     const UpdateView update = update_view();
     const bool yields = update.state == UpdateState::Ready || update.state == UpdateState::Blocked ||
-                        update.state == UpdateState::Running;
+                        update.state == UpdateState::Running || update.state == UpdateState::Failed;
     ImGui::SetCursorPosX(pad);
     ImGui::BeginDisabled(running_ || no_game || benchmark_.busy() || !steam_elsewhere_.empty() ||
                          update.state == UpdateState::Running);
@@ -945,7 +949,7 @@ void ManagerApp::draw_sidebar(bool rail) {
     const std::string game = "EU4" + (build.empty() ? std::string() : " " + build_version(build)) + ", " + (gog_ ? "GOG" : "Steam");
     const Installation* inst = snapshot_ && snapshot_->installation ? &*snapshot_->installation : nullptr;
     const std::string anvil_words = inst != nullptr && inst->dll == Installation::Dll::Anvil
-                                        ? "Anvil " + (update.offered() ? update.from : update.state == UpdateState::Done ? update.to : inst->dll_version) +
+                                        ? "Anvil " + (update.state == UpdateState::None ? inst->dll_version : update.state == UpdateState::Done ? update.to : update.from) +
                                               (update.offered() ? std::string(" · ") + tr("update ready") : std::string())
                                     : inst != nullptr ? std::string(tr("Anvil is not installed"))
                                                       : std::string();
@@ -1178,27 +1182,7 @@ void ManagerApp::draw_overview_tab() {
         draw_install_state();
     }
 
-    if (!settings_.asked_releases) {
-        begin_banner("ask-releases", Tone::Info);
-        // The release check's consent (ADR 0005, 0006; since ADR 0016 the Manager also reads the team's
-        // list with the catalog). An earlier answer still counts; the words are #645's.
-        ::anvil::ui::strong(tr("Check GitHub for updates?"));
-        bullet(tr("A newer Anvil, when the game or Manager starts."));
-        bullet(tr("Plugin updates and withdrawn versions, in the Manager."));
-        weak_wrapped(tr("Nothing is downloaded, installed or approved until you click. Change it later in About."));
-        const auto answer = [&](bool yes) {
-            settings_.asked_releases = true;
-            settings_.check_releases = yes;
-            std::string error;
-            save_manager_settings(settings_, error);
-            if (yes) check_for_updates();
-        };
-        if (ImGui::Button(tr("No"))) answer(false);
-        ImGui::SameLine();
-        if (primary_button(tr("Yes"))) answer(true);
-        end_banner(Tone::Info);
-        ImGui::Spacing();
-    }
+    if (updates_now() == ::anvil::update::Updates::Ask) draw_updates_question();
 
     // A row of a pane: the icon's square, a bold title, a weak line and one button at the right.
     const auto row = [&](const char* id, Tone row_tone, const std::string& row_title, const std::string& row_line, const char* action,
@@ -1271,9 +1255,12 @@ void ManagerApp::draw_overview_tab() {
         if (!items.empty() || later) {
             ::anvil::ui::section(tr("Needs a look"));
             begin_card("looks");
-            if (later && row("update", Tone::Info, trf("Anvil {0} is ready to install", {update.to}),
-                             trf("This Manager carries it. The game still starts with {0}.", {update.from}), tr("Update..."), true)) {
-                update_not_now(false);
+            if (later && row("update", Tone::Info,
+                             update.pin ? trf("Anvil {0} is out", {update.to}) : trf("Anvil {0} is ready to install", {update.to}),
+                             update.pin ? trf("You have {0}.", {update.from})
+                                        : trf("This Manager carries it. The game still starts with {0}.", {update.from}),
+                             tr("Update..."), true)) {
+                update_not_now(std::string());
             }
             for (const mui::LookItem& item : items) {
                 const mui::PluginSnap& p = model->plugins[item.index];
@@ -1344,11 +1331,12 @@ void ManagerApp::draw_overview_tab() {
             }
         }
     }
-    if (release_ && release_->release && newer_release(release_->release->tag, ANVIL_VERSION)) {
+    if (const ::anvil::update::Pin* pin = pin_offer();
+        pin != nullptr && !update.pin && ::anvil::update::pin_is_newer(*pin, version) && update.state != UpdateState::Newer) {
         any = true;
-        if (row("release", Tone::Info, trf("Anvil {0} is out", {release_->release->tag}), trf("This Manager carries {0}.", {version}),
-                tr("Open its page"), false)) {
-            open_url(release_->release->url);
+        if (row("release", Tone::Info, trf("Anvil {0} is out", {pin->version}), trf("This Manager carries {0}.", {version}),
+                tr("Update the Manager"), false) && !pin_run_ && !update_run_) {
+            start_pin_update(false);
         }
     }
     if (!any) weak(tr("Nothing new since the last start."));
@@ -1420,7 +1408,7 @@ void ManagerApp::draw_overview_tab() {
             glyph_item(anvil::ui::Glyph::Attention);  // a build Anvil does not know: the banner above says more
         }
         ImGui::SameLine();
-        ImGui::BeginDisabled(running_ || benchmark_.busy() || update_run_.has_value());
+        ImGui::BeginDisabled(running_ || benchmark_.busy() || updating());
         if (ImGui::SmallButton(tr("Change..."))) {
             if (const auto dir = pick_folder(window_, game_)) choose_game(*dir);
         }
@@ -1429,6 +1417,7 @@ void ManagerApp::draw_overview_tab() {
         fact("Anvil", !installed                    ? std::string("-")
                       : inst.dll_version != version ? trf("{0} · this Manager carries {1}", {inst.dll_version, version})
                                                     : inst.dll_version);
+        if (installed && !inst.previous_version.empty()) fact(tr("Kept to go back to"), inst.previous_version);
         fact(tr("Loader"), inst.dll == Installation::Dll::Anvil     ? tr("version.dll is in place")
                            : inst.dll == Installation::Dll::Missing ? tr("no version.dll")
                                                                     : tr("version.dll is not Anvil's"));
@@ -1477,6 +1466,7 @@ void ManagerApp::draw_overview_tab() {
     ImGui::PopStyleColor(5);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Without version.dll the game starts vanilla at once."));
+    draw_updates_block();
     end_card();
 }
 
@@ -1614,9 +1604,9 @@ void ManagerApp::draw_catalog_tab() {
     if (catalog_pending_.valid()) weak(tr("asking GitHub..."));
     else if (!catalog_fetched_) weak(trf("The list of Manager {0}.", {ANVIL_VERSION}));
     else weak(catalog_by_check_ ? tr("The list from GitHub, read with the release check.") : tr("The list from GitHub."));
-    if (settings_.check_releases) {
-        weak_wrapped(tr("You agreed that Anvil asks GitHub for new releases, so the Manager reads this list from the anvil "
-                        "repository when it starts (About turns it off). A plugin's zip is downloaded from its GitHub "
+    if (checks_updates()) {
+        weak_wrapped(tr("Anvil checks for updates, so the Manager reads this list from the anvil repository when it "
+                        "starts (Updates on Overview turns it off). A plugin's zip is downloaded from its GitHub "
                         "release only when you click, and installed only if its SHA-256 equals the list's."));
     } else {
         weak_wrapped(tr("Nothing is downloaded until you click: the list from the anvil repository on GitHub, and a plugin's "
@@ -2138,41 +2128,6 @@ void ManagerApp::draw_about_tab() {
     weak_wrapped(tr("Unofficial community project, not affiliated with Paradox Interactive. MIT License."));
     if (text_button(tr("Anvil on GitHub"))) open_url("https://github.com/happy-dwarf-team/anvil");
     ImGui::Spacing();
-    ::anvil::ui::section(tr("New releases"));
-    bool check = settings_.check_releases;
-    if (checkbox(tr("Check for new releases"), &check)) {
-        settings_.check_releases = check;
-        settings_.asked_releases = true;
-        std::string error;
-        save_manager_settings(settings_, error);
-        if (check) check_for_updates();
-    }
-    ::anvil::ui::checkbox_note(tr("When the game or Manager starts: a newer Anvil, plugin updates and withdrawn versions. Nothing "
-                               "is downloaded or approved until you click."));
-    // The overlay's setting in the words the overlay shows: each catalog quotes its
-    // translations/ (tests/i18n_tests.cpp checks that they agree).
-    ::anvil::ui::checkbox_note(tr("The game follows this answer unless the Anvil panel's setting \"Check for new Anvil releases\" says On or Off."));
-    ImGui::BeginDisabled(release_pending_.valid());
-    if (ImGui::Button(tr("Check now"))) release_pending_ = std::async(std::launch::async, fetch_latest_release);
-    ImGui::EndDisabled();
-    // The answer, as a state: a glyph and its words.
-    if (release_pending_.valid()) {
-        ImGui::SameLine();
-        weak(tr("asking GitHub..."));
-    } else if (release_) {
-        if (!release_->release) {
-            state_row(anvil::ui::Glyph::Attention, release_->error);
-        } else if (newer_release(release_->release->tag, ANVIL_VERSION)) {
-            begin_banner("release", Tone::Info);
-            ImGui::TextUnformatted(trf("Anvil {0} is available.", {release_->release->tag}).c_str());
-            ImGui::SameLine();
-            if (text_button(tr("Open its page"))) open_url(release_->release->url);
-            end_banner(Tone::Info);
-        } else {
-            state_row(anvil::ui::Glyph::On, trf("You have the latest release ({0}).", {release_->release->tag}));
-        }
-    }
-    ImGui::Spacing();
     ::anvil::ui::section(tr("Third-party code"));
     weak_wrapped(trf("Dear ImGui, miniz, toml++ and Zydis (MIT License). Their license texts are in "
                      "anvil/versions/{0}/docs/third-party after installing.", {ANVIL_VERSION}));
@@ -2377,6 +2332,13 @@ std::optional<ManagerApp::Elevation> ManagerApp::write_retry(const std::string& 
     return retry;
 }
 
+void ManagerApp::run_as_administrator(Elevation e) {
+    // Only this step runs elevated, in a copy of its own; this Manager waits for it.
+    elevating_ = std::move(e);
+    elevated_pending_ = std::async(std::launch::async, [window = window_, step = elevating_->step,
+                                                         zip = std::move(elevating_->zip)] { return run_elevated(window, step, zip); });
+}
+
 void ManagerApp::elevated(ElevatedRun run) {
     std::optional<Elevation> step = std::move(elevating_);
     elevating_.reset();
@@ -2418,11 +2380,9 @@ void ManagerApp::draw_modals() {
             elevation_.reset();
             ImGui::CloseCurrentPopup();
         } else if (elevation_ && answer == DialogAnswer::Act) {
-            // Only this step runs elevated, in a copy of its own; this Manager waits for it.
-            elevating_ = std::move(elevation_);
+            std::optional<Elevation> e = std::move(elevation_);
             elevation_.reset();
-            elevated_pending_ = std::async(std::launch::async, [window = window_, step = elevating_->step,
-                                                                 zip = std::move(elevating_->zip)] { return run_elevated(window, step, zip); });
+            run_as_administrator(std::move(*e));
             ImGui::CloseCurrentPopup();
         } else if (answer != DialogAnswer::None) {
             ImGui::CloseCurrentPopup();
