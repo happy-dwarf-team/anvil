@@ -189,6 +189,8 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
     }
     const fs::path old = running_exe.parent_path() / kOldManagerName;
     // An old copy from an earlier update goes first; when it cannot, the folder keeps this one.
+    // It is not checked like remove_old_manager does: the name is the Manager's own in its own
+    // folder, and the rename below needs the name free.
     if (on_disk(old) && !DeleteFileW(old.c_str())) {
         r.log.push_back("cannot remove " + utf8(old) + " (error " + std::to_string(GetLastError()) +
                         "); the new Manager starts from where it was downloaded");
