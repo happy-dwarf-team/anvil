@@ -50,7 +50,7 @@ add_library(anvil_manager_core STATIC
 target_include_directories(anvil_manager_core PUBLIC src)
 # wbemuuid, ole32, oleaut32: the antivirus names from Security Center (WMI).
 # shell32, uuid: the Start menu shortcut.
-target_link_libraries(anvil_manager_core PUBLIC anvil_tool anvil_i18n anvil_net anvil_ui_model PRIVATE anvil_miniz advapi32 wbemuuid ole32 oleaut32 shell32 uuid)
+target_link_libraries(anvil_manager_core PUBLIC anvil_tool anvil_versions anvil_i18n anvil_net anvil_ui_model PRIVATE anvil_miniz advapi32 wbemuuid ole32 oleaut32 shell32 uuid)
 if(MSVC)
     target_compile_options(anvil_manager_core PRIVATE /W4 /WX)
 endif()
@@ -68,7 +68,7 @@ add_custom_command(
         --prefix ${ANVIL_MANAGER_STAGE}
     COMMAND ${CMAKE_COMMAND} -E chdir ${ANVIL_MANAGER_STAGE}
         ${CMAKE_COMMAND} -E tar cf ${ANVIL_MANAGER_PACKAGE} --format=zip -- version.dll anvil
-    DEPENDS version_dll anvil_crash anvil_game anvil_overlay anvil_log_throttle anvil_map anvil_script anvil_inspector
+    DEPENDS version_dll anvil_core_dll anvil_crash anvil_game anvil_overlay anvil_log_throttle anvil_map anvil_script anvil_inspector
         anvil_script_profiler anvil_model_reload ${PROJECT_SOURCE_DIR}/dist/anvil.toml
         ${PROJECT_SOURCE_DIR}/dist/plugins-README.txt ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/README.md ${ANVIL_STANDARD_TRANSLATIONS}
     COMMENT "Anvil package for AnvilManager.exe"

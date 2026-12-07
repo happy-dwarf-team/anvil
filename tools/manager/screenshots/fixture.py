@@ -52,7 +52,10 @@ shutil.copyfile(build / "Release" / "anvil.exe", game / "eu4.exe")
 write(game / "userdir.txt", str(user) + "\n")
 with zipfile.ZipFile(build / "tools" / "manager" / "anvil-package.zip") as package:
     package.extractall(game)
-for manifest in (game / "anvil" / "plugins").glob("*/plugin.toml"):
+# The package's version folder (ADR 0026) starts, as the Manager's install leaves it.
+version = next((game / "anvil" / "versions").iterdir()).name
+write(game / "anvil" / "versions" / "current.toml", f'schema = 1\ncurrent = "{version}"\npending = false\npending_starts = 0\n')
+for manifest in (game / "anvil" / "versions" / version / "plugins").glob("*/plugin.toml"):
     lines = manifest.read_bytes().splitlines(keepends=True)
     manifest.write_bytes(b"".join(l for l in lines if not l.lstrip().startswith(b"symbols")))
 

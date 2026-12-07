@@ -288,16 +288,20 @@ jobs:
           cmake --install build --config Release --component manager --prefix dist/anvil-manager
           # The examples, laid out as plugin folders (not installed: docs only), each
           # with the mod it goes with, when it has one (hello-script's README uses it).
-          New-Item -ItemType Directory -Force dist/anvil-package/anvil/docs/examples | Out-Null
+          # They go into the version folder's docs (ADR 0026), whose manifest is written again.
+          $version = (Get-Content version.txt -TotalCount 1).Trim()
+          $folder = "dist/anvil-package/anvil/versions/$version"
+          New-Item -ItemType Directory -Force $folder/docs/examples | Out-Null
           foreach ($example in 'hello-c', 'hello-cpp', 'hello-rust', 'panel-rust', 'player-cores', 'hello-script') {
-            Copy-Item build/plugin/$example -Destination dist/anvil-package/anvil/docs/examples/$example -Recurse
+            Copy-Item build/plugin/$example -Destination $folder/docs/examples/$example -Recurse
             if (Test-Path examples/$example/mod) {
-              Copy-Item examples/$example/mod -Destination dist/anvil-package/anvil/docs/examples/$example/mod -Recurse
+              Copy-Item examples/$example/mod -Destination $folder/docs/examples/$example/mod -Recurse
             }
           }
-          if (-not (Test-Path dist/anvil-package/anvil/docs/examples/hello-script/mod/descriptor.mod)) {
+          if (-not (Test-Path $folder/docs/examples/hello-script/mod/descriptor.mod)) {
             throw 'the package lacks the hello-script example''s mod'
           }
+          cmake "-DANVIL_MANIFEST_DIR=$((Resolve-Path $folder).Path)" "-DANVIL_MANIFEST_VERSION=$version" -P cmake/write-version-manifest.cmake
           $files = Get-ChildItem dist/anvil-package -Recurse -File
           $files | ForEach-Object {
             $relative = [IO.Path]::GetRelativePath('dist/anvil-package', $_.FullName).Replace('\', '/')

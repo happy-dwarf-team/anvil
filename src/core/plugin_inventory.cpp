@@ -4,6 +4,7 @@
 #include "log.hpp"
 #include "plugin_hash.hpp"
 #include "trust.hpp"
+#include "trusted_list.hpp"
 
 #include <algorithm>
 
@@ -74,12 +75,25 @@ void release_symbols(PluginInventory& inventory) {
     }
 }
 
-PluginInventory take_inventory(const fs::path& anvil_dir, const fs::path& user_dir, const GameImage& game) {
+PluginInventory take_inventory(const fs::path& anvil_dir, const fs::path& user_dir, const GameImage& game,
+                               const fs::path& standard_dir) {
     PluginInventory inventory;
     inventory.anvil_dir = anvil_dir;
     inventory.user_dir = user_dir;
     inventory.plugins_dir = anvil_dir / "plugins";
+    inventory.standard_dir = standard_dir;
+    std::vector<fs::path> folders;
+    if (!standard_dir.empty()) {
+        for (const fs::path& folder : plugin_folders(standard_dir)) folders.push_back(folder);
+    }
     for (const fs::path& folder : plugin_folders(inventory.plugins_dir)) {
+        if (!standard_dir.empty() && trusted::is_standard_plugin(narrow(folder.filename().wstring()))) {
+            inventory.old_standard.push_back(folder);
+            continue;
+        }
+        folders.push_back(folder);
+    }
+    for (const fs::path& folder : folders) {
         InventoryPlugin p;
         p.folder = folder;
         p.check = check_plugin_folder(folder, game);

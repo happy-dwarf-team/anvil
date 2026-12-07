@@ -86,6 +86,7 @@ typedef struct anvil_loader_info {
     uint32_t pending;              /* 1: this is a pending version's start (§3) */
     uint32_t rolled_back;          /* 1: the loader rolled back at this start */
     const char* rolled_back_from;  /* the failed version, or "" */
+    const char* loader_log;        /* what the loader decided, lines separated by '\n'; "" when nothing */
 } anvil_loader_info;
 
 /* Exported by anvil_core.dll. Called once, on the game's main thread at its entry point, outside the loader lock.
@@ -94,6 +95,8 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
 ```
 
 - The struct only grows; the core reads a field only when `size` covers it.
+- The loader writes no log of its own while a core starts: the core writes `loader_log`'s lines to `anvil.log`
+  at its start, each prefixed `loader: `.
 - `anvil_core.dll` exports `anvil_core_min_loader_abi` (a `uint32_t`). The loader reads it with `GetProcAddress`
   before calling `anvil_core_start` and refuses the core when its own ABI is lower.
 - The core's `DllMain` handles thread attach, the thread guarantee and process detach, which `version.dll`'s
@@ -172,9 +175,12 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
   6. **Switch** `current.toml` (§3), unless the package's `core_min_loader_abi` exceeds the loader ABI that is now
      installed.
   7. Write `anvil/anvil.toml` only when it is missing.
-- **Retention.** At a start that uses neither of them, the core removes version folders other than `current` and
-  `previous`, along with `.staging` folders older than a day. It follows no junction and skips a folder whose
-  `anvil_core.dll` cannot be opened for delete (another game holds it).
+- **Retention.** At each start the core removes version folders other than `current`, `previous` and
+  `rolled_back_from` (kept until a newer version is installed, ADR 0026 point 7), along with `.staging` folders older
+  than a day. It follows no junction. It deletes a folder's `anvil_core.dll` first and keeps the folder whole when
+  that fails: a game that runs the version has the core mapped.
+- **The loader's own files.** `version.dll.next` and `version.dll.retired` at the root of a version folder belong to
+  the updater (step 5): the full check (§2) and the Manager's repair do not count them as extra files.
 
 ## 7. Staged catalog plugins
 
