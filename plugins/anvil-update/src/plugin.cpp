@@ -73,9 +73,11 @@ struct Update : anvil::Plugin {
         // `anvil-update`): the pin and the package from a folder, never the network.
         const std::wstring source = environment(L"ANVIL_UPDATE_TEST_SOURCE");
         if (!source.empty()) {
-            config.fetch = anvil::update::folder_fetch(fs::path(source));
+            const unsigned pace = anvil::update::test_source_pace_ms();
+            config.fetch = anvil::update::folder_fetch(fs::path(source), pace);
             host.warn("ANVIL_UPDATE_TEST_SOURCE is set: the update check reads the pin and the package from that "
-                      "folder, not from the network");
+                      "folder, not from the network ({} ms per 64 KB, ANVIL_UPDATE_TEST_PACE_MS)",
+                      pace);
         } else {
             config.fetch = anvil::update::https_fetch(agent(config.running));
             // winhttp.dll is delay-loaded: only from System32, and only when a check runs.

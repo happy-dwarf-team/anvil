@@ -270,7 +270,7 @@ std::wstring update_test_source() {
 
 update::Fetch update_fetch() {
     const std::wstring source = update_test_source();
-    if (!source.empty()) return update::folder_fetch(fs::path(source));
+    if (!source.empty()) return update::folder_fetch(fs::path(source), update::test_source_pace_ms());
     return update::https_fetch(agent());
 }
 

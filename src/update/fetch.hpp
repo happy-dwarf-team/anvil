@@ -41,7 +41,12 @@ Fetch https_fetch(std::wstring agent);
 // The test source (ANVIL_UPDATE_TEST_SOURCE, for a test on a copy of the
 // game, in the anvil-update plugin and the Manager): every URL is served from
 // `folder`/<the URL's last path component>; a missing file answers 404.
-Fetch folder_fetch(std::filesystem::path folder);
+// `pace_ms` waits that long before each 64 KB piece, so a test can watch a
+// download's progress and cancel it (test_source_pace_ms()).
+Fetch folder_fetch(std::filesystem::path folder, unsigned pace_ms = 0);
+// ANVIL_UPDATE_TEST_PACE_MS: the test source's wait per 64 KB piece, at most
+// 1000; 0 when it is unset or not a number.
+unsigned test_source_pace_ms();
 // The name a URL maps to there: its last path component, "" for none or one
 // that is not a plain file name.
 std::string url_file_name(std::string_view url);

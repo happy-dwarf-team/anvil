@@ -7,7 +7,10 @@
 
 #include <windows.h>
 
+#include <chrono>
+#include <cwchar>
 #include <fstream>
+#include <thread>
 
 namespace anvil::update {
 namespace {
@@ -174,9 +177,18 @@ std::string url_file_name(std::string_view url) {
     return std::string(name);
 }
 
-Fetch folder_fetch(fs::path folder) {
-    return [folder = std::move(folder)](const std::string& url, uint64_t limit, FetchKind,
-                                        const Sink& sink) {
+unsigned test_source_pace_ms() {
+    wchar_t value[16] = {};
+    const DWORD n = GetEnvironmentVariableW(L"ANVIL_UPDATE_TEST_PACE_MS", value, static_cast<DWORD>(std::size(value)));
+    if (n == 0 || n >= std::size(value)) return 0;
+    wchar_t* end = nullptr;
+    const unsigned long ms = std::wcstoul(value, &end, 10);
+    return end == value + n ? static_cast<unsigned>(ms < 1000 ? ms : 1000) : 0;
+}
+
+Fetch folder_fetch(fs::path folder, unsigned pace_ms) {
+    return [folder = std::move(folder), pace_ms](const std::string& url, uint64_t limit, FetchKind,
+                                                 const Sink& sink) {
         FetchResult out;
         const std::string name = url_file_name(url);
         std::error_code ec;
@@ -196,6 +208,7 @@ Fetch folder_fetch(fs::path folder) {
             in.read(piece.data(), static_cast<std::streamsize>(piece.size()));
             const std::streamsize got = in.gcount();
             if (got <= 0) break;
+            if (pace_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(pace_ms));
             if (!sink(std::string_view(piece.data(), static_cast<size_t>(got)))) {
                 out.cancelled = true;
                 return out;
