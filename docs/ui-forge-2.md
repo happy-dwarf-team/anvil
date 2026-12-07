@@ -442,19 +442,23 @@ Steps 2, 3 and 5 need only step 1. Step 4 needs 2 and 3. Step 7 needs 6.
 **Built:** steps 1 (#839), 2 (#840), 3 (#841) and 4 (#842), and of step 8 the notices: the
 notice, the stack of three with its "more" line, the time bar and the Notices tab.
 
-**What the update UI (ADR 0026, U3) still waits for.** Forge 2 comes first for U3 (ADR 0026,
-"Order"), and steps 1 to 4 are in: the Manager's card updates from the Anvil it carries. U3
-now needs:
+**The update UI (ADR 0026, U3).** Forge 2 came first for U3 (ADR 0026, "Order"). In the game, U3 is built
+on the notices of step 8 (#844), the `anvil-update` plugin (#845) and the overlay's update notices (#846):
+
+- the question "How should Anvil update?" while `updates` is `ask` and no older answer counts;
+- the offer with the pin's lines in the player's language, Update now and Not now; the download's steps, its
+  bar and Cancel; "Anvil 1.29.0 is ready"; a failure in the player's words, with the Manager for a folder Windows
+  protects;
+- after the loader went back (ADR 0026 point 7), the warning with "Try 1.29.0 again", which asks once more and
+  then says when it starts.
+
+The rest of step 8 (the panel's size, header and tabs, the footer, the badge, status lines) can follow. U3 still
+needs, in the Manager:
 
 - **The card on the pin**: today it offers the Anvil the Manager carries; U3 makes it offer the
   pinned release that `anvil_update` stages, and its "Not now" and steps follow that.
-- **The in-game "update ready" notice** with Update now, on the notices of step 8 (built). The
-  rest of step 8 (the panel's size, header and tabs, the footer, the badge, status lines) can
-  follow U3. U3 also makes the release check's notice shorter: with the 19 px type of step 1 it
-  is about 400 px tall at 100 %.
-- **ADR 0026's U1 and U2 underneath**: the loader and version folders, the `anvil_update`
-  library and the Manager's self-update, which the card and the notice call (#832, #834, #836,
-  open on 7.12.2026).
+- **`updates` in the Manager**: its settings read and write the same values as the overlay's (spec §9), and its
+  card asks the same question.
 
 ## 11. Rules this round changes
 
