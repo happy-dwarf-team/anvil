@@ -195,7 +195,10 @@ A move that fails leaves both folders as they were and logs why. `.staged` is ne
 - **Not in a benchmark start.** A start with `ANVIL_BENCHMARK` set swaps nothing (ADR 0026 point 18); the staged
   folders wait for the next start without it.
 - **When the old folder cannot go back.** If the new copy cannot move in and the old one then cannot move back, the
-  plugin is missing for this start. The log names it and the old copy's folder in `replaced/`.
+  plugin is missing for this start. The log names it and the old copy's folder in `replaced/`. The core writes
+  `.staged/<id>.installed`, so the next start moves the staged copy in rather than taking the plugin for removed.
+- **A folder it cannot read** (any error other than "not found" on `anvil/plugins/<id>`) is not a removal: the staged
+  update stays for the next start.
 - **No rollback of a plugin.** A staged version that turns out broken is not brought back by the core (ADR 0026
   point 7 covers Anvil's own versions only). Its old copy stays in `replaced/` until the next update of that plugin.
 

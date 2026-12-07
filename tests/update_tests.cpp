@@ -1259,6 +1259,26 @@ TEST_CASE("update: a staged plugin that cannot move leaves both as they were", "
     CHECK(swap_staged_plugins(temp.anvil()).swapped == std::vector<std::string>{"busy", "held"});
 }
 
+TEST_CASE("update: a staged plugin whose installed copy a start lost comes in at the next", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    // A start before moved anvil/plugins/lost aside and could put neither copy in place: it left the mark.
+    fs::create_directories(plugins);
+    write(staged / "lost" / "plugin.toml", "id = 'lost'\nversion = \"1.1.0\"\n");  // a literal string is an id too
+    write(staged / "lost.installed", "installed\n");
+    // Without the mark the same state is a plugin the player removed.
+    write(staged / "gone" / "plugin.toml", "id = \"gone\"\n");
+
+    const SwapResult r = swap_staged_plugins(temp.anvil());
+    CHECK(r.swapped == std::vector<std::string>{"lost"});
+    CHECK(r.dropped == std::vector<std::string>{"gone"});
+    CHECK(r.failed.empty());
+    CHECK(on_disk(plugins / "lost" / "plugin.toml"));
+    CHECK_FALSE(on_disk(plugins / "gone"));
+    CHECK_FALSE(on_disk(staged));  // the mark went with the swap, and .staged with it
+}
+
 // ---- the facade (update.hpp) -----------------------------------------------
 
 TEST_CASE("update: check reads the pin and records what it saw", "[update][facade]") {
