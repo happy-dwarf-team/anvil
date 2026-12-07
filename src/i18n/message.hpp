@@ -49,6 +49,14 @@ std::string format(std::string_view pattern, const std::vector<std::string>& arg
 // unknown code gives the code and its arguments.
 std::string english(const Message& message);
 
+// The reasons for an unknown game build (game_build.hpp's diagnose_unknown_build):
+// "build_unknown", "build_modified", "build_older", ... and "build_dlls".
+bool is_unknown_build(std::string_view code);
+// The lines a notice shows for one of them: the cause with its fix, then, for
+// "build_dlls", the sentence that names the other programs' DLLs. Any other
+// message is one line.
+std::vector<Message> unknown_build_parts(const Message& message);
+
 // For anvil.control: one string that carries the code and arguments
 // (ASCII 0x02 code, 0x1F before each argument, 0x03; a literal as it is).
 std::string serialize(const Message& message);

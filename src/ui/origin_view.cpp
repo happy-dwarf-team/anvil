@@ -239,7 +239,7 @@ std::string draw_origin_card(const char* id, const OriginFacts& origin, OriginPl
     const std::string clicked = draw_runs(c.line, kTextWeak);
     if (!c.reason.empty()) {
         // The team's reason as a short quote: a `line` bar at its left.
-        const float bar = std::max(2.0f, std::round(3.0f * ImGui::GetFontSize() / 17.0f));
+        const float bar = std::max(2.0f, std::round(px(3)));
         const float gap = std::round(ImGui::GetFontSize() * 0.5f);
         ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y * 0.5f));
         const ImVec2 top = ImGui::GetCursorScreenPos();
@@ -291,8 +291,7 @@ std::vector<FactChip> prompt_chips(const PluginPrompt& p) {
 std::string draw_prompt_top(const PluginPrompt& p, bool* ack) {
     if (!p.above.empty()) weak_wrapped(p.above);
     const std::string version = p.old_version.empty() ? p.version : p.old_version + " \xE2\x86\x92 " + p.version;
-    ImFont* font = g_title_font;
-    ImGui::PushFont(font, font != nullptr ? font->LegacySize : ImGui::GetFontSize() * 1.18f);
+    ImGui::PushFont(g_title_font, heading_size());
     text_wrapped(p.name + " " + version);
     ImGui::PopFont();
     if (!p.byline.empty()) weak_wrapped(p.byline);

@@ -1142,14 +1142,18 @@ void build_fonts(double font_scale, anvil::i18n::Language language) {
         io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(cjk.data), static_cast<int>(cjk.size), size * 1.12f, &merge);
         return font;
     };
-    const float size = static_cast<float>(17.0 * font_scale);
+    // The type scale (docs/ui-forge-2.md §4): body 19 px, as in the Manager.
+    const float size = static_cast<float>(anvil::ui::kBodyPx * font_scale);
+    anvil::ui::g_body_size = size;
     if (add(L"segoeui.ttf", size) == nullptr) {
         ImFontConfig config;
         config.SizePixels = static_cast<float>(13.0 * font_scale);
         io.Fonts->AddFontDefault(&config);
+        anvil::ui::g_body_size = config.SizePixels;
     } else {
-        // Names in lists and headers (docs/ui-design-system.md): Segoe UI Semibold, as in the Manager.
-        anvil::ui::g_title_font = add(L"seguisb.ttf", size * 1.18f);
+        // Titles, headings and names: Segoe UI Semibold at the body's size, drawn at
+        // each size of the scale (forge_widgets.hpp), as in the Manager.
+        anvil::ui::g_title_font = add(L"seguisb.ttf", size);
     }
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     char line[160];
@@ -2285,8 +2289,13 @@ void draw_panel() {
     refresh(u.model_stale);
     const float k = scale();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    // The panel opens inside the game window: at 150 % in a 1280 x 720 window its 880 x 640 would
+    // reach past every edge, with the title bar and the tabs out of reach.
+    const float margin = 16.0f;
+    const ImVec2 size(std::min(880.0f * k, std::max(viewport->WorkSize.x - 2.0f * margin, 320.0f)),
+                      std::min(640.0f * k, std::max(viewport->WorkSize.y - 2.0f * margin, 240.0f)));
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(880.0f * k, 640.0f * k), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
     bool open = true;
     if (ImGui::Begin("Anvil###anvil-panel", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         // The last action's result: a banner in its state, closed with OK.

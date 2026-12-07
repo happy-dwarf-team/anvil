@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace anvil {
 
@@ -47,10 +48,41 @@ bool is_gog_folder(const std::filesystem::path& game_dir);
 // builds ("1.37.5.2"): the only place the words to a GOG player get it from.
 std::string known_gog_version();
 
+// What the game folder says about an eu4.exe Anvil does not know (design §6):
+// the store, the version Paradox's launcher records in launcher-settings.json,
+// and the DLLs next to eu4.exe that came neither with EU4 nor with Anvil.
+struct BuildEvidence {
+    bool gog = false;           // is_gog_folder, or the launcher's file says "gog"
+    std::string store;          // "distPlatform", lower case ("steam", "gog"); "" when not recorded
+    std::string version;        // "rawVersion" (else "version") without its "v": "1.37.5.0"; "" when not recorded
+    std::vector<std::string> foreign_dlls;  // file names, sorted, case as on disk
+};
+
+// Reads launcher-settings.json and lists the folder's DLLs; a file that is
+// missing or does not parse leaves its fields empty.
+BuildEvidence read_build_evidence(const std::filesystem::path& game_dir);
+
+// The DLL names of `files` (any case) that are neither EU4's own (Steam's or
+// GOG's, and d3dx9_43.dll, which eu4.exe imports) nor Anvil's version.dll, sorted.
+std::vector<std::string> foreign_dlls(const std::vector<std::string>& files);
+
+// How `version` ("1.37.5.0", "1.36.2") stands to 1.37.5, the version Anvil runs
+// on: -1 older, 0 the same (any fourth part), 1 newer; nullopt when it is not
+// a version.
+std::optional<int> compare_to_1_37_5(std::string_view version);
+
 // Why a plugin that uses game addresses is skipped on a build Anvil does not
-// know: in a GOG install, what to do about it, since GOG Galaxy offers the
-// build Anvil knows.
+// know, said to the player as the cause and the one thing that fixes it: another
+// store, another version (older: update; newer: wait or go back), a changed
+// eu4.exe (verify the game's files), or, with nothing recorded, the build alone.
+// DLLs of other programs next to eu4.exe are named when the file was changed
+// or nothing is known ("build_dlls": the reason, then "foreign_dlls"). The
+// codes and their parts: i18n::is_unknown_build and unknown_build_parts.
+i18n::Message diagnose_unknown_build(const BuildEvidence& evidence);
+
+// diagnose_unknown_build of the folder's evidence.
 i18n::Message unknown_build_reason(const std::filesystem::path& game_dir);
+
 
 // SHA-256 of a file as upper-case hex (BCrypt); empty on failure.
 std::string sha256_file(const std::filesystem::path& file);
