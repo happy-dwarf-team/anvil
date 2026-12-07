@@ -5,8 +5,16 @@
 if(NOT ANVIL_MANIFEST_DIR OR NOT ANVIL_MANIFEST_VERSION)
     message(FATAL_ERROR "write-version-manifest: ANVIL_MANIFEST_DIR and ANVIL_MANIFEST_VERSION must be set")
 endif()
+# `cmake --install --prefix <relative>` gives a relative folder: file(INSTALL) puts the files
+# below the working folder, but a glob of a relative folder finds none, which wrote an
+# empty manifest. Resolve it against the working folder, as the install did.
+get_filename_component(ANVIL_MANIFEST_DIR "${ANVIL_MANIFEST_DIR}" ABSOLUTE)
 file(GLOB_RECURSE _files LIST_DIRECTORIES false RELATIVE "${ANVIL_MANIFEST_DIR}" "${ANVIL_MANIFEST_DIR}/*")
 list(REMOVE_ITEM _files "manifest.txt")
+if(NOT _files)
+    # A version folder always has files; an empty manifest would let any folder pass its check.
+    message(FATAL_ERROR "write-version-manifest: no files below ${ANVIL_MANIFEST_DIR}")
+endif()
 list(SORT _files COMPARE STRING CASE SENSITIVE)
 set(_text "anvil-manifest 1\nversion ${ANVIL_MANIFEST_VERSION}\nloader_abi 1\ncore_min_loader_abi 1\n")
 foreach(_f IN LISTS _files)
