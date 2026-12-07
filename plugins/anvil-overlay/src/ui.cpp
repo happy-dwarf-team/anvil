@@ -2289,8 +2289,13 @@ void draw_panel() {
     refresh(u.model_stale);
     const float k = scale();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    // The panel opens inside the game window: at 150 % in a 1280 x 720 window its 880 x 640 would
+    // reach past every edge, with the title bar and the tabs out of reach.
+    const float margin = 16.0f;
+    const ImVec2 size(std::min(880.0f * k, std::max(viewport->WorkSize.x - 2.0f * margin, 320.0f)),
+                      std::min(640.0f * k, std::max(viewport->WorkSize.y - 2.0f * margin, 240.0f)));
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(880.0f * k, 640.0f * k), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
     bool open = true;
     if (ImGui::Begin("Anvil###anvil-panel", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         // The last action's result: a banner in its state, closed with OK.
