@@ -42,6 +42,10 @@ struct Outcome {
 // Error for a failed file operation of Windows' `code` on `path`: WriteDenied
 // for error 5, DiskFull for 112 and 39, FileError otherwise.
 Error file_error(uint32_t code);
+// A Windows error with no HTTP answer that means the network is out of reach;
+// a TLS or certificate failure (WinHTTP 12037, 12038, 12045, 12057, 12157,
+// 12169, 12175, 12179) is not: a server answered with something unusable.
+bool offline_error(uint32_t code);
 
 // Sets `outcome` to a failure.
 void set_failure(Outcome& outcome, Error error, std::string message, uint32_t win32 = 0,

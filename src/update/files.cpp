@@ -1,5 +1,6 @@
 #include "update/files.hpp"
 
+#include <cstdio>
 #include <system_error>
 #include <vector>
 
@@ -108,5 +109,28 @@ std::optional<std::string> read_file(const fs::path& file, uint64_t limit) {
 }
 
 std::string with_code(const std::string& what, DWORD code) { return what + " (error " + std::to_string(code) + ")"; }
+
+FolderLock::FolderLock(const std::filesystem::path& game_dir, DWORD wait_ms) {
+    std::error_code ec;
+    std::wstring key = std::filesystem::absolute(game_dir, ec).lexically_normal().wstring();
+    while (!key.empty() && (key.back() == L'\\' || key.back() == L'/')) key.pop_back();
+    CharLowerBuffW(key.data(), static_cast<DWORD>(key.size()));
+    uint64_t hash = 14695981039346656037ull;  // FNV-1a: a mutex name holds no backslash
+    for (const wchar_t c : key) {
+        hash ^= static_cast<uint16_t>(c);
+        hash *= 1099511628211ull;
+    }
+    wchar_t name[64];
+    swprintf_s(name, L"Local\\anvil-update-%016llx", static_cast<unsigned long long>(hash));
+    mutex_ = CreateMutexW(nullptr, FALSE, name);
+    if (mutex_ == nullptr) return;
+    const DWORD wait = WaitForSingleObject(mutex_, wait_ms);
+    held_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;  // abandoned: its owner ended, the state is on disk
+}
+
+FolderLock::~FolderLock() {
+    if (held_) ReleaseMutex(mutex_);
+    if (mutex_ != nullptr) CloseHandle(mutex_);
+}
 
 }  // namespace anvil::update::detail

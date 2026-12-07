@@ -7,6 +7,7 @@
 
 #include <windows.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <set>
@@ -36,6 +37,16 @@ void fail(StageResult& r, Error error, const std::string& message, DWORD code = 
 // Fails `r` for a file operation Windows refused with `code`.
 void fail_file(StageResult& r, const std::string& message, DWORD code, const fs::path& path) {
     fail(r, file_error(code), message, code, path);
+}
+
+// Deletes a version folder's anvil_core.dll before the rest, as retention
+// does: a game that runs the version has it mapped and Windows refuses, so
+// the folder stays whole. 0 when it is gone or was not there.
+DWORD remove_core_first(const fs::path& folder) {
+    const fs::path core = folder / L"anvil_core.dll";
+    if (!on_disk(core)) return 0;
+    SetFileAttributesW(core.c_str(), FILE_ATTRIBUTE_NORMAL);
+    return DeleteFileW(core.c_str()) ? 0 : GetLastError();
 }
 
 // An existing version folder is kept when its manifest.txt is the package's,
@@ -187,16 +198,29 @@ void switch_to(const fs::path& anvil_dir, const std::string& version, const vers
         // reached the menu yet, so the one before it stays the fallback.
         next.previous = old->pending && !old->previous.empty() ? old->previous : old->current;
         if (next.previous == version) next.previous.clear();
+        // The version rolled back from stays recorded until a newer one, or that one by the player's word,
+        // becomes current (ADR 0026 point 7): retention keeps its folder and check() does not offer it.
+        if (!old->rolled_back_from.empty() && versions::compare_versions(version, old->rolled_back_from) < 0) {
+            next.rolled_back_from = old->rolled_back_from;
+        }
     }
     next.pending = true;
     next.pending_starts = 0;
     std::string error;
-    if (!versions::write_current(file, next, error)) {
-        // write_current names the code of a failed replace only.
-        DWORD code = GetLastError();
-        if (error.find("(error 5)") != std::string::npos) code = ERROR_ACCESS_DENIED;
-        fail(r, code == ERROR_ACCESS_DENIED ? Error::WriteDenied : file_error(code),
-             "cannot switch current.toml: " + error, 0, file);
+    // Tried again while a scanner or a sync client holds the file, as the renames are.
+    for (int attempt = 1;; ++attempt) {
+        error.clear();
+        if (versions::write_current(file, next, error)) break;
+        // write_current names Windows' code in its message ("... (error N)"); GetLastError is stale by now.
+        DWORD code = 0;
+        if (const size_t at = error.rfind("(error "); at != std::string::npos) {
+            code = static_cast<DWORD>(std::strtoul(error.c_str() + at + 7, nullptr, 10));
+        }
+        if ((code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION) && attempt < 5) {
+            Sleep(200);
+            continue;
+        }
+        fail(r, code == 0 ? Error::FileError : file_error(code), "cannot switch current.toml: " + error, 0, file);
         r.win32 = code;
         return;
     }
@@ -284,6 +308,11 @@ uint32_t installed_loader_abi(const fs::path& version_dll) {
 StageResult stage_package(const fs::path& game_dir, const fs::path& package, const StageOptions& options) {
     StageResult r;
     const fs::path anvil_dir = game_dir / L"anvil";
+    const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
+    if (!lock.held()) {
+        fail(r, Error::FileError, detail::kFolderBusy, ERROR_BUSY);
+        return r;
+    }
     const auto done = [&]() -> StageResult {
         record(anvil_dir, r);
         return r;
@@ -336,7 +365,9 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
         return done();
     }
     if (loader == nullptr || loader->size > kMaxLoaderBytes) {
-        fail(r, Error::ZipRefused, "the package has no version.dll");
+        fail(r, Error::ZipRefused, loader == nullptr ? std::string("the package has no version.dll")
+                                                     : "the package's version.dll has " + std::to_string(loader->size) +
+                                                           " bytes, more than " + std::to_string(kMaxLoaderBytes));
         return done();
     }
     const std::string folder_prefix = std::string(kVersionsPrefix) + version + "/";
@@ -391,6 +422,12 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
             return done();
         } else if (detail::is_link(final_dir)) {
             fail(r, Error::FileError, "anvil/versions/" + version + " is a link; it is not replaced", 0, final_dir);
+            return done();
+        } else if (const DWORD in_use = remove_core_first(final_dir); in_use != 0) {
+            // A game runs this version (the Manager knows no running version): its folder stays whole.
+            fail_file(r, "the damaged version folder " + version + " (" + why + ") is in use: its anvil_core.dll "
+                         "cannot be removed",
+                      in_use, final_dir);
             return done();
         } else if (const DWORD code = detail::remove_tree(final_dir); code != 0) {
             fail_file(r, "cannot remove the damaged version folder " + version + " (" + why + ")", code, final_dir);
@@ -504,6 +541,11 @@ StageResult stage_package(const fs::path& game_dir, const fs::path& package, con
 StageResult place_waiting_loader(const fs::path& game_dir, const StageOptions& options) {
     StageResult r;
     const fs::path anvil_dir = game_dir / L"anvil";
+    const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
+    if (!lock.held()) {
+        fail(r, Error::FileError, detail::kFolderBusy, ERROR_BUSY);
+        return r;
+    }
     UpdateState state = read_update_state(anvil_dir);
     r.version = state.loader_waiting;
     if (r.version.empty()) {
