@@ -22,7 +22,7 @@ bool disabled_next(const StartFacts& facts, const std::string& id) {
                        [&](const PluginRow& p) { return p.id == id && p.disabled_next; });
 }
 
-bool unknown_build(const PluginRow& p) { return p.why.code == "build_unknown" || p.why.code == "build_unknown_gog"; }
+bool unknown_build(const PluginRow& p) { return anvil::i18n::is_unknown_build(p.why.code); }
 bool not_for_this_build(const PluginRow& p) { return p.why.code == "symbols_build" || p.why.code == "symbols_builds"; }
 
 // The plugins `reason` skips, and those skipped because they need one of them,
@@ -240,10 +240,14 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
     // menu and no ready event, and this one must outlast the loading screen.
     const std::vector<const PluginRow*> unknown = held_back(facts.plugins, unknown_build);
     if (!unknown.empty()) {
-        std::string why = tr("eu4.exe is not a build Anvil knows (EU4 updated?): plugins that need game addresses are "
-                             "skipped, the others load.");
+        // The core's diagnosis (design §6): the cause with the step that fixes it,
+        // then the DLLs of other programs next to eu4.exe when it names them.
+        anvil::i18n::Message why;
         for (const PluginRow* p : unknown) {
-            if (p->why.code == "build_unknown_gog") why = p->reason_text();
+            if (unknown_build(*p)) {
+                why = p->why;
+                break;
+            }
         }
         Notice n;
         n.id = "unknown-build";
@@ -251,7 +255,10 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
         n.until_closed = true;
         n.title = trf(unknown.size() == 1 ? N_("{0} plugin was not loaded") : N_("{0} plugins were not loaded"),
                       {std::to_string(unknown.size())});
-        n.lines = {why, id_list(unknown)};
+        for (const anvil::i18n::Message& part : anvil::i18n::unknown_build_parts(why)) {
+            n.lines.push_back(anvil::i18n::text(part));
+        }
+        n.weak_lines = {id_list(unknown)};
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Details")});
         notices.push_back(std::move(n));
     }

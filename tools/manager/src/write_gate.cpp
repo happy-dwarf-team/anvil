@@ -9,6 +9,7 @@ WriteBlock write_block(const FolderActivity& a) {
     if (a.series) return WriteBlock::Series;
     if (a.game_running) return WriteBlock::GameRunning;
     if (a.elevating) return WriteBlock::Elevating;
+    if (a.updating) return WriteBlock::Updating;
     if (a.reading) return WriteBlock::Reading;
     if (!a.anvil_read) return WriteBlock::NoAnvil;
     return WriteBlock::None;
@@ -34,6 +35,7 @@ std::string write_block_reason(WriteBlock block) {
         case WriteBlock::GameRunning: return i18n::tr("EU4 is running from this folder. Close it first.");
         case WriteBlock::Elevating:
             return i18n::tr("A step is still running as administrator. Try again when it has finished.");
+        case WriteBlock::Updating: return i18n::tr("Anvil is being updated in this folder. Try again when it is done.");
         case WriteBlock::Reading:
             return i18n::tr("Anvil Manager is still reading the game folder. Try again in a moment.");
         case WriteBlock::NoAnvil: return i18n::tr("Install Anvil first, then its plugins.");

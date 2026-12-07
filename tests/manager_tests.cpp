@@ -531,7 +531,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         const Plan plan = plan_install(*package, rolled, game, {}, false);
         CHECK(!has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
         CHECK(std::any_of(plan.notes.begin(), plan.notes.end(),
-                          [](const std::string& n) { return contains(n, "did not start twice"); }));
+                          [](const std::string& n) { return contains(n, "failed to start in this game folder"); }));
     });
 
     co_yield "repair: what differs is written again, extra files go, anvil.toml stays";
@@ -972,7 +972,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         zip = zip_of({{"sym/plugin.toml", plugin_toml("sym", "symbols = \"symbols.toml\"\n")}, {"sym/sym.dll", "MZ"},
                       {"sym/symbols.toml", "build = \"eu4-1.37.5-steam-win64\"\n\n[symbol.f]\nrva = 0x1000\nbytes = \"48 8B\"\nmemory = \"code\"\n"}});
         check = check_plugin_zip(*zip, game, temp.dir / "tmp", standard);
-        CHECK((check.error.empty() && check.would_skip && contains(check.report.skip_reason, "game build unknown")));
+        CHECK((check.error.empty() && check.would_skip && contains(check.report.skip_reason, "Anvil doesn't know this eu4.exe")));
         CHECK(!contains(check.report.skip_reason, "anvil-manager-check"));  // no temporary paths shown
 
         std::string error;
@@ -2350,6 +2350,9 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         a.reading = true;
         CHECK(write_block(a) == WriteBlock::Reading);
         CHECK(contains(write_block_reason(WriteBlock::Reading), "still reading"));  // not "Install Anvil first"
+        a.updating = true;  // the update card's worker writes the folder
+        CHECK(write_block(a) == WriteBlock::Updating);
+        CHECK(contains(write_block_reason(WriteBlock::Updating), "being updated"));
         a.elevating = true;
         CHECK(write_block(a) == WriteBlock::Elevating);
         a.game_running = true;

@@ -23,12 +23,19 @@
 
 namespace anvil::ui {
 
-// The titles' font, Segoe UI Semibold with the CJK fonts merged into it; null
-// where Windows has none, and the text's font at a larger size stands in.
-inline ImFont* g_title_font = nullptr;
-// Logs and reports: Consolas with the CJK fonts merged into it; null where the
-// app has none, and the text's font stands in.
-inline ImFont* g_mono_font = nullptr;
+// The type scale (docs/ui-forge-2.md §4): four sizes, as factors of the body's 19 px.
+inline constexpr float kTitleScale = 29.0f / 19.0f;    // a page's title, a card's headline
+inline constexpr float kHeadingScale = 21.0f / 19.0f;  // the title of a card or a section
+inline constexpr float kMetaScale = 16.0f / 19.0f;     // second lines, descriptions, tags, hints
+
+inline float body_size() { return g_body_size > 0.0f ? g_body_size : ImGui::GetFontSize(); }
+inline float title_size() { return std::round(body_size() * kTitleScale); }
+inline float heading_size() { return std::round(body_size() * kHeadingScale); }
+inline float meta_size() { return std::round(body_size() * kMetaScale); }
+
+// Text in the meta size between these two: a second line, a hint. The colour is the caller's.
+inline void begin_meta() { ImGui::PushFont(nullptr, meta_size()); }
+inline void end_meta() { ImGui::PopFont(); }
 
 // The four states a banner or a state row says (docs/ui-guidelines.md §3).
 enum class Tone { Good, Warn, Bad, Info };
@@ -57,13 +64,28 @@ inline float button_width(const char* label) {
     return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2;
 }
 
-// A view's or a dialog's title: semibold, 1.18 times the text.
+// A view's or a dialog's title: semibold, the page title's size (29 px).
 inline void title(const char* text) {
-    ImFont* font = g_title_font;
-    ImGui::PushFont(font, font != nullptr ? font->LegacySize : ImGui::GetFontSize() * 1.18f);
+    ImGui::PushFont(g_title_font, title_size());
     ImGui::TextUnformatted(text);
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
+}
+
+// The title of a card or a section: semibold, the heading's size (21 px).
+inline void heading(const char* text) {
+    ImGui::PushFont(g_title_font, heading_size());
+    ImGui::TextUnformatted(text);
+    ImGui::PopFont();
+}
+
+// A section label: weak semibold text with a hairline to the right edge.
+inline void section(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kTextWeak);
+    if (g_title_font != nullptr) ImGui::PushFont(g_title_font, ImGui::GetFontSize());
+    ImGui::SeparatorText(text);
+    if (g_title_font != nullptr) ImGui::PopFont();
+    ImGui::PopStyleColor();
 }
 
 // A name in semibold at the text's size: a list entry's or a card's.
@@ -148,13 +170,44 @@ inline void code_text(const char* id, const std::string& text, ImVec2 size) {
     ImGui::PopStyleColor(2);
 }
 
-// A checkbox whose outline shows it can be ticked: `control_outline`, 3:1 on
-// the panels, where the frames' `border` is decorative.
+// A checkbox (Forge 2 `.box`): an 18 px box of radius 4 on `window` with a
+// 1.5 px `control_outline`, 5:1, so it shows it can be ticked; ticked, ember
+// with a dark tick. The box and its label are one item the height of a frame,
+// so it lines up with buttons; Tab reaches it and Space ticks it.
 inline bool checkbox(const char* label, bool* value) {
-    ImGui::PushStyleColor(ImGuiCol_Border, kControlOutline);
-    const bool changed = ImGui::Checkbox(label, value);
-    ImGui::PopStyleColor();
-    return changed;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const char* label_end = ImGui::FindRenderedTextEnd(label);
+    const float frame = ImGui::GetFrameHeight();
+    const float box = std::round(px(18));
+    const float text_w = label_end > label ? ImGui::CalcTextSize(label, label_end).x : 0.0f;
+    const float width = box + (text_w > 0 ? style.ItemInnerSpacing.x + text_w : 0.0f);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton(label, ImVec2(width, frame), ImGuiButtonFlags_EnableNav);
+    if (clicked) {
+        *value = !*value;
+        ImGui::MarkItemEdited(ImGui::GetItemID());
+    }
+    const bool hovered = ImGui::IsItemHovered();
+    const bool held = ImGui::IsItemActive();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 min(at.x, std::round(at.y + (frame - box) * 0.5f));
+    const ImVec2 max(min.x + box, min.y + box);
+    const float rounding = px(4);
+    if (*value) {
+        draw->AddRectFilled(min, max, ImGui::GetColorU32(held ? kEmberActive : hovered ? kEmberHovered : kEmber), rounding);
+        const float s = box;
+        const ImVec2 tick[] = {ImVec2(min.x + s * 0.24f, min.y + s * 0.52f), ImVec2(min.x + s * 0.43f, min.y + s * 0.70f),
+                               ImVec2(min.x + s * 0.77f, min.y + s * 0.32f)};
+        draw->AddPolyline(tick, 3, ImGui::GetColorU32(kOnEmber), std::max(1.5f, px(2)), ImDrawFlags_None);
+    } else {
+        draw->AddRectFilled(min, max, ImGui::GetColorU32(held ? kFrameHovered : hovered ? kFrame : kWindow), rounding);
+        draw->AddRect(min, max, ImGui::GetColorU32(hovered ? kText : kControlOutline), rounding, std::max(1.0f, px(1.5f)));
+    }
+    if (text_w > 0) {
+        draw->AddText(ImVec2(max.x + style.ItemInnerSpacing.x, at.y + style.FramePadding.y), ImGui::GetColorU32(ImGuiCol_Text),
+                      label, label_end);
+    }
+    return clicked;
 }
 
 // A weak line under a checkbox, aligned with its label: what the choice covers.
@@ -167,15 +220,50 @@ inline void checkbox_note(const std::string& text) {
     ImGui::Unindent(indent);
 }
 
-// A filter chip: a small pill that toggles, ember while on. True when clicked.
+// A filter chip (Forge 2 `.chip`): a pill 30 px high with a `control_outline`
+// border; on, the selection's tint, an ember border and `tonal` text. A control,
+// so it has an outline, where a tag (a fact) has none. True when clicked.
 inline bool chip(const char* label, bool on) {
-    if (on) {
-        ImGui::PushStyleColor(ImGuiCol_Button, with_alpha(kEmber, 0.28f));
-        ImGui::PushStyleColor(ImGuiCol_Border, kEmber);
-    }
-    const bool clicked = ImGui::SmallButton(label);
-    if (on) ImGui::PopStyleColor(2);
+    const float h = px(30);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(11), std::max(0.0f, (h - ImGui::GetFontSize()) * 0.5f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, h * 0.5f);
+    ImGui::PushStyleColor(ImGuiCol_Button, on ? kSel : kFrame);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? with_alpha(kEmber, 0.20f) : kFrameHovered);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, on ? with_alpha(kEmber, 0.26f) : kFrameActive);
+    ImGui::PushStyleColor(ImGuiCol_Border, on ? kEmber : kControlOutline);
+    ImGui::PushStyleColor(ImGuiCol_Text, on ? kTonal : kText);
+    const bool clicked = ImGui::Button(label);
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(2);
     return clicked;
+}
+
+// A page's own main action (Forge 2 `.btn.tonal`): the tint, an ember border and
+// `tonal` semibold text. Quieter than the one solid button of the screen.
+inline bool tonal_button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, kTint);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, with_alpha(kEmber, 0.22f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, with_alpha(kEmber, 0.30f));
+    ImGui::PushStyleColor(ImGuiCol_Border, kEmber);
+    ImGui::PushStyleColor(ImGuiCol_Text, kTonal);
+    if (g_title_font != nullptr) ImGui::PushFont(g_title_font, ImGui::GetFontSize());
+    const bool pressed = ImGui::Button(label, size);
+    if (g_title_font != nullptr) ImGui::PopFont();
+    ImGui::PopStyleColor(5);
+    return pressed;
+}
+
+// A quiet action (Forge 2 `.btn.ghost`, "Not now", "Later"): no frame until
+// hovered, weak text.
+inline bool ghost_button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kFrame);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, kFrameHovered);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, kTextWeak);
+    const bool pressed = ImGui::Button(label, size);
+    ImGui::PopStyleColor(5);
+    return pressed;
 }
 
 // A secondary action that is a link rather than a step: "Page", "Copy",
@@ -196,21 +284,32 @@ inline bool text_button(const char* label) {
     return pressed;
 }
 
-// A pill with a hairline: a fact about an item ("changes the game"), in the
-// tone's colour when it warns, else weak.
-inline void tag(const char* text, bool warn = false) {
-    const ImVec2 size = ImGui::CalcTextSize(text);
-    const float pad_x = std::round(ImGui::GetFontSize() * 0.4f), pad_y = std::round(ImGui::GetFontSize() * 0.08f);
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const ImVec2 box(size.x + pad_x * 2, size.y + pad_y * 2);
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImVec4 color = warn ? kWarn : kTextWeak;
-    draw->AddRect(at, ImVec2(at.x + box.x, at.y + box.y), ImGui::GetColorU32(warn ? with_alpha(kWarn, 0.6f) : kBorder), box.y * 0.5f);
-    draw->AddText(ImVec2(at.x + pad_x, at.y + pad_y), ImGui::GetColorU32(color), text);
-    ImGui::Dummy(box);
+// A tag (Forge 2 `.tag`): a fact about an item ("changes the game"), a small
+// filled rectangle of radius 4 without an outline, in the meta size: weak on a
+// 7 % white fill, or in the warning's colour on its tint when it warns. A fact,
+// not a control, so it has no outline (a chip has one).
+inline float tag_width(const char* text) {
+    begin_meta();
+    const float w = ImGui::CalcTextSize(text).x;
+    end_meta();
+    return w + std::round(px(7)) * 2;
 }
 
-inline float tag_width(const char* text) { return ImGui::CalcTextSize(text).x + std::round(ImGui::GetFontSize() * 0.4f) * 2; }
+inline void tag(const char* text, bool warn = false) {
+    const float h = std::round(px(22));
+    const float w = tag_width(text);
+    // On a line of text or frames, the tag sits in its middle.
+    const float line = std::max(ImGui::GetTextLineHeight(), h);
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    at.y = std::round(at.y + (line - h) * 0.5f);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(at, ImVec2(at.x + w, at.y + h), ImGui::GetColorU32(warn ? with_alpha(kWarn, 0.12f) : ImVec4(1, 1, 1, 0.07f)), px(4));
+    begin_meta();
+    draw->AddText(ImVec2(at.x + std::round(px(7)), std::round(at.y + (h - ImGui::GetFontSize()) * 0.5f)),
+                  ImGui::GetColorU32(warn ? kWarn : kTextWeak), text);
+    end_meta();
+    ImGui::Dummy(ImVec2(w, line));
+}
 
 // A fact chip under the origin card of the approval prompt and the install
 // dialog: a tag, never a button; its tooltip may explain it where the page says
@@ -291,35 +390,48 @@ inline void state_note(const std::string& text) {
     ImGui::Unindent(indent);
 }
 
-// A banner: `raised`, a 3 px bar in the state's colour at its left edge and the
-// state's glyph before its first line; the text stays `text`, so a long
+// An icon in a tinted square (Forge 2 `.bi`): 32 px, radius 8, its tone at 14 %,
+// the tone's glyph inside. Banners, notices and action rows start with one.
+inline float icon_square_size() { return std::round(px(32)); }
+
+inline void draw_icon_square(ImDrawList* draw, ImVec2 at, Tone tone) {
+    const float s = icon_square_size();
+    draw->AddRectFilled(at, ImVec2(at.x + s, at.y + s), ImGui::GetColorU32(with_alpha(tone_color(tone), 0.14f)), px(8));
+    const float g = std::round(px(18));
+    const float inset = std::round((s - g) * 0.5f);
+    tone_glyph(draw, ImVec2(at.x + inset, at.y + inset), g, tone);
+}
+
+// A banner (Forge 2 `.ban`): `raised`, radius 10, a 1 px border of its tone and
+// the tone's icon in a square at its left; the text stays `text`, so a long
 // explanation reads at length. Its contents (text, a list, its actions) go
-// between begin_banner and end_banner, indented past the glyph.
+// between begin_banner and end_banner, indented past the square.
+inline float banner_indent() { return icon_square_size() + std::round(px(12)); }
+
 inline void begin_banner(const char* id, Tone tone) {
-    const float font = ImGui::GetFontSize();
+    const float alpha = tone == Tone::Bad ? 0.45f : tone == Tone::Warn ? 0.40f : 0.35f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kRaised);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f * font / 17.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::round(font * 0.75f), std::round(font * 0.5f)));
-    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
+    ImGui::PushStyleColor(ImGuiCol_Border, with_alpha(tone_color(tone), alpha));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(10));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::round(px(14)), std::round(px(12))));
+    ImGui::BeginChild(id, ImVec2(0, 0),
+                      ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     ImGui::PushID(static_cast<int>(tone));
-    const float line = ImGui::GetTextLineHeight();
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    tone_glyph(ImGui::GetWindowDrawList(), ImVec2(at.x, at.y + (ImGui::GetFrameHeight() - line) * 0.5f), line, tone);
-    ImGui::Indent(line + ImGui::GetStyle().ItemInnerSpacing.x * 2);
+    draw_icon_square(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), tone);
+    ImGui::Indent(banner_indent());
     ImGui::AlignTextToFramePadding();
 }
 
-inline void end_banner(Tone tone) {
-    ImGui::Unindent(ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemInnerSpacing.x * 2);
+inline void end_banner(Tone) {
+    // A banner of one short line is still as high as its icon's square.
+    const float content = ImGui::GetCursorPosY() - ImGui::GetCursorStartPos().y - ImGui::GetStyle().ItemSpacing.y;
+    if (content < icon_square_size()) ImGui::Dummy(ImVec2(0, icon_square_size() - content - ImGui::GetStyle().ItemSpacing.y));
+    ImGui::Unindent(banner_indent());
     ImGui::PopID();
     ImGui::EndChild();
-    const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-    const float bar = std::round(3.0f * ImGui::GetFontSize() / 17.0f);
-    ImGui::GetWindowDrawList()->AddRectFilled(min, ImVec2(min.x + bar, max.y), ImGui::GetColorU32(tone_color(tone)),
-                                              4.0f * ImGui::GetFontSize() / 17.0f, ImDrawFlags_RoundLeft);
 }
 
 // A banner of one wrapped text.
@@ -329,12 +441,12 @@ inline void banner(const char* id, Tone tone, const std::string& text) {
     end_banner(tone);
 }
 
-// A card: a `panel` box with a hairline, as high as its contents.
+// A card (Forge 2 `.card`): a `panel` box with a `line` hairline, radius 10 and
+// 16 px of padding, as high as its contents.
 inline void begin_card(const char* id) {
-    const float font = ImGui::GetFontSize();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kPanel);
     ImGui::PushStyleColor(ImGuiCol_Border, kLine);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::round(font * 0.75f), std::round(font * 0.6f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::round(px(16)), std::round(px(16))));
     ImGui::BeginChild(id, ImVec2(0, 0),
                       ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -344,10 +456,10 @@ inline void begin_card(const char* id) {
 
 inline void end_card() { ImGui::EndChild(); }
 
-// A list row (docs/ui-design-system.md, "List row"): a selectable `lines`
-// lines high, hover `raised`, the selection ember at 16 % with a 3 px ember
-// bar at its left edge, as the sidebar draws its page. The caller draws the
-// glyph, the name (draw_strong) and the lines under it from row_text_x.
+// A list row (Forge 2 `.lrow`): a selectable `lines` lines high, hover
+// `raised`, the selection's ember tint with a 3 px ember bar at its left edge,
+// as the sidebar draws its page. The caller draws the glyph, the name
+// (draw_strong) and the lines under it from row_text_x.
 inline bool list_row(const char* id, bool selected, int lines) {
     const float pad = ImGui::GetStyle().FramePadding.y;
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, selected ? ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered) : kRaised);
@@ -356,14 +468,14 @@ inline bool list_row(const char* id, bool selected, int lines) {
     ImGui::PopStyleColor();
     if (selected) {
         const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-        const float bar = std::round(3.0f * ImGui::GetFontSize() / 17.0f);
+        const float bar = std::round(px(3));
         ImGui::GetWindowDrawList()->AddRectFilled(min, ImVec2(min.x + bar, max.y), ImGui::GetColorU32(kEmber));
     }
     return clicked;
 }
 
 // Where a row's glyph and text start: the glyph past the bar, the text past the glyph.
-inline float row_glyph_x(ImVec2 row) { return row.x + std::round(6.0f * ImGui::GetFontSize() / 17.0f); }
+inline float row_glyph_x(ImVec2 row) { return row.x + std::round(px(6)); }
 inline float row_text_x(ImVec2 row) {
     return row_glyph_x(row) + ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemInnerSpacing.x * 2;
 }
@@ -387,11 +499,12 @@ inline void fact(const char* name, const std::string& value) {
 inline void end_facts() { ImGui::EndTable(); }
 
 // Dialogs (docs/ui-design-system.md, "Dialog"): no title bar, the title in
-// semibold inside, and the buttons in a row at the right, Cancel first and the
+// semibold at the heading's size inside, and the buttons in a row at the right, Cancel first and the
 // action last (dialog_row).
 inline bool begin_dialog(const char* id, const std::string& heading) {
     if (!ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar)) return false;
-    title(heading.c_str());
+    ::anvil::ui::heading(heading.c_str());
+    ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
     return true;
 }
 

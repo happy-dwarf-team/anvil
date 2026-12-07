@@ -108,6 +108,16 @@ TEST_CASE("versions: a manifest lists the folder and the checks find changes", "
     CHECK(check_full(folder, "1.29.0") == "extra.txt is not in manifest.txt");
     fs::remove(folder / "extra.txt");
 
+    // The updater's loader files beside a version are its own, not the version's.
+    write(folder / "version.dll.next", "next");
+    write(folder / "Version.dll.retired", "old");
+    CHECK(check_full(folder, "1.29.0").empty());
+    write(folder / "plugins" / "version.dll.next", "x");  // only beside the version's root
+    CHECK(check_full(folder, "1.29.0") == "plugins/version.dll.next is not in manifest.txt");
+    fs::remove(folder / "plugins" / "version.dll.next");
+    fs::remove(folder / "version.dll.next");
+    fs::remove(folder / "Version.dll.retired");
+
     write(folder / "plugins" / "anvil-game" / "plugin.toml", "id = \"anvil-gamE\"\n");  // same size, other bytes
     CHECK(check_at_start(folder, "1.29.0").empty());
     CHECK(check_full(folder, "1.29.0") == "plugins/anvil-game/plugin.toml differs from manifest.txt");
@@ -174,11 +184,23 @@ TEST_CASE("versions: a broken current folder falls back", "[versions]") {
     CHECK_FALSE(c.rolled_back);
     CHECK(c.updated.current == "1.28.0");
 
-    // No current.toml: the newest folder that can start, written down.
+    // No current.toml: the newest folder that can start, written down, pending until a start confirms it.
     c = choose_version(std::nullopt, folders, always);
     CHECK(c.version == "1.29.0");
     REQUIRE(c.write);
     CHECK(c.updated.current == "1.29.0");
+    CHECK(c.pending);
+    CHECK(c.updated.pending);
+    CHECK(c.updated.pending_starts == 1);
+    CHECK(c.updated.previous == "1.28.0");
+
+    // After a rollback from 1.30 to 1.29 with no previous, 1.29 breaks: the fallback never picks 1.30 again,
+    // and keeps it recorded.
+    const std::vector<std::string> with_130{"1.28.0", "1.29.0", "1.30.0"};
+    c = choose_version(CurrentFile{"1.29.0", "", false, 0, "1.30.0"}, with_130, broken_129);
+    CHECK(c.version == "1.28.0");
+    CHECK(c.updated.rolled_back_from == "1.30.0");
+    CHECK(c.updated.pending);
 
     // Nothing can start: the game starts without Anvil.
     c = choose_version(std::nullopt, folders, [](const std::string&) { return std::string("broken"); });
