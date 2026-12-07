@@ -222,7 +222,9 @@ const ManagerApp::UpdateFacts& ManagerApp::update_facts(const UpdateView& view) 
     if (snapshot_->report) {
         const std::vector<std::string>& standard = package_->standard_plugins;
         for (const cli::GamePlugin& p : snapshot_->report->plugins) {
-            if (std::find(standard.begin(), standard.end(), p.folder) != standard.end()) continue;
+            // As the Plugins model tells them apart (plugins_snapshot.cpp): by id, and by folder.
+            const auto listed = [&](const std::string& name) { return std::find(standard.begin(), standard.end(), name) != standard.end(); };
+            if (listed(p.report.plugin) || listed(p.folder)) continue;
             ++facts.own;
             const ManifestResult m = load_manifest(game_ / "anvil" / "plugins" / fs::path(widen(p.folder)));
             if (!fits(m)) facts.misfits.push_back(p.folder);
