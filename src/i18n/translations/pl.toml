@@ -42,6 +42,8 @@ status = "checked"
 "Anvil Manager {0} was not installed" = { text = "Anvil Manager {0} nie został zainstalowany", status = "draft" }
 "Anvil checks for updates, so the Manager reads this list from the anvil repository when it starts (Updates on Overview turns it off). A plugin's zip is downloaded from its GitHub release only when you click, and installed only if its SHA-256 equals the list's." = { text = "Anvil sprawdza aktualizacje, więc Manager przy starcie czyta tę listę z repozytorium anvil (wyłączysz to w Aktualizacjach na stronie Przegląd). Zip wtyczki jest pobierany z jej wydania na GitHubie dopiero po kliknięciu i instalowany tylko wtedy, gdy jego SHA-256 zgadza się z listą.", status = "draft" }
 "Anvil checks once per start and tells you. It downloads only when you click." = { text = "Anvil sprawdza raz przy uruchomieniu i daje znać. Pobiera dopiero po kliknięciu.", status = "draft" }
+"Anvil couldn't go back to {0}" = { text = "Anvil nie mógł wrócić do {0}", status = "draft" }
+"Anvil couldn't switch to {0}" = { text = "Anvil nie mógł przełączyć się na {0}", status = "draft" }
 "Anvil downloads and installs updates by itself and tells you. They start at the next game start." = { text = "Anvil sam pobiera i instaluje aktualizacje, i daje znać. Działają od następnego uruchomienia gry.", status = "draft" }
 "Anvil never checks. Nothing goes online for updates." = { text = "Anvil nigdy nie sprawdza. Nic nie łączy się z internetem w sprawie aktualizacji.", status = "draft" }
 "Anvil was updated from {0} to {1}; its changes are on the release page." = { text = "Anvil został zaktualizowany z {0} do {1}; zmiany są na stronie wydania.", status = "draft" }
@@ -88,6 +90,8 @@ status = "checked"
 "Downloads {0} MB and checks it." = { text = "Pobiera {0} MB i je sprawdza.", status = "draft" }
 "Finishing. It can't be cancelled now." = { text = "Kończenie. Teraz nie da się już anulować.", status = "draft" }
 "Game" = { text = "Gra", status = "draft" }
+"Go back" = { text = "Wróć", status = "draft" }
+"Go back to {0} at the next start?" = { text = "Wrócić do {0} od następnego uruchomienia?", status = "draft" }
 "How should Anvil update?" = { text = "Jak Anvil ma się aktualizować?", status = "draft" }
 "If it stops twice again, Anvil goes back to {0}." = { text = "Jeśli znów dwa razy się zatrzyma, Anvil wróci do {0}.", status = "draft" }
 "If {0} fails to start twice, Anvil goes back to {1}." = { text = "Jeśli {0} dwa razy się nie uruchomi, Anvil wróci do {1}.", status = "draft" }
@@ -1033,6 +1037,7 @@ status = "checked"
 "{0} start|{0} starts" = { text = "{0} uruchomienie|{0} uruchomienia|{0} uruchomień", status = "draft" }
 "{0} stays in the backup: the game folder has another file there." = "{0} zostaje w kopii zapasowej: w folderze gry jest w tym miejscu inny plik."
 "{0} stays on disk, to go back to." = { text = "{0} zostaje na dysku, żeby można było do niego wrócić.", status = "draft" }
+"{0} stays on disk. You can return to it here." = { text = "{0} zostaje na dysku. Możesz tu do niego wrócić.", status = "draft" }
 "{0} stopped twice before the main menu." = { text = "{0} dwa razy zatrzymał się przed menu głównym.", status = "draft" }
 "{0} waits for approval: {1}|{0} wait for approval: {1}" = { text = "{0} czeka na zatwierdzenie: {1}|{0} czekają na zatwierdzenie: {1}|{0} czeka na zatwierdzenie: {1}", status = "draft" }
 "{0} waits for your approval" = { text = "{0} czeka na twoje zatwierdzenie", status = "draft" }

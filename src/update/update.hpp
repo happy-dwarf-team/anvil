@@ -112,4 +112,15 @@ std::string retry_rolled_back(const std::filesystem::path& game_dir, std::string
 // missing or fails the start's check).
 std::string unswitch(const std::filesystem::path& game_dir);
 
+// The Manager's "Go back to <previous>" (ADR 0026 point 7, by the player): the
+// version current.toml keeps as `previous` passes the start's check and
+// becomes `current` (not pending: it started here before), the version it
+// replaces becomes `previous`, so the player can return to it, and
+// `rolled_back_from` is cleared. update-state.toml records the version left in
+// `declined` (it is not offered again until a newer one is pinned) and clears
+// `staged` and a loader waiting for it. "" on success, else why not (no
+// previous version, its folder is missing or fails the check, the folder is
+// busy).
+std::string go_back(const std::filesystem::path& game_dir);
+
 }  // namespace anvil::update

@@ -1599,6 +1599,62 @@ TEST_CASE("update: read_state and retry_rolled_back", "[update][facade]") {
     CHECK(state.update.staged == "1.29.0");
 }
 
+TEST_CASE("update: go_back makes the previous version current and keeps the one left", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    CHECK(go_back(temp.dir).find("cannot be read") != std::string::npos);  // no current.toml
+    set_current(temp.anvil(), "1.29.0", "");
+    CHECK(go_back(temp.dir).find("no previous") != std::string::npos);
+    versions::CurrentFile now;
+    now.current = "1.29.0";
+    now.previous = "1.28.0";
+    now.pending = true;
+    now.pending_starts = 1;
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), now, error));
+    UpdateState update;
+    update.staged = "1.29.0";
+    update.loader_waiting = "1.29.0";
+    REQUIRE(write_update_state(temp.anvil(), update, error));
+
+    SECTION("back, then forward again") {
+        REQUIRE(go_back(temp.dir).empty());
+        InstallState state = read_state(temp.dir);
+        CHECK(state.current == "1.28.0");
+        CHECK(state.previous == "1.29.0");
+        CHECK_FALSE(state.pending);
+        CHECK(state.pending_starts == 0);
+        CHECK(state.rolled_back_from.empty());
+        CHECK(state.update.declined == "1.29.0");
+        CHECK(state.update.staged.empty());
+        CHECK(state.update.loader_waiting.empty());
+        // The version left stays to return to.
+        REQUIRE(go_back(temp.dir).empty());
+        state = read_state(temp.dir);
+        CHECK(state.current == "1.29.0");
+        CHECK(state.previous == "1.28.0");
+        CHECK(state.update.declined == "1.28.0");
+    }
+    SECTION("after a rollback") {
+        versions::CurrentFile rolled;
+        rolled.current = "1.28.0";
+        rolled.previous = "1.29.0";
+        rolled.rolled_back_from = "1.29.0";
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+        REQUIRE(go_back(temp.dir).empty());
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+        CHECK(current_of(temp.anvil()).rolled_back_from.empty());
+    }
+    SECTION("the previous folder is missing") {
+        std::error_code ec;
+        fs::remove_all(versions::version_dir(temp.anvil(), "1.28.0"), ec);
+        CHECK(go_back(temp.dir).find("1.28.0") != std::string::npos);
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+        CHECK(read_update_state(temp.anvil()).staged == "1.29.0");
+    }
+}
+
 TEST_CASE("update: unswitch keeps the old version before the new one starts", "[update][facade]") {
     Temp temp;
     install_version(temp.anvil(), "1.27.0");

@@ -19,7 +19,7 @@ namespace anvil::manager {
 // <folder>/request.toml, whose SHA-256 is on the command line Windows asks
 // the player about, so nothing can change it after the player said yes.
 struct ElevatedStep {
-    enum class Kind { Plan, PluginZip, WriteFile, Approve, Revoke, KeepWithdrawn, RemovePlugin, Overrule };
+    enum class Kind { Plan, PluginZip, WriteFile, Approve, Revoke, KeepWithdrawn, RemovePlugin, Overrule, SwitchVersion };
     Kind kind = Kind::Plan;
     std::filesystem::path game;  // the game folder; it must hold eu4.exe
 
@@ -65,6 +65,13 @@ struct ElevatedStep {
     std::string plugin_folder;
     std::string hold_why;  // "", "blocked" or "withdrawn"
     bool overrule = false;
+
+    // SwitchVersion: the Manager's switch of current.toml (ADR 0026 point 7).
+    // `retry`: "Try <version> again" after a rollback (update::retry_rolled_back);
+    // otherwise "Go back to <version>", which runs only while current.toml
+    // still keeps `version` as its previous (update::go_back).
+    std::string version;
+    bool retry = false;
 };
 
 struct ElevatedResult {
@@ -76,6 +83,12 @@ struct ElevatedResult {
     bool manager_scheduled = false;  // and Windows removes it at its next restart
     std::string folder;           // PluginZip: anvil/plugins/<folder>
 };
+
+// The Manager's switch of current.toml, unelevated or as the SwitchVersion step: only the switch
+// the player was shown, so `version` must still be current.toml's `rolled_back_from` (retry,
+// update::retry_rolled_back) or its `previous` (update::go_back). "" on success, else why not;
+// a write Windows refused says "(error 5)".
+std::string switch_shown_version(const std::filesystem::path& game, const std::string& version, bool retry);
 
 // The target of a WriteFile step: "anvil/anvil.toml" or
 // "anvil/data/<plugin id>/settings.toml". Empty when `target` is one of them.

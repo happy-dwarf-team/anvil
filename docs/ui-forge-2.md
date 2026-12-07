@@ -460,8 +460,10 @@ In the Manager, U3 built:
 - **`updates` in the Manager**: list B on the Installation card with "Last check" and "Check now", and the same
   question on Overview, reading and writing the values the overlay does (spec §9).
 
-The rest of step 8 (the panel's size, header and tabs, the footer, the badge, status lines) can follow, and so can
-the Manager's rollback card and a "Go back to {0}" button.
+- **The rollback card** on Overview after the loader went back, with "Open the crash report" and "Try {0} again",
+  and on the Installation card "Go back to {0}..." beside the kept version, each with its confirmation.
+
+The rest of step 8 (the panel's size, header and tabs, the footer, the badge, status lines) can follow.
 
 ## 11. Rules this round changes
 

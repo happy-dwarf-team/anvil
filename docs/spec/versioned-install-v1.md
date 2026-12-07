@@ -73,6 +73,9 @@ rolled_back_from = ""    # optional: set by a rollback, kept until a newer versi
   (`anvil-update`'s `retry_rolled_back`) names it as `current` again, which writes the file without it. Until
   then retention keeps that folder and "Try again" stays possible. The overlay's notice of the rollback reads
   it and keeps its own record that it was shown; nothing clears it for the notice.
+- **Going back by hand** (the Manager's "Go back to <previous>", `anvil_update`'s `go_back`) writes
+  `current = <previous>`, `previous = <the version left>`, `pending = false` (that version started here before),
+  `pending_starts = 0`, without `rolled_back_from`, and records the version left as `declined` (§8).
 - **No `current.toml`.** The loader falls back to the highest usable version folder; failing that, it writes
   `anvil.log` and the game starts without Anvil.
 
