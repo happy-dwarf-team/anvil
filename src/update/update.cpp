@@ -78,6 +78,15 @@ CheckResult check_pin(const Options& options, std::optional<Pin>& kept) {
             state.declined.clear();
         }
         out.newer = pin_is_newer(*pin.pin, out.current, options.by_player ? std::string() : state.declined);
+        // A version the loader rolled back from is not offered or staged again until a newer one is pinned
+        // (ADR 0026 point 7, spec §8), unless the player asks for it.
+        const auto current = versions::read_current(versions::current_file(anvil_dir));
+        if (out.newer && !options.by_player && current && !current->rolled_back_from.empty() &&
+            versions::compare_versions(out.latest, current->rolled_back_from) <= 0) {
+            out.newer = false;
+            out.log += std::string(out.log.empty() ? "" : "; ") + "Anvil rolled back from " +
+                       current->rolled_back_from + ", so " + out.latest + " is not offered again";
+        }
         state.latest = out.latest;
     }
     state.error = out.message;
@@ -96,6 +105,12 @@ CheckResult check(const Options& options) {
 RunResult run(const Options& options, const ProgressFn& progress, const std::atomic<bool>& cancel) {
     RunResult out;
     const fs::path anvil_dir = options.game_dir / L"anvil";
+    // Held from the check to the switch, so two updaters never stage into one folder (the staging takes it again).
+    const detail::FolderLock lock(options.game_dir, detail::kFolderLockWaitMs);
+    if (!lock.held()) {
+        set_failure(out, Error::FileError, detail::kFolderBusy, ERROR_BUSY);
+        return out;
+    }
     std::optional<Pin> pin;
     const CheckResult checked = check_pin(options, pin);
     if (!checked.log.empty()) out.log.push_back("pin: " + checked.log);
@@ -186,6 +201,8 @@ InstallState read_state(const fs::path& game_dir) {
 std::string retry_rolled_back(const fs::path& game_dir, std::string_view version) {
     const fs::path anvil_dir = game_dir / L"anvil";
     if (!versions::valid_version_name(version)) return "'" + std::string(version) + "' is not a version";
+    const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
+    if (!lock.held()) return detail::kFolderBusy;
     const fs::path folder = versions::version_dir(anvil_dir, version);
     if (const std::string why = versions::check_at_start(folder, version); !why.empty()) {
         return "the folder of " + std::string(version) + " cannot start: " + why;
@@ -210,6 +227,8 @@ std::string retry_rolled_back(const fs::path& game_dir, std::string_view version
 
 std::string unswitch(const fs::path& game_dir) {
     const fs::path anvil_dir = game_dir / L"anvil";
+    const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
+    if (!lock.held()) return detail::kFolderBusy;
     const fs::path file = versions::current_file(anvil_dir);
     const std::optional<versions::CurrentFile> now = versions::read_current(file);
     UpdateState state = read_update_state(anvil_dir);

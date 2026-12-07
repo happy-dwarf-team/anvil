@@ -849,7 +849,7 @@ void PluginsTab::draw_detail(const Snapshot& model, size_t i, PluginsHost& host)
     host.draw_notes(i);
     const bool plugin_off = !p.saved.on || !known;
     if (p.modules.empty() && p.changes_game && known) {
-        ImGui::SeparatorText(tr("Where it runs"));
+        ::anvil::ui::section(tr("Where it runs"));
         draw_where(model, i, "", p.saved, p.offers, true, locked || plugin_off, host);
     }
     if (p.changes_game) {
@@ -866,12 +866,12 @@ void PluginsTab::draw_detail(const Snapshot& model, size_t i, PluginsHost& host)
     }
     // ADR 0015: the settings profile heads the plugin's options.
     if (const SettingSnap* selector = profile_selector(p)) {
-        ImGui::SeparatorText(tr("Settings profile"));
+        ::anvil::ui::section(tr("Settings profile"));
         draw_setting(model, i, static_cast<size_t>(selector - p.settings.data()), locked || settings_shown_only, host);
         weak_wrapped(profile_line(p));
     }
     if (!p.modules.empty()) {
-        ImGui::SeparatorText(trf("Modules ({0})", {std::to_string(p.modules.size())}).c_str());
+        ::anvil::ui::section(trf("Modules ({0})", {std::to_string(p.modules.size())}).c_str());
         for (const ModuleGroup& group : module_groups(p)) {
             bool open = true;
             if (!group.name.empty()) {
@@ -896,7 +896,7 @@ void PluginsTab::draw_detail(const Snapshot& model, size_t i, PluginsHost& host)
     }
     const SettingsLayout own = settings_layout(p, "");
     if (!own.shown.empty() || !own.advanced.empty()) {
-        ImGui::SeparatorText(tr("Settings"));
+        ::anvil::ui::section(tr("Settings"));
         draw_settings_of(model, i, "", locked || settings_shown_only, host);
     }
     ImGui::EndChild();

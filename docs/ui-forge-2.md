@@ -78,97 +78,37 @@ Read from the CI screenshots of `main` before the release of 1.29 and from the c
 
 ## 3. Colours
 
-`forge.css`, first rule. The constants are those of `src/ui/imgui_colors.hpp`.
-
-| Token | Constant | Today | Forge 2 |
-|---|---|---|---|
-| `bg0` | `kBackground` | `#0d0c0b` | `#0b0a09` |
-| `window` | `kWindow` | `#121110` | `#121110` |
-| `panel` | `kPanel` | `#181716` | `#211f1c` |
-| `raised` | `kRaised` | `#1f1d1b` | `#2b2824` |
-| `frame` | `kFrame` | `#242220` | `#34302b` |
-| `frame_hovered` | `kFrameHovered` | `#2e2b28` | `#3e3934` |
-| `line` | `kLine` | `#2c2926` | `#3d3833` |
-| `border` | `kBorder` | `#4a4540` | `#625c54` |
-| `control_outline` | `kControlOutline` | `#756f66` | `#8a8379` |
-| `text` | `kText` | `#ece8e1` | `#ece8e1` |
-| `text_weak` | `kTextWeak` | `#a39e96` | `#b6b1a8` |
-| `text_dim` | `kTextDim` | `#8a857e` | `#a19b92` |
-| `ember`, `ember_hovered`, `on_ember` | `kEmber`, `kEmberHovered`, `kOnEmber` | `#e8853d`, `#f09a57`, `#1a1209` | unchanged |
-| `tonal` | new | | `#f6b98a`: the text of a tonal button and of a selected chip, segment or pill |
-| `sel` | new | | ember at 14 %: the fill of a selected row, chip, segment and nav entry |
-| `tint` | new | | ember at 12 %: the fill of a tonal button and of the "changed by you" tag |
-| `good`, `warn` | `kGood`, `kWarn` | `#6cc48a`, `#e5c04b` | unchanged |
-| `bad` | `kBad` | `#ef6a5e` | `#f0776b` |
-| `info` | `kInfo` | `#7aa7e0` | `#8ab4ea` |
-
-What the ramp gives, as contrast ratios today → Forge 2:
-
-- panel on window 1.05 → 1.15, raised on panel 1.07 → 1.12, line on window 1.30 → 1.63, border
-  on window 1.99 → 2.85, control outline on window 3.79 → 5.03.
-- weak text on window, panel, raised, frame: 7.1, 6.7, 6.3, 6.0 → 8.8, 7.7, 6.9, 6.1.
-- dim text on the same four: 5.2, 4.9, 4.6, 4.3 → 6.8, 6.0, 5.3, 4.8.
-- on panel: tonal 9.6, ember 6.2, good 7.8, warn 9.4, bad 5.9, info 7.7; `on_ember` on ember 6.9.
-
-A tone tints what it marks: a tag and an icon square fill with their tone at 12 to 15 % alpha, a
-banner takes a 1 px border of its tone at 35 to 45 % alpha, and a counter that needs the eye is
-filled with the tone and written in a dark text of its own (`.count` in `forge.css`).
-
-The prototype has no value for `kFrameActive`, `kBorderHovered`, `kEmberActive` and the literals
-inside `use_anvil_style()` (the scrollbar grab, the selected checkbox, the three button fills).
-Choose them on the new ramp when building, and add them to the table of ui-design-system.
+Built in step 1 (§10): the table, the contrast ratios and the values chosen for the constants the
+prototype had none for are in [ui-design-system.md](ui-design-system.md), "Colours".
 
 ## 4. Type
 
-ImGui's font size is the height of the face, 1.33 of the em for Segoe UI, so the table gives
-both: the size to load, then the em a designer would name.
-
-| Role | Today | Forge 2 | Used for |
-|---|---|---|---|
-| Page title | Semibold 20 px (em 15) | Semibold 29 px (em 22) | a page's title, a plugin's name in its detail, a card's headline (`.t1`) |
-| Heading | none | Semibold 21 px (em 16) | titles of cards and sections (`.t2`) |
-| Body | 17 px (em 12.8) | 19 px (em 14.3) | text, labels, controls |
-| Body, strong | the title font | Semibold 19 px | the name on a row, a title inside a banner (`.b`) |
-| Meta | none (body) | 16 px (em 12) | second lines, descriptions on rows, tags, counts, hints (`.meta`, `.d`, `.tag`) |
-| Mono | Consolas 15 px | Consolas 16 px (em 13.5) | logs, crash reports, file lists |
+Built in step 1 (§10): [ui-design-system.md](ui-design-system.md), "Type" and "Shape and
+spacing", with the default window of 1280 × 840 px. Two notes stay for the later steps:
 
 - The stylesheet has two in-between sizes: 13 px for section labels and small buttons, and 11 px
-  for the list's group labels. Draw the first as body and the second as meta, so the scale stays
-  at four sizes. This rounding is not in the prototype.
-- The Manager still multiplies every size by the display scale and the overlay by its `scale`
-  setting; the CJK fonts stay merged at 1.12 of each size.
+  for the list's group labels. They are drawn as body and as meta, so the scale stays at four
+  sizes.
 - A paragraph in the prototype has a line height of 1.45. ImGui's line is the face's height, so
   wrapped text comes out tighter than drawn: look at descriptions and banners when building.
-- A length of N px in `forge.css` is N/19 of `GetFontSize()` (ui-guidelines §2, sizes in font
-  units). The sidebar's 228 px is 12 font sizes (11.8 today). The rail below 1000 px is today's
-  53 font sizes, unchanged. Below 860 px, 45 font sizes, the Plugins page shows one pane (§6.2).
-- Everything measured in font sizes grows by 12 %, so today's default window of 1040 × 720 px
-  opens on the edge of the rail. The boards are drawn at 1280 × 840 px: make that the default
-  size at 100 %. The minimum of 720 × 480 px is not drawn (the narrow boards are 760 px wide).
 
 ## 5. Components
 
-Classes are those of `forge.css`; `Foundations.dc.html` shows each on one sheet.
+Classes are those of `forge.css`; `Foundations.dc.html` shows each on one sheet. Step 1 (§10)
+built the buttons (solid, tonal, plain, ghost, danger), the filter chip, the tag, the banner, the
+icon square, the card, the section label, the toggle, the checkbox, the segmented control and the
+list row; [ui-design-system.md](ui-design-system.md), "Components", describes them. The rows
+below wait for the steps that use them. The nav entry's height and the dialog's rounding and
+title are built; its width and the scrim that spares the title bar are not.
 
 | Component | Today | Forge 2 |
 |---|---|---|
-| Button (`.btn`) | `primary_button`, a plain button, `danger_button`, `text_button`; frame rounding 4 | 32 px high, radius 6, 1 px `border` on `frame`. `.solid` ember; `.tonal` `tint` with an ember border and `tonal` text; `.danger` a `bad` outline and text; `.ghost` no frame, weak text; `.sm` 28 px. Disabled: `raised`, a `line` border, dim text |
-| Filter chip (`.chip`) | `chip`, an outlined rectangle | A pill 30 px high with a `control_outline` border and its count. On: `sel`, an ember border, `tonal` text |
-| Tag (`.tag`) | `tag`, an outlined rectangle | 22 px high, radius 4, no border, a 7 % white fill and weak text; a tone fills and colours it; `.em` is the ember "changed by you" |
 | Pill of the strip (`.pill`) | an `InvisibleButton` in the banner | A pill 28 px high (24 px in the list's group header), with its icon, the name and a weak word ("waits", "withdrawn", "harmful") |
 | Counter (`.count`) | a number in the label | A pill 20 px high; filled with its tone when it needs the eye |
-| Banner (`.ban`) | `begin_banner`: `raised` with a 3 px bar on the left | `raised`, radius 10, a 1 px border of its tone, the icon in a square, a bold title and a weak line, actions at the right |
-| Icon square (`.bi`) | none | 32 px, radius 8, a tint of its tone; 48 px with radius 12 on a headline |
-| Card and pane (`.card`, `.pane`) | `begin_card` | `panel`, a 1 px `line` border, radius 10, 16 px of padding |
-| Section label (`.sec`) | `SeparatorText` | Weak semibold text with a hairline to the right edge |
-| Toggle (`.tog`) | `toggle` | 38 × 22 px (46 × 26 px for a plugin), with its word. Off: a `window` fill and a `control_outline` border. On: ember with a dark knob |
-| Checkbox (`.box`) | `checkbox` | 18 px, radius 4, a 1.5 px outline; ticked: ember with a dark tick |
-| Segmented control (`.seg`) | `segmented` | Segments 26 px high in a 2 px inset on `window`. On: `sel`, an ember inner line, `tonal` semibold text |
 | Tabs of a detail | none | A segmented control with a count on a segment ("Modules 31 of 38") |
 | Tabs of the overlay's panel (`.tab`) | ImGui's tab bar | 40 px high with an icon and a counter; the chosen one is bold over a 2 px ember line |
 | Text field (`.inp`) | `InputText` | 32 px high on `window` with a `border`, a leading icon, an ember border while focused |
 | Number field (`.numf`) | `InputScalar` in the Manager, a slider or a field in the overlay | Less and More buttons of 28 px around the value with its unit, at least 84 px wide: "2048 MB", "100 ms". It moves by the setting's `step` |
-| List row (`.lrow`) | `list_row` | Two lines, the status icon in its own column, the state word at the right in meta. Selected: `sel` and a 3 px ember bar at the left |
 | Nav entry (`.nav`) | `nav_item` | 36 px high, radius 7; selected as a list row. In the rail the icon alone, its counter in the corner |
 | Module group (`.mgrp`, `.mghd`) | a `TreeNodeEx` line | A `raised` box of radius 10. Its header is 44 px high: a chevron, the name, a description in meta, "12 of 13 on" |
 | Module row (`.mrow2`) | one line that opens | The name with its tags, one sentence, the toggle with its word; then a note, then its settings. A hairline between rows |
@@ -187,79 +127,24 @@ focus ring is a 2 px ember outline, 2 px away from the control.
 
 ### 6.1 The window and its title bar
 
-Board `Window`. The title bar stays the system's, coloured through `DwmSetWindowAttribute`.
+Built in steps 2 and 4 (§10): [ui-design-system.md](ui-design-system.md), "Shell" and "Update
+card". The CI screenshots are taken
+without a caption (`WS_POPUP`), so the title bar needs a screenshot from a real window.
 
-| | Today | Forge 2 |
-|---|---|---|
-| 35, caption | `window` | `bg0`, the sidebar's colour, so the title bar and the sidebar make one frame around the page |
-| 34, border | `line`, always | `border` while the window is active, `line` while it is not |
-| 36, caption text | `text`, always | `text` while the window is active, `text_dim` while it is not |
-| 20 dark mode, 33 round corners | on | unchanged |
-| Window title | "Anvil Manager" | The running work first: "Updating Anvil - Anvil Manager" |
-| Taskbar button | the icon | Progress of an install and of a benchmark series (`ITaskbarList3`) |
+### 6.2 The shell and 6.3 Overview
 
-The two attributes that follow activity are set again on `WM_NCACTIVATE`. Unchanged: the window
-style, the anvil icon in the bar, on the taskbar and in Alt+Tab, the class background in the
-window colour, and no title bar drawn by the app. On Windows 10 only attribute 20 works, so the
-bar keeps the system's dark colour there. The CI screenshots are taken without a caption
-(`WS_POPUP`), so the title bar needs a screenshot from a real window.
+Built in step 3: [ui-design-system.md](ui-design-system.md), "Shell", has the sidebar, the
+page's padding and Overview. What is left for later steps:
 
-### 6.2 The shell
-
-Board `Main`; narrow in `ManagerNarrow` and `ManagerNarrowDetail`.
-
-- The sidebar: Play EU4, one state line under it ("4 plugins need a look"), then three groups
-  of entries parted by a gap and no heading: Overview, Plugins, Catalog; Crashes, Benchmark,
-  Log; About. Crashes now stands before Benchmark. An entry carries a counter when something in
-  it waits (Plugins 4, Catalog 1, Crashes 1, and Overview 1 while an update is ready).
-- The foot of the sidebar names the game and the installed Anvil: "EU4 1.37.5, Steam" and
-  "Anvil 1.28.0 · update ready". The game's "Change..." is on Overview (§6.3).
-- Play EU4 is solid. It is plain while the update card is ready, blocked or running, and its
-  label is "EU4 is running" while the game runs.
-- Below 53 font sizes the sidebar is today's rail. New below 45 font sizes: the Plugins page
-  shows one pane, the list or the detail, and the detail starts with a "‹ All plugins" button.
-- A page's padding is 20 × 24 px, 16 px in the single pane.
-
-### 6.3 Overview
-
-Board `Main` with `start-page="start"`. It replaces the Anvil page; its content moves here.
-
-1. **Headline**: the state's icon in a 48 px square, the title ("Ready to play", "Ready, with 4
-   things to look at", "EU4 is running") and one line ("Anvil 1.29.0 is installed for EU4 1.37.5
-   (Steam). 12 plugins load at the next start.").
-2. **The update card**, when there is an update (§6.4).
-3. **Three counts**: "12 plugins load", "1 changes the game", "4 need a look".
-4. **Needs a look**: one row per item with its icon, a bold title ("Trade Fix 1.3.0 was
-   withdrawn"), a weak line that says what it means and what still happens ("The Anvil team
-   pulled it: it crashes the game. It still loads until you disable it.") and one button
-   ("Review"). After "Not now" the update is the first row here.
-5. **Since last time**: the last crash ("The game crashed last time", "Yesterday at 21:14, in the
-   game itself."), a plugin update in the catalog, a newer Anvil. Each row has one button.
-6. **At the next start**: how many plugins load and how many of them are part of Anvil, which
-   change the game, which wait for approval, whether the team's list approves for the player,
-   and the steps Anvil takes first ("First, Anvil makes the approved copy of ..."). These are
-   the lines that stand above the Plugins list today. Under them: "In multiplayer every player
-   needs the same plugins that change the game." and "Open Plugins".
-7. **Installation**: Game with "Change...", Folder, Anvil, Loader, Team's list; then
-   "Repair...", "Open the folder" and, quiet and at the right, "Uninstall...".
+- Below 45 font sizes the Plugins page shows one pane, the list or the detail, with
+  "‹ All plugins", and a page's padding is 16 px in the single pane (step 5).
 
 ### 6.4 The Anvil update
 
-Boards `ManagerUpdate`, `ManagerUpdateRun`, `ManagerUpdateDone`, `ManagerUpdateBlocked`,
-`ManagerUpdateNewer`. The card stands under the headline when the Anvil in the game folder
-differs from the one this Manager carries.
-
-| State | The card shows |
-|---|---|
-| Ready | An ember edge. "Update Anvil to 1.29.0", "The game folder has Anvil 1.28.0. This Manager carries 1.29.0.", a tag "1.28.0 → 1.29.0". Two columns: "New in 1.29.0" (three points and "All changes") and "What the update does" ("Replaces version.dll, the 8 plugins that come with Anvil and the Manager in the game folder.", "Keeps your 5 plugins, their settings, your approvals and anvil.toml.", "All 5 of your plugins say they work with Anvil 1.29.0."). The solid "Update to 1.29.0", a quiet "Not now", the hint "Takes a few seconds. Until then the game starts with Anvil 1.28.0.", and "Show the file changes", which opens the list of writes as mono text |
-| Blocked | The same, with the button disabled, a warning line "EU4 is running from this folder. Close the game, then update." and the hint "The running game keeps Anvil 1.28.0 until you close it." |
-| Running | A plain edge. "Updating Anvil to 1.29.0", the folder, the progress bar, the steps ("The game is not running", "version.dll", "Plugins that come with Anvil: 5 of 8", "Anvil Manager in the game folder", "Check of the installed files") and "Don't close this window. The Manager's button on the taskbar shows the progress too." The window title and the taskbar button follow (§6.1) |
-| Done | "Anvil 1.29.0 is installed", "The game starts with it from now on.", a tag "updated just now", then what stayed ("Your 5 plugins, their settings and your approvals are as they were."), what is new ("New here: the team's list. Siege Overview 2.1.0 is on it.", or "None of your plugins from mods is on it yet.") and "Nothing changes in the game until you play." Buttons: the tonal "See the team's list", "What's new in 1.29.0", "Close". Play EU4 is solid again. Started from the Downloads folder, the card adds that the copy in the game folder is current and the download can be deleted |
-| Newer in the game folder | A warning edge. "The game folder has a newer Anvil", "Anvil 1.30.0 is installed. This Manager carries 1.29.0.", a tag "1.30.0 installed", "Installing from this Manager would go back to 1.29.0." and "Use the Manager of 1.30.0 instead: its copy is in the game folder, and the Start menu opens that one." Buttons: the tonal "Open the Manager in the game folder" and, quiet and in the bad colour, "Go back to 1.29.0...", which confirms. Play EU4 stays solid |
-| After "Not now" | No card. The first row of "Needs a look" is "Anvil 1.29.0 is ready to install", "This Manager carries it. The game still starts with 1.28.0.", with the button "Update...". Play EU4 is solid and the player keeps playing on 1.28 |
-
-The dialog with the tree of file changes is no longer the way in: the list of writes is behind
-"Show the file changes" on the card. Repair and Uninstall keep their dialogs.
+Built in step 4: [ui-design-system.md](ui-design-system.md), "Update card". Left for later: in
+Done, what is new with the team's list ("New here: the team's list. Siege Overview 2.1.0 is on
+it.") and "See the team's list", and the line that a Manager started from the Downloads folder
+can be deleted.
 
 ### 6.5 Plugins: the list and a plugin's detail
 
@@ -461,8 +346,6 @@ To add to the table of ui-guidelines §1 when each is built.
 | Word | Means | Not |
 |---|---|---|
 | Overview | the Manager's first page | Anvil, Home, Dashboard |
-| update (of Anvil) | a Manager installing the Anvil it carries over an older one | upgrade, reinstall |
-| Not now | puts an offer aside; it stays reachable | Later, Skip, Dismiss |
 | changed by you | a switch or a value the player set against the active profile | modified, custom, overridden |
 | on by Default, on by M&T 3.0 | a module the named profile turned on over the plugin's own default | enabled by profile |
 | prototype | a module or a setting its author marks as not proven yet | experimental, beta |
@@ -472,16 +355,8 @@ To add to the table of ui-guidelines §1 when each is built.
 
 ## 8. What needs more than drawing
 
-**The update card.**
-
-- The install runs on the UI thread today (`run_plan` calls `apply_plan`), with no progress and
-  a "Done" message. The card needs it on a worker thread that reports its steps.
-- "All 4 of your plugins say they work with Anvil 1.29.0." needs the plugins' `anvil`
-  requirement compared with the carried version before the install. A plugin that does not fit
-  is named in the card's warning line.
-- "New in 1.29.0" needs three points per release inside the Manager, as translatable strings.
-- "Not now" needs a place that remembers it for that version, and the row in "Needs a look".
-- The line about the Downloads folder needs the Manager to know where it was started from.
+**The update card.** Built in step 4, but for the line about the Downloads folder, which needs
+the Manager to know where it was started from.
 
 **The window.** `SetWindowTextW` for the title, `WM_NCACTIVATE` for the two colours,
 `ITaskbarList3` for the progress. None exists today.
@@ -571,6 +446,23 @@ steps ship in one release, as Forge did in 1.23.0, is the maintainer's call when
     the chip that read them. Bellows then declares them.
 
 Steps 2, 3 and 5 need only step 1. Step 4 needs 2 and 3. Step 7 needs 6.
+
+**Built:** steps 1 (#839), 2 (#840), 3 (#841) and 4 (#842). The overlay's 19 px text of step 1
+still waits for its look in the game.
+
+**What the update UI (ADR 0026, U3) still waits for.** Forge 2 comes first for U3 (ADR 0026,
+"Order"), and steps 1 to 4 are in: the Manager's card updates from the Anvil it carries. U3
+now needs:
+
+- **The card on the pin**: today it offers the Anvil the Manager carries; U3 makes it offer the
+  pinned release that `anvil_update` stages, and its "Not now" and steps follow that.
+- **The notices part of step 8**: up to three stacked notices with a bar for the time left, and
+  the in-game "update ready" notice with Update now. The rest of step 8 (the panel's size, the
+  footer, the Notices tab, the badge) can follow U3. Step 8 also makes the release check's notice
+  shorter: with the 19 px type of step 1 it is about 400 px tall at 100 %.
+- **ADR 0026's U1 and U2 underneath**: the loader and version folders, the `anvil_update`
+  library and the Manager's self-update, which the card and the notice call (#832, #834, #836,
+  open on 7.12.2026).
 
 ## 11. Rules this round changes
 

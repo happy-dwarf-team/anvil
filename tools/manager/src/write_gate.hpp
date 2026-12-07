@@ -19,6 +19,7 @@ enum class WriteBlock {
     Series,       // a start-up benchmark series runs: EU4 starts and quits by itself
     GameRunning,  // EU4 runs from this folder: the overlay is its only writer
     Elevating,    // a step runs as administrator and may still change the folder
+    Updating,     // the update card writes the Anvil this Manager carries (Forge 2 §6.4)
     Reading,      // the folder is being read again: the pages show the last read
     NoAnvil,      // no Anvil read in the folder: nothing to add a plugin to
 };
@@ -28,6 +29,7 @@ struct FolderActivity {
     bool series = false;
     bool game_running = false;  // as the last poll saw it, every 1.5 s
     bool elevating = false;
+    bool updating = false;
     bool reading = false;
     // The folder's Anvil and its report are read. Only adding a plugin (a zip
     // dropped or downloaded) needs them; the other actions are not drawn without.

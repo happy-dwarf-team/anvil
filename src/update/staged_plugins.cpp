@@ -15,6 +15,10 @@ namespace {
 namespace fs = std::filesystem;
 using detail::utf8;
 
+// `.staged/<id>.installed`: the installed copy of <id> was lost in a swap, so
+// a missing anvil/plugins/<id> is not a removal by the player.
+constexpr const char* kInstalledMark = ".installed";
+
 std::string_view trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
@@ -36,8 +40,9 @@ std::optional<std::string> top_level_string(const fs::path& folder, std::string_
         const std::string_view after = trim(line.substr(key.size()));
         if (after.empty() || after.front() != '=') continue;
         const std::string_view value = trim(after.substr(1));
-        if (value.size() < 2 || value.front() != '"') return std::nullopt;
-        const size_t close = value.find('"', 1);
+        // A basic or a literal string: both are valid TOML for the manifest's parser.
+        if (value.size() < 2 || (value.front() != '"' && value.front() != '\'')) return std::nullopt;
+        const size_t close = value.find(value.front(), 1);
         if (close == std::string_view::npos) return std::nullopt;
         return std::string(value.substr(1, close - 1));
     }
@@ -89,6 +94,28 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             continue;
         }
         const fs::path target = anvil_dir / "plugins" / detail::widen(id);
+        // Left by a start whose swap lost the installed copy: the plugin is installed, only not in place.
+        const fs::path mark = staged / detail::widen(id + kInstalledMark);
+        const bool was_installed = GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            if (const DWORD code = GetLastError(); code != ERROR_FILE_NOT_FOUND && code != ERROR_PATH_NOT_FOUND) {
+                refuse(detail::with_code("cannot read " + utf8(target), code));
+                continue;
+            }
+        }
+        if (was_installed && GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            if (!MoveFileExW(from.c_str(), target.c_str(), 0)) {
+                refuse(detail::with_code("cannot move it to " + utf8(target) + " (a start before lost the installed "
+                                         "copy)",
+                                         GetLastError()));
+                continue;
+            }
+            DeleteFileW(mark.c_str());
+            out.swapped.push_back(id);
+            out.log.push_back("staged plugin " + id + ": moved " + utf8(from) + " to " + utf8(target) +
+                              ", where a start before could not put it");
+            continue;
+        }
         if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
             // Removed by the player after the update was staged: an update never installs a plugin.
             if (const DWORD code = detail::remove_tree(from); code != 0) {
@@ -117,6 +144,11 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             if (!MoveFileExW(replaced.c_str(), target.c_str(), 0)) {
                 const DWORD back = GetLastError();
                 out.lost.push_back({id, replaced});
+                // The next start moves the staged copy in rather than taking the plugin for removed.
+                if (const DWORD mark_code = detail::write_file(mark, "installed\n"); mark_code != 0) {
+                    out.log.push_back("staged plugin " + id + ": " +
+                                      detail::with_code("cannot write " + utf8(mark), mark_code));
+                }
                 out.log.push_back("staged plugin " + id + ": " + detail::with_code("cannot move it in", code) + ", and " +
                                   detail::with_code("cannot move the old folder back from " + utf8(replaced), back));
                 continue;
@@ -125,6 +157,7 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             refuse(detail::with_code("cannot move it to " + utf8(target), code));
             continue;
         }
+        if (was_installed) DeleteFileW(mark.c_str());
         out.swapped.push_back(id);
         out.log.push_back("staged plugin " + id + ": moved " + utf8(from) + " to " + utf8(target));
     }

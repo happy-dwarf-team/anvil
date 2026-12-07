@@ -129,7 +129,7 @@ DownloadResult download(const Fetch& fetch, const Artifact& artifact, const fs::
                         url + ": it has more bytes than the pin's " + std::to_string(artifact.size));
         } else if (!got.ok) {
             // No answer at all (a Windows error) is being offline; anything else a failed download.
-            set_failure(attempt, got.http_status == 0 && got.win32 != 0 ? Error::Offline : Error::DownloadFailed,
+            set_failure(attempt, got.http_status == 0 && offline_error(got.win32) ? Error::Offline : Error::DownloadFailed,
                         url + ": " + (got.error.empty() ? std::string("the download failed") : got.error), got.win32);
             attempt.http_status = got.http_status;
         } else if (received != artifact.size) {

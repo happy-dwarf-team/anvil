@@ -175,9 +175,12 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
   6. **Switch** `current.toml` (§3), unless the package's `core_min_loader_abi` exceeds the loader ABI that is now
      installed.
   7. Write `anvil/anvil.toml` only when it is missing.
-- **Retention.** At a start that uses neither of them, the core removes version folders other than `current` and
-  `previous`, along with `.staging` folders older than a day. It follows no junction and skips a folder whose
-  `anvil_core.dll` cannot be opened for delete (another game holds it).
+- **Retention.** At each start the core removes version folders other than `current`, `previous` and
+  `rolled_back_from` (kept until a newer version is installed, ADR 0026 point 7), along with `.staging` folders older
+  than a day. It follows no junction. It deletes a folder's `anvil_core.dll` first and keeps the folder whole when
+  that fails: a game that runs the version has the core mapped.
+- **The loader's own files.** `version.dll.next` and `version.dll.retired` at the root of a version folder belong to
+  the updater (step 5): the full check (§2) and the Manager's repair do not count them as extra files.
 
 ## 7. Staged catalog plugins
 
@@ -195,7 +198,10 @@ A move that fails leaves both folders as they were and logs why. `.staged` is ne
 - **Not in a benchmark start.** A start with `ANVIL_BENCHMARK` set swaps nothing (ADR 0026 point 18); the staged
   folders wait for the next start without it.
 - **When the old folder cannot go back.** If the new copy cannot move in and the old one then cannot move back, the
-  plugin is missing for this start. The log names it and the old copy's folder in `replaced/`.
+  plugin is missing for this start. The log names it and the old copy's folder in `replaced/`. The core writes
+  `.staged/<id>.installed`, so the next start moves the staged copy in rather than taking the plugin for removed.
+- **A folder it cannot read** (any error other than "not found" on `anvil/plugins/<id>`) is not a removal: the staged
+  update stays for the next start.
 - **No rollback of a plugin.** A staged version that turns out broken is not brought back by the core (ADR 0026
   point 7 covers Anvil's own versions only). Its old copy stays in `replaced/` until the next update of that plugin.
 

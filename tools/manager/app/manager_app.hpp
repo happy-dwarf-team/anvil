@@ -29,6 +29,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <string>
@@ -40,6 +41,9 @@ namespace anvil::manager {
 std::string mod_source(const cli::GameModPlugin& p);
 // A plugin from a mod as the shared host logic reads it (src/ui/plugins_host.hpp).
 anvil::ui::ModEntry mod_entry_of(const cli::GameReport& report, const cli::GameModPlugin& p);
+// A step of an install plan in the player's words, with {0} for its path and
+// {1} for where a move goes: "write {0}" (the install dialog and the update card).
+const char* step_text(Step::Kind kind);
 
 // The Manager's window contents (design §15, issue #59): one ImGui frame per
 // draw(). Everything that reads the game folder at length (hashes, anvil
@@ -61,17 +65,29 @@ public:
         // The copy of the team's list the From mods line names (--list fetched|failed|unsigned); "" for the
         // built-in copy.
         std::string list;
-        // Draw the release check's question on the Anvil page (--ask-releases).
+        // Draw the release check's question on Overview (--ask-releases).
         bool ask_releases = false;
+        // A state of the update card (--update ready|blocked|running|done|newer|later), whatever
+        // the folder holds. Its versions are made up: the newest release of the package's
+        // whats-new.json is the carried one, the installed one is a minor version older (newer
+        // for "newer").
+        std::string update;
     };
 
     ManagerApp(HWND window, std::optional<Package> package, std::string package_error, std::filesystem::path game,
                std::optional<Screenshot> screenshot = std::nullopt);
 
     void draw();
+    // The running work in the window's title and on its taskbar button. draw() calls it, and the
+    // main loop too while the window is hidden or minimized and draw() does not run.
+    void show_work();
     // A file dropped on the window: a plugin zip.
     void dropped(const std::filesystem::path& file);
     bool should_close() const { return close_; }
+    // An Anvil update runs (update card): the window does not close meanwhile.
+    bool updating() const { return update_run_.has_value(); }
+    // Waits for an update's worker, which reads the package.
+    ~ManagerApp();
 
     // For the screenshot mode: the game folder is read; the page to show (its
     // English name, as the sidebar's entries use) and the plugin to select.
@@ -80,7 +96,7 @@ public:
         if (!name.empty()) page_ = std::move(name);
     }
     void select_plugin(std::string id) { plugins_tab_.selected = std::move(id); }
-    // The dialog to open once the folder is read: "install" (the Anvil page's
+    // The dialog to open once the folder is read: "install" (Overview's
     // Install, Replace or Repair) or "uninstall"; it opens only where its button would.
     // "send-<status>" or "send-<status>-tomorrow" opens the newest kept benchmark
     // report and shows the receiver's answer under Send (with "retry": "tomorrow");
@@ -100,6 +116,7 @@ private:
         std::optional<cli::GameReport> report;  // when the anvil folder exists
         std::optional<LastStart> last_start;  // what the last start used (ADR 0013, point 8)
         std::vector<std::string> crashes;
+        bool last_start_crashed = false;  // the newest crash report is of the last start
     };
     struct PendingPlan {
         bool uninstall = false;
@@ -141,7 +158,8 @@ private:
     void draw_sidebar(bool rail);
     void draw_notices();
     void draw_page();
-    void draw_anvil_tab();
+    void draw_overview_tab();
+    void draw_install_state();
     void draw_catalog_tab();
     void draw_plugins_tab();
     void draw_benchmark_tab();
@@ -157,6 +175,56 @@ private:
 
     void start_plan(bool uninstall);
     void run_plan();
+
+    // The update card (docs/ui-design-system.md, "Update card"): under Overview's
+    // headline while the game folder has an Anvil of another version than this
+    // Manager carries, and while it installs that one, step by step, on a worker.
+    enum class UpdateState { None, Ready, Blocked, Running, Done, Newer, Later };
+    struct UpdateView {
+        UpdateState state = UpdateState::None;
+        std::string from;  // the Anvil in the game folder before
+        std::string to;    // the one this Manager carries
+        bool offered() const { return state == UpdateState::Ready || state == UpdateState::Blocked || state == UpdateState::Later; }
+    };
+    UpdateView update_view() const;
+    // The update's steps as the card counts them; the worker fills them in.
+    struct UpdateCounts {
+        size_t steps = 0, done = 0;
+        size_t plugins = 0, plugins_done = 0;  // folders of the plugins that come with Anvil
+        size_t files = 0, files_done = 0;      // Anvil's other files below anvil/
+        bool manager = false, manager_done = false;
+        bool dll = false, dll_done = false;
+        bool checking = false;  // every step done: the files are read again
+        int now = -1;           // the part the running step writes (update_card.cpp's Part), -1 before the first
+    };
+    // What the card says of the snapshot it is drawn from.
+    struct UpdateFacts {
+        uint64_t generation = 0;
+        std::string from, to;
+        std::vector<std::string> changes;  // the plan's writes, as the install dialog words them
+        size_t own = 0;                    // the player's plugins: anvil/plugins and from mods
+        std::vector<std::string> misfits;  // those whose `anvil` range leaves out `to`
+        std::vector<std::string> notes;    // the players' lines of the releases after `from` up to `to`
+    };
+    const UpdateFacts& update_facts(const UpdateView& view);
+    std::optional<UpdateFacts> update_facts_;
+    struct UpdateProgress;  // shared with the worker (update_card.cpp)
+    struct UpdateRun {
+        std::string from;
+        std::filesystem::path game;  // the folder it updates
+        std::shared_ptr<UpdateProgress> progress;
+        std::future<void> worker;
+    };
+    std::optional<UpdateRun> update_run_;
+    std::string update_done_from_;  // the Done state: the version the folder had; "" when it is not shown
+    bool update_changes_open_ = false;  // "Show the file changes"
+    bool update_notes_open_ = false;    // Done's "What's new in ..."
+    UpdateCounts update_counts() const;
+    void draw_update_card(const UpdateView& view);
+    void start_update();
+    void poll_update();
+    void update_not_now(bool put_aside);
+    void open_game_manager();
     void open_zip(const std::filesystem::path& file);
     // A zip from the picker, a drop or the catalog; `pin` is the catalog
     // entry it was downloaded for, whose id and version it must hold.
@@ -357,7 +425,7 @@ private:
     std::optional<cli::GameModPlugin> approve_;  // the plugin from a mod the approval modal asks about
     bool close_after_message_ = false;
     std::optional<Screenshot> screenshot_;
-    std::string page_ = "Anvil";  // the page shown, by its English name
+    std::string page_ = "Overview";  // the page shown, by its English name
     bool log_previous_ = false;
     bool log_report_ = false;   // the Log tab shows the problem report, which is in the clipboard
     bool report_copied_ = false;

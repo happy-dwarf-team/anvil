@@ -261,12 +261,13 @@ anvil_test::Sequence main_sequence() {
     anvil_test::guarded([] {
         const char* tip = "The overlay needs it, so it stays on here.";
         ImVec2 cell, word_min, word_max;
-        float frame_h = 0;
+        float frame_h = 0, track_w = 0;
         bool with_tip = true;
         const auto body = [&] {
             ImGui::SetCursorScreenPos(ImVec2(20, 20));
             cell = ImGui::GetCursorScreenPos();
             frame_h = ImGui::GetFrameHeight();
+            track_w = anvil::ui::toggle_track_width(false);
             anvil::ui::toggle("##on", true, "On", true, false, with_tip ? tip : nullptr);
             word_min = ImGui::GetItemRectMin();
             word_max = ImGui::GetItemRectMax();
@@ -278,7 +279,6 @@ anvil_test::Sequence main_sequence() {
             return !shown_tooltip().empty();
         };
         CHECK(!at(ImVec2(300, 150)));
-        const float track_w = frame_h * 1.9f;
         CHECK(word_min.x > cell.x + track_w);  // the word is the last item, right of the track
         CHECK(at(ImVec2(cell.x + track_w * 0.5f, cell.y + frame_h * 0.5f)));          // the track
         CHECK(at(ImVec2((word_min.x + word_max.x) * 0.5f, cell.y + frame_h * 0.5f)));  // the word

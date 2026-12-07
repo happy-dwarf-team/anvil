@@ -686,9 +686,9 @@ signature = "const char* ()"
         SymbolVerification verified;
         CHECK(checked("test-build", &verified).empty());
         CHECK((verified.symbols.size() == 6 && value_of(verified.symbols[1], "root") == 0x3008));
-        CHECK(contains(english(checked(nullptr)), "game build unknown"));
+        CHECK(contains(english(checked(nullptr)), "Anvil doesn't know this eu4.exe"));
         CHECK(contains(english(checked(nullptr, nullptr, nullptr, i18n::Message("build_unknown_gog", {known_gog_version()}))),
-                       "Anvil runs on 1.37.5.2. If yours is older, update it in GOG Galaxy"));
+                       "(Anvil runs on 1.37.5.2). If it was changed, in GOG Galaxy"));
         // Both GOG builds of 1.37.5 are known, by header and by hash; the advice names the newer one.
         const KnownBuild* gog0 = find_known_build_by_sha256(
             "5F4145CE5FF9A4140CC4D14440920382B698DD91E1CDAE1D1DC053357D9388EE");
@@ -700,9 +700,12 @@ signature = "const char* ()"
         gog0_header.entry_point_rva = 0x1A1D448u;
         CHECK(find_known_build(gog0_header) == gog0);
         CHECK(known_gog_version() == "1.37.5.2");
-        CHECK(unknown_build_reason(folder).code == "build_unknown");
+        // The folder holds probe.dll, which is neither EU4's nor Anvil's: the reason names it.
+        const auto first_part = [&] { return i18n::unknown_build_parts(unknown_build_reason(folder)).front().code; };
+        CHECK(unknown_build_reason(folder).code == "build_dlls");
+        CHECK(first_part() == "build_unknown");
         std::ofstream(folder / "goggame-2057001589.info") << "{}";
-        CHECK(unknown_build_reason(folder).code == "build_unknown_gog");
+        CHECK(first_part() == "build_unknown_gog");
         CHECK(contains(english(checked("eu4-9.9.9")),
                        "symbols.toml is for build test-build, the game is eu4-9.9.9"));
         {
@@ -1028,3 +1031,182 @@ TEST_CASE("loader: a hook needs code even when an export declares no memory", "[
 TEST_CASE("loader: a symbol absent on the running build is not verified and has no address", "[test_symbols]") { main_steps.step("loader: a symbol absent on the running build is not verified and has no address"); }
 TEST_CASE("loader: mid hooks and block replacements on symbols", "[test_symbols]") { main_steps.step("loader: mid hooks and block replacements on symbols"); }
 
+
+// ---- an unknown build: the cause and the step that fixes it (design §6) --------------
+
+namespace {
+
+anvil::BuildEvidence steam_evidence(std::string version, std::vector<std::string> dlls = {}) {
+    anvil::BuildEvidence e;
+    e.store = "steam";
+    e.version = std::move(version);
+    e.foreign_dlls = std::move(dlls);
+    return e;
+}
+
+std::string english_parts(const anvil::i18n::Message& m) {
+    std::string out;
+    for (const anvil::i18n::Message& part : anvil::i18n::unknown_build_parts(m)) out += "[" + anvil::i18n::english(part) + "]";
+    return out;
+}
+
+// A game folder with launcher-settings.json and files, removed at the end.
+struct TempGame {
+    std::filesystem::path dir;
+    explicit TempGame(const char* name) {
+        dir = std::filesystem::temp_directory_path() /
+              ("anvil-build-evidence-" + std::to_string(GetCurrentProcessId()) + "-" + name);
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "eu4.exe", std::ios::binary) << "MZ";
+    }
+    ~TempGame() {
+        std::error_code ignored;
+        std::filesystem::remove_all(dir, ignored);
+    }
+    void file(const char* name, const std::string& text) const { std::ofstream(dir / name, std::ios::binary) << text; }
+};
+
+}  // namespace
+
+TEST_CASE("unknown build: versions compare to 1.37.5", "[test_symbols]") {
+    using anvil::compare_to_1_37_5;
+    CHECK(compare_to_1_37_5("1.37.5") == 0);
+    CHECK(compare_to_1_37_5("1.37.5.0") == 0);
+    CHECK(compare_to_1_37_5("1.37.5.2") == 0);
+    CHECK(compare_to_1_37_5("1.36.2") == -1);
+    CHECK(compare_to_1_37_5("1.37") == -1);
+    CHECK(compare_to_1_37_5("1.37.4.1") == -1);
+    CHECK(compare_to_1_37_5("1.37.6") == 1);
+    CHECK(compare_to_1_37_5("1.38.0.0") == 1);
+    CHECK(compare_to_1_37_5("2.0") == 1);
+    CHECK_FALSE(compare_to_1_37_5("").has_value());
+    CHECK_FALSE(compare_to_1_37_5("1").has_value());
+    CHECK_FALSE(compare_to_1_37_5("v1.37.5").has_value());
+    CHECK_FALSE(compare_to_1_37_5("1.37.x").has_value());
+    CHECK_FALSE(compare_to_1_37_5("1..5").has_value());
+    CHECK_FALSE(compare_to_1_37_5("1.37.5.").has_value());
+}
+
+TEST_CASE("unknown build: another version says which way to switch, per store", "[test_symbols]") {
+    using anvil::diagnose_unknown_build;
+    using anvil::i18n::english;
+    const anvil::i18n::Message older = diagnose_unknown_build(steam_evidence("1.36.2.0"));
+    CHECK((older.code == "build_older" && older.args.size() == 1 && older.args[0].text == "1.36.2.0"));
+    CHECK(english(older) == "This is EU4 1.36.2.0, and Anvil runs on 1.37.5. To update, in Steam: right-click Europa "
+                            "Universalis IV > Properties > Betas, and choose None.");
+    const anvil::i18n::Message newer = diagnose_unknown_build(steam_evidence("1.38.0.0"));
+    CHECK(newer.code == "build_newer");
+    CHECK(english(newer).find("Anvil doesn't run on EU4 1.38.0.0 yet: wait for an Anvil update.") == 0);
+    CHECK(english(newer).find("Properties > Betas, and choose 1.37.5.") != std::string::npos);
+
+    anvil::BuildEvidence gog = steam_evidence("1.36.2.0");
+    gog.store = "gog";
+    gog.gog = true;
+    const anvil::i18n::Message older_gog = diagnose_unknown_build(gog);
+    CHECK(older_gog.code == "build_older_gog");
+    CHECK(english(older_gog) == "This is EU4 1.36.2.0, and Anvil runs on " + anvil::known_gog_version() +
+                                    ". To update, in GOG Galaxy: EU4 > Customize > Manage installation > Configure, and "
+                                    "choose " + anvil::known_gog_version() + ".");
+    gog.version = "1.38.1.0";
+    CHECK(diagnose_unknown_build(gog).code == "build_newer_gog");
+    // A GOG folder without the launcher's word for the store is still GOG.
+    gog.store.clear();
+    CHECK(diagnose_unknown_build(gog).code == "build_newer_gog");
+    // Another version is the cause, whatever DLLs lie next to it.
+    CHECK(diagnose_unknown_build(steam_evidence("1.36.2.0", {"winmm.dll"})).code == "build_older");
+}
+
+TEST_CASE("unknown build: 1.37.5 by the launcher's word means a changed eu4.exe", "[test_symbols]") {
+    using anvil::diagnose_unknown_build;
+    const anvil::i18n::Message modified = diagnose_unknown_build(steam_evidence("1.37.5.0"));
+    CHECK(modified.code == "build_modified");
+    CHECK(anvil::i18n::english(modified) ==
+          "eu4.exe was changed: it isn't the 1.37.5 file Steam installs. To restore it, in Steam: right-click Europa "
+          "Universalis IV > Properties > Installed Files > Verify integrity of game files.");
+    // On GOG the launcher writes 1.37.5.0 for every build of 1.37.5, so a changed file and a
+    // newer GOG build look the same: the GOG reason names both ways out.
+    anvil::BuildEvidence gog = steam_evidence("1.37.5.0");
+    gog.store = "gog";
+    gog.gog = true;
+    const anvil::i18n::Message unknown_gog = diagnose_unknown_build(gog);
+    CHECK((unknown_gog.code == "build_unknown_gog" && unknown_gog.args.size() == 1 &&
+           unknown_gog.args[0].text == anvil::known_gog_version()));
+    CHECK(anvil::i18n::english(unknown_gog).find("Verify / Repair. If GOG updated EU4, wait for an Anvil update.") !=
+          std::string::npos);
+    // Nothing recorded: the build alone, with the Steam step.
+    CHECK(diagnose_unknown_build(steam_evidence("")).code == "build_unknown");
+    CHECK(diagnose_unknown_build(anvil::BuildEvidence{}).code == "build_unknown");
+}
+
+TEST_CASE("unknown build: other programs' DLLs next to eu4.exe are named", "[test_symbols]") {
+    using anvil::diagnose_unknown_build;
+    CHECK((anvil::foreign_dlls({"eu4.exe", "d3dx9_43.dll", "dbghelp.dll", "EOSSDK-Win64-Shipping.dll", "Galaxy64.dll", "nakama-cpp.dll",
+                                "pops_api.dll", "steam_api64.dll", "tbb.dll", "version.dll", "VERSION.DLL", "readme.txt",
+                                "winmm.dll", "D3D9.dll", "dinput8.dll"}) ==
+           std::vector<std::string>{"D3D9.dll", "dinput8.dll", "winmm.dll"}));
+    const anvil::i18n::Message changed = diagnose_unknown_build(steam_evidence("1.37.5.0", {"dinput8.dll", "winmm.dll"}));
+    CHECK(changed.code == "build_dlls");
+    const std::vector<anvil::i18n::Message> parts = anvil::i18n::unknown_build_parts(changed);
+    CHECK((parts.size() == 2 && parts[0].code == "build_modified" && parts[1].code == "foreign_dlls"));
+    CHECK(english_parts(changed).find("][Also next to eu4.exe, not from EU4 or Anvil: dinput8.dll, winmm.dll. If one of "
+                                      "them came with a patch or another mod loader, remove it too.]") !=
+          std::string::npos);
+    CHECK(diagnose_unknown_build(steam_evidence("", {"winmm.dll"})).code == "build_dlls");
+    // Not with another version or store, where the DLLs are not the cause.
+    CHECK(diagnose_unknown_build(steam_evidence("1.38.0", {"winmm.dll"})).code == "build_newer");
+    // Any other message is one part.
+    CHECK(anvil::i18n::unknown_build_parts(anvil::i18n::Message("build_older", {"1.36"})).size() == 1);
+    CHECK(anvil::i18n::is_unknown_build("build_dlls"));
+    CHECK_FALSE(anvil::i18n::is_unknown_build("symbols_build"));
+}
+
+TEST_CASE("unknown build: another store", "[test_symbols]") {
+    anvil::BuildEvidence e = steam_evidence("1.37.5.0");
+    e.store = "msstore";
+    const anvil::i18n::Message store = anvil::diagnose_unknown_build(e);
+    CHECK(store.code == "build_other_store");
+    CHECK(anvil::i18n::english(store) == "This copy of EU4 is from msstore. Anvil runs on EU4 1.37.5 from Steam or GOG only.");
+}
+
+TEST_CASE("unknown build: the evidence comes from the game folder", "[test_symbols]") {
+    const TempGame steam("steam");
+    // As Steam writes it for 1.37.5, with a BOM.
+    steam.file("launcher-settings.json",
+               "\xEF\xBB\xBF{\n\t\"gameId\": \"eu4\",\n\t\"version\": \"EU4 v1.37.5.0 Inca (491d)\",\n\t\"rawVersion\": "
+               "\"v1.37.5.0\",\n\t\"distPlatform\": \"steam\"\n}\n");
+    steam.file("steam_api64.dll", "MZ");
+    steam.file("version.dll", "MZ");
+    anvil::BuildEvidence e = anvil::read_build_evidence(steam.dir);
+    CHECK((!e.gog && e.store == "steam" && e.version == "1.37.5.0" && e.foreign_dlls.empty()));
+    CHECK(anvil::unknown_build_reason(steam.dir).code == "build_modified");
+    steam.file("winmm.dll", "MZ");
+    CHECK(anvil::read_build_evidence(steam.dir).foreign_dlls == std::vector<std::string>{"winmm.dll"});
+    // A name that is not valid UTF-16 (a lone surrogate, which NTFS keeps) is
+    // skipped: converting it throws, and the start must not end there.
+    const std::filesystem::path odd = steam.dir / std::wstring(L"odd\xD800.dll");
+    { std::ofstream(odd, std::ios::binary) << "MZ"; }
+    REQUIRE(std::filesystem::exists(odd));
+    CHECK_NOTHROW(e = anvil::read_build_evidence(steam.dir));
+    CHECK(e.foreign_dlls == std::vector<std::string>{"winmm.dll"});
+
+    // Only "version": its first word that is a version.
+    const TempGame old("old");
+    old.file("launcher-settings.json", "{\"version\": \"EU4 v1.36.2.0 Lions (5f1a)\", \"distPlatform\": \"Steam\"}");
+    e = anvil::read_build_evidence(old.dir);
+    CHECK((e.store == "steam" && e.version == "1.36.2.0"));
+    CHECK(anvil::unknown_build_reason(old.dir).code == "build_older");
+
+    // GOG writes "gog"; a file that does not parse leaves the fields empty.
+    const TempGame gog("gog");
+    gog.file("launcher-settings.json", "{\"rawVersion\": \"v1.37.5.0\", \"distPlatform\": \"gog\"}");
+    gog.file("Galaxy64.dll", "MZ");
+    e = anvil::read_build_evidence(gog.dir);
+    CHECK((e.gog && e.store == "gog" && e.foreign_dlls.empty()));
+    CHECK(anvil::unknown_build_reason(gog.dir).code == "build_unknown_gog");
+    const TempGame broken("broken");
+    broken.file("launcher-settings.json", "{\"rawVersion\": ");
+    e = anvil::read_build_evidence(broken.dir);
+    CHECK((e.store.empty() && e.version.empty()));
+    CHECK(anvil::unknown_build_reason(broken.dir).code == "build_unknown");
+}

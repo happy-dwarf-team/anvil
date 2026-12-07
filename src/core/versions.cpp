@@ -517,6 +517,10 @@ std::string check_full(const fs::path& folder, std::string_view version) {
     const std::optional<Manifest> actual = manifest_of_folder(folder, std::string(version), error);
     if (!actual) return error;
     for (const ManifestFile& f : actual->files) {
+        // The updater's own files beside a version's loader (spec §6 step 5), never listed.
+        if (_stricmp(f.path.c_str(), "version.dll.next") == 0 || _stricmp(f.path.c_str(), "version.dll.retired") == 0) {
+            continue;
+        }
         const ManifestFile* listed = m->find(f.path);
         if (listed == nullptr) return f.path + " is not in manifest.txt";
         if (listed->size != f.size || listed->sha256 != f.sha256) return f.path + " differs from manifest.txt";
@@ -584,6 +588,11 @@ Choice choose_version(const std::optional<CurrentFile>& current, const std::vect
     });
     for (const std::string& v : sorted) {
         if (current && (v == current->current || v == current->previous)) continue;  // tried above
+        // A version the loader rolled back from stays out until a newer one is pinned (ADR 0026 point 7).
+        if (current && v == current->rolled_back_from) {
+            c.log.push_back("Anvil " + v + " is skipped: Anvil rolled back from it");
+            continue;
+        }
         const std::string reason = check(v);
         if (!reason.empty()) {
             c.log.push_back("Anvil " + v + " cannot start: " + reason);
@@ -600,7 +609,13 @@ Choice choose_version(const std::optional<CurrentFile>& current, const std::vect
                 break;
             }
         }
-        c.updated = CurrentFile{v, below, false, 0, current ? current->current : ""};
+        // Pending, as a new version: a fallback choice no start has confirmed (a folder a rollback left, or the
+        // newest one after current.toml was lost) still goes back to `below` if it fails two starts.
+        c.pending = true;
+        // The version rolled back from stays recorded: it is the one that can fail again and again.
+        const std::string failed =
+            !current ? "" : (!current->rolled_back_from.empty() ? current->rolled_back_from : current->current);
+        c.updated = CurrentFile{v, below, true, 1, failed};
         if (c.updated.rolled_back_from == v) c.updated.rolled_back_from.clear();
         c.log.push_back("starting Anvil " + v + ", the newest version folder that can start");
         return c;

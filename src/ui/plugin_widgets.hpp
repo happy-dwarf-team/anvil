@@ -8,8 +8,10 @@
 #include "ui/plugin_model.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <string>
 
@@ -166,22 +168,24 @@ inline void draw_pending_dot(ImDrawList* draw, ImVec2 center, float radius) {
     draw->AddCircleFilled(center, radius, ImGui::GetColorU32(kInfo));
 }
 
-// The width of a toggle's track: the frame's height (the plugin's own switch) or,
-// compact, the text's (a module's, a yes/no setting's).
-inline float toggle_track_width(bool compact) {
-    return (compact ? std::round(ImGui::GetFontSize()) : ImGui::GetFrameHeight()) * 1.9f;
+// A toggle's track (Forge 2 `.tog`): 38 by 22 px for a module's or a yes/no
+// setting's switch (compact), 46 by 26 for a plugin's own.
+inline ImVec2 toggle_track(bool compact) {
+    return compact ? ImVec2(std::round(px(38)), std::round(px(22))) : ImVec2(std::round(px(46)), std::round(px(26)));
 }
+inline float toggle_track_width(bool compact) { return toggle_track(compact).x; }
 
 // A switch that acts at once, with its state as `word` beside it (may be null).
 // It sits in a cell of the frame's height, so it lines up with buttons and text.
-// Tab reaches it and Enter or Space flips it; off, its outline keeps 3:1 and its
-// knob stays quiet. `tip` (may be null) shows over its track and its word, also
-// while it is disabled: why it cannot be switched. True when clicked.
+// Tab reaches it and Enter or Space flips it. Off, a `window` track with a
+// `control_outline` (5:1) and a weak knob; on, ember with a dark knob. `tip`
+// (may be null) shows over its track and its word, also while it is disabled:
+// why it cannot be switched. True when clicked.
 inline bool toggle(const char* id, bool on, const char* word, bool disabled, bool compact = false,
                    const char* tip = nullptr) {
     const float frame = ImGui::GetFrameHeight();
-    const float h = compact ? std::round(ImGui::GetFontSize()) : frame;
-    const float w = h * 1.9f;
+    const ImVec2 track = toggle_track(compact);
+    const float w = track.x, h = track.y;
     ImGui::BeginDisabled(disabled);
     const ImVec2 cell = ImGui::GetCursorScreenPos();
     const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, frame), ImGuiButtonFlags_EnableNav);
@@ -190,16 +194,20 @@ inline bool toggle(const char* id, bool on, const char* word, bool disabled, boo
     const ImVec2 at(cell.x, std::round(cell.y + (frame - h) * 0.5f));
     ImDrawList* draw = ImGui::GetWindowDrawList();
     // BeginDisabled already fades every colour by DisabledAlpha.
-    const ImVec4 track = on ? (held ? kEmberActive : hovered ? kEmberHovered : kEmber) : (held ? kFrameActive : hovered ? kFrameHovered : kFrame);
-    draw->AddRectFilled(at, ImVec2(at.x + w, at.y + h), ImGui::GetColorU32(track), h * 0.5f);
-    draw->AddRect(at, ImVec2(at.x + w, at.y + h), ImGui::GetColorU32(on ? kEmber : (hovered ? kTextWeak : kControlOutline)), h * 0.5f);
-    const float pad = std::max(2.0f, std::round(h * 0.16f));
-    const ImVec2 knob(on ? at.x + w - h * 0.5f : at.x + h * 0.5f, at.y + h * 0.5f);
-    draw->AddCircleFilled(knob, h * 0.5f - pad, ImGui::GetColorU32(on ? kOnEmber : (hovered ? kText : kTextWeak)));
+    const ImVec4 fill = on ? (held ? kEmberActive : hovered ? kEmberHovered : kEmber) : (held ? kFrame : hovered ? kPanel : kWindow);
+    draw->AddRectFilled(at, ImVec2(at.x + w, at.y + h), ImGui::GetColorU32(fill), h * 0.5f);
+    draw->AddRect(at, ImVec2(at.x + w, at.y + h), ImGui::GetColorU32(on ? kEmber : (hovered ? kText : kControlOutline)), h * 0.5f);
+    // The knob: 14 px in a 22 px track, 18 in a 26 one.
+    const float radius = std::round(h * 0.5f - px(4));
+    const float inset = h * 0.5f;
+    const ImVec2 knob(on ? at.x + w - inset : at.x + inset, at.y + h * 0.5f);
+    draw->AddCircleFilled(knob, radius, ImGui::GetColorU32(on ? kOnEmber : (hovered ? kText : kTextWeak)));
     if (word != nullptr) {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, on ? kText : kTextWeak);
         ImGui::TextUnformatted(word);
+        ImGui::PopStyleColor();
     }
     ImGui::EndDisabled();
     // The whole cell, not the last item: that is the word when there is one.
@@ -210,33 +218,66 @@ inline bool toggle(const char* id, bool on, const char* word, bool disabled, boo
     return clicked && !disabled;
 }
 
-// A segmented control: one button per choice, the current one in the accent.
-// `enabled[i]` false greys a choice; `tips[i]` (may be null) is its tooltip,
-// shown also while it is disabled. Returns the choice clicked, or -1.
+// A segmented control (Forge 2 `.seg`): segments 26 px high in a 2 px inset on
+// `window` with a `border`; the current one has the selection's tint, an ember
+// inner line and `tonal` semibold text, the others weak text. `enabled[i]` false
+// greys a choice; `tips[i]` (may be null) is its tooltip, shown also while it is
+// disabled. Returns the choice clicked, or -1.
 inline int segmented(const char* id, const char* const* labels, const bool* enabled, const char* const* tips, int count,
                      int current, bool disabled) {
     int chosen = -1;
     ImGui::PushID(id);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
+    const float seg_h = std::round(px(26));
+    const float pad_x = std::round(px(11));
+    const float inset = std::round(px(2)) + 1.0f;  // the inset and the container's border
+    const float frame = ImGui::GetFrameHeight();
+    ImFont* strong_font = g_title_font;
+    float width = inset * 2;
     for (int i = 0; i < count; ++i) {
-        if (i > 0) ImGui::SameLine();
+        const char* end = ImGui::FindRenderedTextEnd(labels[i]);
+        ImFont* font = i == current && strong_font != nullptr ? strong_font : ImGui::GetFont();
+        width += font->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, labels[i], end).x + pad_x * 2;
+    }
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float box_h = seg_h + inset * 2;
+    const ImVec2 box(at.x, std::round(at.y + (frame - box_h) * 0.5f));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImGui::BeginDisabled(disabled);
+    draw->AddRectFilled(box, ImVec2(box.x + width, box.y + box_h), ImGui::GetColorU32(kWindow), px(7));
+    draw->AddRect(box, ImVec2(box.x + width, box.y + box_h), ImGui::GetColorU32(kBorder), px(7));
+    float x = box.x + inset;
+    for (int i = 0; i < count; ++i) {
         ImGui::PushID(i);
         const bool selected = i == current;
+        const char* end = ImGui::FindRenderedTextEnd(labels[i]);
+        ImFont* font = selected && strong_font != nullptr ? strong_font : ImGui::GetFont();
+        const float text_w = font->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, labels[i], end).x;
+        const ImVec2 min(x, box.y + inset);
+        const ImVec2 max(x + text_w + pad_x * 2, min.y + seg_h);
+        ImGui::BeginDisabled(!enabled[i]);
+        ImGui::SetCursorScreenPos(min);
+        if (ImGui::InvisibleButton("##seg", ImVec2(max.x - min.x, seg_h), ImGuiButtonFlags_EnableNav) && !selected) chosen = i;
+        const bool hovered = ImGui::IsItemHovered();
         if (selected) {
-            ImGui::PushStyleColor(ImGuiCol_Button, with_alpha(kEmber, 0.28f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, with_alpha(kEmber, 0.36f));
-            ImGui::PushStyleColor(ImGuiCol_Border, kEmber);
+            draw->AddRectFilled(min, max, ImGui::GetColorU32(kSel), px(5));
+            draw->AddRect(min, max, ImGui::GetColorU32(kEmber), px(5));
+        } else if (hovered) {
+            draw->AddRectFilled(min, max, ImGui::GetColorU32(kRaised), px(5));
         }
-        ImGui::BeginDisabled(disabled || !enabled[i]);
-        if (ImGui::Button(labels[i]) && !selected) chosen = i;
+        const ImVec4 color = selected ? kTonal : hovered ? kText : kTextWeak;
+        draw->AddText(font, ImGui::GetFontSize(), ImVec2(min.x + pad_x, std::round(min.y + (seg_h - ImGui::GetFontSize()) * 0.5f)),
+                      ImGui::GetColorU32(color), labels[i], end);
         ImGui::EndDisabled();
         if (tips != nullptr && tips[i] != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip("%s", tips[i]);
         }
-        if (selected) ImGui::PopStyleColor(3);
+        x = max.x;
         ImGui::PopID();
     }
-    ImGui::PopStyleVar();
+    ImGui::EndDisabled();
+    // The whole control as one item of the frame's height, so the line goes on after it.
+    ImGui::SetCursorScreenPos(at);
+    ImGui::Dummy(ImVec2(width, frame));
     ImGui::PopID();
     return chosen;
 }
