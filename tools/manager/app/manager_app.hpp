@@ -84,6 +84,10 @@ public:
     // A file dropped on the window: a plugin zip.
     void dropped(const std::filesystem::path& file);
     bool should_close() const { return close_; }
+    // An Anvil update runs (update card): the window does not close meanwhile.
+    bool updating() const { return update_run_.has_value(); }
+    // Waits for an update's worker, which reads the package.
+    ~ManagerApp();
 
     // For the screenshot mode: the game folder is read; the page to show (its
     // English name, as the sidebar's entries use) and the plugin to select.
@@ -191,6 +195,7 @@ private:
         bool manager = false, manager_done = false;
         bool dll = false, dll_done = false;
         bool checking = false;  // every step done: the files are read again
+        int now = -1;           // the part the running step writes (update_card.cpp's Part), -1 before the first
     };
     // What the card says of the snapshot it is drawn from.
     struct UpdateFacts {
@@ -206,6 +211,7 @@ private:
     struct UpdateProgress;  // shared with the worker (update_card.cpp)
     struct UpdateRun {
         std::string from;
+        std::filesystem::path game;  // the folder it updates
         std::shared_ptr<UpdateProgress> progress;
         std::future<void> worker;
     };

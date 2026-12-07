@@ -295,6 +295,10 @@ void ManagerApp::choose_game(const fs::path& dir) {
     plugins_.reset();
     crash_selected_.clear();
     crash_summaries_.clear();
+    // The update card's Done and facts are the old folder's.
+    update_done_from_.clear();
+    update_facts_.reset();
+    update_changes_open_ = update_notes_open_ = false;
     crash_text_.clear();
     // A catalog download asked for in the folder before ends unused: its zip is
     // not offered for this one (downloaded() needs download_).
@@ -327,7 +331,8 @@ void ManagerApp::choose_game(const fs::path& dir) {
 }
 
 void ManagerApp::refresh() {
-    if (game_.empty() || !package_) return;
+    // During an update the folder is half written; poll_update reads it again at its end.
+    if (game_.empty() || !package_ || update_run_) return;
     if (pending_.valid()) pending_.wait();
     const std::string build = screenshot_ ? screenshot_->build : std::string();
     pending_ = std::async(std::launch::async, [game = game_, package = &*package_, exe = exe_, build] {
@@ -465,7 +470,7 @@ void ManagerApp::list_step() {
         for (const ListApproved& a : run.failed) log_to_folder(ANVIL_LOG_WARNING, list_approval_line(a));
         if (!run.approved.empty() || !run.failed.empty()) refresh();
     }
-    if (!list_due_ || list_requests_.busy() || list_approving_.valid() || elevated_pending_.valid()) return;
+    if (!list_due_ || list_requests_.busy() || list_approving_.valid() || elevated_pending_.valid() || update_run_) return;
     // The folder read, its processes checked: the Manager approves only while the game of the folder
     // does not run and no benchmark series is on (ADR 0013 point 6).
     const bool checked = running_checked_ != steady_clock::time_point{};
@@ -508,7 +513,7 @@ void ManagerApp::holds_step() {
     // The folder read and its processes checked: written only while the game of the folder does not run and
     // no benchmark series or elevated step is on (ADR 0013 point 6); a later snapshot tries again.
     const bool checked = running_checked_ != steady_clock::time_point{};
-    if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid() || list_approving_.valid()) return;
+    if (!checked || running_ || benchmark_.busy() || elevated_pending_.valid() || list_approving_.valid() || update_run_) return;
     holds_generation_ = snapshot_generation_;
     // An Anvil before 1.29 refuses a trust.toml with [[held]], and with it every plugin from a mod; it holds
     // nothing either. A later snapshot, after Anvil is updated, writes the holds.
@@ -830,7 +835,8 @@ void ManagerApp::draw_sidebar(bool rail) {
     const bool yields = update.state == UpdateState::Ready || update.state == UpdateState::Blocked ||
                         update.state == UpdateState::Running;
     ImGui::SetCursorPosX(pad);
-    ImGui::BeginDisabled(running_ || no_game || benchmark_.busy() || !steam_elsewhere_.empty() || update_run_.has_value());
+    ImGui::BeginDisabled(running_ || no_game || benchmark_.busy() || !steam_elsewhere_.empty() ||
+                         update.state == UpdateState::Running);
     const fs::path gog_start = gog_ ? gog_program(game_) : fs::path();
     const char* play_word = running_ ? tr("EU4 is running") : tr("Play EU4");
     const std::string play = rail ? std::string("###play") : std::string(play_word) + "###play";
@@ -888,12 +894,15 @@ void ManagerApp::draw_sidebar(bool rail) {
 
     // The pages in three groups parted by a gap: what a player uses, the tools, About.
     // While a benchmark series runs, every page but Benchmark is locked.
+    // While an Anvil update runs, every page but Overview, where its card is (no series starts meanwhile).
     const bool locked = benchmark_.busy();
+    const bool updating = update.state == UpdateState::Running;
     if (locked) page_ = "Benchmark";
+    if (updating) page_ = "Overview";
     const size_t updates = snapshot_ ? catalog_updates_here().size() : 0;
     const size_t crashed = snapshot_ && snapshot_->last_start_crashed ? 1 : 0;
     const auto entry = [&](NavEntry e) {
-        ImGui::BeginDisabled(locked && std::string_view(e.id) != "Benchmark");
+        ImGui::BeginDisabled((locked && std::string_view(e.id) != "Benchmark") || (updating && std::string_view(e.id) != "Overview"));
         if (nav_item(e, page_ == e.id, rail)) page_ = e.id;
         ImGui::EndDisabled();
     };
@@ -1410,7 +1419,7 @@ void ManagerApp::draw_overview_tab() {
             glyph_item(anvil::ui::Glyph::Attention);  // a build Anvil does not know: the banner above says more
         }
         ImGui::SameLine();
-        ImGui::BeginDisabled(running_ || benchmark_.busy());
+        ImGui::BeginDisabled(running_ || benchmark_.busy() || update_run_.has_value());
         if (ImGui::SmallButton(tr("Change..."))) {
             if (const auto dir = pick_folder(window_, game_)) choose_game(*dir);
         }

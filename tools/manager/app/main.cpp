@@ -307,6 +307,13 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     case WM_SYSCOMMAND:
         if ((wparam & 0xfff0) == SC_KEYMENU) return 0;  // no menu on Alt
         break;
+    case WM_CLOSE:
+        // An Anvil update writes the game folder: the window stays until it is done (its card says so).
+        if (g_app != nullptr && g_app->updating()) {
+            MessageBeep(MB_ICONWARNING);
+            return 0;
+        }
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;

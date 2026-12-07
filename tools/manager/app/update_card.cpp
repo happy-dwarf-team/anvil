@@ -156,7 +156,7 @@ ManagerApp::UpdateView ManagerApp::update_view() const {
             ++other->minor;
         } else if (other->minor > 0) {
             --other->minor;
-        } else {
+        } else if (other->major > 0) {
             --other->major;
         }
         other->patch = 0;
@@ -248,6 +248,7 @@ ManagerApp::UpdateCounts ManagerApp::update_counts() const {
         counts.files_done = counts.files;
         counts.steps = counts.files + counts.plugins * 3 + 2;
         counts.done = counts.files + counts.plugins_done * 3;
+        counts.now = static_cast<int>(Part::Plugin);
         return counts;
     }
     if (!update_run_) return {};
@@ -280,8 +281,8 @@ void ManagerApp::draw_update_card(const UpdateView& view) {
         const auto what = [&] {
             ::anvil::ui::strong(tr("What the update does"));
             const auto standard = static_cast<long long>(package_->standard_plugins.size());
-            bullet(trn("Replaces version.dll, the {0} plugin that comes with Anvil and the Manager in the game folder.|"
-                       "Replaces version.dll, the {0} plugins that come with Anvil and the Manager in the game folder.",
+            bullet(trn("Replaces version.dll, the Manager in the game folder and the {0} plugin that comes with Anvil.|"
+                       "Replaces version.dll, the Manager in the game folder and the {0} plugins that come with Anvil.",
                        standard));
             bullet(facts.own == 0 ? std::string(tr("Keeps your settings, your approvals and anvil.toml."))
                                   : trn("Keeps your {0} plugin, its settings, your approvals and anvil.toml.|"
@@ -343,24 +344,21 @@ void ManagerApp::draw_update_card(const UpdateView& view) {
         ImGui::Dummy(ImVec2(0, std::round(4 * px)));
         // The steps in the order they run; version.dll is written last, so an update
         // stopped on its way leaves the game starting with the Anvil it had.
-        bool now_shown = false;
-        const auto row_of = [&](const std::string& text, bool is_done) {
-            const bool now = !is_done && !now_shown;
-            if (now) now_shown = true;
-            step_row(text, is_done, now);
+        const auto row_of = [&](const std::string& text, bool is_done, Part part) {
+            step_row(text, is_done, !is_done && !counts.checking && counts.now == static_cast<int>(part));
         };
-        row_of(tr("The game is not running"), true);
+        step_row(tr("The game is not running"), true, false);
         if (counts.files > 0) {
             row_of(trf("Anvil's other files: {0} of {1}", {std::to_string(counts.files_done), std::to_string(counts.files)}),
-                   counts.files_done == counts.files);
+                   counts.files_done == counts.files, Part::File);
         }
         if (counts.plugins > 0) {
             row_of(trf("Plugins that come with Anvil: {0} of {1}", {std::to_string(counts.plugins_done), std::to_string(counts.plugins)}),
-                   counts.plugins_done == counts.plugins);
+                   counts.plugins_done == counts.plugins, Part::Plugin);
         }
-        if (counts.manager) row_of(tr("Anvil Manager in the game folder"), counts.manager_done);
-        if (counts.dll) row_of("version.dll", counts.dll_done);
-        row_of(tr("Check of the installed files"), false);
+        if (counts.manager) row_of(tr("Anvil Manager in the game folder"), counts.manager_done, Part::Manager);
+        if (counts.dll) row_of("version.dll", counts.dll_done, Part::Dll);
+        step_row(tr("Check of the installed files"), false, counts.checking);
         ImGui::Spacing();
         weak_wrapped(tr("Don't close this window. The Manager's button on the taskbar shows the progress too."));
         end_card();
@@ -453,6 +451,7 @@ void ManagerApp::start_update() {
     log_to_folder(ANVIL_LOG_INFO, "Manager: updating Anvil " + inst.dll_version + " to " + package_->version);
     UpdateRun run;
     run.from = inst.dll_version;
+    run.game = game_;
     run.progress = progress;
     run.worker = std::async(std::launch::async, [progress, plugin_steps, package = &*package_, plan = std::move(plan), game = game_,
                                                  exe = exe_]() mutable {
@@ -460,6 +459,12 @@ void ManagerApp::start_update() {
         for (const Step& step : plan.steps) {
             // One step at a time, so the card counts them; apply_plan still checks
             // each path and waits for the crash helper of a game that just ended.
+            std::string plugin;
+            const Part part = part_of(step, package->standard_plugins, plugin);
+            {
+                std::lock_guard lock(progress->mutex);
+                progress->counts.now = static_cast<int>(part);
+            }
             Plan one;
             one.steps.push_back(step);
             const ApplyResult result = apply_plan(*package, one, game, exe);
@@ -477,8 +482,7 @@ void ManagerApp::start_update() {
             ++total.done;
             UpdateCounts& counts = progress->counts;
             ++counts.done;
-            std::string plugin;
-            switch (part_of(step, package->standard_plugins, plugin)) {
+            switch (part) {
             case Part::Plugin:
                 if (--plugin_steps[plugin] == 0) ++counts.plugins_done;
                 break;
@@ -507,6 +511,7 @@ void ManagerApp::poll_update() {
     update_run_->worker.get();
     const std::shared_ptr<UpdateProgress> progress = update_run_->progress;
     const std::string from = update_run_->from;
+    const fs::path game = update_run_->game;
     update_run_.reset();
     refresh();
     const ApplyResult& result = progress->result;
@@ -518,9 +523,12 @@ void ManagerApp::poll_update() {
             // The elevated copy plans again from the folder as it is then.
             Elevation e;
             e.step.kind = ElevatedStep::Kind::Plan;
-            e.step.game = game_;
+            e.step.game = game;
             e.what = what;
-            e.done = [this, from](const ElevatedResult&) { update_done_from_ = from; };
+            // Done for that folder, unless the player chose another meanwhile.
+            e.done = [this, from, game](const ElevatedResult&) {
+                if (game_ == game) update_done_from_ = from;
+            };
             retry = std::move(e);
         }
         failed(what,
@@ -538,6 +546,11 @@ void ManagerApp::poll_update() {
     log_to_folder(ANVIL_LOG_INFO, "Manager: updated Anvil " + from + " to " + package_->version);
     update_done_from_ = from;
     update_notes_open_ = false;
+}
+
+ManagerApp::~ManagerApp() {
+    // The worker reads the package, which goes with this app: wait for it first.
+    if (update_run_ && update_run_->worker.valid()) update_run_->worker.wait();
 }
 
 void ManagerApp::open_game_manager() {
