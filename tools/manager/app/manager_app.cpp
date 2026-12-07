@@ -233,6 +233,10 @@ ManagerApp::ManagerApp(HWND window, std::optional<Package> package, std::string 
         }
     }
     if (!game.empty() && package_) choose_game(game);
+    if (!screenshot_ && GetEnvironmentVariableW(L"ANVIL_MANAGER_SETTINGS", nullptr, 0) > 0) {
+        log_to_folder(ANVIL_LOG_WARNING, "Manager: ANVIL_MANAGER_SETTINGS is set: its settings are " +
+                                             u8(net::manager_settings_file()) + ", not the player's manager.toml");
+    }
     if (checks_updates()) check_for_updates();
     else log_to_folder(ANVIL_LOG_INFO, team_list_not_requested_log(ANVIL_VERSION));
 }

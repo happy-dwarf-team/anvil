@@ -79,6 +79,10 @@ ReleaseCheck fetch_latest_release(const std::wstring& agent) {
 }
 
 std::filesystem::path manager_settings_file() {
+    // A test on a copy of the game keeps the player's own file as it is.
+    wchar_t over[MAX_PATH + 1] = {};
+    const DWORD n = GetEnvironmentVariableW(L"ANVIL_MANAGER_SETTINGS", over, static_cast<DWORD>(std::size(over)));
+    if (n > 0 && n < std::size(over)) return std::filesystem::path(std::wstring(over, n));
     PWSTR local = nullptr;
     std::filesystem::path out;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
