@@ -1104,6 +1104,17 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         // Keys of a table are not the top level's.
         CHECK(!manager_release_answer("[other]\nasked_releases = true\ncheck_releases = true\n"));
         CHECK(manager_settings_file().filename() == "manager.toml");
+        // ANVIL_MANAGER_SETTINGS names another file for a test; unset, the player's again.
+        {
+            wchar_t before[MAX_PATH + 1] = {};
+            const DWORD had = GetEnvironmentVariableW(L"ANVIL_MANAGER_SETTINGS", before, MAX_PATH + 1);
+            SetEnvironmentVariableW(L"ANVIL_MANAGER_SETTINGS", L"C:\\anvil-test\\settings.toml");
+            CHECK(manager_settings_file() == std::filesystem::path(L"C:\\anvil-test\\settings.toml"));
+            SetEnvironmentVariableW(L"ANVIL_MANAGER_SETTINGS", nullptr);
+            CHECK(manager_settings_file().filename() == "manager.toml");
+            CHECK(manager_settings_file().parent_path().filename() == "Anvil");
+            if (had > 0 && had <= MAX_PATH) SetEnvironmentVariableW(L"ANVIL_MANAGER_SETTINGS", before);
+        }
     });
 
     co_yield "catalog: a mod that presents itself as a catalog plugin is told apart from its Workshop item";

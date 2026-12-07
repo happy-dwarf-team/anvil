@@ -38,7 +38,9 @@ struct ReleaseCheck {
 ReleaseCheck fetch_latest_release(const std::wstring& agent);
 
 // The Manager's settings, per Windows user: %LOCALAPPDATA%\Anvil\manager.toml
-// ("" when Windows names no such folder).
+// ("" when Windows names no such folder). ANVIL_MANAGER_SETTINGS=<file> (for a
+// test on a copy of the game, as ANVIL_UPDATE_TEST_SOURCE) names another file;
+// the Manager logs that it is set.
 std::filesystem::path manager_settings_file();
 
 // The player's answer to the Manager's question in the text of that file:
