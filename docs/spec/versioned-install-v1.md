@@ -235,7 +235,12 @@ previous_before_switch = ""  # `previous` as it was before the last switch, for 
 ## 9. The setting
 
 - **`updates`** in the overlay's settings (`anvil/data/anvil-overlay/settings.toml`, ADR 0005) and in the Manager's
-  `%LOCALAPPDATA%\Anvil\manager.toml`. Values: `ask` (default), `off`, `notify`, `auto`.
+  `%LOCALAPPDATA%\Anvil\manager.toml`. Values: `ask` (default), `off`, `notify`, `auto`. The overlay's file
+  spells `auto` as `automatic`, since its settings become C++ names (`anvil gen`) and `auto` is a keyword; a tool
+  that reads the other's file takes either spelling.
+- **`ask`** follows the other tool's choice; with none, the tool asks. The overlay asks with a notice when the game
+  is ready ("How should Anvil update?": "Update automatically" only while `auto` can work, "Only tell me", "Never
+  check"); its answer becomes its setting.
 - **Older settings** are read once and kept: `release_check = "on"` and `check_releases = true` read as `notify`;
   `release_check = "off"` and `check_releases = false` after the question read as `off`.
 - **Each tool's explicit choice wins over the other's,** as in ADR 0005.

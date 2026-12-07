@@ -551,7 +551,8 @@ typedef struct AnvilControlWrites {
     AnvilResult (*revoke_mod_plugin_declined)(AnvilPlugin *self, uint32_t index, AnvilControlResult *out);
 
     /* --- the signed catalog (ADR 0021) --- */
-    /* Raises the sequence of `file` ("trusted.json" or "plugins.json") in
+    /* Raises the sequence of `file` ("trusted.json", "plugins.json" or, since
+     * 1.29, "anvil.json") in
      * anvil/data/anvil/catalog-seen.toml to `sequence`; a lower one changes
      * nothing. The overlay calls it for an envelope it accepted: the game is
      * the file's writer while it runs. INVALID_ARGUMENT for another file or

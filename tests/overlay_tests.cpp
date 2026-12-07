@@ -15,6 +15,7 @@
 #include "../plugins/anvil-overlay/src/panels.hpp"
 #include "../plugins/anvil-overlay/src/plugins_model.hpp"
 #include "../plugins/anvil-overlay/src/release.hpp"
+#include "../plugins/anvil-overlay/src/updates.hpp"
 
 #include <windows.h>
 
@@ -1099,18 +1100,6 @@ TEST_CASE("menu badge: the tooltip", "[overlay_tests]") {
           lines[2] == "Click to close the Anvil panel."));
 }
 
-TEST_CASE("release check: the player's word, else the Manager's answer, else the question", "[overlay_tests]") {
-    CHECK(release_plan(ReleaseConsent::On, std::nullopt, false) == ReleasePlan::Check);
-    CHECK(release_plan(ReleaseConsent::On, false, false) == ReleasePlan::Check);
-    CHECK(release_plan(ReleaseConsent::Off, true, false) == ReleasePlan::None);
-    CHECK(release_plan(ReleaseConsent::Ask, true, false) == ReleasePlan::Check);
-    CHECK(release_plan(ReleaseConsent::Ask, false, false) == ReleasePlan::None);
-    CHECK(release_plan(ReleaseConsent::Ask, std::nullopt, false) == ReleasePlan::Question);
-    // A benchmark start neither asks nor checks.
-    CHECK(release_plan(ReleaseConsent::On, true, true) == ReleasePlan::None);
-    CHECK(release_plan(ReleaseConsent::Ask, std::nullopt, true) == ReleasePlan::None);
-}
-
 TEST_CASE("release check: settings.toml's options are ReleaseConsent's, ask by default", "[overlay_tests]") {
     const fs::path file = fs::path(__FILE__).parent_path().parent_path() / "plugins" / "anvil-overlay" / "settings.toml";
     const anvil::SettingsFileResult schema = anvil::load_settings(file);
@@ -1128,12 +1117,7 @@ TEST_CASE("release check: settings.toml's options are ReleaseConsent's, ask by d
     CHECK(found);
 }
 
-TEST_CASE("release check: the question and the notice of a newer release", "[overlay_tests]") {
-    const Notice question = release_question();
-    CHECK((question.id == "release-question" && question.until_closed && question.actions.size() == 2));
-    CHECK((question.actions[0].type == NoticeAction::Type::ReleaseCheckOn &&
-          question.actions[1].type == NoticeAction::Type::ReleaseCheckOff));
-
+TEST_CASE("release check: the notice of a newer release", "[overlay_tests]") {
     anvil::net::Release latest{"v1.15.0", "https://github.com/happy-dwarf-team/anvil/releases/tag/v1.15.0"};
     const auto notice = release_notice(latest, "1.14.0", "");
     CHECK(notice.has_value());
@@ -1152,6 +1136,159 @@ TEST_CASE("release check: the question and the notice of a newer release", "[ove
     CHECK(!release_notice({"nightly", latest.url}, "1.14.0", ""));
     CHECK((dismissed_tag("v1.15.0\r\n") == "v1.15.0" && dismissed_tag("") == "" &&
           dismissed_tag("  v1.2.0 \nx") == "v1.2.0"));
+}
+
+namespace {
+
+AnvilUpdateStatus update_status(uint32_t phase) {
+    AnvilUpdateStatus s{};
+    s.size = sizeof s;
+    s.phase = phase;
+    std::snprintf(s.running, sizeof s.running, "%s", "1.28.0");
+    std::snprintf(s.installed, sizeof s.installed, "%s", "1.28.0");
+    std::snprintf(s.latest, sizeof s.latest, "%s", "1.29.0");
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("updates: the overlay's choice, else its older option, else the Manager's, else the question", "[overlay_tests]") {
+    using anvil::update::Updates;
+    CHECK(effective_updates(UpdatesOption::Off, "on", "updates = \"auto\"\n") == Updates::Off);
+    CHECK(effective_updates(UpdatesOption::Notify, "off", "") == Updates::Notify);
+    CHECK(effective_updates(UpdatesOption::Auto, "ask", "") == Updates::Auto);
+    // Ask: the older release_check, then manager.toml.
+    CHECK(effective_updates(UpdatesOption::Ask, "on", "updates = \"off\"\n") == Updates::Notify);
+    CHECK(effective_updates(UpdatesOption::Ask, "off", "") == Updates::Off);
+    CHECK(effective_updates(UpdatesOption::Ask, "ask", "updates = \"off\"\n") == Updates::Off);
+    CHECK(effective_updates(UpdatesOption::Ask, "ask", "updates = \"auto\"\n") == Updates::Auto);
+    CHECK(effective_updates(UpdatesOption::Ask, "ask", "asked_releases = true\ncheck_releases = true\n") == Updates::Notify);
+    CHECK(effective_updates(UpdatesOption::Ask, "ask", "asked_releases = true\ncheck_releases = false\n") == Updates::Off);
+    CHECK(effective_updates(UpdatesOption::Ask, "ask", "updates = \"ask\"\n") == Updates::Ask);
+    CHECK(effective_updates(UpdatesOption::Ask, "ask", "") == Updates::Ask);
+
+    CHECK(toml_updates("updates = \"notify\"\n") == Updates::Notify);
+    CHECK(toml_updates("  updates=\"off\"  \r\n") == Updates::Off);
+    CHECK(toml_updates("updates = \"automatic\"\n") == Updates::Auto);  // the overlay's spelling
+    CHECK(!toml_updates("updates = \"sometimes\"\n"));
+    CHECK(!toml_updates("updates = notify\n"));
+    CHECK(!toml_updates("[game]\nupdates = \"auto\"\n"));  // in a table: not the Manager's choice
+    CHECK(!toml_updates("check_updates = \"auto\"\n"));
+}
+
+TEST_CASE("updates: settings.toml's options are UpdatesOption's, ask by default", "[overlay_tests]") {
+    const fs::path file = fs::path(__FILE__).parent_path().parent_path() / "plugins" / "anvil-overlay" / "settings.toml";
+    const anvil::SettingsFileResult schema = anvil::load_settings(file);
+    bool found = false;
+    for (const anvil::Setting& s : schema.file ? schema.file->settings : std::vector<anvil::Setting>{}) {
+        if (s.name != "updates") continue;
+        found = true;
+        CHECK((s.type == anvil::SettingType::Enum && s.options.size() == 4 && !s.restart));
+        CHECK((s.options.size() == 4 && s.options[static_cast<size_t>(UpdatesOption::Ask)].name == "ask" &&
+              s.options[static_cast<size_t>(UpdatesOption::Off)].name == "off" &&
+              s.options[static_cast<size_t>(UpdatesOption::Notify)].name == "notify" &&
+              s.options[static_cast<size_t>(UpdatesOption::Auto)].name == "automatic"));
+        CHECK(s.default_value.integer == static_cast<int64_t>(UpdatesOption::Ask));
+    }
+    CHECK(found);
+}
+
+TEST_CASE("updates: the question offers automatic updates only when the build can do them", "[overlay_tests]") {
+    const Notice ask = updates_question(false);
+    CHECK((ask.id == "update-question" && ask.until_closed && ask.title == "How should Anvil update?"));
+    CHECK((ask.actions.size() == 2 && ask.actions[0].type == NoticeAction::Type::UpdatesNotify &&
+          ask.actions[1].type == NoticeAction::Type::UpdatesOff && ask.rows.size() == 2));
+    const Notice with_auto = updates_question(true);
+    CHECK((with_auto.actions.size() == 3 && with_auto.actions[0].type == NoticeAction::Type::UpdatesAuto &&
+          with_auto.actions[0].label == "Update automatically"));
+}
+
+TEST_CASE("updates: the offer, the download, the version for the next start, what failed", "[overlay_tests]") {
+    // Nothing to say before a check, when up to date, or when off.
+    CHECK(!update_notice(update_status(ANVIL_UPDATE_IDLE), {}, false));
+    CHECK(!update_notice(update_status(ANVIL_UPDATE_UP_TO_DATE), {}, false));
+    CHECK(!update_notice(update_status(ANVIL_UPDATE_OFF), {}, false));
+
+    AnvilUpdateStatus newer = update_status(ANVIL_UPDATE_NEWER);
+    const auto offer = update_notice(newer, {"A faster start."}, false);
+    REQUIRE(offer.has_value());
+    CHECK((offer->id == "update" && offer->title == "Anvil 1.29.0 is out" && !offer->until_closed));
+    CHECK((offer->lines.size() == 2 && offer->lines[0] == "You have 1.28.0." && offer->lines[1].find("A faster start.") != std::string::npos));
+    CHECK((offer->actions.size() == 2 && offer->actions[0].type == NoticeAction::Type::UpdateNow &&
+          offer->actions[1].type == NoticeAction::Type::Close));
+    newer.pin_signed = 1;
+    CHECK(update_notice(newer, {}, false)->lines[0] == "You have 1.28.0. The Anvil team checked and signed this release.");
+    CHECK(!update_notice(newer, {}, true));  // closed in this start
+
+    AnvilUpdateStatus running = update_status(ANVIL_UPDATE_RUNNING);
+    running.step = ANVIL_UPDATE_STEP_DOWNLOAD;
+    running.done = 5 * 1024 * 1024;
+    running.total = 10 * 1024 * 1024;
+    const auto download = update_notice(running, {}, false);
+    REQUIRE(download.has_value());
+    CHECK((download->title == "Downloading Anvil 1.29.0" && download->until_closed));
+    CHECK((!download->lines.empty() && download->lines[0].find("Step 1 of 5") != std::string::npos &&
+          download->lines[0].find("5.0 of 10 MB") != std::string::npos));
+    CHECK((download->progress && *download->progress > 0.09f && *download->progress < 0.11f));
+    CHECK((download->actions.size() == 1 && download->actions[0].type == NoticeAction::Type::UpdateCancel));
+    running.step = ANVIL_UPDATE_STEP_SWITCH;
+    const auto finishing = update_notice(running, {}, false);
+    CHECK((finishing && finishing->actions.empty() && finishing->lines[0].find("Step 5 of 5") != std::string::npos));
+    CHECK((update_progress(running) && *update_progress(running) >= 0.8f && !update_progress(newer)));
+
+    AnvilUpdateStatus staged = update_status(ANVIL_UPDATE_STAGED);
+    std::snprintf(staged.staged, sizeof staged.staged, "%s", "1.29.0");
+    const auto ready = update_notice(staged, {}, false);
+    CHECK((ready && ready->title == "Anvil 1.29.0 is ready" &&
+          ready->lines[0] == "It starts with the next game start. This game keeps 1.28.0."));
+
+    AnvilUpdateStatus failed = update_status(ANVIL_UPDATE_FAILED);
+    failed.error = ANVIL_UPDATE_ERROR_WRITE_DENIED;
+    const auto denied = update_notice(failed, {}, false);
+    CHECK((denied && denied->until_closed && denied->title == "Anvil 1.29.0 couldn't be installed" &&
+          denied->actions[0].type == NoticeAction::Type::OpenManager));
+    failed.error = ANVIL_UPDATE_ERROR_HASH_MISMATCH;
+    std::snprintf(failed.message, sizeof failed.message, "%s", "the package's SHA-256 differs from the pin");
+    const auto mismatch = update_notice(failed, {}, false);
+    CHECK((mismatch && mismatch->title == "The download didn't match" && mismatch->actions.size() == 2 &&
+          mismatch->actions[0].type == NoticeAction::Type::UpdateNow && mismatch->actions[1].type == NoticeAction::Type::CopyLink &&
+          mismatch->actions[1].url == failed.message));
+    // Cancelled: the service is back at the offer; the notice says nothing changed and offers it again.
+    const Notice cancelled = update_cancelled_notice(update_status(ANVIL_UPDATE_NEWER));
+    CHECK((cancelled.title == "Update cancelled" && cancelled.kind == NoticeKind::Info &&
+          cancelled.lines[0] == "Nothing changed. The game starts with Anvil 1.28.0." && cancelled.actions.size() == 1 &&
+          cancelled.actions[0].type == NoticeAction::Type::UpdateNow));
+    // A check that could not reach the pin says so in anvil.log only.
+    failed.error = ANVIL_UPDATE_ERROR_OFFLINE;
+    failed.latest[0] = '\0';
+    CHECK(!update_notice(failed, {}, false));
+    failed.error = ANVIL_UPDATE_ERROR_PIN_UNSIGNED;
+    CHECK(update_notice(failed, {}, false)->title == "The Anvil team's release list can't be read");
+}
+
+TEST_CASE("updates: the rollback, its question, and the version tried again", "[overlay_tests]") {
+    AnvilUpdateStatus s = update_status(ANVIL_UPDATE_UP_TO_DATE);
+    CHECK(!rollback_notice(s, "", false));
+    std::snprintf(s.rolled_back_from, sizeof s.rolled_back_from, "%s", "1.29.0");
+    const auto told = rollback_notice(s, "1.29.0", false);
+    REQUIRE(told.has_value());
+    CHECK((told->id == "rollback" && told->kind == NoticeKind::Warning && told->until_closed &&
+          told->title == "Anvil went back to 1.28.0" && told->lines[0] == "1.29.0 stopped twice before the main menu."));
+    CHECK((told->actions.size() == 2 && told->actions[0].type == NoticeAction::Type::RollbackAsk &&
+          told->actions[0].label == "Try 1.29.0 again"));
+    const auto asking = rollback_notice(s, "1.29.0", true);
+    CHECK((asking && asking->title == "Try 1.29.0 at the next start?" &&
+          asking->actions[0].type == NoticeAction::Type::RollbackRetry && asking->actions[1].type == NoticeAction::Type::RollbackBack));
+    // Tried again: current.toml names 1.29.0 with 1.28.0 as previous, and no rollback any more.
+    s.phase = ANVIL_UPDATE_STAGED;
+    std::snprintf(s.staged, sizeof s.staged, "%s", "1.29.0");
+    std::snprintf(s.installed, sizeof s.installed, "%s", "1.29.0");
+    std::snprintf(s.previous, sizeof s.previous, "%s", "1.28.0");
+    const auto retried = rollback_notice(s, "1.29.0", false);
+    CHECK((retried && retried->title == "Anvil 1.29.0 at the next start" && retried->actions.empty() &&
+          retried->lines[0] == "If it stops twice again, Anvil goes back to 1.28.0."));
+    // The version tried again has the rollback's notice, not the update's.
+    CHECK(!update_notice(s, {}, false));
 }
 
 TEST_CASE("panel key: exact match with modifiers", "[overlay_tests]") {

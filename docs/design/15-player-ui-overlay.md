@@ -28,8 +28,25 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
       `rolled_back_from` until a switch installs a newer version, or until "Try again" names it as `current`
       again (spec §3).
 
-    The overlay's notices, the update card and the question are the next step of U3; until it lands the plugin is
-    loaded and idle, since nothing calls `check`.
+    The notices (`plugins/anvil-overlay/src/updates.cpp`, on the notices of Forge 2 step 8):
+    - **the question** "How should Anvil update?" while `updates` is `ask` and neither the overlay's `release_check`
+      nor the Manager's `updates` or release answer says (spec §9): Update automatically (only in a build that knows a catalog signing key, ADR 0026 point 13),
+      Only tell me, Never check. It stays until answered; the answer is the setting, and the overlay checks at once;
+    - **the offer** (`newer`): "Anvil 1.29.0 is out", the version running, at most 4 lines of the pin's notes in
+      the player's language, when it takes effect and the multiplayer line; Update now and Not now. Not now (or its
+      "x") keeps the offer in Notices for this start;
+    - **the download** (`running`): its step of 7, the megabytes, a bar and Cancel until the loader step; a cancel
+      says nothing changed. Then "Anvil 1.29.0 is ready" (`staged`);
+    - **a failure** (`failed`) in the player's words; a folder Windows protects offers the Manager, which can ask for
+      administrator rights. A check that found nothing to offer and failed offline says nothing;
+    - **the rollback**: a warning that Anvil went back, with "Try 1.29.0 again" and the crash report. "Try again"
+      asks once more, then calls `retry_rolled_back` and says the version starts at the next start and when Anvil
+      would go back again. `anvil/data/anvil-overlay/rollback-seen.txt` keeps the version it was told for, so it is
+      told once.
+
+    Safe mode (§10) loads only `anvil-game` and `anvil-overlay`. The loader's rollback follows two failed starts,
+    which are also what makes safe mode, so the start that goes back is usually a safe-mode one: its notice is safe
+    mode's, and the rollback's comes at the next start, with every plugin.
   - **What's new after an update** (1.29, an item of the EU4 Harmony follow-ups): when Anvil or a plugin runs another version than when the player was last told, one notice says what changed, once per version. It is the one surface after any update: a manual one, the Manager's, and the updates of [ADR 0026](../adr/0026-versioned-install-and-updates.md), whose "Update now" leads to the same notice at the next start.
     - The lines come with the package, so it works offline: `whats-new.json` in a plugin's folder (`{"schema": 1, "releases": [{"version", "notes", "translations": {"<code>": [...]}}]}`, newest first), anvil-overlay's holding Anvil's own. In the versioned layout of ADR 0026 the overlay's folder is the running version's, so its file is too. The limits are the pin's `notes` (`docs/spec/versioned-install-v1.md` §5): at most 20 lines of at most 300 characters, one line each; a longer line is cut with "…". The player's language picks a release's `translations` when it has them; a release with a character the overlay's font does not have (its CJK fonts hold Anvil's own texts only) shows its English lines. Line breaks, tabs and the Unicode line separators become spaces. Any plugin may ship the file; a plugin from a mod shows its versions only. Model: `src/ui/whats_new.hpp` (in `anvil_ui_model`, which the Manager links too); drawing: `src/ui/whats_new_view.hpp`.
     - What the player was told is `anvil/data/anvil-overlay/whats-new-seen.json`: the Anvil version and each plugin's. When the game is ready, Anvil changed when its version differs from the record, a plugin when its version differs from the one recorded; a plugin the record does not have is new and not reported. Going back to an older version, as a rollback of ADR 0026 does, shows nothing (its own notice tells the player) and the record follows it, so the next update forward is news again. Without a record (the first start of an overlay with it) Anvil changed from a version not known when the start journal (§10) has an earlier start, and nothing is reported on a new install. With nothing to tell the record is written at once; otherwise when the notice ends: closed with its "x" or Esc, [All changes] or its release page clicked, its notification time used up, or notifications turned off. On a new install the overlay records the running Anvil version when it loads, so a first start that never gets to the menu (quit, a crash, a benchmark start) does not make the next one look like an update. A start of the start-up benchmark reads and writes nothing. It stands for the updater's `seen_notes` (ADR 0026, the spec's §8): the overlay is the one that writes what the player was told.

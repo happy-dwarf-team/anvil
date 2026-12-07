@@ -557,6 +557,9 @@ void on_game_ready() {
     overlay::Shared& s = shared();
     s.start_ready.store(true, std::memory_order_release);
     s.session_changed.store(true, std::memory_order_release);
+    // Every plugin is loaded by now: anvil-update's service, when it is there.
+    s.updater.store(anvil::Host{}.service<AnvilUpdateService>(ANVIL_UPDATE_SERVICE, ANVIL_UPDATE_SERVICE_VERSION),
+                    std::memory_order_release);
     s.mark_dirty();
     if (!g_device_seen.load()) {
         anvil::Host{}.info("off: the game is ready without a Direct3D 9 device (the OpenGL renderer?)");
@@ -644,6 +647,18 @@ struct AnvilOverlay : anvil::Plugin {
         host.subscribe_setting(cfg::release_check, [](cfg::Types::release_check_value value) {
             shared().release_check.store(static_cast<int64_t>(value));
             shared().release_consent_changed.store(true, std::memory_order_release);
+            shared().mark_dirty();
+        });
+        s.updates.store(static_cast<int64_t>(cfg::updates.get()));
+        s.updates_setting = cfg::updates.id;
+        host.subscribe_setting(cfg::updates, [](cfg::Types::updates_value value) {
+            shared().updates.store(static_cast<int64_t>(value));
+            shared().updates_changed.store(true, std::memory_order_release);
+            shared().mark_dirty();
+        });
+        // anvil-update's status; the frame reads it again (its thread is often the worker's).
+        host.subscribe(ANVIL_UPDATE_EVENT_CHANGED, [] {
+            shared().updater_changed.store(true, std::memory_order_release);
             shared().mark_dirty();
         });
         host.subscribe_setting(cfg::panel_key, [](anvil::Key key) { shared().panel_key.store(key.code); });

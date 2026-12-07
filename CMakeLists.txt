@@ -757,7 +757,8 @@ if(ANVIL_BUILD_TESTS)
     # check on its folder (tests/overlay_tests.cpp).
     add_executable(anvil_overlay_tests tests/overlay_tests.cpp plugins/anvil-overlay/src/notices.cpp
         plugins/anvil-overlay/src/control_client.cpp plugins/anvil-overlay/src/panels.cpp
-        plugins/anvil-overlay/src/release.cpp plugins/anvil-overlay/src/input.cpp
+        plugins/anvil-overlay/src/release.cpp plugins/anvil-overlay/src/updates.cpp src/update/setting.cpp
+        plugins/anvil-overlay/src/input.cpp
         plugins/anvil-overlay/src/plugins_model.cpp)
     anvil_catch_test(anvil_overlay_tests)
     target_include_directories(anvil_overlay_tests PRIVATE src/control)

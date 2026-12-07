@@ -303,10 +303,12 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         co_return g_failures == 0 ? anvil_test::kStopSkipped : anvil_test::kStopFailed;
     }
     const RECT top_right{static_cast<LONG>(kWidth) - 480, 0, static_cast<LONG>(kWidth), 200};
-    // Inside the panel (880 by 640, centred), below the notice, which at Forge 2's type
-    // (19 px) reaches about 400 px down, and right of the badge's tooltip: y 440 to 540.
-    const RECT middle{static_cast<LONG>(kWidth) / 2 - 100, static_cast<LONG>(kHeight) / 2 + 80,
-                      static_cast<LONG>(kWidth) / 2 + 100, static_cast<LONG>(kHeight) / 2 + 180};
+    // Inside the panel (880 by 640, centred, so y 40 to 680), below the notice at the start,
+    // and right of the badge's tooltip: y 590 to 670. With no answer on the machine the
+    // notice is the question "How should Anvil update?", centred at the top, which at
+    // Forge 2's type (19 px) reaches about 560 px down.
+    const RECT middle{static_cast<LONG>(kWidth) / 2 - 100, static_cast<LONG>(kHeight) / 2 + 230,
+                      static_cast<LONG>(kWidth) / 2 + 100, static_cast<LONG>(kHeight) / 2 + 310};
 
     co_yield "overlay: the device is hooked and a notice is drawn";
     anvil_test::guarded([&] {

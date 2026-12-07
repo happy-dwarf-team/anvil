@@ -63,6 +63,18 @@ default = "game"
 label = "Language"
 description = "The language of the panel and the notices. Like the game: EU4's language, or with Mei the Chinese, Japanese or Korean of Steam or Windows, or Polish when Steam is in Polish. The Manager follows it too."
 restart = false
+[setting.updates]
+type = "enum"
+values = [
+    { name = "ask", label = "Ask (or follow Anvil Manager)" },
+    { name = "off", label = "Off" },
+    { name = "notify", label = "Tell me" },
+    { name = "automatic", label = "Automatic" },
+]
+default = "ask"
+label = "Updates"
+description = "Whether Anvil looks for a newer release that the Anvil team pinned (catalog/anvil.json on GitHub). Tell me: once per start, a notice with Update now; nothing is downloaded until you click, and the new version starts with the next game start. Off: nothing goes online for updates. Automatic needs releases signed by the Anvil team; until then it works as Tell me. Ask: follow Anvil Manager's choice, or ask once in the main menu. One choice counts for the game and Anvil Manager."
+restart = false
 [setting.release_check]
 type = "enum"
 values = [
@@ -72,5 +84,5 @@ values = [
 ]
 default = "ask"
 label = "Check for new Anvil releases"
-description = "When the game is ready, ask GitHub (api.github.com) once for Anvil's latest release and, when it is newer, show a notice with a link to its page. Nothing is downloaded. Ask: follow your answer in Anvil Manager, or ask once in the game. A Manager that never asked follows On or Off here, and then also reads the catalog and the team's list at its start, to show plugin updates and withdrawn versions."
+description = "The older setting, used only while Updates is Ask, and without the anvil-update plugin. When the game is ready, ask GitHub (api.github.com) once for Anvil's latest release and, when it is newer, show a notice with a link to its page. Nothing is downloaded. Ask: follow your answer in Anvil Manager, or ask once in the game. A Manager that never asked follows On or Off here, and then also reads the catalog and the team's list at its start, to show plugin updates and withdrawn versions."
 restart = false

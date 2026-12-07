@@ -1049,6 +1049,8 @@ AnvilResult Control::record_catalog_seen(std::string_view file, int64_t sequence
     trusted::CatalogFile which = trusted::CatalogFile::Trusted;
     if (file == trusted::plain_name(trusted::CatalogFile::Plugins)) {
         which = trusted::CatalogFile::Plugins;
+    } else if (file == trusted::plain_name(trusted::CatalogFile::Anvil)) {
+        which = trusted::CatalogFile::Anvil;  // the Anvil pin (ADR 0026), from anvil-update's check
     } else if (file != trusted::plain_name(trusted::CatalogFile::Trusted)) {
         error = "'" + std::string(file) + "' is not a signed catalog file";
         return ANVIL_ERROR_INVALID_ARGUMENT;
