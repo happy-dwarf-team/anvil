@@ -447,15 +447,15 @@ steps ship in one release, as Forge did in 1.23.0, is the maintainer's call when
 
 Steps 2, 3 and 5 need only step 1. Step 4 needs 2 and 3. Step 7 needs 6.
 
-**Built:** steps 1 (#839), 2 (#840) and 3 (#841). The overlay's 19 px text of step 1 still waits
-for its look in the game.
+**Built:** steps 1 (#839), 2 (#840), 3 (#841) and 4 (#842). The overlay's 19 px text of step 1
+still waits for its look in the game.
 
 **What the update UI (ADR 0026, U3) still waits for.** Forge 2 comes first for U3 (ADR 0026,
-"Order"), and steps 1 to 3 are in. U3 now needs:
+"Order"), and steps 1 to 4 are in: the Manager's card updates from the Anvil it carries. U3
+now needs:
 
-- **Step 4, the update card**, in full: the card under Overview's headline with its states, the
-  worker thread and its steps, the requirement check, "New in" and "Not now". It takes the place
-  where Overview draws the install banner today.
+- **The card on the pin**: today it offers the Anvil the Manager carries; U3 makes it offer the
+  pinned release that `anvil_update` stages, and its "Not now" and steps follow that.
 - **The notices part of step 8**: up to three stacked notices with a bar for the time left, and
   the in-game "update ready" notice with Update now. The rest of step 8 (the panel's size, the
   footer, the Notices tab, the badge) can follow U3. Step 8 also makes the release check's notice
