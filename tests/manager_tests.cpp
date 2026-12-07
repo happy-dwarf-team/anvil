@@ -531,7 +531,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         const Plan plan = plan_install(*package, rolled, game, {}, false);
         CHECK(!has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
         CHECK(std::any_of(plan.notes.begin(), plan.notes.end(),
-                          [](const std::string& n) { return contains(n, "did not start twice"); }));
+                          [](const std::string& n) { return contains(n, "failed to start in this game folder"); }));
     });
 
     co_yield "repair: what differs is written again, extra files go, anvil.toml stays";

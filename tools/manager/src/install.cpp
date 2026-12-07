@@ -467,8 +467,9 @@ Plan plan_install(const Package& package, const Installation& installation, cons
     };
     const bool held = installation.rolled_back_from == package.version && installation.current_version != package.version;
     if (held) {
-        plan.notes.push_back(i18n::trf("Anvil {0} did not start twice in this game folder, so Anvil {1} stays the one "
-                                       "that starts. Its files are repaired, but it is not switched to.",
+        plan.notes.push_back(i18n::trf("Anvil {0} failed to start in this game folder and Anvil went back to {1}, "
+                                       "which stays the one that starts. Its files are repaired, but it is not "
+                                       "switched to.",
                                        {package.version, installation.current_version}));
     }
     for (const std::string& path : installation.extra) plan.steps.push_back({Step::Kind::Remove, path});
