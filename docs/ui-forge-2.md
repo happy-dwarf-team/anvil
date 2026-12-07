@@ -116,7 +116,6 @@ title are built; its width and the scrim that spares the title bar are not.
 | Checkbox block (`.fold`, `.ckg`) | one row per setting | A folding block with a title, a note and "3 of 32 on", over a grid of checkboxes in columns of at least 230 px |
 | Progress and steps (`.prog`, `.steps`) | none | A 6 px ember bar; under it the steps, each done (a tick, weak), running (bold, a turning icon) or waiting (dim) |
 | Dialog (`.scrim`, `.dlg`) | `begin_dialog`, `dialog_row` | 520 px wide on `panel` with a `border`, radius 12, over the page dimmed to 66 %. The title bar is not dimmed |
-| Notice (`.toast`) | a 440 px window | 400 px wide, radius 10, the icon in a square, and at the bottom a 3 px bar for the time left |
 | Status line (`.snack`), menu badge (`.badge`) | a notice window; a glyph and a number | A pill 40 px high at the bottom of the screen; a pill 36 px high with an icon and words |
 
 Rounding is no longer one number: 4 for a tag and a checkbox, 6 for a button and a field, 7 for
@@ -320,18 +319,14 @@ Boards `Overlay`, `OverlayBellows`, `OverlayBellowsChanged`.
 
 ### 6.10 Notices and the menu badge
 
-Board `Notices`.
+Board `Notices`. The notice itself, the stack of three, the time bar and the Notices tab are
+built ([ui-design-system.md](ui-design-system.md), "Notice"). Left for later:
 
-- **A decision** (safe mode, plugins that need a look) stays until the player answers or closes
-  it: an icon in a square, a bold title, a line, its buttons, and a close button with an icon.
 - **The grouped start notice of 1.29** keeps its rows and its rule (the worst row sets the
-  colour). Each row gets an icon and a count ("2 withdrawn or harmful", "2 wait for your
-  approval") with the names on a second line, and the notice has "Review" and "Later".
-- **News** (a newer Anvil, an approval by the team's list) closes by itself. A 3 px bar at the
-  bottom shows the time left and stops under the pointer, and the notice says "Closes in 9 s.
-  It stays in Notices."
-- **At most three notices stack.** More become one line: "2 more in the Anvil panel".
-- **The Notices tab** of the panel keeps the notices of this start, also those that closed.
+  colour). Each row gets a count ("2 withdrawn or harmful", "2 wait for your approval") with
+  the names on a second line.
+- **An icon of its own per notice** (a shield for safe mode, an arrow for a newer Anvil): the
+  notices draw their tone's glyph in the square today.
 - **A status line** has nothing to decide (which plugins that change the game act, an ironman
   game): one pill at the bottom of the screen that closes by itself.
 - **With notices turned off**, withdrawals for a security problem and harmful plugins still
@@ -392,9 +387,6 @@ and watch the overlay's memory.
 Without them the view still works: a group header shows its name and count, no module is tagged
 "prototype" and the chip is not drawn, and a dependency stays a sentence in the description.
 
-**Notices.** The Notices tab needs the notices of this start kept after they close; the stack
-limit and the time bar are drawing.
-
 ## 9. Where it goes in the code
 
 Function names as on `main` at the time of writing.
@@ -447,8 +439,8 @@ steps ship in one release, as Forge did in 1.23.0, is the maintainer's call when
 
 Steps 2, 3 and 5 need only step 1. Step 4 needs 2 and 3. Step 7 needs 6.
 
-**Built:** steps 1 (#839), 2 (#840), 3 (#841) and 4 (#842). The overlay's 19 px text of step 1
-still waits for its look in the game.
+**Built:** steps 1 (#839), 2 (#840), 3 (#841) and 4 (#842), and of step 8 the notices: the
+notice, the stack of three with its "more" line, the time bar and the Notices tab.
 
 **What the update UI (ADR 0026, U3) still waits for.** Forge 2 comes first for U3 (ADR 0026,
 "Order"), and steps 1 to 4 are in: the Manager's card updates from the Anvil it carries. U3
@@ -456,10 +448,10 @@ now needs:
 
 - **The card on the pin**: today it offers the Anvil the Manager carries; U3 makes it offer the
   pinned release that `anvil_update` stages, and its "Not now" and steps follow that.
-- **The notices part of step 8**: up to three stacked notices with a bar for the time left, and
-  the in-game "update ready" notice with Update now. The rest of step 8 (the panel's size, the
-  footer, the Notices tab, the badge) can follow U3. Step 8 also makes the release check's notice
-  shorter: with the 19 px type of step 1 it is about 400 px tall at 100 %.
+- **The in-game "update ready" notice** with Update now, on the notices of step 8 (built). The
+  rest of step 8 (the panel's size, header and tabs, the footer, the badge, status lines) can
+  follow U3. U3 also makes the release check's notice shorter: with the 19 px type of step 1 it
+  is about 400 px tall at 100 %.
 - **ADR 0026's U1 and U2 underneath**: the loader and version folders, the `anvil_update`
   library and the Manager's self-update, which the card and the notice call (#832, #834, #836,
   open on 7.12.2026).
@@ -474,7 +466,6 @@ The standing rules a step rewrites when it lands. What is not listed stays.
 | §2: one "Needs a look" strip above the list | The strip and at most one more line; the lines about the next start are on Overview |
 | §3: the Manager marks neither "applies at once" nor "next start" on a setting | Both apps tag a setting that applies at once, and one line under the modules says when the rest applies |
 | §3: in the overlay a waiting change is marked beside the control, and a line at the top counts them | The mark is the tag "at the next start"; the count, the undo and the restart are in a footer |
-| §3: one notice per issue, closable | Also: at most three stacked, a bar for the time left, and the Notices tab |
 | ui-guidelines §2: the sidebar has the game it starts under Play EU4, the heading "Tools", and About at the bottom | One state line under Play EU4, three groups parted by a gap, and a foot that names the game and the installed Anvil |
 | §5: a section header carries "▲ 2" and "✕ 1" | The header is a name and a count; "From mods" carries "Team's list: on"; the problems are in the strip |
 | §5: a list entry's second line is the exception, else a summary; the version is in the detail | The second line starts with the version, then the exception, else the author; the state is a word at the right |
