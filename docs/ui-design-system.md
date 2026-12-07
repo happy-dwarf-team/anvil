@@ -7,9 +7,10 @@ was tried as "Skin: Forge" on the throwaway page `tools/manager/prototype/module
 colours and Forge). It changes how things look, not the rules: [ui-guidelines.md](ui-guidelines.md)
 still says what is shown and when.
 
-A second round, Forge 2, was accepted on 2026-12-03 and is not built yet:
-[ui-forge-2.md](ui-forge-2.md). This document describes what ships until its pull requests
-change the sections below.
+A second round, Forge 2, was accepted on 2026-12-03: [ui-forge-2.md](ui-forge-2.md). Its
+first step (colours, type and components) is built, and the sections Colours, Shape and
+spacing, Type and Components below describe it. The other steps change the rest of this
+document as they land.
 
 ## Why
 
@@ -42,73 +43,86 @@ change the sections below.
 
 ## Colours
 
-Contrast is WCAG contrast against the panel (`#181716`), checked with a script on 2026-11-14.
-Text needs 4.5:1 and a control's outline 3:1.
+The colours of Forge 2 ([ui-forge-2.md](ui-forge-2.md) §3), in `src/ui/imgui_colors.hpp`.
+Contrast is WCAG contrast; text needs 4.5:1 and a control's outline 3:1.
 
-| Token | Hex | `ImVec4` | Use | Contrast |
+| Token | Constant | Hex | Use | Contrast |
 |---|---|---|---|---|
-| `bg0` | `#0d0c0b` | 0.051, 0.047, 0.043 | title bars, the code view, behind the window | |
-| `window` | `#121110` | 0.071, 0.067, 0.063 | `WindowBg` | |
-| `panel` | `#181716` | 0.094, 0.090, 0.086 | `ChildBg`: the list and the detail | |
-| `raised` | `#1f1d1b` | 0.122, 0.114, 0.106 | `PopupBg`, dialogs, the current tab, hover on rows | |
-| `frame` | `#242220` | 0.141, 0.133, 0.125 | `FrameBg`, the segmented track, secondary buttons | |
-| `frame_hovered` | `#2e2b28` | 0.180, 0.169, 0.157 | `FrameBgHovered`, `ButtonHovered` | |
-| `frame_active` | `#38342f` | 0.220, 0.204, 0.184 | `FrameBgActive`, `ButtonActive` | |
-| `line` | `#2c2926` | 0.173, 0.161, 0.149 | `Separator`, `TableBorderLight`, row lines | |
-| `border` | `#4a4540` | 0.290, 0.271, 0.251 | `Border`, `TableBorderStrong`, frame outlines | 1.9 (decorative) |
-| `control_outline` | `#756f66` | 0.459, 0.435, 0.400 | the outline of an unticked checkbox, which shows that it can be ticked | 3.6 (3.2 on `frame`) |
-| `text` | `#ece8e1` | 0.925, 0.910, 0.882 | `Text` | 14.7 |
-| `text_weak` | `#a39e96` | 0.639, 0.620, 0.588 | secondary text, "off", counts | 6.7 |
-| `text_dim` | `#8a857e` | 0.541, 0.522, 0.494 | `TextDisabled`, placeholders | 4.9 |
-| `ember` | `#e8853d` | 0.910, 0.522, 0.239 | `CheckMark` background, `NavCursor`, `TabSelectedOverline`, `SliderGrab`, primary buttons, the selection bar | 6.7 |
-| `ember_hovered` | `#f09a57` | 0.941, 0.604, 0.341 | a primary button under the mouse | |
-| `on_ember` | `#1a1209` | 0.102, 0.071, 0.035 | text and ticks on ember | 6.9 on ember |
-| `good` | `#6cc48a` | 0.424, 0.769, 0.541 | loads, allowed | 8.4 |
-| `warn` | `#e5c04b` | 0.898, 0.753, 0.294 | needs a look, kept out of this game | 10.2 |
-| `bad` | `#ef6a5e` | 0.937, 0.416, 0.369 | failed, cannot load | 5.9 |
-| `info` | `#7aa7e0` | 0.478, 0.655, 0.878 | waits for the next start, text buttons | 7.2 |
+| `bg0` | `kBackground` | `#0b0a09` | behind the window, the code view, the sidebar | |
+| `window` | `kWindow` | `#121110` | `WindowBg`; the track of an off toggle, a box, a segmented control | |
+| `panel` | `kPanel` | `#211f1c` | `ChildBg`, `PopupBg`: cards, panes, dialogs | 1.15 on `window` |
+| `raised` | `kRaised` | `#2b2824` | banners, the current tab, table headers, a hovered row | 1.12 on `panel` |
+| `frame` | `kFrame` | `#34302b` | `FrameBg`, `Button`: plain buttons, fields | |
+| `frame_hovered` | `kFrameHovered` | `#3e3934` | `FrameBgHovered`, `ButtonHovered` | |
+| `frame_active` | `kFrameActive` | `#48423c` | `FrameBgActive`, `ButtonActive` | |
+| `line` | `kLine` | `#3d3833` | `Separator`, a card's hairline, `TableBorderLight` | 1.63 on `window` |
+| `border` | `kBorder` | `#625c54` | `Border`: windows, buttons, fields; the scrollbar's grab | 2.85 (decorative) |
+| `border_hovered` | `kBorderHovered` | `#8a8379` | the scrollbar's grab under the mouse | |
+| `control_outline` | `kControlOutline` | `#8a8379` | the outline of what can be switched or ticked: an off toggle, a box, a filter chip | 5.0 on `window` |
+| `text` | `kText` | `#ece8e1` | `Text` | |
+| `text_weak` | `kTextWeak` | `#b6b1a8` | secondary text, "off", counts, section labels | 8.8, 7.7, 6.9, 6.1 on window, panel, raised, frame |
+| `text_dim` | `kTextDim` | `#a19b92` | `TextDisabled`, placeholders, meta lines | 6.8, 6.0, 5.3, 4.8 |
+| `ember` | `kEmber` | `#e8853d` | the solid button, an on toggle, a ticked box, the selection bar, `NavCursor`, `TabSelectedOverline` | 6.2 on `panel` |
+| `ember_hovered`, `ember_active` | `kEmberHovered`, `kEmberActive` | `#f09a57`, `#d0702a` | ember under the mouse and while pressed | |
+| `on_ember` | `kOnEmber` | `#1a1209` | text, ticks and knobs on ember | 6.9 on ember |
+| `tonal` | `kTonal` | `#f6b98a` | the text of a tonal button and of a selected chip or segment | 9.6 on `panel` |
+| `sel` | `kSel` | ember at 14 % | the fill of a selected row, chip, segment and nav entry (`Header`) | |
+| `tint` | `kTint` | ember at 12 % | the fill of a tonal button | |
+| `good` | `kGood` | `#6cc48a` | loads, allowed | 7.8 on `panel` |
+| `warn` | `kWarn` | `#e5c04b` | needs a look, kept out of this game | 9.4 |
+| `bad` | `kBad` | `#f0776b` | failed, cannot load | 5.9 |
+| `info` | `kInfo` | `#8ab4ea` | waits for the next start, text buttons | 7.7 |
 
-The selection and the active filter chip are ember at 16 % over the panel (`Header`,
-`HeaderHovered` at 22 %, `HeaderActive` at 28 %). The search highlight is ember at 28 % with an
-ember underline. White text on ember reaches only 2.7:1, so text on a primary button is
-`on_ember`.
+A tone tints what it marks: a tag and an icon square fill with their tone at 12 to 15 %, and a
+banner takes a 1 px border of its tone at 35 to 45 %. White text on ember reaches only 2.7:1,
+so text on the solid button is `on_ember`.
 
 Ember and warning are both warm. They stay apart because ember is only ever on controls and
-warning only ever on words, glyphs and the left bar of a banner, and every warning carries its
+warning only ever on words, glyphs and a banner's border and icon, and every warning carries its
 word and its ▲ (ui-guidelines §3).
 
 ## Shape and spacing
 
-Today the two apps set their style apart, and differently: the Manager in
-`tools/manager/app/main.cpp`, the overlay in `plugins/anvil-overlay/src/ui.cpp`; the rest is
-ImGui's default. Forge sets one style for both in `src/ui/`.
+One style for both apps, `use_anvil_style()` in `src/ui/imgui_colors.hpp`, at a scale of 1 and
+a body text of 19 px. A length of N px in the prototype's `forge.css` is `px(N)`: N/19 of the
+font size.
 
-| Style variable | Today: Manager | Today: overlay | Forge |
-|---|---|---|---|
-| `WindowRounding` / `ChildRounding` | 0 / 0 | 6 / 0 | 6 / 6 |
-| `PopupRounding` | 0 | 0 | 8 |
-| `FrameRounding` / `GrabRounding` | 3 / 0 | 4 / 0 | 4 / 4 |
-| `TabRounding` | 3 | 5 | 4 |
-| `FrameBorderSize` | 0 | 0 | 1 (frames are outlined in `border`) |
-| `FramePadding` | 8, 4 | 4, 3 | 8, 4 |
-| `ItemSpacing` | 8, 7 | 8, 4 | 8, 6 |
-| `WindowPadding` | 14, 12 | 8, 8 | 12, 12 |
-| `ScrollbarSize` / `ScrollbarRounding` | 14 / 9 | 14 / 9 | about 0.75 × font size / 12 (ui-guidelines §2) |
-| `TabBarOverlineSize` | 1 | 1 | 2 |
+| Style variable | Forge 2 |
+|---|---|
+| `FramePadding` | 12, 6.5: a button and a field are 32 px high |
+| `ItemSpacing` / `ItemInnerSpacing` | 8, 7 / 7, 4 |
+| `WindowPadding` | 14, 14 (a card's is 16) |
+| `FrameRounding` | 6: a button and a field |
+| `ChildRounding` / `WindowRounding` | 10: a pane, a card, a banner, a notice |
+| `PopupRounding` | 12: a dialog |
+| `GrabRounding` / `TabRounding` | 4 / 6 |
+| `FrameBorderSize`, `WindowBorderSize`, `ChildBorderSize`, `PopupBorderSize` | 1 |
+| `ScrollbarSize` / `ScrollbarRounding` | 12 / 12 |
+| `TabBarOverlineSize` | 2 |
+| `SeparatorTextBorderSize`, `SeparatorTextAlign`, `SeparatorTextPadding` | 1; 0, 0.5; 0, 4: a section label's text at the left, its hairline to the right edge |
 
-All of them pass through `ScaleAllSizes`, as today.
+A tag and a checkbox are rounded 4, a row 7, a chip is a full pill. All of them pass through
+`ScaleAllSizes`, as before. The Manager opens at 1280 × 840 px at 100 % and can be made as small
+as 720 × 480; its sidebar is 12 font sizes wide, its rail starts below 53.
 
 ## Type
 
-- **Segoe UI at 17 px, as today**, and the CJK fonts as today. Windows ships it, so the
-  installer does not grow and the CJK fallbacks keep matching it.
-- **Segoe UI Semibold** (`seguisb.ttf`, also in Windows) as a second font. The Manager and
-  the overlay load it at 1.18 times the text, with the CJK fonts merged into it as into the
-  text's font (their regular weight stands in): the Manager's page titles, and in both apps
-  the names in list rows and the detail's header and the title of a dialog.
-- **Consolas** (`consola.ttf`, also in Windows) at 15 px for logs, crash reports and the
-  benchmark's JSON, with the CJK fonts merged into it; the Log page draws a warning's and an
-  error's glyph in a gutter before the line, and its chips filter to those levels.
+Four sizes and two weights ([ui-forge-2.md](ui-forge-2.md) §4). ImGui's font size is the height
+of the face, 1.33 of the em for Segoe UI.
+
+| Role | Size | Code |
+|---|---|---|
+| Page title | Segoe UI Semibold 29 px | `title()`; a dialog's title uses the heading |
+| Heading | Semibold 21 px | `heading()`: a card's or a dialog's title, the plugin's name in the approval prompt |
+| Body | Segoe UI 19 px | text, labels, controls |
+| Body, strong | Semibold 19 px | `strong()`, `draw_strong()`: a name on a row, a tonal or danger button's label |
+| Meta | 16 px | `begin_meta()`/`end_meta()`, `meta_size()`: tags, second lines, hints |
+| Mono | Consolas 16 px | `begin_mono()`, `code_text()`: logs, crash reports, file lists |
+
+- Since ImGui 1.92 a font draws at any size. Each app loads Segoe UI and Segoe UI Semibold once
+  at the body's size (`g_body_size`) and draws them at the sizes of the scale; Consolas is
+  loaded at its own. The CJK fonts stay merged into each at 1.12 of its size. The Manager
+  multiplies every size by the display scale, the overlay by its `scale` setting.
 - No uppercase labels: the strings are translated, and uppercase does not exist in CJK.
 
 ## Components
@@ -125,36 +139,36 @@ declared source or none.
 
 | Component | Forge |
 |---|---|
-| **Sidebar entry** (Manager) | A line icon and the page's name, the full width of the sidebar; hover and selection as a list row (ember at 16 % with a 3 px ember bar). What waits on the page is a pill at the right: on Plugins one number, the plugins in the "Needs a look" strip, in `bad` when one is withdrawn for a security problem or known to be harmful and in `warn` otherwise; "● 1" in `info` for catalog updates; its meaning in the tooltip. |
+| **Sidebar entry** | 36 px high, a line icon and the page's name, the full width of the sidebar; hover and selection as a list row (`sel` with a 3 px ember bar). What waits on the page is a pill at the right: on Plugins one number, the plugins in the "Needs a look" strip, in `bad` when one is withdrawn for a security problem or known to be harmful and in `warn` otherwise; "● 1" in `info` for catalog updates; its meaning in the tooltip. |
 | **Tabs** (overlay) | Flat text in `text_weak`; the current tab is `raised` with an ember overline (`TabSelectedOverline`) and `text`. A tab that needs attention keeps its count ("Plugins · 2 need a look"). |
-| **Page title** (Manager) | Segoe UI Semibold at 1.18 times the text, `text`, at the top of the page under its notices. |
-| **Primary button** | Ember with `on_ember` semibold text. One per view: "Start EU4", the confirm button of a dialog, "Approve...". Always the safe main action: where the team advises against the action (a withdrawn version, a plugin known to be harmful), Cancel is the primary. |
-| **Secondary button** | `frame` with a `border` outline. Everything else, Cancel included. |
+| **Page title** | Segoe UI Semibold at 29 px (`title()`), `text`, at the top of the page under its notices. |
+| **Primary button** | The solid button (`primary_button`): ember with `on_ember` semibold text, 32 px high, radius 6. One per screen: "Play EU4", the confirm button of a dialog, "Approve...". Always the safe main action: where the team advises against the action (a withdrawn version, a plugin known to be harmful), Cancel is the primary. |
+| **Secondary button** | The plain button: `frame` with a 1 px `border` outline, `text`. Everything else, Cancel included. Two more weights sit beside it: the tonal button (`tonal_button`: `tint`, an ember border, `tonal` semibold text) for a page's own main action, quieter than the one solid button of the screen; and the ghost button (`ghost_button`: no frame until hovered, `text_weak`) for "Not now" and "Later". |
 | **Danger button** | Transparent, a 1 px `bad` outline and `bad` semibold text (5.5:1 on `raised`); under the mouse and while pressed `bad` at 12 % over the surface, so the text keeps 4.7:1. For an action that takes something away or goes against the team's advice: "Revoke...", "Approve anyway", "Install anyway", "Keep it". Never the primary, at most one per view; disabled, it fades by `DisabledAlpha` like any control (the blocked case waits for its checkbox). |
 | **Text button** | No frame, `info` text: "More", "Clear", "Reset settings (2)...", "Revoke approval...". |
-| **Toggle** | For what acts at once (ui-guidelines §5). A track 1.9 times as wide as high with a round knob, in a cell of the frame's height so it lines up with buttons and text, and its state as a word after it where nothing else names it. Two sizes: the frame's height for the plugin's own switch in the detail's header, the text's height for a module's row and a yes/no setting (there with its label after it instead of the word). On: an ember track (darker while pressed) and an `on_ember` knob. Off: a `frame` track with a `control_outline` outline (3:1) and a `text_weak` knob, both brighter on hover. The knob's margin grows with the scale. In the Manager, Tab reaches it and Enter or Space flips it, with the ember keyboard cursor around it (the overlay has no keyboard navigation). Disabled, it fades once, by `DisabledAlpha`. |
+| **Toggle** | For what acts at once (ui-guidelines §5). A round track with a round knob, in a cell of the frame's height so it lines up with buttons and text, and its state as a word after it where nothing else names it (`text` while on, `text_weak` while off). Two sizes: 46 × 26 px for the plugin's own switch in the detail's header, 38 × 22 px for a module's row and a yes/no setting (there with its label after it instead of the word). On: an ember track (darker while pressed) and an `on_ember` knob. Off: a `window` track with a `control_outline` outline (5:1) and a `text_weak` knob, both brighter on hover. In the Manager, Tab reaches it and Enter or Space flips it, with the ember keyboard cursor around it (the overlay has no keyboard navigation). Disabled, it fades once, by `DisabledAlpha`. |
 | **Module row** | One line: the name in semibold (`text_weak` while off), its facts in `text_weak` ("2 settings", "changes the game" and kept opt-ins such as "allowed in multiplayer" while off; "1 changed" and "at the next start" in `info`), a chevron (› closed, ⌄ open), then the compact toggle with its word, its track under the plugin toggle's. The whole row opens and closes; hover is `frame_hovered`, neutral, since opening a row selects nothing. A `line` hairline parts the rows. The facts end in "…" before the chevron and are left out when fewer than a few letters fit; the tooltip has the name, the facts, what it does and the id. Open, it shows what it does, where it runs (a segmented control without Off, while it is on) and its settings under the name. |
-| **Checkbox** | For a choice confirmed later with a button, or a view option in a dense line. A box outlined in `control_outline` (3:1, so an unticked one still reads as a control), with what it covers in weak text under its label, aligned with it; on, an ember tick (`CheckMark`) on an ember-tinted box (`CheckboxSelectedBg`, `#5b3e28`: ember at 28 % over `frame`). ImGui draws a radio button's dot in `CheckMark` on `FrameBg` too, so the tick stays light rather than dark on a filled box (as the prototype drew it). |
-| **Segmented control** | A `frame` track with a 2 px inset; the chosen segment is ember at 28 % with an ember outline. |
+| **Checkbox** | For a choice confirmed later with a button, or a view option in a dense line. `checkbox()` draws it: an 18 px box of radius 4 on `window` with a 1.5 px `control_outline` (5:1, so an unticked one still reads as a control), with what it covers in weak text under its label, aligned with it; ticked, an ember box with an `on_ember` tick. The box and its label are one item the height of a frame; Tab reaches it and Space ticks it. |
+| **Segmented control** | Segments 26 px high in a 2 px inset on `window` with a `border`, radius 7; the chosen segment has the `sel` fill, an ember inner line and `tonal` semibold text, the others `text_weak`, `text` under the mouse. |
 | **Input and combo** | `frame` with a `border` outline that brightens on hover; the caret is ember (`InputTextCursor`). |
-| **List row** | Two lines, always (ui-guidelines §5), in the Plugins list and the Crashes list alike: a status glyph in a column of its own, the name in semibold and an `info` dot when something waits; under it one phrase in 12 px, in `text_weak` for a summary and in the state colour for an exception. A line that does not fit ends in "…" and the tooltip has it whole. Hover `raised`, the section headers' too; the selection is ember at 16 % with a 3 px ember bar at its left edge. |
+| **List row** | Two lines, always (ui-guidelines §5), in the Plugins list and the Crashes list alike: a status glyph in a column of its own, the name in semibold and an `info` dot when something waits; under it one phrase, in `text_weak` for a summary and in the state colour for an exception. A line that does not fit ends in "…" and the tooltip has it whole. Hover `raised`, the section headers' too; the selection is `sel` with a 3 px ember bar at its left edge. |
 | **Section header** in the list | Small text in `text_weak` on no fill, a count in a `frame` pill, and "▲ 2" / "✕ 1" in the state colours when entries need attention ("From mods (3) ▲ 2 ✕ 1"), brighter on hover. |
 | **Group header** in the detail | Semibold `text`, a fold arrow, "n of m on", a `line` rule to the right. |
 | **Detail header** | The name in semibold at 17 px with version and id under it in `text_weak`; at the right Reset and Remove as secondary buttons, a `line` separator, then the plugin toggle at the right edge in a place as wide as its longer word, so it does not move from plugin to plugin or when clicked. A name that does not fit ends in "…"; on a pane too narrow for both, the buttons and the toggle take the next line, still at the right. Under it, in the overlay, the plugin's state when it is an exception, with its glyph ("▲ kept out of this game: its author keeps it out of ironman"). It stays at the top of the detail (a fixed part above `BeginChild`), so the plugin being changed is always named; everything under it (facts, banners, description, modules, settings) scrolls as one, so a long approval banner never squeezes the settings into a scroll area of their own. |
-| **Tag and chip** | Pills with a hairline. The "changes the game" tag carries the warning colour only in its word and outline. An active filter chip is ember at 16 % with an ember outline. |
+| **Tag and chip** | A control and a fact have different shapes. A filter chip (`chip`) is a pill 30 px high with a `control_outline` border on `frame`; on, `sel`, an ember border and `tonal` text. A tag (`tag`) is a fact: 22 px high, radius 4, no border, in the meta size, `text_weak` on a 7 % white fill; the "changes the game" tag is `warn` on the warning's tint. |
 | **Fact chips** | Tags in a row, in place of a bulleted list of facts, under the origin card of the approval prompt and the install dialog: "Doesn't change the game" (weak) or "Changes the game" (`warn` word and outline), for a plugin outside the team's list "Its own claim: doesn't change the game" or "Its own claim: changes the game" in the same looks (ui-guidelines §5), "{n} modules", "{n} game hooks" (`trn`). They wrap onto a second line rather than being clipped. A chip may carry a tooltip that explains it when the page states its rule visibly (ui-guidelines §4); a chip is never a button. |
 | **Origin card** | Where a plugin comes from and what the team's list says about it (§ Origin card): in the approval prompt, the zip install dialog and the Plugins detail, always the same component. `panel` with a `line` hairline, as high as its contents, as a card: an icon of the case at the text's height in a column of its own, a semibold title in `text`, one line in `text_weak` that wraps under the title and not under the icon, and under it the list's reason as a short quote (`text`, a `line` bar at its left) when there is one. Its links (repository, commit, the author's URL) are text buttons inline. A case that needs a choice adds it inside the card, under the reason: the checkbox of a blocked hash. |
 | **Footer line** | One quiet line at the foot of the approval prompt and the install dialog, above the buttons: a PC icon and "Plugins run inside the game with full access to your PC." in `text_weak`. It replaces the native-code banner there. |
 | **Details fold** | A fold arrow and "Details" in `text_weak`, closed by default, opening facts (§ Facts): the plugin's ID, its mod with the Workshop id or "local mod", the full folder hash. What an author or a bug report needs, kept out of the decision. |
 | **Pill strip** | The "Needs a look" strip above a list (ui-guidelines §2): a banner in the `warn` tone (its bar and glyph) whose content is a wrapping row of pills, each an icon of its case and a name (with the version that waits), a button that selects its item; hover `frame_hovered`, the selected item's pill ember at 16 %. The pills run from the most serious case; a line in `text_weak` may close the strip (a failed download of the list). Not drawn while it holds neither. |
-| **Banner** | `raised`, as high as its contents, with a 3 px left bar in the state colour and the state's glyph (§ Status; a dot for information) before its first line; the text stays `text` and wraps under itself, not under the glyph. Its actions sit inside it, after the text. Every notice of a page is one: a warning, a refusal, an update, a crash. |
+| **Banner** | `raised`, radius 10, as high as its contents and at least as high as its icon, with a 1 px border of its tone (35 % for information and good news, 40 % for a warning, 45 % for a failure) and the tone's glyph (§ Status; a dot for information) in a 32 px square of radius 8, tinted with the tone at 14 %. The text stays `text` and wraps under itself, not under the square. Its actions sit inside it, after the text. Every notice of a page is one: a warning, a refusal, an update, a crash. |
 | **State row** | A glyph and one line beside it, outside a banner: a state that is no exception ("You have the latest release", "No crash reports"). |
-| **Card** | `panel` with a `line` hairline, as high as its contents: one thing to choose among several (a game copy on the first start; the Catalog's entries). A Catalog card is drawn like a list entry: the state's glyph in its own column, the name in semibold with the version and its tags, what it does, its state, then Install or Update as a secondary button (a page of several cards has no primary) and its links as text buttons. |
+| **Card** | `panel` with a `line` hairline, radius 10 and 16 px of padding, as high as its contents: one thing to choose among several (a game copy on the first start; the Catalog's entries). A Catalog card is drawn like a list entry: the state's glyph in its own column, the name in semibold with the version and its tags, what it does, its state, then Install or Update as a secondary button (a page of several cards has no primary) and its links as text buttons. |
 | **Code view** | A log or a report in Consolas on `bg0` with a `line` hairline; its text can be selected and copied, but it does not look like a field to type in. |
 | **Facts** | Names in `text_weak` in a column of their own and values in `text` beside them ("Anvil 1.22.0", "eu4.exe", "Folder"). |
-| **Dialog** | `raised`, rounded 8, the screen dimmed by `ModalWindowDimBg` at 66 %, no title bar: the title in semibold inside. The buttons sit in a row at the right, Cancel first and the action last ([Cancel] [Approve]); where the team advises against the action, Cancel is the primary and the action a danger button ([Cancel] [Approve anyway]). Notices inside it are banners. A question about a plugin (the approval prompt, the zip install dialog) has a caption in `text_weak` instead of the title, and the name and version as the title under it. |
+| **Dialog** | `panel` with a `border`, rounded 12, the screen dimmed by `ModalWindowDimBg` at 66 %, no title bar: the title in semibold at the heading's size inside. The buttons sit in a row at the right, Cancel first and the action last ([Cancel] [Approve]); where the team advises against the action, Cancel is the primary and the action a danger button ([Cancel] [Approve anyway]). Notices inside it are banners. A question about a plugin (the approval prompt, the zip install dialog) has a caption in `text_weak` instead of the title, and the name and version as the title under it, at the heading's size. |
 | **Overlay window** | `window` at 97 % opacity, rounded 8, a 2 px ember line at the top of its title bar instead of the blue title bar. |
-| **Scrollbar** | No track; the grab `#3d3935`, `border_hovered` on hover, ember while dragged. |
+| **Scrollbar** | No track; the grab in `border`, `border_hovered` on hover, ember while dragged. |
 | **Keyboard cursor** | A 2 px ember outline (`NavCursor`), always visible while navigating with the keyboard. |
 
 ### Status
@@ -227,28 +241,98 @@ Decided on 2026-11-14 as variant B1 of the throwaway page
 - **The system's title bar, in Forge's colours.** The Manager keeps the Windows caption,
   so snapping, the system menu and the caption buttons behave as everywhere else. It asks
   for the caption's dark mode (Windows 10 20H1 and later) and, on Windows 11, for the
-  caption in `window` with `text` and a `line` border (`DwmSetWindowAttribute` 35, 36, 34)
-  and round corners, so the title bar and the window read as one surface. The window class
+  caption in `bg0`, the sidebar's colour, so the title bar and the sidebar make one frame
+  around the page (`DwmSetWindowAttribute` 35), and round corners. Its border and title follow
+  the window's activity, set again on `WM_NCACTIVATE`: `border` and `text` while it is
+  active, `line` and `text_dim` while it is not (34, 36). Windows 10 ignores these, so the bar
+  keeps the system's dark colour there. The window's title puts the running work first
+  ("Benchmark series running - Anvil Manager"), and its taskbar button shows the work's
+  progress (`ITaskbarList3`): a benchmark series today, an install with the update card.
+  `tools/manager/app/window_chrome.cpp` holds these for the later steps. The window class
   carries the anvil icon (`app/anvil.ico`, the mark of anvil-website's favicon) for the
   caption, the taskbar and Alt+Tab, and a `window` background, so no white shows before the
   first frame or while resizing. A caption drawn by the app (borderless, its own buttons)
   was rejected: it loses Snap Layouts and accessibility for little gain.
-- **A sidebar replaces the seven tabs.** 11.8 font sizes wide on `background`, a `line` at
-  its edge. On top the primary button "Play EU4", under it the game in `text_weak` ("Steam
-  1.37.5", the folder and the `eu4.exe` build in its tooltip) with "Change...". Then the
-  pages a player uses (Anvil, Plugins, Catalog), the heading "Tools" over Benchmark, Crashes
-  and Log, and About at the bottom. Each entry has a line icon drawn with `ImDrawList` (no
-  font needs it, as with the status glyphs).
+- **A sidebar replaces the seven tabs** (Forge 2, step 3). 12 font sizes wide on
+  `background`, a `line` at its edge. On top the solid button "Play EU4" ("EU4 is running"
+  while the game runs), under it one state line at the meta size with its tone's glyph
+  ("Nothing waits for you", "4 plugins need a look"). Then three groups of entries parted
+  by a gap and no heading: Overview, Plugins, Catalog; Crashes, Benchmark, Log; About. An
+  entry carries a counter when something in it waits: Overview 1 while it offers an Anvil
+  update, Plugins the plugins that need a look, Catalog its updates, Crashes 1 when the last
+  start crashed. The foot names the game and the installed Anvil in `text_dim` ("EU4 1.37.5,
+  Steam", the folder in its tooltip, and "Anvil 1.28.0", or "Anvil 1.28.0 · update ready"
+  while an update is offered); the game's "Change..." is on Overview. Play EU4 yields to the
+  update card: plain while the card offers the update or runs it, and off while it runs. Each entry has a line icon drawn
+  with `ImDrawList` (no font needs it, as with the status glyphs).
 - **A rail when narrow.** Below 53 font sizes of width (about 900 px at 100 %) the sidebar
   folds to 3.3 font sizes: the icons alone with their names in tooltips, a play triangle
-  for Play EU4, "..." for Change, a line instead of the heading and the counts as corner
-  glyphs. The Plugins list and detail keep their room down to the window's minimum of 720 px.
-- **The page.** It scrolls on its own. It starts with the notices that concern every page
-  (a build Anvil does not know, the game running, a benchmark series running, Anvil not
-  loaded at the last start), then the page title. While a series runs, every entry but
-  Benchmark is disabled.
+  for Play EU4, a line between the groups and the counts as corner glyphs; the state line
+  and the foot are left out. The Plugins list and detail keep their room down to the
+  window's minimum of 720 px.
+- **The page.** It scrolls on its own, with 20 by 24 px of padding. It starts with the
+  notices that concern every page (a build Anvil does not know, the game running, a
+  benchmark series running, Anvil not loaded at the last start), then the page title.
+  While a series runs, every entry but Benchmark is disabled.
+- **Overview** is the first page and has no page title: its headline is one.
+  1. The headline: the state's glyph in a 48 px square of its tone, the title at the
+     title's size ("Ready to play", "Ready, with 4 things to look at", "EU4 is running",
+     "Anvil is not installed", "Cannot check the plugins") and one weak line ("Anvil 1.29.0
+     is installed for EU4 1.37.5 (Steam). 12 plugins load at the next start.", or why the
+     plugins cannot be checked). An installation that differs from this Manager's package
+     counts as one thing to look at, so "Ready to play" never stands over its banner.
+  2. While the game folder has an Anvil of another version, the update card ("Update card",
+     below). Else, while this Manager's Anvil is not installed complete, the banner that
+     installs, repairs or replaces it, with its solid button. Then the release check's
+     question while it is unanswered.
+  3. Three counts in `panel` tiles: the plugins that load, those that change the game, those
+     that need a look.
+  4. **Needs a look:** a card whose first row is the Anvil update the player put aside with
+     "Not now" ("Anvil 1.29.0 is ready to install", "This Manager carries it. The game still
+     starts with 1.28.0.", a tonal "Update..." that brings the card back), then one row per
+     plugin of the strip (`needs_look`): the tone's
+     square, a semibold title ("Trade Fix 1.3.0 was withdrawn"), a weak line that says what
+     it means and what still happens, and a tonal "Review" that opens the plugin on Plugins.
+  5. **Since last time:** the last start's crash ("Open the report"), a plugin update in the
+     catalog ("Open the catalog") and a newer Anvil ("Open its page"), each with one button;
+     "Nothing new since the last start." when there is none. The last start crashed when the
+     newest crash report is younger than `last-start.toml`.
+  6. **At the next start:** a glyph and a line each for what loads (and how many of them
+     come with Anvil), what changes the game, what waits for approval, whether the team's
+     list approves for the player, safe mode and what the start writes first. These lines
+     stood above the Plugins list. Under them "In multiplayer every player needs the same
+     plugins that change the game." and "Open Plugins".
+  7. **Installation:** the facts Game (with "Change..."), Folder, Anvil, Loader and Team's
+     list, the Start menu entry, then "Repair...", "Open the folder" and, quiet at the right
+     in `bad`, "Uninstall...".
 - **Before the shell**, while no game folder is chosen or it cannot be read, the page fills
   the window with "Anvil Manager" and its version as its title.
+
+## Update card
+
+The Anvil update (Forge 2, step 4; `tools/manager/app/update_card.cpp`). The card stands under
+Overview's headline while the game folder has an Anvil of another version than this Manager
+carries. It replaces the install banner and its dialog for that case: the plan's writes are
+behind "Show the file changes" on the card, and Repair and Uninstall keep their dialogs.
+
+| State | The card shows |
+|---|---|
+| Ready | A `panel` card with an ember edge. "Update Anvil to 1.29.0", the tag "1.28.0 → 1.29.0" at the right, "The game folder has Anvil 1.28.0. This Manager carries 1.29.0.". Two columns, one under the other in a narrow window: "New in 1.29.0" (the first three lines for players of the releases after 1.28.0, from the package's `whats-new.json` in the player's language, and "All changes", which opens the release page) and "What the update does" ("Replaces version.dll, the Manager in the game folder and the 8 plugins that come with Anvil.", "Keeps your 5 plugins, their settings, your approvals and anvil.toml.", and "All 5 of your plugins say they work with Anvil 1.29.0." or, in `warn`, the ones whose `anvil` range leaves 1.29.0 out). The solid "Update to 1.29.0", a ghost "Not now", the hint "Takes a few seconds. Until then the game starts with Anvil 1.28.0." and "Show the file changes", the plan's writes in mono |
+| Blocked | The same while EU4 runs from the folder: the button off, the warning row "EU4 is running from this folder. Close the game, then update." and the hint "The running game keeps Anvil 1.28.0 until you close it." |
+| Running | A plain card: "Updating Anvil to 1.29.0", the folder, a 6 px progress bar and the steps in the order they run, each with its glyph: "The game is not running", "Anvil's other files: 3 of 3", "Plugins that come with Anvil: 5 of 8", "Anvil Manager in the game folder", "version.dll" (written last, so an update stopped on its way leaves the game on the Anvil it had), "Check of the installed files". Under them "Don't close this window. The Manager's button on the taskbar shows the progress too.". The window's title reads "Updating Anvil - Anvil Manager" and the taskbar button shows the progress |
+| Done | A `good` banner: "Anvil 1.29.0 is installed" with the tag "updated just now", "The game starts with it from now on.", "Your 5 plugins, their settings and your approvals are as they were.", "Nothing changes in the game until you play.", the tonal "What's new in 1.29.0", which unfolds every line since 1.28.0, and "Close" |
+| Newer | A `warn` banner: "The game folder has a newer Anvil", the tag "1.30.0 installed", "Anvil 1.30.0 is installed. This Manager carries 1.29.0.", "Installing from this Manager would go back to 1.29.0." and, when the game folder has another Manager, "Use the Manager of 1.30.0 instead: its copy is in the game folder, and the Start menu opens that one." with the tonal "Open the Manager in the game folder" (this Manager closes). "Go back to 1.29.0...", quiet in `bad`, opens the install dialog, which confirms |
+| After Not now | No card. The first row of Needs a look offers it again; the Manager remembers the version in `manager.toml` (`update_not_now`), so a Manager that carries another version offers that one |
+
+The update runs `apply_plan` on a worker, one step of the plan at a time; the pages are read
+only meanwhile (the write gate's "Anvil is being updated in this folder."), every page but Overview
+is locked, the game folder cannot be changed and the window does not close. A step Windows
+refuses ends it with the message and "Retry as administrator", as the install does. After
+the last step the worker reads the folder again; files that still differ from the package end
+it with a message that names Repair.
+
+Not built yet: the line about the team's list and "See the team's list" in Done, and the line
+that a Manager started from the Downloads folder can be deleted.
 
 ## UX changes that come with it
 

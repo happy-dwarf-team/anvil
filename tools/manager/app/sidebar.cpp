@@ -28,9 +28,14 @@ void draw_nav_icon(ImDrawList* draw, ImVec2 at, float size, NavIcon icon, ImU32 
     const float t = std::max(1.25f, size * 0.085f);
     const float dot = std::max(1.0f, size * 0.06f);
     switch (icon) {
-        case NavIcon::Anvil: {
-            // The anvil mark of the window's icon, as the origin card draws it.
-            draw_icon(draw, at, size, Icon::Anvil, color);
+        case NavIcon::Overview: {
+            // A house (Forge 2's `home`): the roof, then the walls with a door.
+            const ImVec2 house[] = {p(5, 15), p(16, 5), p(27, 15)};
+            draw->AddPolyline(house, 3, color, t);
+            const ImVec2 walls[] = {p(13, 27), p(8, 27), p(8, 13), p(24, 13), p(24, 27), p(19, 27)};
+            draw->AddPolyline(walls, 6, color, t);
+            const ImVec2 door[] = {p(13, 27), p(13, 20), p(19, 20), p(19, 27)};
+            draw->AddPolyline(door, 4, color, t);
             break;
         }
         case NavIcon::Plugins:
@@ -79,10 +84,11 @@ void draw_play_glyph(ImDrawList* draw, ImVec2 center, float size, ImU32 color) {
                             ImVec2(center.x - h * 0.75f, center.y + h), color);
 }
 
-float nav_item_height() { return std::round(ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.y * 1.5f); }
+// A nav entry is 36 px high (Forge 2 `.nav`).
+float nav_item_height() { return std::round(::anvil::ui::px(36)); }
 
 bool nav_item(const NavEntry& entry, bool selected, bool rail) {
-    const float px = ImGui::GetFontSize() / 17.0f;  // the Manager's scale: its text is 17 px at 100 %
+    const float px = ImGui::GetFontSize() / kBodyPx;  // the Manager's scale: its text is 19 px at 100 %
     const float h = nav_item_height();
     ImGui::PushID(entry.id);
     const ImVec2 at = ImGui::GetCursorScreenPos();

@@ -25,6 +25,16 @@ const char* error_name(Error error) {
     return "unknown";
 }
 
+bool offline_error(uint32_t code) {
+    switch (code) {
+    case 0:
+    case 12037: case 12038: case 12045: case 12057: case 12157: case 12169: case 12175: case 12179:
+        return false;
+    default:
+        return true;
+    }
+}
+
 Error file_error(uint32_t code) {
     if (code == ERROR_ACCESS_DENIED) return Error::WriteDenied;
     if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL) return Error::DiskFull;

@@ -112,6 +112,7 @@ ManagerSettings load_manager_settings() {
         settings.check_releases = table["check_releases"].value_or(false);
         settings.asked_releases = table["asked_releases"].value_or(false);
         settings.benchmark_first_arm = table["benchmark_first_arm"].value_or(std::string());
+        settings.update_not_now = table["update_not_now"].value_or(std::string());
     } catch (const toml::parse_error&) {
         // A broken file gives the defaults; the next save writes a good one.
     }
@@ -136,9 +137,10 @@ bool save_manager_settings(const ManagerSettings& settings, std::string& error) 
     table.insert("check_releases", settings.check_releases);
     table.insert("asked_releases", settings.asked_releases);
     if (!settings.benchmark_first_arm.empty()) table.insert("benchmark_first_arm", settings.benchmark_first_arm);
+    if (!settings.update_not_now.empty()) table.insert("update_not_now", settings.update_not_now);
     std::ostringstream text;
-    text << "# Anvil Manager's settings. The game folder it manages, whether it asks GitHub for new releases and\n"
-            "# the first arm of the last start-up benchmark series.\n"
+    text << "# Anvil Manager's settings. The game folder it manages, whether it asks GitHub for new releases,\n"
+            "# the first arm of the last start-up benchmark series and the Anvil update put aside with Not now.\n"
          << table << "\n";
     const bool saved = write_file_atomic(file, text.str(), error);
     g_settings_error = saved ? std::string() : error;

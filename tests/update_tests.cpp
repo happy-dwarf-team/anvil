@@ -1355,6 +1355,71 @@ TEST_CASE("update: check reads the pin and records what it saw", "[update][facad
     }
 }
 
+TEST_CASE("update: a version rolled back from is not offered again until a newer one is pinned", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    // 1.29.0 failed two starts: the loader went back to 1.28.0 and wrote it down.
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    FakeNet net;
+    const std::string package = make_package({});
+    net.bodies[std::string(kCatalog) + "anvil.json"] = pin_json("1.29.0", package);
+    Options options = options_for(temp, net);
+
+    CheckResult r = check(options);
+    REQUIRE(r.ok());
+    CHECK(r.latest == "1.29.0");
+    CHECK_FALSE(r.newer);
+    std::atomic<bool> cancel{false};
+    const RunResult ran = run(options, {}, cancel);
+    CHECK(ran.ok());
+    CHECK(ran.up_to_date);
+    CHECK(net.asked.size() == 2);  // two pin reads, no download
+    CHECK(current_of(temp.anvil()).current == "1.28.0");
+
+    // The player may ask for it.
+    options.by_player = true;
+    CHECK(check(options).newer);
+    options.by_player = false;
+
+    // A newer pin is offered.
+    net.bodies[std::string(kCatalog) + "anvil.json"] = pin_json("1.30.0", package);
+    CHECK(check(options).newer);
+}
+
+TEST_CASE("update: a switch keeps the version rolled back from until a newer one is current", "[update][stage]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.30.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    StageOptions options = stage_options();
+    options.expected_version = "1.29.0";
+    options.running_version = "1.28.0";
+    StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), options);
+    INFO(r.message);
+    REQUIRE(r.ok());
+    REQUIRE(r.switched);
+    CHECK(current_of(temp.anvil()).current == "1.29.0");
+    CHECK(current_of(temp.anvil()).rolled_back_from == "1.30.0");
+
+    // Once current is newer than it, or is it, the record goes.
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    r = stage_package(temp.dir, package_file(temp, make_package({})), options);
+    INFO(r.message);
+    REQUIRE(r.ok());
+    CHECK(current_of(temp.anvil()).current == "1.29.0");
+    CHECK(current_of(temp.anvil()).rolled_back_from.empty());
+}
+
 TEST_CASE("update: run downloads, verifies and stages the pinned package", "[update][facade]") {
     Temp temp;
     install_version(temp.anvil(), "1.28.0");

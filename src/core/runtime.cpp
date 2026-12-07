@@ -660,7 +660,7 @@ i18n::Message set_up_game(const AnvilSettings& settings, const GameExe& exe) {
     log_info(wine_log_line(detect_wine()));
     log_info(d3d9_log_line(GetModuleHandleW(L"d3d9.dll"), g_runtime->game_dir));
     i18n::Message unknown_build = game.build_id ? i18n::Message() : unknown_build_reason(g_runtime->game_dir);
-    if (unknown_build.code == "build_unknown_gog") log_warning(i18n::english(unknown_build));
+    if (!unknown_build.empty()) log_warning(i18n::english(unknown_build));
     return unknown_build;
 }
 

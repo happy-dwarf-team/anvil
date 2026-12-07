@@ -10,7 +10,7 @@
 
 namespace anvil::manager::ui {
 
-enum class NavIcon { Anvil, Plugins, Catalog, Benchmark, Crashes, Log, About };
+enum class NavIcon { Overview, Plugins, Catalog, Benchmark, Crashes, Log, About };
 
 // Draws `icon` in a square of side `size` with its top-left corner at `at`.
 void draw_nav_icon(ImDrawList* draw, ImVec2 at, float size, NavIcon icon, ImU32 color);

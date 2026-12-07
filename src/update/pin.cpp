@@ -225,7 +225,7 @@ PinFetch fetch_pin(const Fetch& fetch, PinTrust trust, int64_t seen, const std::
             set_failure(out, Error::Cancelled, "cancelled");
         } else {
             // No answer at all (a Windows error) is being offline; an HTTP error, no pin to read.
-            set_failure(out, got.http_status == 0 && got.win32 != 0 ? Error::Offline : Error::PinInvalid,
+            set_failure(out, got.http_status == 0 && offline_error(got.win32) ? Error::Offline : Error::PinInvalid,
                         out.url + ": " + got.error, got.win32);
             out.http_status = got.http_status;
         }

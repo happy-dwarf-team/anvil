@@ -10,6 +10,7 @@
 //                    [--tab <name>] [--select <plugin>|#mods] [--build <id>]
 //                    [--dialog install|uninstall|approve|zip:<file>|download:<id>|list-on|list-off|list-offer|list-approved|list-failed|denied|denied-approve|elevating|not-now:<why>]
 //                    [--origin <case>] [--list fetched|failed|unsigned] [--team-list <file>]... [--ask-releases]
+//                    [--update ready|blocked|running|done|newer|later]
 //                    [--width <px>] [--height <px>]
 //       ADR 0013, point 13: draws each tab (or only <name>) in a hidden window,
 //       writes <dir>/<tab>.png and exits; it reads the folder and writes nothing
@@ -18,7 +19,7 @@
 //       --list the From mods line a sample copy of the team's list (unsigned: the list and the
 //       Catalog tab's catalog failed the signature check), --team-list hands a
 //       copy of the team's list over as a fetch would (its warnings), --ask-releases the
-//       Anvil page the release check's question.
+//       Overview page the release check's question, --update Overview's update card in that state.
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "core/trusted_list.hpp"
@@ -31,6 +32,7 @@
 #include "platform.hpp"
 #include "ui.hpp"
 #include "ui/imgui_colors.hpp"
+#include "window_chrome.hpp"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -195,15 +197,21 @@ void load_fonts(float scale) {
         }
         return font;
     };
-    if (add(L"segoeui.ttf", 17.0f * scale) == nullptr) {
+    // The type scale (docs/ui-forge-2.md §4): body 19 px. Since ImGui 1.92 a font
+    // draws at any size, so the semibold one is loaded once at the body's size and
+    // drawn at the title's, the heading's and the names' sizes (forge_widgets.hpp).
+    const float body = anvil::ui::kBodyPx * scale;
+    anvil::ui::g_body_size = body;
+    if (add(L"segoeui.ttf", body) == nullptr) {
         ImFontConfig fallback;
         fallback.SizePixels = 13.0f * scale;
         io.Fonts->AddFontDefault(&fallback);
+        anvil::ui::g_body_size = 13.0f * scale;
     }
-    // Page titles (docs/ui-design-system.md, "Shell"): Segoe UI Semibold, or the text's font.
-    anvil::ui::g_title_font = add(L"seguisb.ttf", 17.0f * 1.18f * scale);
-    // Logs and crash reports: Consolas, or the text's font.
-    anvil::ui::g_mono_font = add(L"consola.ttf", 15.0f * scale);
+    // Titles, headings and names: Segoe UI Semibold, or the text's font.
+    anvil::ui::g_title_font = add(L"seguisb.ttf", body);
+    // Logs and crash reports: Consolas at 16 px, or the text's font.
+    anvil::ui::g_mono_font = add(L"consola.ttf", 16.0f * scale);
     anvil::ui::use_anvil_style();
     ImGui::GetStyle().ScaleAllSizes(scale);
 }
@@ -277,6 +285,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                      suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    case WM_NCACTIVATE:
+        // The border and the caption's text follow the window's activity (Forge 2, §6.1).
+        anvil::manager::ui::caption_activity(window, wparam != FALSE);
+        break;
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
         info->ptMinTrackSize = {static_cast<LONG>(720 * g_scale), static_cast<LONG>(480 * g_scale)};
@@ -294,6 +306,13 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     }
     case WM_SYSCOMMAND:
         if ((wparam & 0xfff0) == SC_KEYMENU) return 0;  // no menu on Alt
+        break;
+    case WM_CLOSE:
+        // An Anvil update writes the game folder: the window stays until it is done (its card says so).
+        if (g_app != nullptr && g_app->updating()) {
+            MessageBeep(MB_ICONWARNING);
+            return 0;
+        }
         break;
     case WM_DESTROY:
         PostQuitMessage(0);
@@ -398,32 +417,15 @@ struct ShotOptions {
     std::string origin;  // ManagerApp::Screenshot::origin
     std::string list;    // ManagerApp::Screenshot::list
     bool ask_releases = false;
+    std::string update;  // ManagerApp::Screenshot::update
     std::vector<fs::path> team_lists;  // copies of the team's list, offered in order as if fetched (--team-list)
     int scale = 100;
-    int width = 1040;  // the window's width at 100 %: a narrower one shows the sidebar's rail
-    int height = 720;  // its height at 100 %: a taller one shows a long list whole
+    int width = 1280;  // the window's width at 100 % (docs/ui-forge-2.md §4): a narrower one shows the sidebar's rail
+    int height = 840;  // its height at 100 %: a taller one shows a long list whole
 };
 
-// The system's caption in Forge's colours (docs/ui-design-system.md, "Shell"):
-// its dark mode on Windows 10 20H1 and later, and on Windows 11 22000 and
-// later the caption in the client's own background, so the title bar and the
-// window read as one surface. Older builds ignore the attributes they lack.
-void style_caption(HWND window) {
-    constexpr DWORD kDarkMode = 20, kCorners = 33, kBorder = 34, kCaption = 35, kText = 36;
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(window, kDarkMode, &dark, sizeof(dark));
-    const COLORREF caption = RGB(0x12, 0x11, 0x10);  // Forge `window`, the client's own background
-    const COLORREF text = RGB(0xec, 0xe8, 0xe1);     // Forge `text`
-    const COLORREF border = RGB(0x2c, 0x29, 0x26);   // Forge `line`
-    const int round = 2;                             // DWMWCP_ROUND
-    DwmSetWindowAttribute(window, kCaption, &caption, sizeof(caption));
-    DwmSetWindowAttribute(window, kText, &text, sizeof(text));
-    DwmSetWindowAttribute(window, kBorder, &border, sizeof(border));
-    DwmSetWindowAttribute(window, kCorners, &round, sizeof(round));
-}
-
 // The tabs in their order, by the English names their ids use.
-constexpr const char* kShotTabs[] = {"Anvil", "Catalog", "Plugins", "Benchmark", "Crashes", "Log", "About"};
+constexpr const char* kShotTabs[] = {"Overview", "Catalog", "Plugins", "Benchmark", "Crashes", "Log", "About"};
 
 std::string lower(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -463,6 +465,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (args[i] == L"--origin" && i + 1 < args.size()) shot_options().origin = anvil::narrow(args[++i]);
         if (args[i] == L"--list" && i + 1 < args.size()) shot_options().list = anvil::narrow(args[++i]);
         if (args[i] == L"--ask-releases") shot_options().ask_releases = true;
+        if (args[i] == L"--update" && i + 1 < args.size()) shot_options().update = anvil::narrow(args[++i]);
         if (args[i] == L"--team-list" && i + 1 < args.size()) shot_options().team_lists.push_back(args[++i]);
         if (args[i] == L"--scale" && i + 1 < args.size()) shot_options().scale = std::max(50, _wtoi(args[++i].c_str()));
         if (args[i] == L"--width" && i + 1 < args.size()) shot_options().width = std::max(720, _wtoi(args[++i].c_str()));
@@ -522,8 +525,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     g_scale = shot ? shot->scale / 100.0f : dpi_x / 96.0f;
     // The screenshot mode's window is a hidden popup: its client area is the whole window.
     const HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Anvil Manager", shot ? WS_POPUP : WS_OVERLAPPEDWINDOW,
-                                        shot ? 0 : CW_USEDEFAULT, shot ? 0 : CW_USEDEFAULT, static_cast<int>((shot ? shot->width : 1040) * g_scale),
-                                        static_cast<int>((shot ? shot->height : 720) * g_scale), nullptr, nullptr, instance, nullptr);
+                                        shot ? 0 : CW_USEDEFAULT, shot ? 0 : CW_USEDEFAULT, static_cast<int>((shot ? shot->width : 1280) * g_scale),
+                                        static_cast<int>((shot ? shot->height : 840) * g_scale), nullptr, nullptr, instance, nullptr);
     if (window == nullptr) return 1;
     if (!shot) g_scale = GetDpiForWindow(window) / 96.0f;
 
@@ -535,7 +538,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
     g_graphics = &graphics;
     if (!shot) {
-        style_caption(window);
+        anvil::manager::ui::style_caption(window);
         DragAcceptFiles(window, TRUE);
         ShowWindow(window, show);
         UpdateWindow(window);
@@ -551,7 +554,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ImGui_ImplDX11_Init(graphics.device, graphics.context);
 
     std::optional<ManagerApp::Screenshot> screenshot;
-    if (shot) screenshot = ManagerApp::Screenshot{shot->build, shot->origin, shot->list, shot->ask_releases};
+    if (shot) screenshot = ManagerApp::Screenshot{shot->build, shot->origin, shot->list, shot->ask_releases, shot->update};
     auto app = std::make_unique<ManagerApp>(window, std::move(package), package_error, game, screenshot);
     g_app = app.get();
 
@@ -585,6 +588,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         if (done) break;
         if (graphics.occluded && graphics.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
+            // Minimized or covered: no frame, but the taskbar button still follows a series.
+            app->show_work();
             Sleep(10);
             continue;
         }
