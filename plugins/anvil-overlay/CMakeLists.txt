@@ -36,7 +36,7 @@ set_target_properties(anvil_overlay_imgui PROPERTIES COMPILE_WARNING_AS_ERROR OF
 set(ANVIL_OVERLAY_IMGUI_LICENSE ${imgui_SOURCE_DIR}/LICENSE.txt CACHE INTERNAL "")
 
 anvil_add_plugin(anvil_overlay SOURCES src/plugin.cpp src/ui.cpp src/notices.cpp src/control_client.cpp src/panels.cpp
-    src/release.cpp src/input.cpp src/plugins_model.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/plugins_view.cpp
+    src/release.cpp src/updates.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/update/setting.cpp src/input.cpp src/plugins_model.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/plugins_view.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/origin_view.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/setting_field.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/plugins_host.cpp)
 target_include_directories(anvil_overlay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src/control)

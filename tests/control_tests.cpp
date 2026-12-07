@@ -745,8 +745,11 @@ TEST_CASE("control: status, plugins and the service table", "[control_tests]") {
     // The signed catalog (ADR 0021): the overlay records an accepted sequence, raised only.
     CHECK((writes_of(svc).record_catalog_seen(test_overlay(), "trusted.json", 7, &result) == ANVIL_OK && result.saved == 1));
     CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "trusted.json", 5, &result) == ANVIL_OK);
+    // The Anvil pin's sequence (ADR 0026), from anvil-update's check.
+    CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "anvil.json", 3, &result) == ANVIL_OK);
     CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "plugins.json", 3, &result) == ANVIL_OK);
-    CHECK((trusted::read_catalog_seen(anvil).trusted == 7 && trusted::read_catalog_seen(anvil).plugins == 3));
+    CHECK((trusted::read_catalog_seen(anvil).trusted == 7 && trusted::read_catalog_seen(anvil).plugins == 3 &&
+          trusted::read_catalog_seen(anvil).anvil == 3));
     CHECK((writes_of(svc).record_catalog_seen(test_overlay(), "keys.json", 9, &result) == ANVIL_ERROR_INVALID_ARGUMENT &&
           result.error[0] != '\0'));
     CHECK(writes_of(svc).record_catalog_seen(test_overlay(), "trusted.json", 0, &result) == ANVIL_ERROR_INVALID_ARGUMENT);

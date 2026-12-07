@@ -9,7 +9,7 @@ namespace anvil::update {
 
 enum class Updates { Ask, Off, Notify, Auto };
 
-// "ask", "off", "notify", "auto"; nullopt for anything else.
+// "ask", "off", "notify", "auto" (or the overlay's "automatic"); nullopt for anything else.
 std::optional<Updates> parse_updates(std::string_view text);
 std::string_view updates_name(Updates value);
 

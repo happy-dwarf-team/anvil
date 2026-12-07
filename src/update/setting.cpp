@@ -6,7 +6,8 @@ std::optional<Updates> parse_updates(std::string_view text) {
     if (text == "ask") return Updates::Ask;
     if (text == "off") return Updates::Off;
     if (text == "notify") return Updates::Notify;
-    if (text == "auto") return Updates::Auto;
+    // The overlay's settings.toml spells it "automatic" (spec §9: `auto` is a C++ keyword there).
+    if (text == "auto" || text == "automatic") return Updates::Auto;
     return std::nullopt;
 }
 

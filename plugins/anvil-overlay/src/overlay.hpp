@@ -6,6 +6,7 @@
 #include "panels.hpp"
 
 #include <anvil/anvil_game.h>
+#include "update/updater_service.h"
 #include <windows.h>
 #include <d3d9.h>
 
@@ -55,6 +56,14 @@ struct Shared {
     AnvilSetting release_check_setting = 0;
     std::atomic<bool> release_consent_changed{false};  // the next frame plans the check again
     std::atomic<bool> release_done{false};             // the worker thread has an answer
+    // Anvil's own updates (updates.hpp): the `updates` option (an
+    // UpdatesOption) and its id; anvil-update's service, looked up when the game
+    // is ready (it loads after this early plugin); and that its status changed.
+    std::atomic<int64_t> updates{0};
+    AnvilSetting updates_setting = 0;
+    std::atomic<bool> updates_changed{false};
+    std::atomic<const AnvilUpdateService*> updater{nullptr};
+    std::atomic<bool> updater_changed{false};
     // anvil/data/anvil-overlay/, and the plugin's own folder (whats-new.json), set at load.
     std::filesystem::path data_dir;
     std::filesystem::path plugin_dir;

@@ -11,6 +11,7 @@
 #include "overlay.hpp"
 #include "plugins_model.hpp"
 #include "release.hpp"
+#include "updates.hpp"
 #include "ui/forge_widgets.hpp"
 #include "ui/frame_recovery.hpp"
 #include "ui/imgui_colors.hpp"
@@ -101,8 +102,22 @@ struct Ui {
 
     // The release check (release.hpp): once per start.
     bool release_started = false;     // the worker thread was started
-    bool release_questioned = false;  // the question was shown in this start
     std::optional<anvil::net::Release> latest;  // GitHub's answer
+
+    // Anvil's own updates (updates.hpp, anvil-update's service): the question
+    // asked in this start; the offer the player closed in this start; the phase
+    // whose notice is up; the pin's notes and the version they are of; whether
+    // the loader's rollback is told in this start (once per version), and its
+    // "Try <new> again" waiting for the confirmation.
+    bool updates_questioned = false;
+    bool update_offer_closed = false;
+    uint32_t update_phase = ANVIL_UPDATE_IDLE;
+    std::vector<std::string> update_notes;
+    std::string update_notes_for;
+    std::optional<bool> rollback_tell;
+    std::string rollback_from;  // the version the loader went back from, as first told
+    bool rollback_confirming = false;
+    int64_t pin_sequence_recorded = 0;  // the signed pin's sequence written to catalog-seen.toml
 
     // "What's new" (design §15), read once per start: Anvil's notes (this
     // plugin's whats-new.json), the other plugins with theirs, what changed
@@ -422,28 +437,6 @@ void start_release_check() {
     }
 }
 
-// Once the game is ready, and again when the setting changes: check, ask, or nothing.
-void plan_release_check() {
-    Ui& u = ui();
-    const auto consent = static_cast<ReleaseConsent>(shared().release_check.load());
-    std::optional<bool> manager_answer;
-    if (consent == ReleaseConsent::Ask) {
-        manager_answer = anvil::net::manager_release_answer(read_small_file(anvil::net::manager_settings_file()));
-    }
-    const ReleasePlan plan = release_plan(consent, manager_answer, benchmark_start());
-    // An answer closes the question.
-    for (ShownNotice& shown : u.start) {
-        if (shown.notice.id == "release-question" && plan != ReleasePlan::Question) shown.closed = true;
-    }
-    if (plan == ReleasePlan::Check) {
-        start_release_check();
-    } else if (plan == ReleasePlan::Question && !u.release_questioned) {
-        u.release_questioned = true;
-        u.start.push_back({release_question(), 0, false});
-        log_info("release check: asking the player first");
-    }
-}
-
 // The worker's answer: the notice of a newer release, or a line in the log.
 void take_release_result() {
     Ui& u = ui();
@@ -474,6 +467,194 @@ void dismiss_release_notice() {
     if (!u.latest || file.empty()) return;
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out << u.latest->tag << "\n";
+}
+
+// ---- Anvil's own updates (ADR 0026, updates.hpp) ----------------------------------------
+
+void open_in_browser(const std::string& url);  // below
+void open_link(const std::string& url);
+
+const AnvilUpdateService* updater() { return shared().updater.load(std::memory_order_acquire); }
+
+AnvilUpdateStatus updater_status() {
+    AnvilUpdateStatus status{};
+    status.size = sizeof status;
+    if (const AnvilUpdateService* service = updater()) service->status(&status);
+    return status;
+}
+
+// The version whose rollback the player was told of, in anvil/data/anvil-overlay.
+std::filesystem::path rollback_seen_file() {
+    const std::filesystem::path& dir = shared().data_dir;
+    return dir.empty() ? dir : dir / "rollback-seen.txt";
+}
+
+// Puts up the notice `id`, or makes the one up follow the status; `fresh` (a
+// new phase) shows it again with its full time, and nothing (nullopt) closes
+// it. In the same phase, nothing leaves it as it is.
+void put_notice(const char* id, std::optional<Notice> notice, bool fresh) {
+    Ui& u = ui();
+    for (ShownNotice& shown : u.start) {
+        if (shown.notice.id != id) continue;
+        if (!notice) {
+            if (fresh) shown.closed = true;
+            return;
+        }
+        shown.notice = std::move(*notice);
+        if (fresh) {
+            shown.closed = false;
+            shown.seen = 0;
+        }
+        return;
+    }
+    if (notice) u.start.push_back({std::move(*notice), 0, false});
+}
+
+// The pin's "What's new" lines of `latest`, in the player's language: at most
+// four in a notice; the rest are in the panel after the update.
+void read_update_notes(const AnvilUpdateStatus& status) {
+    Ui& u = ui();
+    if (u.update_notes_for == status.latest) return;
+    u.update_notes_for = status.latest;
+    u.update_notes.clear();
+    const AnvilUpdateService* service = updater();
+    if (service == nullptr || status.latest[0] == '\0') return;
+    const std::string language = anvil::i18n::language_code(anvil::i18n::language());
+    service->notes(
+        language.c_str(),
+        [](const char* line, void* context) {
+            try {
+                if (line != nullptr) static_cast<std::vector<std::string>*>(context)->emplace_back(line);
+            } catch (...) {
+            }
+        },
+        &u.update_notes);
+    if (u.update_notes.size() > 4) u.update_notes.resize(4);
+}
+
+// anvil-update's status to the notices "update" and "rollback".
+void take_updater_status() {
+    Ui& u = ui();
+    if (!u.start_built || updater() == nullptr) return;
+    const AnvilUpdateStatus status = updater_status();
+    read_update_notes(status);
+    const bool fresh = status.phase != u.update_phase;
+    // The player cancelled: the service is back at the offer, the notice says nothing changed.
+    const bool cancelled = u.update_phase == ANVIL_UPDATE_RUNNING && status.phase == ANVIL_UPDATE_NEWER;
+    u.update_phase = status.phase;
+    if (cancelled) {
+        u.update_offer_closed = true;
+        log_info("update: cancelled by the player");
+        put_notice("update", update_cancelled_notice(status), true);
+    }
+    if (fresh && status.phase == ANVIL_UPDATE_FAILED) {
+        log_warning(("update: " + std::string(status.message[0] != '\0' ? status.message : "failed")).c_str());
+    } else if (fresh && status.phase == ANVIL_UPDATE_STAGED) {
+        log_info(("update: Anvil " + std::string(status.staged) + " starts with the next start").c_str());
+    }
+    // A version tried again after the rollback has the rollback's notice.
+    const bool retried = !u.rollback_from.empty() && u.rollback_from == status.staged;
+    if (!cancelled && !retried) put_notice("update", update_notice(status, u.update_notes, u.update_offer_closed), fresh);
+    // A signed pin it accepted raises the floor of ADR 0021 point 4: the game
+    // writes catalog-seen.toml while it runs, through anvil.control.
+    if (status.sequence > u.pin_sequence_recorded) {
+        u.pin_sequence_recorded = status.sequence;
+        const std::string error = shared().control.record_catalog_seen("anvil.json", status.sequence);
+        if (!error.empty()) log_warning(("update: cannot record the pin's sequence: " + error).c_str());
+    }
+    // The loader went back (ADR 0026 point 7): told once per version, which
+    // current.toml keeps naming until a newer one is installed.
+    if (!u.rollback_tell) {
+        if (status.rolled_back_from[0] == '\0') return;
+        u.rollback_tell = dismissed_tag(read_small_file(rollback_seen_file())) != status.rolled_back_from;
+        if (*u.rollback_tell) {
+            // "Try again" writes current.toml without the rollback: the notice keeps the version.
+            u.rollback_from = status.rolled_back_from;
+            log_info(("update: the loader went back from Anvil " + u.rollback_from).c_str());
+            if (!rollback_seen_file().empty()) {
+                std::ofstream out(rollback_seen_file(), std::ios::binary | std::ios::trunc);
+                out << u.rollback_from << "\n";
+            }
+        }
+    }
+    if (*u.rollback_tell) put_notice("rollback", rollback_notice(status, u.rollback_from, u.rollback_confirming), retried);
+}
+
+// Once the game is ready, and again when a setting changes (`changed`: the
+// player's choice, which anvil-update checks again in this start): ask, check
+// through anvil-update, or nothing. Without anvil-update the older check of
+// GitHub's latest release stands in (release.hpp).
+void plan_updates(bool changed) {
+    Ui& u = ui();
+    static const char* const kReleaseCheck[] = {"ask", "on", "off"};
+    const auto option = static_cast<UpdatesOption>(shared().updates.load());
+    const int64_t consent = shared().release_check.load();
+    const std::string_view release_check = consent >= 0 && consent < 3 ? kReleaseCheck[consent] : "ask";
+    const anvil::update::Updates value =
+        benchmark_start() ? anvil::update::Updates::Off
+                          : effective_updates(option, release_check, read_small_file(anvil::net::manager_settings_file()));
+    const AnvilUpdateService* service = updater();
+    if (value != anvil::update::Updates::Ask) {
+        for (ShownNotice& shown : u.start) {
+            if (shown.notice.id == "update-question") shown.closed = true;
+        }
+    }
+    if (value == anvil::update::Updates::Ask) {
+        if (!u.updates_questioned) {
+            u.updates_questioned = true;
+            u.start.push_back({updates_question(service != nullptr && updater_status().auto_available != 0), 0, false});
+            log_info("updates: asking the player first");
+        }
+        return;
+    }
+    if (service == nullptr) {
+        if (value != anvil::update::Updates::Off) start_release_check();
+        return;
+    }
+    const uint32_t mode = value == anvil::update::Updates::Off    ? ANVIL_UPDATE_MODE_OFF
+                          : value == anvil::update::Updates::Auto ? ANVIL_UPDATE_MODE_AUTO
+                                                                  : ANVIL_UPDATE_MODE_NOTIFY;
+    const AnvilResult result = service->check(mode, changed ? 1 : 0);
+    if (result != ANVIL_OK) log_warning(("updates: the check was refused (" + std::to_string(result) + ")").c_str());
+}
+
+// The question's answers: the setting, as the panel's editor writes it.
+void answer_updates(UpdatesOption option) {
+    AnvilControlValue v{static_cast<int64_t>(option), 0.0, nullptr};
+    const std::string error = shared().control.set("anvil-overlay", shared().updates_setting, v);
+    if (!error.empty()) {
+        log_warning(("updates: cannot save the answer: " + error).c_str());
+        // This start follows the answer all the same.
+        shared().updates.store(static_cast<int64_t>(option));
+        shared().updates_changed.store(true);
+        shared().mark_dirty();
+    }
+}
+
+void updater_call(AnvilResult (*call)(), const char* what) {
+    const AnvilUpdateService* service = updater();
+    if (service == nullptr || call == nullptr) return;
+    const AnvilResult result = call();
+    if (result != ANVIL_OK) log_warning(("update: " + std::string(what) + " was refused (" + std::to_string(result) + ")").c_str());
+}
+
+// Anvil Manager beside the game (the Manager's install puts its copy there):
+// it writes where Windows wants an administrator (ADR 0026 point 16). Without
+// it, the release page of the version.
+void open_manager() {
+    wchar_t exe[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::error_code ec;
+    const std::filesystem::path manager =
+        length > 0 && length < MAX_PATH ? std::filesystem::path(exe).parent_path() / L"AnvilManager.exe" : std::filesystem::path();
+    if (!manager.empty() && std::filesystem::is_regular_file(manager, ec)) {
+        const std::u8string text = manager.u8string();
+        open_in_browser(std::string(text.begin(), text.end()));
+        return;
+    }
+    log_warning("update: AnvilManager.exe is not in the game folder; opening the release page");
+    const AnvilUpdateStatus status = updater_status();
+    if (status.latest[0] != '\0') open_link(release_page(status.latest));
 }
 
 // ---- "What's new" after an update (design §15) ------------------------------------------
@@ -737,20 +918,6 @@ void open_repository(const std::string& url) {
     if (!url.empty() && url == anvil::ui::repository_link(url)) open_in_browser(url);
 }
 
-// The question's buttons: the setting, as the panel's editor writes it.
-void answer_release_question(bool yes) {
-    const ReleaseConsent consent = yes ? ReleaseConsent::On : ReleaseConsent::Off;
-    AnvilControlValue v{static_cast<int64_t>(consent), 0.0, nullptr};
-    const std::string error = shared().control.set("anvil-overlay", shared().release_check_setting, v);
-    if (!error.empty()) {
-        log_warning(("release check: cannot save the answer: " + error).c_str());
-        // This start follows the answer all the same.
-        shared().release_check.store(static_cast<int64_t>(consent));
-        shared().release_consent_changed.store(true);
-        shared().mark_dirty();
-    }
-}
-
 // ---- Approve from the team's list (ADR 0016 points 17-23, design §15) -----------------
 
 const AnvilGameService* restart_service();  // the restart of anvil-game (ADR 0012), below
@@ -989,7 +1156,8 @@ void build_start_notices() {
             const std::string text = std::to_string(u.start.size() - before) + " notice(s) at the start";
             log_info(text.c_str());
         }
-        plan_release_check();
+        plan_updates(false);
+        take_updater_status();
     }
     if (u.list_requests.busy()) return;  // the answer marks the frame dirty
     // The team's list's warnings need the model, and a local plugin's folder hash
@@ -1484,13 +1652,31 @@ void run_action(const Notice& notice, const NoticeAction& action) {
         if (notice.id == "whats-new") shared().close_whats_new.store(true);
         return;
     case NoticeAction::Type::CopyLink: copy_to_clipboard(action.url); return;
-    case NoticeAction::Type::ReleaseCheckOn: answer_release_question(true); return;
-    case NoticeAction::Type::ReleaseCheckOff: answer_release_question(false); return;
     case NoticeAction::Type::Close:
         for (ShownNotice& shown : ui().start) {
             if (shown.notice.id == notice.id) shown.closed = true;
         }
+        if (notice.id == "update") ui().update_offer_closed = true;
         return;
+    case NoticeAction::Type::UpdatesAuto: answer_updates(UpdatesOption::Auto); return;
+    case NoticeAction::Type::UpdatesNotify: answer_updates(UpdatesOption::Notify); return;
+    case NoticeAction::Type::UpdatesOff: answer_updates(UpdatesOption::Off); return;
+    case NoticeAction::Type::UpdateNow:
+        if (const AnvilUpdateService* service = updater()) updater_call(service->update_now, "Update now");
+        return;
+    case NoticeAction::Type::UpdateCancel:
+        if (const AnvilUpdateService* service = updater()) updater_call(service->cancel, "Cancel");
+        return;
+    case NoticeAction::Type::RollbackAsk:
+    case NoticeAction::Type::RollbackBack:
+        ui().rollback_confirming = action.type == NoticeAction::Type::RollbackAsk;
+        take_updater_status();
+        return;
+    case NoticeAction::Type::RollbackRetry:
+        ui().rollback_confirming = false;
+        if (const AnvilUpdateService* service = updater()) updater_call(service->retry_rolled_back, "Try again");
+        return;
+    case NoticeAction::Type::OpenManager: open_manager(); return;
     case NoticeAction::Type::Restart:
         // The panel's confirmation says what happens to a campaign (ADR 0012).
         for (ShownNotice& shown : ui().start) {
@@ -1503,7 +1689,7 @@ void run_action(const Notice& notice, const NoticeAction& action) {
     s.panel_open.store(true);
     Ui& u = ui();
     const bool safe_start = notice.id == "safe-mode" || notice.id == "safe-start";
-    u.requested_tab = notice.id == "crash" || (safe_start && u.crash) ? Tab::Crash
+    u.requested_tab = notice.id == "crash" || notice.id == "rollback" || (safe_start && u.crash) ? Tab::Crash
                       : notice.id == "whats-new"                        ? Tab::WhatsNew
                                                                          : Tab::Plugins;
     // [All changes] is the player's answer: the notice has done its work.
@@ -1536,7 +1722,14 @@ bool close_button(const char* id) {
 
 // A notice that waits for the player: it stays until answered or closed, and
 // its first step is the tonal button (Forge 2 §1, decision 3).
-bool notice_decides(const Notice& notice) { return notice.until_closed || notice.always || !notice.rows.empty(); }
+bool notice_decides(const Notice& notice) {
+    // The offer of an update and the rollback's question have a step to take too.
+    const bool step = !notice.actions.empty() && (notice.actions[0].type == NoticeAction::Type::UpdateNow ||
+                                                  notice.actions[0].type == NoticeAction::Type::RollbackAsk ||
+                                                  notice.actions[0].type == NoticeAction::Type::RollbackRetry ||
+                                                  notice.actions[0].type == NoticeAction::Type::OpenManager);
+    return notice.until_closed || notice.always || !notice.rows.empty() || step;
+}
 
 // What a notice says, in a notice's window (`toast`) or in its card in the
 // Notices tab: the icon in its square, the title with the close button
@@ -1566,6 +1759,19 @@ void draw_notice_body(const Notice& notice, bool* closed, const std::string& foo
     ImGui::PushStyleColor(ImGuiCol_Text, anvil::ui::kTextWeak);
     for (const std::string& line : notice.lines) anvil::ui::text_wrapped(line);
     ImGui::PopStyleColor();
+    // A download's bar: the track in the line colour, the done part in the accent.
+    if (notice.progress) {
+        const float height = std::round(anvil::ui::px(6));
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float width = right - ImGui::GetCursorPosX();
+        const float done = std::clamp(*notice.progress, 0.0f, 1.0f);
+        ImGui::Dummy(ImVec2(width, height));
+        draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), ImGui::GetColorU32(ImGuiCol_Separator), height * 0.5f);
+        if (done > 0.0f) {
+            draw->AddRectFilled(at, ImVec2(at.x + std::max(height, width * done), at.y + height),
+                                ImGui::GetColorU32(anvil::ui::kEmber), height * 0.5f);
+        }
+    }
     // The rows of the plugins that need a look: icon, the count or names in
     // bold, weak words, and the row's button at the right.
     bool acted = false;
@@ -1812,6 +2018,7 @@ void draw_notices(ULONGLONG frame_ms) {
         if (closed) n.closed = true;
         if (!hovered) n.seen += seen;
         release_closed = release_closed || (n.closed && n.notice.id == "release");
+        if (n.closed && n.notice.id == "update") u.update_offer_closed = true;
     }
     if (more > 0) draw_more_notices(more, y);
     if (release_closed) dismiss_release_notice();
@@ -2559,7 +2766,11 @@ void ui_frame(IDirect3DDevice9* device) {
         if (s.start_ready.load() && !(u.start_built && u.look_built)) build_start_notices();
         if (s.session_changed.exchange(false)) build_session_notices();
         if (s.release_done.exchange(false)) take_release_result();
-        if (s.release_consent_changed.exchange(false) && u.start_built) plan_release_check();
+        const bool replan = s.release_consent_changed.exchange(false);
+        if (s.updates_changed.exchange(false) || replan) {
+            if (u.start_built) plan_updates(true);
+        }
+        if (s.updater_changed.exchange(false)) take_updater_status();
         if (s.panel_open.load()) refresh(true);
     }
     // A key recorded for the settings editor.

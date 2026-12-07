@@ -17,10 +17,18 @@ namespace overlay {
 enum class NoticeKind { Info, Warning, Error };
 
 struct NoticeAction {
-    // OpenLink and CopyLink: `url`. ReleaseCheckOn and ReleaseCheckOff answer
-    // the release question (release.hpp). Close: the notice's [Later].
+    // OpenLink and CopyLink: `url`. Close: the notice's [Later].
     // Restart: [Restart game...], the panel's confirmation (ADR 0012).
-    enum class Type { OpenPanel, DisablePlugin, OpenLink, CopyLink, ReleaseCheckOn, ReleaseCheckOff, Close, Restart };
+    // Updates*: an answer to "How should Anvil update?"; UpdateNow, UpdateCancel:
+    // the update of anvil-update's service; RollbackAsk, RollbackBack: "Try <new>
+    // again" and its Cancel; RollbackRetry: "Try at the next start"; OpenManager:
+    // Anvil Manager, which writes where Windows asks for an administrator
+    // (updates.hpp).
+    enum class Type {
+        OpenPanel, DisablePlugin, OpenLink, CopyLink, Close, Restart,
+        UpdatesAuto, UpdatesNotify, UpdatesOff, UpdateNow, UpdateCancel, RollbackAsk, RollbackBack, RollbackRetry,
+        OpenManager
+    };
     Type type = Type::OpenPanel;
     std::string plugin;  // DisablePlugin; OpenPanel: the plugin the Plugins tab selects, "" for none
     std::string label;
@@ -42,7 +50,8 @@ struct NoticeRow {
 
 struct Notice {
     // Stable: "safe-mode", "safe-start", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
-    // "plugins-look-quiet", "release-question", "release" (release.hpp), "whats-new", "ironman", "multiplayer".
+    // "plugins-look-quiet", "release" (release.hpp), "update-question", "update", "rollback" (updates.hpp), "whats-new",
+    // "ironman", "multiplayer".
     std::string id;
     NoticeKind kind = NoticeKind::Info;
     std::string title;
@@ -50,6 +59,8 @@ struct Notice {
     std::vector<NoticeRow> rows;          // after the lines
     std::vector<std::string> weak_lines;  // after the rows, in the weak colour
     std::vector<NoticeAction> actions;
+    // A bar under the lines, 0 to 1: the download of an update.
+    std::optional<float> progress;
     // Session notices stay while their session lasts; the others close after
     // the notification time or on a click.
     bool lasting = false;
