@@ -1560,12 +1560,16 @@ TEST_CASE("update: read_state and retry_rolled_back", "[update][facade]") {
     REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
     UpdateState update;
     update.declined = "1.29.0";
+    update.staged = "1.29.0";  // as the switch left it before the two failed starts
     REQUIRE(write_update_state(temp.anvil(), update, error));
     InstallState state = read_state(temp.dir);
     CHECK(state.current == "1.28.0");
     CHECK(state.rolled_back_from == "1.29.0");
     CHECK_FALSE(state.pending);
     CHECK(state.update.declined == "1.29.0");
+    // The loader undid the switch: nothing is staged, also in the file.
+    CHECK(state.update.staged.empty());
+    CHECK(read_update_state(temp.anvil()).staged.empty());
 
     CHECK_FALSE(retry_rolled_back(temp.dir, "1.30.0").empty());  // no such folder
     CHECK_FALSE(retry_rolled_back(temp.dir, "../x").empty());
@@ -1578,6 +1582,7 @@ TEST_CASE("update: read_state and retry_rolled_back", "[update][facade]") {
     CHECK(state.pending_starts == 0);
     CHECK(state.rolled_back_from.empty());
     CHECK(state.update.declined.empty());
+    CHECK(state.update.staged == "1.29.0");
 }
 
 TEST_CASE("update: unswitch keeps the old version before the new one starts", "[update][facade]") {
