@@ -37,51 +37,6 @@ const char* mode_name(uint32_t mode) {
 
 }  // namespace
 
-std::string url_file_name(std::string_view url) {
-    const size_t query = url.find_first_of("?#");
-    if (query != std::string_view::npos) url = url.substr(0, query);
-    const size_t slash = url.find_last_of('/');
-    const std::string_view name = slash == std::string_view::npos ? url : url.substr(slash + 1);
-    if (name.empty() || name == "." || name == ".." || name.find_first_of("\\:") != std::string_view::npos) return {};
-    return std::string(name);
-}
-
-anvil::update::Fetch folder_fetch(fs::path folder) {
-    return [folder = std::move(folder)](const std::string& url, uint64_t limit, anvil::update::FetchKind,
-                                        const anvil::update::Sink& sink) {
-        anvil::update::FetchResult out;
-        const std::string name = url_file_name(url);
-        std::error_code ec;
-        const fs::path file = name.empty() ? fs::path() : folder / anvil::update::detail::widen(name);
-        if (name.empty() || !fs::is_regular_file(file, ec)) {
-            out.http_status = 404;
-            out.error = "the test source has no file for " + url;
-            return out;
-        }
-        if (fs::file_size(file, ec) > limit || ec) {
-            out.error = "the test source's " + name + " is larger than expected";
-            return out;
-        }
-        std::ifstream in(file, std::ios::binary);
-        std::string piece(64 * 1024, '\0');
-        while (in) {
-            in.read(piece.data(), static_cast<std::streamsize>(piece.size()));
-            const std::streamsize got = in.gcount();
-            if (got <= 0) break;
-            if (!sink(std::string_view(piece.data(), static_cast<size_t>(got)))) {
-                out.cancelled = true;
-                return out;
-            }
-        }
-        if (in.bad()) {
-            out.error = "the test source's " + name + " cannot be read";
-            return out;
-        }
-        out.ok = true;
-        return out;
-    };
-}
-
 Updater::Updater(UpdaterConfig config) : config_(std::move(config)) {
     if (!config_.game_dir.empty()) install_ = anvil::update::read_state(config_.game_dir);
 }

@@ -211,6 +211,8 @@ TEST_CASE("self update: relaunch arguments quote what CommandLineToArgvW must re
     REQUIRE(argc == 5);
     CHECK(std::wstring(argv[4]) == L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\EU4\\");
     LocalFree(argv);
+    // Retry as administrator after a refused stage: the new Manager installs elevated at once.
+    CHECK(relaunch_arguments("1.28.0", L"D:\\EU4", true) == L"--updated-from 1.28.0 --game D:\\EU4 --retry-elevated");
 }
 
 TEST_CASE("self update: an AnvilManager.old.exe that is no Anvil Manager is left alone", "[self_update]") {

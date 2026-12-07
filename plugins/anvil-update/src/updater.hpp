@@ -112,11 +112,4 @@ private:
     anvil::update::InstallState install_;
 };
 
-// The test source (ANVIL_UPDATE_TEST_SOURCE): every URL is served from
-// `folder`/<the URL's last path component>; a missing file answers 404.
-anvil::update::Fetch folder_fetch(std::filesystem::path folder);
-// The name a URL maps to there: its last path component, "" for none or one
-// that is not a plain file name.
-std::string url_file_name(std::string_view url);
-
 }  // namespace anvil_update

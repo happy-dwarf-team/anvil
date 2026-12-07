@@ -38,6 +38,14 @@ using Fetch = std::function<FetchResult(const std::string& url, uint64_t limit, 
 // ("Anvil/1.29.0"). Only https:// URLs; anything else fails without a request.
 Fetch https_fetch(std::wstring agent);
 
+// The test source (ANVIL_UPDATE_TEST_SOURCE, for a test on a copy of the
+// game, in the anvil-update plugin and the Manager): every URL is served from
+// `folder`/<the URL's last path component>; a missing file answers 404.
+Fetch folder_fetch(std::filesystem::path folder);
+// The name a URL maps to there: its last path component, "" for none or one
+// that is not a plain file name.
+std::string url_file_name(std::string_view url);
+
 // GETs `url` whole into `body`.
 FetchResult fetch_text(const Fetch& fetch, const std::string& url, uint64_t limit, std::string& body);
 

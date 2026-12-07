@@ -22,4 +22,12 @@ std::string_view updates_name(Updates value);
 Updates read_updates(std::optional<std::string_view> updates, std::optional<std::string_view> release_check,
                      std::optional<bool> check_releases_answer);
 
+// The Manager's value (spec §9), the overlay's effective_updates seen from the
+// other side: the Manager's own `updates` when it is not ask; else its older
+// `check_releases` answer; else the overlay's choice in the game folder (its
+// `updates`, then its older `release_check`); else ask.
+Updates manager_updates(std::optional<std::string_view> own, std::optional<bool> own_answer,
+                        std::optional<std::string_view> overlay_updates,
+                        std::optional<std::string_view> overlay_release_check);
+
 }  // namespace anvil::update

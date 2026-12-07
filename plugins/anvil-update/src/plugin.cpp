@@ -73,7 +73,7 @@ struct Update : anvil::Plugin {
         // `anvil-update`): the pin and the package from a folder, never the network.
         const std::wstring source = environment(L"ANVIL_UPDATE_TEST_SOURCE");
         if (!source.empty()) {
-            config.fetch = anvil_update::folder_fetch(fs::path(source));
+            config.fetch = anvil::update::folder_fetch(fs::path(source));
             host.warn("ANVIL_UPDATE_TEST_SOURCE is set: the update check reads the pin and the package from that "
                       "folder, not from the network");
         } else {

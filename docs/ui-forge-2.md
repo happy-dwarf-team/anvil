@@ -452,13 +452,16 @@ on the notices of step 8 (#844), the `anvil-update` plugin (#845) and the overla
 - after the loader went back (ADR 0026 point 7), the warning with "Try 1.29.0 again", which asks once more and
   then says when it starts.
 
-The rest of step 8 (the panel's size, header and tabs, the footer, the badge, status lines) can follow. U3 still
-needs, in the Manager:
+In the Manager, U3 built:
 
-- **The card on the pin**: today it offers the Anvil the Manager carries; U3 makes it offer the
-  pinned release that `anvil_update` stages, and its "Not now" and steps follow that.
-- **`updates` in the Manager**: its settings read and write the same values as the overlay's (spec §9), and its
-  card asks the same question.
+- **The card on the pin**: it offers the pinned release that `anvil_update` stages, with the pin's notes, "What
+  the update does", "Update to {0}" and "Not now"; the five steps with Cancel; Cancelled; a failure in the
+  player's words with "Retry as administrator"; "Anvil {0} is ready" after the Manager restarted in the new version.
+- **`updates` in the Manager**: list B on the Installation card with "Last check" and "Check now", and the same
+  question on Overview, reading and writing the values the overlay does (spec §9).
+
+The rest of step 8 (the panel's size, header and tabs, the footer, the badge, status lines) can follow, and so can
+the Manager's rollback card and a "Go back to {0}" button.
 
 ## 11. Rules this round changes
 

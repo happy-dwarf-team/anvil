@@ -32,4 +32,17 @@ Updates read_updates(std::optional<std::string_view> updates, std::optional<std:
     return Updates::Ask;
 }
 
+Updates manager_updates(std::optional<std::string_view> own, std::optional<bool> own_answer,
+                        std::optional<std::string_view> overlay_updates,
+                        std::optional<std::string_view> overlay_release_check) {
+    const auto chosen = [](std::optional<std::string_view> text) {
+        const std::optional<Updates> value = text ? parse_updates(*text) : std::nullopt;
+        return value && *value != Updates::Ask ? value : std::nullopt;
+    };
+    if (const auto value = chosen(own)) return *value;
+    if (own_answer) return *own_answer ? Updates::Notify : Updates::Off;
+    if (const auto value = chosen(overlay_updates)) return *value;
+    return read_updates(std::nullopt, overlay_release_check, std::nullopt);
+}
+
 }  // namespace anvil::update

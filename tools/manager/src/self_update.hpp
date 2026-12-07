@@ -55,8 +55,11 @@ ManagerDownload download_manager(const update::Fetch& fetch, const update::Pin& 
 using Launch = std::function<DWORD(const std::filesystem::path& exe, const std::wstring& arguments)>;
 Launch launch_process();
 
-// `--updated-from <old_version> --game "<game_dir>"` (no --game when it is empty).
-std::wstring relaunch_arguments(std::string_view old_version, const std::filesystem::path& game_dir);
+// `--updated-from <old_version> --game "<game_dir>"` (no --game when it is empty), and
+// `--retry-elevated` with `retry_elevated`: the new Manager installs its package into the
+// game folder as administrator at once (the player chose Retry as administrator).
+std::wstring relaunch_arguments(std::string_view old_version, const std::filesystem::path& game_dir,
+                                bool retry_elevated = false);
 
 struct Relaunch {
     bool ok = false;         // the new Manager started: the caller exits now
@@ -79,7 +82,7 @@ struct Relaunch {
 // does what it starts.
 Relaunch replace_and_relaunch(const std::filesystem::path& running_exe, const std::filesystem::path& downloaded,
                               std::string_view sha256, std::string_view old_version,
-                              const std::filesystem::path& game_dir, const Launch& launch);
+                              const std::filesystem::path& game_dir, const Launch& launch, bool retry_elevated = false);
 
 // After --updated-from <old_version>: removes AnvilManager.old.exe beside
 // `running_exe` when its version resource says Anvil Manager <old_version>

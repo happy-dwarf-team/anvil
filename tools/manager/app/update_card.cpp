@@ -15,6 +15,7 @@
 #include "net/release_check.hpp"
 #include "platform.hpp"
 #include "ui.hpp"
+#include "update_card_parts.hpp"
 #include "ui/whats_new.hpp"
 
 #include <imgui.h>
@@ -37,6 +38,7 @@ using i18n::trn;
 using ::anvil::ui::kText;
 using ::anvil::ui::kTextDim;
 using ::anvil::ui::kTextWeak;
+using namespace card;
 
 const char* step_text(Step::Kind kind) {
     switch (kind) {
@@ -89,55 +91,6 @@ Part part_of(const Step& step, const std::vector<std::string>& standard, std::st
     return Part::File;
 }
 
-// The package's whats-new.json (the overlay's, which holds Anvil's own notes) in
-// the player's language; read once per language.
-const std::vector<mui::ReleaseNotes>& package_releases(const Package& package) {
-    static std::string language;
-    static std::vector<mui::ReleaseNotes> releases;
-    static bool read = false;
-    const std::string now = i18n::language_code(i18n::language());
-    if (read && now == language) return releases;
-    read = true;
-    language = now;
-    releases.clear();
-    for (const ZipEntry& entry : package.zip.entries()) {
-        if (!entry.path.ends_with("plugins/anvil-overlay/whats-new.json")) continue;
-        std::string error;
-        if (const auto text = package.zip.read(entry, error)) releases = mui::parse_whats_new(*text, language, error);
-        break;
-    }
-    return releases;
-}
-
-// A card with an edge of its own colour (Forge 2 §6.4: ember while an update is offered).
-void begin_edge_card(const char* id, const ImVec4& edge) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, mui::kPanel);
-    ImGui::PushStyleColor(ImGuiCol_Border, edge);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::round(mui::px(16)), std::round(mui::px(16))));
-    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-}
-
-// The card's title with a tag at its right end.
-void title_with_tag(const std::string& title, const std::string& tag_text, bool warn) {
-    const float tag_w = mui::tag_width(tag_text.c_str());
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float x = ImGui::GetCursorPosX();
-    mui::heading(title.c_str());
-    const float title_w = ImGui::GetItemRectSize().x;
-    if (title_w + mui::px(12) + tag_w <= avail) {
-        ImGui::SameLine(x + avail - tag_w);
-    }
-    tag(tag_text.c_str(), warn);
-}
-
-// One step of a running update: done, the one running now, or still to come.
-void step_row(const std::string& text, bool done, bool now) {
-    state_row(done ? mui::Glyph::On : mui::Glyph::Off, text, done ? kText : now ? kText : kTextDim);
-}
-
 }  // namespace
 
 ManagerApp::UpdateView ManagerApp::update_view() const {
@@ -162,6 +115,26 @@ ManagerApp::UpdateView ManagerApp::update_view() const {
         other->patch = 0;
         other->prerelease.clear();
         view.from = other->to_string();
+        if (state.starts_with("pin-")) {
+            const std::optional<update::Pin> pin = shown_pin();
+            if (!pin) return view;
+            if (state == "pin-newer") {
+                view.state = UpdateState::Newer;
+                view.from = pin->version;
+                view.to = carried;
+                return view;
+            }
+            view.pin = true;
+            view.from = carried;
+            view.to = pin->version;
+            view.state = state == "pin-ready"             ? UpdateState::Ready
+                         : state == "pin-running"         ? UpdateState::Running
+                         : state == "pin-cancelled"       ? UpdateState::Cancelled
+                         : state.starts_with("pin-failed") ? UpdateState::Failed
+                         : state == "pin-done"            ? UpdateState::Done
+                                                          : UpdateState::None;
+            return view;
+        }
         view.state = state == "ready"     ? UpdateState::Ready
                      : state == "blocked" ? UpdateState::Blocked
                      : state == "running" ? UpdateState::Running
@@ -171,9 +144,27 @@ ManagerApp::UpdateView ManagerApp::update_view() const {
                                           : UpdateState::None;
         return view;
     }
+    if (pin_run_) {
+        view.state = UpdateState::Running;
+        view.pin = true;
+        view.from = pin_run_->from;
+        view.to = pin_run_->to;
+        return view;
+    }
     if (update_run_) {
         view.state = UpdateState::Running;
         view.from = update_run_->from;
+        return view;
+    }
+    if (pin_end_.state != UpdateState::None) {
+        const Installation& inst = *snapshot_->installation;
+        view.state = pin_end_.state;
+        view.pin = true;
+        view.to = pin_end_.to;
+        // A Manager the update started knows the version before from current.toml.
+        view.from = !pin_end_.from.empty()          ? pin_end_.from
+                    : !inst.previous_version.empty() ? inst.previous_version
+                                                     : relaunched_.updated_from;
         return view;
     }
     if (!update_done_from_.empty()) {
@@ -182,6 +173,19 @@ ManagerApp::UpdateView ManagerApp::update_view() const {
         return view;
     }
     const Installation& inst = *snapshot_->installation;
+    // The pinned release, newer than the installed Anvil and than the carried one, in a folder
+    // of ADR 0026's layout (a folder before it takes the carried Anvil first, which moves it).
+    if (const update::Pin* pin = pin_offer();
+        pin != nullptr && inst.installed() && !inst.current_version.empty() && inst.legacy.empty() &&
+        pin->version != inst.rolled_back_from && update::pin_is_newer(*pin, inst.dll_version) && update::pin_is_newer(*pin, view.to)) {
+        view.pin = true;
+        view.from = inst.dll_version;
+        view.to = pin->version;
+        view.state = settings_.update_not_now == pin->version ? UpdateState::Later
+                     : running_                                ? UpdateState::Blocked
+                                                               : UpdateState::Ready;
+        return view;
+    }
     // A replace of a legacy patch that was interrupted is the install banner's to finish.
     if (inst.dll != Installation::Dll::Anvil || inst.dll_version == view.to || !inst.legacy.empty()) return view;
     view.from = inst.dll_version;
@@ -201,16 +205,19 @@ ManagerApp::UpdateView ManagerApp::update_view() const {
 
 const ManagerApp::UpdateFacts& ManagerApp::update_facts(const UpdateView& view) {
     if (update_facts_ && update_facts_->generation == snapshot_generation_ && update_facts_->from == view.from &&
-        update_facts_->to == view.to) {
+        update_facts_->to == view.to && update_facts_->pin == view.pin) {
         return *update_facts_;
     }
     UpdateFacts facts;
     facts.generation = snapshot_generation_;
     facts.from = view.from;
     facts.to = view.to;
+    facts.pin = view.pin;
     const Installation& inst = *snapshot_->installation;
-    for (const Step& step : plan_install(*package_, inst, game_, exe_, false).steps) {
-        facts.changes.push_back(i18n::format(step_text(step.kind), {step.path, step.to}));
+    if (!view.pin) {
+        for (const Step& step : plan_install(*package_, inst, game_, exe_, false).steps) {
+            facts.changes.push_back(i18n::format(step_text(step.kind), {step.path, step.to}));
+        }
     }
     // The player's plugins and whether each says it works with `to`: a plugin.toml that
     // reads and whose `anvil` range, if any, holds `to`. A broken one says nothing.
@@ -234,7 +241,11 @@ const ManagerApp::UpdateFacts& ManagerApp::update_facts(const UpdateView& view) 
             if (!fits(load_manifest(fs::path(widen(p.folder))))) facts.misfits.push_back(p.id);
         }
     }
-    facts.notes = mui::notes_between(package_releases(*package_), view.from, view.to);
+    if (!view.pin) {
+        facts.notes = mui::notes_between(package_releases(*package_), view.from, view.to);
+    } else if (const std::optional<update::Pin> pin = shown_pin(); pin && pin->version == view.to) {
+        facts.notes = update::notes_for(*pin, i18n::language_code(i18n::language()));
+    }
     update_facts_ = std::move(facts);
     return *update_facts_;
 }
@@ -262,9 +273,16 @@ void ManagerApp::draw_update_card(const UpdateView& view) {
     const UpdateFacts& facts = update_facts(view);
     const float px = ImGui::GetFontSize() / mui::kBodyPx;
     ImGui::Spacing();
+    if (view.pin) {
+        draw_pin_card(view, facts);
+        ImGui::Spacing();
+        return;
+    }
     switch (view.state) {
     case UpdateState::None:
     case UpdateState::Later:
+    case UpdateState::Cancelled:
+    case UpdateState::Failed:
         return;
     case UpdateState::Ready:
     case UpdateState::Blocked: {
@@ -320,7 +338,7 @@ void ManagerApp::draw_update_card(const UpdateView& view) {
         if (primary_button((trf("Update to {0}", {view.to}) + "###update").c_str())) start_update();
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (::anvil::ui::ghost_button(tr("Not now"))) update_not_now(true);
+        if (::anvil::ui::ghost_button(tr("Not now"))) update_not_now(view.to);
         weak_wrapped(blocked ? trf("The running game keeps Anvil {0} until you close it.", {view.from})
                              : trf("Takes a few seconds. Until then the game starts with Anvil {0}.", {view.from}));
         if (text_button(update_changes_open_ ? tr("Hide the file changes") : tr("Show the file changes"))) {
@@ -402,8 +420,20 @@ void ManagerApp::draw_update_card(const UpdateView& view) {
             weak_wrapped(trf("Use the Manager of {0} instead: its copy is in the game folder, and the Start menu opens that one.", {view.from}));
         }
         ImGui::Spacing();
-        if (other_manager && ::anvil::ui::tonal_button(tr("Open the Manager in the game folder"))) open_game_manager();
-        if (other_manager) ImGui::SameLine();
+        const std::optional<update::Pin> pin = shown_pin();
+        // The pinned Manager carries an Anvil as new as the folder's: it is the one to use here.
+        const std::optional<Version> pinned = pin ? Version::parse(pin->version) : std::nullopt;
+        const std::optional<Version> in_folder = Version::parse(view.from);
+        const bool pinned_manager = pinned && in_folder && !(*pinned < *in_folder) && update::pin_is_newer(*pin, ANVIL_VERSION);
+        if (pinned_manager) {
+            weak_wrapped(trf("Anvil Manager {0} is out: it carries Anvil {0}.", {pin->version}));
+            ImGui::BeginDisabled(pin_run_.has_value());
+            if (::anvil::ui::tonal_button(trf("Update Anvil Manager to {0}", {pin->version}).c_str())) start_pin_update(false);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+        }
+        if (other_manager && !pinned_manager && ::anvil::ui::tonal_button(tr("Open the Manager in the game folder"))) open_game_manager();
+        if (other_manager && !pinned_manager) ImGui::SameLine();
         // Going back is quiet, in the bad colour, and its dialog confirms it.
         ImGui::BeginDisabled(read_only());
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
@@ -421,8 +451,8 @@ void ManagerApp::draw_update_card(const UpdateView& view) {
     ImGui::Spacing();
 }
 
-void ManagerApp::update_not_now(bool put_aside) {
-    settings_.update_not_now = put_aside && package_ ? package_->version : std::string();
+void ManagerApp::update_not_now(std::string version) {
+    settings_.update_not_now = std::move(version);
     if (screenshot_) return;  // the screenshot mode writes nothing
     std::string error;
     save_manager_settings(settings_, error);

@@ -612,31 +612,6 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(checked > 1000);
     });
 
-    // The Manager's About quotes the overlay's setting and its options in the
-    // overlay's own words (plugins/anvil-overlay/translations), which differ from
-    // the catalogs' "On" and "Off" in some languages.
-    co_yield "About quotes the overlay's release setting in the overlay's words";
-    anvil_test::guarded([&] {
-        const char* sentence = "The game follows this answer unless the Anvil panel's setting \"Check for new Anvil releases\" says On or Off.";
-        for (const Language l : kLanguages) {
-            if (l == Language::English) continue;
-            const std::string toml = read_file(root / "plugins" / "anvil-overlay" / "translations" / (std::string(language_code(l)) + ".toml"));
-            const std::string translated = tr(l, sentence);
-            for (const char* english : {"Check for new Anvil releases", "On", "Off"}) {
-                const std::string key = "\n\"" + std::string(english) + "\" = \"";
-                const size_t at = toml.find(key);
-                CHECK(at != std::string::npos);
-                if (at == std::string::npos) continue;
-                const size_t begin = at + key.size();
-                const std::string words = toml.substr(begin, toml.find('"', begin) - begin);
-                if (translated.find(words) == std::string::npos) {
-                    std::printf("  %s: About does not quote the overlay's \"%s\"\n", name_of(l), words.c_str());
-                    CHECK(false);
-                }
-            }
-        }
-    });
-
     const std::set<std::string> keys = catalog_keys(root);
     co_yield "the sources mark their texts";
     anvil_test::guarded([&] {
@@ -821,7 +796,6 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "CJK fonts: the plugin catalog's texts",
     "CJK fonts: the What's new lines of Anvil's own plugins",
     "fonts: the texts of Anvil's own plugins, translations/ and the panels' words",
-    "About quotes the overlay's release setting in the overlay's words",
     "the sources mark their texts",
     "CJK fonts: in the resources, readable, without the Reserved Font Name",
     "catalog of each language: the build's table is the data file, missing and stale listed",
@@ -843,7 +817,6 @@ TEST_CASE("plural forms follow each language's rules", "[i18n_tests]") { main_st
 TEST_CASE("CJK fonts: the plugin catalog's texts", "[i18n_tests]") { main_steps.step("CJK fonts: the plugin catalog's texts"); }
 TEST_CASE("CJK fonts: the What's new lines of Anvil's own plugins", "[i18n_tests]") { main_steps.step("CJK fonts: the What's new lines of Anvil's own plugins"); }
 TEST_CASE("fonts: the texts of Anvil's own plugins, translations/ and the panels' words", "[i18n_tests]") { main_steps.step("fonts: the texts of Anvil's own plugins, translations/ and the panels' words"); }
-TEST_CASE("About quotes the overlay's release setting in the overlay's words", "[i18n_tests]") { main_steps.step("About quotes the overlay's release setting in the overlay's words"); }
 TEST_CASE("the sources mark their texts", "[i18n_tests]") { main_steps.step("the sources mark their texts"); }
 TEST_CASE("CJK fonts: in the resources, readable, without the Reserved Font Name", "[i18n_tests]") { main_steps.step("CJK fonts: in the resources, readable, without the Reserved Font Name"); }
 TEST_CASE("catalog of each language: the build's table is the data file, missing and stale listed", "[i18n_tests]") { main_steps.step("catalog of each language: the build's table is the data file, missing and stale listed"); }

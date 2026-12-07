@@ -15,6 +15,9 @@
 #include "platform.hpp"
 #include "plugin_zip.hpp"
 #include "plugins_snapshot.hpp"
+#include "self_update.hpp"
+#include "update/setting.hpp"
+#include "update/update.hpp"
 #include "write_gate.hpp"
 #include "ui/log_view.hpp"
 #include "ui/plugin_model.hpp"
@@ -70,12 +73,25 @@ public:
         // A state of the update card (--update ready|blocked|running|done|newer|later), whatever
         // the folder holds. Its versions are made up: the newest release of the package's
         // whats-new.json is the carried one, the installed one is a minor version older (newer
-        // for "newer").
+        // for "newer"). The card on the pin (ADR 0026, U3): pin-ready, pin-running,
+        // pin-cancelled, pin-failed-<offline|damaged|denied|disk|list>, pin-done, pin-newer,
+        // with a pinned version a minor version above the carried one.
         std::string update;
+        // The `updates` value the screenshot shows (--updates ask|off|notify|auto); "" for notify.
+        std::string updates;
+    };
+
+    // How this Manager was started by the one before it (self_update.hpp): `--updated-from
+    // <version>` names the Manager it replaced; `--retry-elevated` asks it to install its
+    // package into the game folder as administrator at once (the pin's update hit a folder
+    // Windows protects, and the player chose Retry as administrator).
+    struct Relaunched {
+        std::string updated_from;
+        bool retry_elevated = false;
     };
 
     ManagerApp(HWND window, std::optional<Package> package, std::string package_error, std::filesystem::path game,
-               std::optional<Screenshot> screenshot = std::nullopt);
+               std::optional<Screenshot> screenshot = std::nullopt, Relaunched relaunched = {});
 
     void draw();
     // The running work in the window's title and on its taskbar button. draw() calls it, and the
@@ -85,7 +101,7 @@ public:
     void dropped(const std::filesystem::path& file);
     bool should_close() const { return close_; }
     // An Anvil update runs (update card): the window does not close meanwhile.
-    bool updating() const { return update_run_.has_value(); }
+    bool updating() const { return update_run_.has_value() || pin_run_.has_value(); }
     // Waits for an update's worker, which reads the package.
     ~ManagerApp();
 
@@ -179,11 +195,14 @@ private:
     // The update card (docs/ui-design-system.md, "Update card"): under Overview's
     // headline while the game folder has an Anvil of another version than this
     // Manager carries, and while it installs that one, step by step, on a worker.
-    enum class UpdateState { None, Ready, Blocked, Running, Done, Newer, Later };
+    // With the pin (ADR 0026, U3) it offers the pinned release instead, while that is newer
+    // than both the installed Anvil and the carried one; Cancelled and Failed are its own.
+    enum class UpdateState { None, Ready, Blocked, Running, Done, Newer, Later, Cancelled, Failed };
     struct UpdateView {
         UpdateState state = UpdateState::None;
         std::string from;  // the Anvil in the game folder before
-        std::string to;    // the one this Manager carries
+        std::string to;    // the one this Manager carries, or the pinned one
+        bool pin = false;  // the pinned release, which anvil_update downloads and stages
         bool offered() const { return state == UpdateState::Ready || state == UpdateState::Blocked || state == UpdateState::Later; }
     };
     UpdateView update_view() const;
@@ -205,6 +224,7 @@ private:
         size_t own = 0;                    // the player's plugins: anvil/plugins and from mods
         std::vector<std::string> misfits;  // those whose `anvil` range leaves out `to`
         std::vector<std::string> notes;    // the players' lines of the releases after `from` up to `to`
+        bool pin = false;                  // of the pinned release: no plan, the pin's notes
     };
     const UpdateFacts& update_facts(const UpdateView& view);
     std::optional<UpdateFacts> update_facts_;
@@ -223,8 +243,61 @@ private:
     void draw_update_card(const UpdateView& view);
     void start_update();
     void poll_update();
-    void update_not_now(bool put_aside);
+    // "Not now": the version put aside until another is offered ("" takes it back).
+    void update_not_now(std::string version);
     void open_game_manager();
+
+    // ADR 0026, U3 (pin_update.cpp): the `updates` setting (spec §9), its question and its
+    // list (the update prototype's list B), the pin's check and the card's pinned release.
+    struct OverlayChoice {
+        std::optional<std::string> updates;        // anvil-overlay's `updates` in game_ ("automatic" for auto)
+        std::optional<std::string> release_check;  // ... and its older `release_check`
+    };
+    OverlayChoice overlay_choice_;  // read with game_'s folder
+    OverlayChoice read_overlay_choice() const;
+    update::Updates updates_now() const;  // the Manager's value for game_
+    bool checks_updates() const;          // notify or auto: the pin and the catalog at the start
+    bool auto_available() const;          // this build knows a catalog signing key (ADR 0026 point 13)
+    void choose_updates(update::Updates value);
+    void draw_updates_question();
+    void draw_updates_list();
+    void draw_updates_block();  // Overview's Installation card: the list, the last check, Check now
+    // The pin (catalog/anvil.json from main): at the start with notify or auto, and on Check now.
+    void check_pin();
+    std::future<ManagerUpdateCheck> pin_pending_;
+    std::optional<ManagerUpdateCheck> pin_;
+    std::optional<LocalTime> pin_checked_at_;
+    const update::Pin* pin_offer() const;  // the pin, when it is valid and pins a version
+    // pin_offer(), or the screenshot mode's made-up pin (Screenshot::update "pin-...").
+    std::optional<update::Pin> shown_pin() const;
+    // The pin's update: anvil_update stages it beside the installed Anvil, then the pinned
+    // Manager is downloaded and started in this one's place (ADR 0026 point 14).
+    struct PinProgress;  // shared with the worker (pin_update.cpp)
+    struct PinRun {
+        std::string from, to;
+        std::filesystem::path game;
+        bool stage = true;            // false: only the Manager (the Newer card, Retry as administrator)
+        bool retry_elevated = false;  // the new Manager installs as administrator at once
+        bool manager = false;         // the pinned Manager is newer than this one: it follows
+        std::string manager_sha256;
+        std::shared_ptr<PinProgress> progress;
+        std::future<void> worker;
+    };
+    std::optional<PinRun> pin_run_;
+    struct PinEnd {
+        UpdateState state = UpdateState::None;  // Done, Cancelled or Failed
+        std::string from, to;
+        update::Outcome failure;     // Failed: what anvil_update said
+        std::string manager_error;   // Done: why this Manager stays (English, for the log and a report)
+        bool manager_restarted = false;  // Done in the Manager the update started
+    };
+    PinEnd pin_end_;
+    Relaunched relaunched_;
+    bool retry_elevated_due_ = false;  // --retry-elevated, until the folder is read
+    void start_pin_update(bool stage, bool retry_elevated = false);
+    void poll_pin();
+    double pin_progress_fraction() const;  // the bar of the running pin update, 0 to 1
+    void draw_pin_card(const UpdateView& view, const UpdateFacts& facts);
     void open_zip(const std::filesystem::path& file);
     // A zip from the picker, a drop or the catalog; `pin` is the catalog
     // entry it was downloaded for, whose id and version it must hold.
@@ -264,6 +337,12 @@ private:
     // A message for a step that failed; with `retry`, the step Windows refused
     // and the offer to run it again as administrator.
     void failed(const std::string& what, const std::string& error, std::optional<Elevation> retry = std::nullopt);
+    // Runs `e` as administrator now (Windows asks the player first), as the message's Retry does.
+    void run_as_administrator(Elevation e);
+    // This Manager's package into the game folder as administrator, when the
+    // installed Anvil is older than the one it carries (--retry-elevated, or
+    // Retry as administrator on the pin's card when this Manager carries the pin).
+    bool install_carried_as_administrator();
     // The retry of a refused write of one file below the game folder (`target`,
     // '/'-separated): `edit` runs on a copy of `base` (the file as the Manager
     // read it; nullopt: missing) in the temporary folder, and the elevated copy
@@ -353,8 +432,6 @@ private:
     std::future<ZipDownload> download_pending_;
     bool open_download_ = false;
 
-    std::future<ReleaseCheck> release_pending_;
-    std::optional<ReleaseCheck> release_;
 
     // The team's list (ADR 0016): this run's requests for it and what they
     // brought (src/ui/team_list.hpp), for the From mods line and the strip; the
