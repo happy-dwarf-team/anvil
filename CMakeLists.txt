@@ -134,6 +134,36 @@ if(MSVC)
     target_compile_options(anvil_versions PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
 
+# miniz, pinned to the commit of a release tag and compiled here from its
+# sources (its own CMakeLists.txt is not used): reads and, for the tests,
+# writes zip archives.
+FetchContent_Declare(miniz
+    GIT_REPOSITORY https://github.com/richgel999/miniz.git
+    GIT_TAG 77d0dce8627735138c51770d1799a1ef48f2117d # 3.1.2
+    SOURCE_SUBDIR no-cmake)
+FetchContent_MakeAvailable(miniz)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/miniz/miniz_export.h "#pragma once\n#define MINIZ_EXPORT\n")
+add_library(anvil_miniz STATIC
+    ${miniz_SOURCE_DIR}/miniz.c
+    ${miniz_SOURCE_DIR}/miniz_tdef.c
+    ${miniz_SOURCE_DIR}/miniz_tinfl.c
+    ${miniz_SOURCE_DIR}/miniz_zip.c)
+target_include_directories(anvil_miniz PUBLIC ${miniz_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/miniz)
+# Archives are read from memory: no stdio, no time functions.
+target_compile_definitions(anvil_miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+set_target_properties(anvil_miniz PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
+set(ANVIL_MINIZ_LICENSE ${miniz_SOURCE_DIR}/LICENSE CACHE INTERNAL "")
+
+# anvil_zip: zip archives with the checks every archive Anvil unpacks gets (no
+# name leaving the folder, no aliasing, at most 4096 entries and 256 MB): the
+# Manager's plugin zips and package, and anvil_update's update package.
+add_library(anvil_zip STATIC src/zip/zip.cpp)
+target_include_directories(anvil_zip PUBLIC src)
+target_link_libraries(anvil_zip PUBLIC anvil_i18n PRIVATE anvil_miniz)
+if(MSVC)
+    target_compile_options(anvil_zip PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
+
 # anvil_core: the rules shared by version.dll and anvil.exe (manifests, SemVer,
 # the resolver, the game build identity, symbols.toml and its verification
 # against a PE image, settings.toml and the player's values, instruction
@@ -214,6 +244,12 @@ target_link_libraries(anvil_loader PUBLIC anvil_core safetyhook::safetyhook)
 # version.dll = the proxy + the loader (ADR 0026): it chooses the version
 # folder that starts and loads its anvil_core.dll. Nothing else of Anvil.
 # File version shown in the DLL's Properties, from the same version.txt.
+# Its AnvilLoaderAbi string is ANVIL_LOADER_ABI of loader_abi.h: the updater reads it (anvil_update).
+file(STRINGS src/core/loader_abi.h ANVIL_LOADER_ABI_LINE REGEX "^#define ANVIL_LOADER_ABI [0-9]+$")
+string(REGEX REPLACE "^#define ANVIL_LOADER_ABI " "" ANVIL_LOADER_ABI "${ANVIL_LOADER_ABI_LINE}")
+if(NOT ANVIL_LOADER_ABI MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "src/core/loader_abi.h must define ANVIL_LOADER_ABI as a number")
+endif()
 configure_file(src/proxy/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/anvil_version.rc @ONLY)
 add_library(version_dll SHARED src/loader/loader_main.cpp src/proxy/version_proxy.cpp src/proxy/version.def
     ${CMAKE_CURRENT_BINARY_DIR}/anvil_version.rc)
@@ -356,6 +392,20 @@ add_dependencies(anvil_trusted anvil_built_in_list)
 if(MSVC)
     target_compile_options(anvil_trusted PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
+# anvil_update: Anvil's own update (ADR 0026 point 12, docs/spec/versioned-install-v1.md):
+# the pin catalog/anvil.json and its envelope, the download with its size and
+# SHA-256, staging a package beside the running version, the loader's renames,
+# the switch of current.toml, update-state.toml, the swap of staged catalog
+# plugins, the `updates` setting, and the facade update.hpp over them. The
+# in-game updater and the Manager link it; it needs no part of anvil_core.
+add_library(anvil_update STATIC src/update/fetch.cpp src/update/files.cpp src/update/pin.cpp src/update/update.cpp
+    src/update/outcome.cpp src/update/setting.cpp src/update/stage.cpp src/update/staged_plugins.cpp
+    src/update/state.cpp)
+target_include_directories(anvil_update PUBLIC src)
+target_link_libraries(anvil_update PUBLIC anvil_net anvil_trusted anvil_versions anvil_zip)
+if(MSVC)
+    target_compile_options(anvil_update PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 add_subdirectory(plugins/anvil-game)
 # anvil-overlay, the standard plugin of design §15 (notifications and the
@@ -460,6 +510,15 @@ if(ANVIL_BUILD_TESTS)
     target_link_libraries(anvil_versions_tests PRIVATE anvil_versions)
     add_test(NAME anvil_versions_tests COMMAND anvil_versions_tests)
     set_tests_properties(anvil_versions_tests PROPERTIES SKIP_RETURN_CODE 4)
+    # anvil_update (ADR 0026): the pin, the download, staging, the loader's renames,
+    # the switch, the update state, staged plugins, the setting and the facade,
+    # with zips made in the test and a fake fetch; version.dll's AnvilLoaderAbi.
+    add_executable(anvil_update_tests tests/update_tests.cpp)
+    anvil_catch_test(anvil_update_tests)
+    target_link_libraries(anvil_update_tests PRIVATE anvil_update)
+    add_dependencies(anvil_update_tests version_dll)
+    add_test(NAME anvil_update_tests COMMAND anvil_update_tests $<TARGET_FILE:version_dll>)
+    set_tests_properties(anvil_update_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The loader end to end: loader_probe.exe imports version.dll as eu4.exe does.
     add_executable(anvil_loader_probe tests/loader_probe.cpp)
     target_link_libraries(anvil_loader_probe PRIVATE version)

@@ -139,7 +139,8 @@ int64_t sequence_of(std::string_view envelope) {
 std::atomic<int64_t>& accepted_in_run(CatalogFile file) {
     static std::atomic<int64_t> trusted{0};
     static std::atomic<int64_t> plugins{0};
-    return file == CatalogFile::Trusted ? trusted : plugins;
+    static std::atomic<int64_t> anvil{0};
+    return file == CatalogFile::Trusted ? trusted : file == CatalogFile::Plugins ? plugins : anvil;
 }
 
 std::string_view trimmed(std::string_view line) {
@@ -151,11 +152,21 @@ std::string_view trimmed(std::string_view line) {
 }  // namespace
 
 std::string_view plain_name(CatalogFile file) {
-    return file == CatalogFile::Trusted ? "trusted.json" : "plugins.json";
+    switch (file) {
+    case CatalogFile::Trusted: return "trusted.json";
+    case CatalogFile::Plugins: return "plugins.json";
+    case CatalogFile::Anvil: return "anvil.json";
+    }
+    return {};
 }
 
 std::string_view envelope_name(CatalogFile file) {
-    return file == CatalogFile::Trusted ? "trusted.signed.json" : "plugins.signed.json";
+    switch (file) {
+    case CatalogFile::Trusted: return "trusted.signed.json";
+    case CatalogFile::Plugins: return "plugins.signed.json";
+    case CatalogFile::Anvil: return "anvil.signed.json";
+    }
+    return {};
 }
 
 KeysResult parse_keys(std::string_view json) {
@@ -250,14 +261,18 @@ std::string catalog_fetch_url(CatalogFile file) {
 }
 
 std::string_view built_in_envelope(CatalogFile file) {
-    return file == CatalogFile::Trusted ? bytes_of(generated::kTrustedEnvelope, generated::kTrustedEnvelopeSize)
-                                        : bytes_of(generated::kPluginsEnvelope, generated::kPluginsEnvelopeSize);
+    switch (file) {
+    case CatalogFile::Trusted: return bytes_of(generated::kTrustedEnvelope, generated::kTrustedEnvelopeSize);
+    case CatalogFile::Plugins: return bytes_of(generated::kPluginsEnvelope, generated::kPluginsEnvelopeSize);
+    case CatalogFile::Anvil: return {};  // the pin is read only from main, never built in
+    }
+    return {};
 }
 
 int64_t built_in_sequence(CatalogFile file) {
     static const int64_t trusted = sequence_of(built_in_envelope(CatalogFile::Trusted));
     static const int64_t plugins = sequence_of(built_in_envelope(CatalogFile::Plugins));
-    return file == CatalogFile::Trusted ? trusted : plugins;
+    return file == CatalogFile::Trusted ? trusted : file == CatalogFile::Plugins ? plugins : 0;
 }
 
 std::string signed_message(std::string_view file, int64_t sequence, std::string_view payload) {
@@ -443,6 +458,7 @@ Seen parse_catalog_seen(std::string_view text) {
             }
             if (ok && name == "trusted") seen.trusted = std::max(seen.trusted, number);
             if (ok && name == "plugins") seen.plugins = std::max(seen.plugins, number);
+            if (ok && name == "anvil") seen.anvil = std::max(seen.anvil, number);
         }
         if (end == std::string_view::npos) break;
         text.remove_prefix(end + 1);
@@ -456,6 +472,7 @@ std::string format_catalog_seen(const Seen& seen) {
         "# Anvil refuses an older one; written by Anvil, do not edit.\n";
     if (seen.trusted > 0) out += "trusted = " + std::to_string(seen.trusted) + "\n";
     if (seen.plugins > 0) out += "plugins = " + std::to_string(seen.plugins) + "\n";
+    if (seen.anvil > 0) out += "anvil = " + std::to_string(seen.anvil) + "\n";
     return out;
 }
 

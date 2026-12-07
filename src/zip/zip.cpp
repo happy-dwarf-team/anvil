@@ -1,6 +1,5 @@
-#include "zip.hpp"
+#include "zip/zip.hpp"
 
-#include "core/log.hpp"
 #include "i18n/translate.hpp"
 
 #include <miniz.h>
@@ -11,7 +10,7 @@
 #include <cstring>
 #include <set>
 
-namespace anvil::manager {
+namespace anvil::zip {
 
 struct ZipArchive::State {
     std::vector<uint8_t> bytes;
@@ -58,6 +57,18 @@ std::string same_file_key(std::string_view name) {
     const int size = WideCharToMultiByte(CP_UTF8, 0, upper.data(), wide_size, nullptr, 0, nullptr, nullptr);
     std::string out(static_cast<size_t>(size > 0 ? size : 0), '\0');
     if (size > 0) WideCharToMultiByte(CP_UTF8, 0, upper.data(), wide_size, out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+// UTF-8 of a path for a message (anvil_zip does not link the core's log).
+std::string narrow(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr,
+                                         nullptr);
+    std::string out(static_cast<size_t>(size > 0 ? size : 0), '\0');
+    if (size > 0) {
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
+    }
     return out;
 }
 
@@ -236,4 +247,4 @@ std::vector<uint8_t> make_zip(const std::vector<std::pair<std::string, std::stri
     return out;
 }
 
-}  // namespace anvil::manager
+}  // namespace anvil::zip

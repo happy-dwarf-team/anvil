@@ -139,14 +139,19 @@ void Watchdog::watch() {
     }
 }
 
-std::optional<std::string> https_get(const wchar_t* host, const wchar_t* path, const wchar_t* headers, size_t limit,
-                                     const Timeouts& timeouts, const std::string& name, const std::wstring& agent,
-                                     std::string& error, std::string* english_error) {
+bool https_get_to(const wchar_t* host, const wchar_t* path, const wchar_t* headers, uint64_t limit,
+                  const Timeouts& timeouts, const std::string& name, const std::wstring& agent,
+                  const std::function<bool(std::string_view)>& sink, std::string& error, std::string* english_error,
+                  bool* cancelled, GetFailure* failure) {
+    if (cancelled != nullptr) *cancelled = false;
+    if (failure != nullptr) *failure = {};
     Internet session{WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                  WINHTTP_NO_PROXY_BYPASS, 0)};
     if (session.handle != nullptr && !set_timeouts(session.handle, timeouts)) {
-        fail(error, english_error, N_("cannot reach {0} (error {1})"), {name, std::to_string(GetLastError())});
-        return std::nullopt;
+        const DWORD code = GetLastError();
+        if (failure != nullptr) failure->win32 = code;
+        fail(error, english_error, N_("cannot reach {0} (error {1})"), {name, std::to_string(code)});
+        return false;
     }
     Internet connection{session.handle != nullptr ? WinHttpConnect(session.handle, host, INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr};
     Request request{connection.handle != nullptr
@@ -159,8 +164,9 @@ std::optional<std::string> https_get(const wchar_t* host, const wchar_t* path, c
     // The error of a failed call: a timeout when the watchdog ended it.
     auto unreachable = [&] {
         const DWORD code = watchdog.fired() ? ERROR_WINHTTP_TIMEOUT : GetLastError();
+        if (failure != nullptr) failure->win32 = code;
         fail(error, english_error, N_("cannot reach {0} (error {1})"), {name, std::to_string(code)});
-        return std::nullopt;
+        return false;
     };
     if (handle == nullptr ||
         !WinHttpSendRequest(handle, headers, headers != nullptr ? static_cast<DWORD>(-1L) : 0, WINHTTP_NO_REQUEST_DATA,
@@ -174,25 +180,45 @@ std::optional<std::string> https_get(const wchar_t* host, const wchar_t* path, c
     WinHttpQueryHeaders(handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                         &status, &size, WINHTTP_NO_HEADER_INDEX);
     if (status != 200) {
+        if (failure != nullptr) failure->http_status = static_cast<int>(status);
         fail(error, english_error, N_("{0} answered {1}"), {name, std::to_string(status)});
-        return std::nullopt;
+        return false;
     }
-    std::string body;
+    std::string buffer;
+    uint64_t received = 0;
     for (;;) {
         DWORD available = 0;
         if (!WinHttpQueryDataAvailable(handle, &available)) return unreachable();
         if (available == 0) break;
-        const size_t at = body.size();
-        if (at + available > limit) {
+        if (received + available > limit) {
             fail(error, english_error, N_("{0} sent more than expected"), {name});
-            return std::nullopt;
+            return false;
         }
-        body.resize(at + available);
+        buffer.resize(available);
         DWORD read = 0;
-        if (!WinHttpReadData(handle, body.data() + at, available, &read)) return unreachable();
-        body.resize(at + read);
+        if (!WinHttpReadData(handle, buffer.data(), available, &read)) return unreachable();
+        received += read;
         if (read > 0) watchdog.progress();
+        if (read > 0 && !sink(std::string_view(buffer.data(), read))) {
+            if (cancelled != nullptr) *cancelled = true;
+            return false;
+        }
     }
+    return true;
+}
+
+std::optional<std::string> https_get(const wchar_t* host, const wchar_t* path, const wchar_t* headers, size_t limit,
+                                     const Timeouts& timeouts, const std::string& name, const std::wstring& agent,
+                                     std::string& error, std::string* english_error) {
+    std::string body;
+    const bool ok = https_get_to(
+        host, path, headers, limit, timeouts, name, agent,
+        [&](std::string_view piece) {
+            body.append(piece);
+            return true;
+        },
+        error, english_error);
+    if (!ok) return std::nullopt;
     return body;
 }
 

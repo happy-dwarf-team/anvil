@@ -1,0 +1,1663 @@
+// anvil_update (ADR 0026, docs/spec/versioned-install-v1.md): the pin and its
+// envelope (§5), the download with its size and SHA-256, staging a package
+// with its loader renames and the switch (§6), update-state.toml (§8), staged
+// catalog plugins (§7), the `updates` setting (§9) and the facade update.hpp.
+// Packages are zips made here, the network a fake Fetch; keys are made with
+// CNG for each run. The first argument is version.dll, whose AnvilLoaderAbi
+// the loader-ABI case reads.
+
+#include "core/catalog_signature.hpp"
+#include "core/json.hpp"
+#include "core/versions.hpp"
+#include "harness.hpp"
+#include "update/fetch.hpp"
+#include "update/pin.hpp"
+#include "update/setting.hpp"
+#include "update/stage.hpp"
+#include "update/staged_plugins.hpp"
+#include "update/state.hpp"
+#include "update/update.hpp"
+#include "zip/zip.hpp"
+
+#include <windows.h>
+#include <bcrypt.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using namespace anvil;
+using namespace anvil::update;
+namespace fs = std::filesystem;
+
+// ---- files -----------------------------------------------------------------
+
+void write(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+std::string read(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+bool on_disk(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+struct Temp {
+    fs::path dir;
+    Temp() {
+        static int counter = 0;
+        dir = fs::temp_directory_path() / ("anvil_update_tests_" + std::to_string(GetCurrentProcessId()) + "_" +
+                                           std::to_string(GetTickCount64()) + "_" + std::to_string(++counter));
+        fs::create_directories(dir / "anvil");
+    }
+    ~Temp() {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    fs::path anvil() const { return dir / "anvil"; }
+};
+
+// A file held open without FILE_SHARE_DELETE: Windows refuses to rename or
+// delete it, or a folder above it, while it is held.
+struct Held {
+    HANDLE handle;
+    explicit Held(const fs::path& file)
+        : handle(CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)) {
+        REQUIRE(handle != INVALID_HANDLE_VALUE);
+    }
+    ~Held() { release(); }
+    void release() {
+        if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+        handle = INVALID_HANDLE_VALUE;
+    }
+};
+
+// ---- hashes and keys -------------------------------------------------------
+
+std::string hex(std::string_view bytes) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out;
+    for (const char c : bytes) {
+        out += kDigits[static_cast<unsigned char>(c) >> 4];
+        out += kDigits[static_cast<unsigned char>(c) & 0x0f];
+    }
+    return out;
+}
+
+std::string sha256(std::string_view bytes) {
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
+    unsigned char digest[32] = {};
+    BCryptHash(algorithm, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),
+               static_cast<ULONG>(bytes.size()), digest, sizeof(digest));
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    return std::string(reinterpret_cast<const char*>(digest), sizeof(digest));
+}
+
+// A P-256 key pair made for this run.
+class TestKey {
+public:
+    TestKey() {
+        BCryptOpenAlgorithmProvider(&algorithm_, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0);
+        BCryptGenerateKeyPair(algorithm_, &key_, 256, 0);
+        BCryptFinalizeKeyPair(key_, 0);
+        unsigned char blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64] = {};
+        ULONG size = 0;
+        BCryptExportKey(key_, nullptr, BCRYPT_ECCPUBLIC_BLOB, blob, sizeof(blob), &size, 0);
+        point_[0] = 0x04;
+        std::memcpy(point_.data() + 1, blob + sizeof(BCRYPT_ECCKEY_BLOB), 64);
+        id_ = hex(sha256(std::string_view(reinterpret_cast<const char*>(point_.data()), point_.size()))).substr(0, 16);
+    }
+    ~TestKey() {
+        BCryptDestroyKey(key_);
+        BCryptCloseAlgorithmProvider(algorithm_, 0);
+    }
+    TestKey(const TestKey&) = delete;
+    TestKey& operator=(const TestKey&) = delete;
+
+    trusted::PublicKey public_key() const {
+        trusted::PublicKey key;
+        key.id = id_;
+        key.point = point_;
+        key.added = "2026-12-06";
+        return key;
+    }
+    std::string sign(std::string_view message) const {
+        std::string digest = sha256(message);
+        unsigned char signature[64] = {};
+        ULONG size = 0;
+        BCryptSignHash(key_, nullptr, reinterpret_cast<PUCHAR>(digest.data()), 32, signature, sizeof(signature), &size,
+                       0);
+        return std::string(reinterpret_cast<const char*>(signature), size);
+    }
+    const std::string& id() const { return id_; }
+
+private:
+    BCRYPT_ALG_HANDLE algorithm_ = nullptr;
+    BCRYPT_KEY_HANDLE key_ = nullptr;
+    std::array<unsigned char, 65> point_{};
+    std::string id_;
+};
+
+// An envelope as catalog/update.py --sign writes it.
+std::string envelope(std::string_view file, int64_t sequence, std::string_view payload, const TestKey& key) {
+    Json root = Json::object();
+    root.set("schema", Json(int64_t{1}));
+    root.set("file", Json(std::string(file)));
+    root.set("sequence", Json(sequence));
+    root.set("payload", Json(trusted::encode_base64(payload)));
+    Json signatures = Json::array();
+    Json signature = Json::object();
+    signature.set("key", Json(key.id()));
+    signature.set("signature",
+                  Json(trusted::encode_base64(key.sign(trusted::signed_message(file, sequence, payload)))));
+    signatures.push(std::move(signature));
+    root.set("signatures", std::move(signatures));
+    return write_json(root);
+}
+
+// ---- pins, packages and the fake network -----------------------------------
+
+constexpr const char* kPrimary = "https://dl.happydwarf.dev/anvil/";
+constexpr const char* kFallback = "https://github.com/happy-dwarf-team/anvil/releases/download/";
+constexpr const char* kCatalog = "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/";
+
+Artifact artifact_of(const std::string& version, const std::string& name, const std::string& bytes) {
+    Artifact a;
+    a.url = std::string(kPrimary) + version + "/" + name;
+    a.fallback_url = std::string(kFallback) + "v" + version + "/" + name;
+    a.size = bytes.size();
+    a.sha256 = hex(sha256(bytes));
+    return a;
+}
+
+std::string pin_json(const std::string& version, const std::string& package, const std::string& manager = "exe",
+                     const std::string& extra = {}) {
+    const Artifact p = artifact_of(version, "anvil-windows-x64.zip", package);
+    const Artifact m = artifact_of(version, "AnvilManager.exe", manager);
+    const auto artifact = [](const Artifact& a) {
+        return "{\"url\": \"" + a.url + "\", \"fallback_url\": \"" + a.fallback_url +
+               "\", \"size\": " + std::to_string(a.size) + ", \"sha256\": \"" + a.sha256 + "\"}";
+    };
+    return "{\"schema\": 1, \"anvil\": {\"version\": \"" + version + "\", \"tag\": \"v" + version +
+           "\", \"package\": " + artifact(p) + ", \"manager\": " + artifact(m) +
+           ", \"min_loader_abi\": 1, \"notes\": {\"en\": [\"Faster starts.\", \"Fixes.\"], \"de\": [\"Schneller.\"], "
+           "\"xx\": [\"ignored\"]}, \"published\": \"2026-12-08\"" +
+           extra + "}, \"future\": true}";
+}
+
+struct PackageSpec {
+    std::string version = "1.29.0";
+    std::string loader = "loader 1.29.0";
+    uint32_t loader_abi = 1;
+    uint32_t core_min_loader_abi = 1;
+    std::map<std::string, std::string> files = {
+        {"anvil_core.dll", "core 1.29.0"},
+        {"anvil-crash.exe", "crash 1.29.0"},
+        {"plugins/anvil-game/plugin.toml", "id = \"anvil-game\"\n"},
+    };
+    // Changes after the manifest is made, to break it.
+    std::map<std::string, std::string> after;
+    std::vector<std::pair<std::string, std::string>> extra_entries;
+    bool manifest = true;
+    bool with_loader = true;
+    std::string manifest_version;  // "" = version
+};
+
+// A package zip as the release builds it: version.dll, anvil/anvil.toml,
+// anvil/plugins/README.txt and anvil/versions/<v>/ with its manifest.txt.
+std::string make_package(const PackageSpec& spec) {
+    Temp scratch;
+    const fs::path folder = scratch.dir / "v";
+    for (const auto& [path, bytes] : spec.files) write(folder / fs::path(path), bytes);
+    std::string error;
+    std::optional<versions::Manifest> manifest =
+        versions::manifest_of_folder(folder, spec.manifest_version.empty() ? spec.version : spec.manifest_version,
+                                     error);
+    REQUIRE(manifest);
+    manifest->loader_abi = spec.loader_abi;
+    manifest->core_min_loader_abi = spec.core_min_loader_abi;
+    std::vector<std::pair<std::string, std::string>> entries;
+    if (spec.with_loader) entries.emplace_back("version.dll", spec.loader);
+    entries.emplace_back("anvil/anvil.toml", "# defaults\n");
+    entries.emplace_back("anvil/plugins/README.txt", "plugins go here\n");
+    const std::string prefix = "anvil/versions/" + spec.version + "/";
+    std::map<std::string, std::string> files = spec.files;
+    for (const auto& [path, bytes] : spec.after) files[path] = bytes;
+    for (const auto& [path, bytes] : files) entries.emplace_back(prefix + path, bytes);
+    if (spec.manifest) entries.emplace_back(prefix + "manifest.txt", versions::format_manifest(*manifest));
+    for (const auto& entry : spec.extra_entries) entries.push_back(entry);
+    const std::vector<uint8_t> zip = zip::make_zip(entries);
+    REQUIRE(!zip.empty());
+    return std::string(zip.begin(), zip.end());
+}
+
+fs::path package_file(const Temp& temp, const std::string& bytes, const std::string& name = "package.zip") {
+    const fs::path file = temp.dir / "downloads" / name;
+    write(file, bytes);
+    return file;
+}
+
+// A version folder already installed, with its manifest.
+void install_version(const fs::path& anvil, const std::string& version) {
+    const fs::path folder = versions::version_dir(anvil, version);
+    write(folder / "anvil_core.dll", "core " + version);
+    std::string error;
+    const auto manifest = versions::manifest_of_folder(folder, version, error);
+    REQUIRE(manifest);
+    write(folder / "manifest.txt", versions::format_manifest(*manifest));
+}
+
+void set_current(const fs::path& anvil, const std::string& current, const std::string& previous = {},
+                 bool pending = false) {
+    versions::CurrentFile file;
+    file.current = current;
+    file.previous = previous;
+    file.pending = pending;
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(anvil), file, error));
+}
+
+versions::CurrentFile current_of(const fs::path& anvil) {
+    const auto current = versions::read_current(versions::current_file(anvil));
+    REQUIRE(current);
+    return *current;
+}
+
+// The fake network: URLs and their bodies, or failures, and what was asked.
+struct FakeNet {
+    std::map<std::string, std::string> bodies;
+    std::map<std::string, int> statuses;  // an HTTP status other than 200
+    std::vector<std::string> asked;
+    size_t piece = 7;  // bytes per sink call
+
+    Fetch fetch() {
+        return [this](const std::string& url, uint64_t limit, FetchKind, const Sink& sink) {
+            asked.push_back(url);
+            FetchResult out;
+            if (const auto status = statuses.find(url); status != statuses.end()) {
+                out.http_status = status->second;
+                out.error = "the server answered " + std::to_string(status->second);
+                return out;
+            }
+            const auto body = bodies.find(url);
+            if (body == bodies.end()) {
+                out.win32 = 12007;  // ERROR_WINHTTP_NAME_NOT_RESOLVED
+                out.error = "cannot reach the server (error 12007)";
+                return out;
+            }
+            if (body->second.size() > limit) {
+                out.error = "the server sent more than expected";
+                return out;
+            }
+            for (size_t at = 0; at < body->second.size(); at += piece) {
+                if (!sink(std::string_view(body->second).substr(at, piece))) {
+                    out.cancelled = true;
+                    return out;
+                }
+            }
+            out.ok = true;
+            return out;
+        };
+    }
+    size_t count(const std::string& url) const { return static_cast<size_t>(std::count(asked.begin(), asked.end(), url)); }
+};
+
+Options options_for(const Temp& temp, FakeNet& net) {
+    Options options;
+    options.game_dir = temp.dir;
+    options.fetch = net.fetch();
+    options.keys = std::vector<trusted::PublicKey>{};
+    options.signatures_required = false;
+    options.loader_abi_of = [](const fs::path&) { return 1u; };
+    return options;
+}
+
+StageOptions stage_options(uint32_t installed_abi = 1) {
+    StageOptions options;
+    options.loader_abi_of = [installed_abi](const fs::path&) { return installed_abi; };
+    return options;
+}
+
+}  // namespace
+
+// ---- the pin (§5) ----------------------------------------------------------
+
+TEST_CASE("update: a valid pin parses, unknown keys passed by", "[update][pin]") {
+    std::string error;
+    const auto pin = parse_pin(pin_json("1.29.0", "zip"), error);
+    REQUIRE(pin);
+    CHECK(pin->version == "1.29.0");
+    CHECK(pin->tag == "v1.29.0");
+    CHECK(pin->package.url == "https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip");
+    CHECK(pin->package.fallback_url ==
+          "https://github.com/happy-dwarf-team/anvil/releases/download/v1.29.0/anvil-windows-x64.zip");
+    CHECK(pin->package.size == 3);
+    CHECK(pin->manager.url.ends_with("/AnvilManager.exe"));
+    CHECK(pin->min_loader_abi == 1);
+    CHECK(pin->notes == std::map<std::string, std::vector<std::string>>{
+                            {"en", {"Faster starts.", "Fixes."}}, {"de", {"Schneller."}}});
+    CHECK(notes_for(*pin, "de") == std::vector<std::string>{"Schneller."});
+    CHECK(notes_for(*pin, "pl") == std::vector<std::string>{"Faster starts.", "Fixes."});
+    CHECK(notes_for(*pin, "xx") == notes_for(*pin, "en"));  // an unknown code is passed by
+    CHECK(pin->published == "2026-12-08");
+    // Spec §5: stable releases only.
+    CHECK_FALSE(parse_pin(pin_json("1.29.0-rc.1", "zip"), error));
+    CHECK(error.find("not a stable release") != std::string::npos);
+    CHECK_FALSE(parse_pin(pin_json("1.29.0+build.5", "zip"), error));
+    CHECK(error.find("not a stable release") != std::string::npos);
+}
+
+TEST_CASE("update: each invalid pin is refused with the member named", "[update][pin]") {
+    const std::string good = pin_json("1.29.0", "zip");
+    const auto refused = [](const std::string& json, const std::string& names) {
+        std::string error;
+        CHECK_FALSE(parse_pin(json, error));
+        INFO(error);
+        CHECK(error.find(names) != std::string::npos);
+    };
+    const auto replaced = [&](const std::string& from, const std::string& to) {
+        std::string json = good;
+        const size_t at = json.find(from);
+        REQUIRE(at != std::string::npos);
+        return json.replace(at, from.size(), to);
+    };
+    refused("not json", "not JSON");
+    refused("[]", "not an object");
+    refused(replaced("\"schema\": 1", "\"schema\": 2"), "newer");
+    refused(replaced("\"schema\": 1", "\"schema\": 0"), "schema");
+    refused("{\"schema\": 1}", "anvil");
+    refused(replaced("\"version\": \"1.29.0\"", "\"version\": \"1.29\""), "anvil.version");
+    refused(replaced("\"version\": \"1.29.0\"", "\"version\": \"../1.29.0\""), "anvil.version");
+    refused(replaced("\"tag\": \"v1.29.0\"", "\"tag\": \"v1.28.0\""), "anvil.tag");
+    refused(replaced("https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip",
+                     "https://evil.example/anvil/1.29.0/anvil-windows-x64.zip"),
+            "anvil.package.url");
+    refused(replaced("https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip",
+                     "https://dl.happydwarf.dev/anvil/1.28.0/anvil-windows-x64.zip"),
+            "anvil.package.url");
+    refused(replaced("https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip",
+                     "https://dl.happydwarf.dev/anvil/1.29.0/x/anvil-windows-x64.zip"),
+            "anvil.package.url");
+    refused(replaced("https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip",
+                     "https://dl.happydwarf.dev/anvil/1.29.0/anvil.zip?x=1"),
+            "anvil.package.url");
+    refused(replaced("http", "htt"), "anvil.package.url");
+    refused(replaced("releases/download/v1.29.0/anvil-windows-x64.zip", "releases/download/v1.28.0/anvil-windows-x64.zip"),
+            "anvil.package.fallback_url");
+    refused(replaced("\"size\": 3", "\"size\": 0"), "anvil.package.size");
+    refused(replaced("\"size\": 3", "\"size\": 268435457"), "anvil.package.size");
+    refused(replaced("\"size\": 3", "\"size\": \"3\""), "anvil.package.size");
+    {
+        std::string json = good;
+        const size_t at = json.find("\"sha256\": \"") + 11;
+        json[at] = 'A';
+        refused(json, "anvil.package.sha256");
+    }
+    refused(replaced("\"min_loader_abi\": 1", "\"min_loader_abi\": 0"), "min_loader_abi");
+    refused(replaced("\"min_loader_abi\": 1, ", ""), "min_loader_abi");
+    refused(replaced("\"published\": \"2026-12-08\"", "\"published\": \"8.12.2026\""), "published");
+    refused(replaced("[\"Faster starts.\", \"Fixes.\"]", "\"Faster starts.\""), "anvil.notes.en");
+    refused(replaced("\"Fixes.\"", "\"" + std::string(301, 'x') + "\""), "anvil.notes.en[1]");
+    refused(replaced("\"Fixes.\"", "\"\""), "anvil.notes.en[1]");
+    refused(replaced("\"Fixes.\"", "3"), "anvil.notes.en[1]");
+    refused(replaced("\"Schneller.\"", "\"two\xE2\x80\xA8lines\""), "anvil.notes.de[0]");  // U+2028
+    refused(replaced("\"Schneller.\"", "\"two\xE2\x80\xA9lines\""), "anvil.notes.de[0]");  // U+2029
+    refused(replaced("\"Schneller.\"", "\"next\xC2\x85line\""), "anvil.notes.de[0]");    // U+0085
+    refused(replaced("\"Schneller.\"", "\"del\x7F\""), "anvil.notes.de[0]");
+    refused(replaced("\"Schneller.\"", "\"bell\\u0007\""), "anvil.notes.de[0]");
+    refused(replaced("\"Schneller.\"", "\"tab\\tbed\""), "anvil.notes.de[0]");
+    refused(replaced("\"Schneller.\"", "\"bad \xC3\""), "anvil.notes.de[0]");  // not UTF-8
+    refused(replaced("\"en\": ", "\"fr\": "), "anvil.notes.en is missing");
+    refused(replaced("{\"en\": [\"Faster starts.\", \"Fixes.\"], \"de\": [\"Schneller.\"], "
+                     "\"xx\": [\"ignored\"]}",
+                     "[\"Faster starts.\"]"),
+            "anvil.notes is not an object");
+    refused(replaced("\"notes\": ", "\"note\": "), "anvil.notes is missing");
+    refused(replaced("https://dl.happydwarf.dev/anvil/1.29.0/AnvilManager.exe",
+                     "https://dl.happydwarf.dev/anvil/1.29.0/anvil-windows-x64.zip"),
+            "anvil.manager.url");
+    {
+        // A list may be empty; the reader falls back to en.
+        std::string error;
+        const auto empty = parse_pin(replaced("[\"Schneller.\"]", "[]"), error);
+        INFO(error);
+        REQUIRE(empty);
+        CHECK(empty->notes.at("de").empty());
+        CHECK(notes_for(*empty, "de") == empty->notes.at("en"));
+    }
+    {
+        std::string many;
+        for (int i = 0; i < 21; ++i) many += std::string(i ? ", " : "") + "\"n\"";
+        refused(replaced("\"Faster starts.\", \"Fixes.\"", many), "anvil.notes.en has more than 20");
+        std::string twenty;
+        for (int i = 0; i < 20; ++i) twenty += std::string(i ? ", " : "") + "\"n\"";
+        std::string error;
+        CHECK(parse_pin(replaced("\"Faster starts.\", \"Fixes.\"", twenty), error));
+    }
+    {
+        // 300 characters of two bytes each are 300, not 600.
+        std::string note;
+        for (int i = 0; i < 300; ++i) note += "\xC3\xA9";
+        std::string error;
+        CHECK(parse_pin(replaced("\"Fixes.\"", "\"" + note + "\""), error));
+    }
+    refused(replaced("\"manager\": ", "\"other\": "), "anvil.manager");
+}
+
+TEST_CASE("update: \"anvil\": null pins nothing", "[update][pin]") {
+    std::string error = "before";
+    bool no_pin = false;
+    CHECK_FALSE(parse_pin("{\"schema\": 1, \"anvil\": null}", error, &no_pin));
+    CHECK(error.empty());
+    CHECK(no_pin);
+    CHECK_FALSE(parse_pin("{\"schema\": 1, \"anvil\": 3}", error, &no_pin));
+    CHECK_FALSE(no_pin);
+    CHECK(error.find("anvil is not an object") != std::string::npos);
+    FakeNet net;
+    net.bodies[std::string(kCatalog) + "anvil.json"] = "{\"schema\": 1, \"anvil\": null}";
+    const PinFetch got = fetch_pin(net.fetch(), PinTrust::FromMain, 0, {}, false);
+    CHECK(got.ok());
+    CHECK_FALSE(got.pin);
+}
+
+TEST_CASE("update: a pin is offered when newer and not declined", "[update][pin]") {
+    std::string error;
+    const auto pin = parse_pin(pin_json("1.29.0", "zip"), error);
+    REQUIRE(pin);
+    CHECK(pin_is_newer(*pin, "1.28.3"));
+    CHECK(pin_is_newer(*pin, "1.29.0-rc.1"));
+    CHECK(pin_is_newer(*pin, ""));
+    CHECK_FALSE(pin_is_newer(*pin, "1.29.0"));
+    CHECK_FALSE(pin_is_newer(*pin, "1.30.0"));
+    CHECK_FALSE(pin_is_newer(*pin, "1.28.3", "1.29.0"));
+    CHECK(pin_is_newer(*pin, "1.28.3", "1.28.4"));
+}
+
+TEST_CASE("update: the pin from main, plain or in its envelope", "[update][pin]") {
+    const std::string json = pin_json("1.29.0", "zip");
+    const TestKey key;
+    const TestKey other;
+    const std::vector<trusted::PublicKey> keys{key.public_key()};
+    const std::string plain_url = std::string(kCatalog) + "anvil.json";
+    const std::string signed_url = std::string(kCatalog) + "anvil.signed.json";
+
+    SECTION("without keys, notify and the Manager read the plain anvil.json") {
+        FakeNet net;
+        net.bodies[plain_url] = json;
+        const PinFetch got = fetch_pin(net.fetch(), PinTrust::FromMain, 0, {}, false);
+        REQUIRE(got.ok());
+        CHECK(got.pin->version == "1.29.0");
+        CHECK_FALSE(got.verified);
+        CHECK(got.url == plain_url);
+        CHECK(got.log.find("without a signature check") != std::string::npos);
+        // The build's own keys: catalog/keys.json lists none yet.
+        const PinFetch built = fetch_pin(net.fetch(), PinTrust::FromMain, 0);
+        CHECK(built.ok());
+    }
+    SECTION("auto needs a key: unavailable without one, nothing fetched") {
+        FakeNet net;
+        const PinFetch got = fetch_pin(net.fetch(), PinTrust::Signed, 0, {}, false);
+        CHECK(got.error == Error::PinUnsigned);
+        CHECK(net.asked.empty());
+    }
+    SECTION("with keys, both read the envelope and verify it") {
+        FakeNet net;
+        net.bodies[signed_url] = envelope("anvil.json", 5, json, key);
+        for (const PinTrust trust : {PinTrust::FromMain, PinTrust::Signed}) {
+            const PinFetch got = fetch_pin(net.fetch(), trust, 0, keys, true);
+            REQUIRE(got.ok());
+            CHECK(got.verified);
+            CHECK(got.sequence == 5);
+            CHECK(got.pin->version == "1.29.0");
+        }
+        CHECK(net.count(plain_url) == 0);
+    }
+    SECTION("auto reads the envelope even where the build would read plain files") {
+        FakeNet net;
+        net.bodies[signed_url] = envelope("anvil.json", 5, json, key);
+        net.bodies[plain_url] = json;
+        const PinFetch got = fetch_pin(net.fetch(), PinTrust::Signed, 0, keys, false);
+        REQUIRE(got.ok());
+        CHECK(got.verified);
+        CHECK(net.count(plain_url) == 0);
+    }
+    SECTION("an envelope that does not verify is refused, with no fallback") {
+        FakeNet net;
+        net.bodies[plain_url] = json;
+        for (const std::string& body : {envelope("anvil.json", 5, json, other), envelope("plugins.json", 5, json, key),
+                                        envelope("anvil.json", 3, json, key), json}) {
+            net.bodies[signed_url] = body;
+            const PinFetch got = fetch_pin(net.fetch(), PinTrust::FromMain, 4, keys, true);
+            CHECK(got.error == Error::PinUnsigned);
+            CHECK_FALSE(got.pin);
+        }
+        CHECK(net.count(plain_url) == 0);
+    }
+    SECTION("offline, an HTTP error and an invalid payload") {
+        FakeNet net;
+        CHECK(fetch_pin(net.fetch(), PinTrust::FromMain, 0, {}, false).error == Error::Offline);
+        net.statuses[plain_url] = 404;
+        const PinFetch missing = fetch_pin(net.fetch(), PinTrust::FromMain, 0, {}, false);
+        CHECK(missing.error == Error::PinInvalid);
+        CHECK(missing.http_status == 404);
+        net.statuses.clear();
+        net.bodies[signed_url] = envelope("anvil.json", 5, "{\"schema\": 1}", key);
+        const PinFetch invalid = fetch_pin(net.fetch(), PinTrust::Signed, 0, keys, true);
+        CHECK(invalid.error == Error::PinInvalid);
+        CHECK_FALSE(invalid.verified);
+    }
+}
+
+// ---- the download ----------------------------------------------------------
+
+TEST_CASE("update: the download checks size and SHA-256, url then fallback_url", "[update][download]") {
+    Temp temp;
+    const std::string bytes = "the package bytes, a few pieces long";
+    const Artifact artifact = artifact_of("1.29.0", "anvil-windows-x64.zip", bytes);
+    const fs::path dir = update_dir(temp.anvil());
+    const fs::path file = dir / "anvil-windows-x64.zip";
+    const fs::path part = dir / "anvil-windows-x64.zip.part";
+
+    SECTION("from the url, with progress to the size") {
+        FakeNet net;
+        net.bodies[artifact.url] = bytes;
+        std::vector<uint64_t> seen;
+        const DownloadResult got = download(net.fetch(), artifact, dir, "anvil-windows-x64.zip",
+                                            [&](uint64_t done, uint64_t total) {
+                                                CHECK(total == bytes.size());
+                                                seen.push_back(done);
+                                            });
+        REQUIRE(got.ok());
+        CHECK(got.file == file);
+        CHECK(read(file) == bytes);
+        CHECK_FALSE(on_disk(part));
+        REQUIRE(!seen.empty());
+        CHECK(seen.back() == bytes.size());
+        CHECK(net.count(artifact.fallback_url) == 0);
+    }
+    SECTION("the fallback when the url is unreachable or wrong") {
+        for (const bool wrong : {false, true}) {
+            FakeNet net;
+            if (wrong) net.bodies[artifact.url] = "not the package bytes at all, other ones";
+            net.bodies[artifact.fallback_url] = bytes;
+            const DownloadResult got = download(net.fetch(), artifact, dir, "anvil-windows-x64.zip");
+            REQUIRE(got.ok());
+            CHECK(read(file) == bytes);
+            CHECK(got.log.size() == 2);
+        }
+    }
+    SECTION("a wrong hash, a short body and a long one from both: nothing kept") {
+        std::string same_size = bytes;
+        same_size[0] = 'T';
+        for (const std::string& body : {same_size, bytes.substr(1)}) {
+            FakeNet net;
+            net.bodies[artifact.url] = body;
+            net.bodies[artifact.fallback_url] = body;
+            const DownloadResult got = download(net.fetch(), artifact, dir, "other.zip");
+            CHECK(got.error == Error::HashMismatch);
+            CHECK_FALSE(on_disk(dir / "other.zip"));
+            CHECK_FALSE(on_disk(dir / "other.zip.part"));
+        }
+        FakeNet net;
+        net.bodies[artifact.url] = bytes + "x";
+        net.statuses[artifact.fallback_url] = 404;
+        const DownloadResult got = download(net.fetch(), artifact, dir, "other.zip");
+        CHECK(got.error == Error::DownloadFailed);
+        CHECK(got.http_status == 404);
+        CHECK(got.log.front().find("more bytes than the pin's") != std::string::npos);
+        CHECK_FALSE(on_disk(dir / "other.zip.part"));
+    }
+    SECTION("offline") {
+        FakeNet net;
+        const DownloadResult got = download(net.fetch(), artifact, dir, "other.zip");
+        CHECK(got.error == Error::Offline);
+        CHECK(got.win32 == 12007);
+        CHECK(net.asked.size() == 2);
+    }
+    SECTION("a cancel stops at once and leaves no part file") {
+        FakeNet net;
+        net.bodies[artifact.url] = bytes;
+        int pieces = 0;
+        const DownloadResult got =
+            download(net.fetch(), artifact, dir, "other.zip", [&](uint64_t, uint64_t) { ++pieces; },
+                     [&] { return pieces >= 2; });
+        CHECK(got.error == Error::Cancelled);
+        CHECK(pieces == 2);
+        CHECK_FALSE(on_disk(dir / "other.zip.part"));
+        CHECK(net.count(artifact.fallback_url) == 0);
+        const DownloadResult before = download(net.fetch(), artifact, dir, "other.zip", {}, [] { return true; });
+        CHECK(before.error == Error::Cancelled);
+    }
+}
+
+// ---- staging (§6) ----------------------------------------------------------
+
+TEST_CASE("update: a package is staged beside the running version and switched", "[update][stage]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0", "1.27.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    write(versions::version_dir(temp.anvil(), "1.28.0") / "version.dll.retired", "loader 1.27.0");
+    const std::string core_before = read(versions::version_dir(temp.anvil(), "1.28.0") / "anvil_core.dll");
+    // A leftover staging folder of the same version goes first.
+    write(versions::versions_dir(temp.anvil()) / "1.29.0.staging" / "stale.txt", "stale");
+
+    std::vector<Step> steps;
+    StageOptions options = stage_options();
+    options.expected_version = "1.29.0";
+    options.running_version = "1.28.0";
+    options.progress = [&](Step step, uint64_t, uint64_t) {
+        if (steps.empty() || steps.back() != step) steps.push_back(step);
+    };
+    const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), options);
+    INFO(r.message);
+    REQUIRE(r.ok());
+    CHECK(r.version == "1.29.0");
+    CHECK_FALSE(r.kept_existing);
+    CHECK(r.loader == LoaderStep::Replaced);
+    CHECK(r.switched);
+    CHECK(r.wrote_anvil_toml);
+    CHECK(steps == std::vector<Step>{Step::Unpack, Step::VerifyManifest, Step::Stage, Step::Loader, Step::Switch});
+
+    const fs::path folder = versions::version_dir(temp.anvil(), "1.29.0");
+    CHECK(versions::check_full(folder, "1.29.0").empty());
+    CHECK(read(folder / "anvil_core.dll") == "core 1.29.0");
+    CHECK_FALSE(on_disk(versions::versions_dir(temp.anvil()) / "1.29.0.staging"));
+    CHECK_FALSE(on_disk(folder / "version.dll.next"));
+    CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+    // The old loader is retired into the version it came with; the older retired one went.
+    CHECK(read(versions::version_dir(temp.anvil(), "1.28.0") / "version.dll.retired") == "loader 1.28.0");
+    // Nothing of the running version changed.
+    CHECK(read(versions::version_dir(temp.anvil(), "1.28.0") / "anvil_core.dll") == core_before);
+    const versions::CurrentFile current = current_of(temp.anvil());
+    CHECK(current.current == "1.29.0");
+    CHECK(current.previous == "1.28.0");
+    CHECK(current.pending);
+    CHECK(current.pending_starts == 0);
+    CHECK(read(temp.anvil() / "anvil.toml") == "# defaults\n");
+    const UpdateState state = read_update_state(temp.anvil());
+    CHECK(state.staged == "1.29.0");
+    CHECK(state.previous_before_switch == "1.27.0");
+    CHECK(state.loader_waiting.empty());
+    CHECK(state.error.empty());
+
+    SECTION("staged again: the folder is kept, nothing switches, anvil.toml stays the player's") {
+        write(temp.anvil() / "anvil.toml", "mine\n");
+        const StageResult again = stage_package(temp.dir, package_file(temp, make_package({})), stage_options());
+        REQUIRE(again.ok());
+        CHECK(again.kept_existing);
+        CHECK(again.loader == LoaderStep::Same);
+        CHECK_FALSE(again.switched);
+        CHECK(again.not_switched == "it is the current version already");
+        CHECK_FALSE(again.wrote_anvil_toml);
+        CHECK(read(temp.anvil() / "anvil.toml") == "mine\n");
+    }
+    SECTION("a newer one while 1.29.0 is pending keeps 1.28.0 as the fallback") {
+        PackageSpec spec;
+        spec.version = "1.29.1";
+        spec.loader = "loader 1.29.0";
+        spec.files["anvil_core.dll"] = "core 1.29.1";
+        const StageResult next = stage_package(temp.dir, package_file(temp, make_package(spec)), stage_options());
+        REQUIRE(next.ok());
+        CHECK(next.loader == LoaderStep::Same);
+        CHECK(current_of(temp.anvil()).current == "1.29.1");
+        CHECK(current_of(temp.anvil()).previous == "1.28.0");
+    }
+}
+
+TEST_CASE("update: a first install, without current.toml or a loader", "[update][stage]") {
+    Temp temp;
+    const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options(0));
+    INFO(r.message);
+    REQUIRE(r.ok());
+    CHECK(r.loader == LoaderStep::Replaced);
+    CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+    const versions::CurrentFile current = current_of(temp.anvil());
+    CHECK(current.current == "1.29.0");
+    CHECK(current.previous.empty());
+}
+
+TEST_CASE("update: each package the staging refuses", "[update][stage]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    const auto refused = [&](const std::string& package, Error error, const std::string& names,
+                             StageOptions options = stage_options()) {
+        const StageResult r = stage_package(temp.dir, package_file(temp, package), options);
+        INFO(r.message);
+        CHECK(r.error == error);
+        CHECK(r.message.find(names) != std::string::npos);
+        // Nothing changed: no folder, no staging, the same loader and current.toml.
+        CHECK_FALSE(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
+        CHECK_FALSE(on_disk(versions::versions_dir(temp.anvil()) / "1.29.0.staging"));
+        CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK(read_update_state(temp.anvil()).error == r.message);
+    };
+    refused("not a zip", Error::ZipRefused, "not a zip");
+    {
+        PackageSpec spec;
+        spec.extra_entries = {{"../evil.dll", "x"}};
+        refused(make_package(spec), Error::ZipRefused, "'..'");
+    }
+    {
+        PackageSpec spec;
+        spec.extra_entries = {{"anvil/versions/1.29.0/Anvil_Core.dll", "x"}};
+        refused(make_package(spec), Error::ZipRefused, "twice");
+    }
+    {
+        PackageSpec spec;
+        spec.extra_entries = {{"anvil/versions/1.30.0/anvil_core.dll", "x"}};
+        refused(make_package(spec), Error::ZipRefused, "2 version folders");
+    }
+    {
+        PackageSpec spec;
+        spec.extra_entries = {{"anvil/versions/current.toml", "current = \"1.29.0\""}};
+        refused(make_package(spec), Error::ZipRefused, "outside a version folder");
+    }
+    {
+        PackageSpec spec;
+        spec.with_loader = false;
+        refused(make_package(spec), Error::ZipRefused, "no version.dll");
+    }
+    {
+        StageOptions options = stage_options();
+        options.expected_version = "1.29.1";
+        refused(make_package({}), Error::ZipRefused, "the pin says 1.29.1", options);
+    }
+    {
+        PackageSpec spec;
+        spec.loader_abi = 1;
+        spec.core_min_loader_abi = 2;
+        refused(make_package(spec), Error::ZipRefused, "cannot start its own core");
+    }
+    {
+        StageOptions options = stage_options();
+        options.expected_min_loader_abi = 2;
+        refused(make_package({}), Error::ManifestMismatch, "the pin says 2", options);
+    }
+    {
+        PackageSpec spec;
+        spec.manifest = false;
+        refused(make_package(spec), Error::ManifestMismatch, "no manifest.txt");
+    }
+    {
+        PackageSpec spec;
+        spec.manifest_version = "1.29.1";
+        refused(make_package(spec), Error::ManifestMismatch, "names 1.29.1");
+    }
+    {
+        PackageSpec spec;
+        spec.after = {{"anvil_core.dll", "core 1.29.0, changed"}};
+        refused(make_package(spec), Error::ManifestMismatch, "fails its manifest");
+    }
+    {
+        PackageSpec spec;
+        spec.after = {{"plugins/extra.txt", "not listed"}};
+        refused(make_package(spec), Error::ManifestMismatch, "fails its manifest");
+    }
+}
+
+TEST_CASE("update: an existing version folder is kept, replaced or left", "[update][stage]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.29.0");
+    const fs::path folder = versions::version_dir(temp.anvil(), "1.29.0");
+
+    SECTION("a damaged one that does not run is replaced") {
+        write(folder / "anvil_core.dll", "damaged");
+        write(folder / "manifest.txt", "anvil-manifest 1\n");
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options());
+        REQUIRE(r.ok());
+        CHECK_FALSE(r.kept_existing);
+        CHECK(read(folder / "anvil_core.dll") == "core 1.29.0");
+    }
+    SECTION("the running version's folder is never rewritten") {
+        set_current(temp.anvil(), "1.28.0");
+        write(folder / "anvil_core.dll", "damaged");
+        StageOptions options = stage_options();
+        options.running_version = "1.29.0";
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), options);
+        CHECK(r.error == Error::ManifestMismatch);
+        CHECK(r.message.find("running version") != std::string::npos);
+        CHECK(read(folder / "anvil_core.dll") == "damaged");
+    }
+    SECTION("a valid one with the loader's leftovers is kept") {
+        StageResult first = stage_package(temp.dir, package_file(temp, make_package({})), stage_options());
+        REQUIRE(first.ok());
+        write(folder / "version.dll.retired", "an old loader");
+        set_current(temp.anvil(), "1.28.0");
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options());
+        REQUIRE(r.ok());
+        CHECK(r.kept_existing);
+        CHECK(r.switched);
+    }
+    SECTION("a kept one: a leftover staging folder goes too") {
+        REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
+        set_current(temp.anvil(), "1.28.0");
+        write(versions::versions_dir(temp.anvil()) / "1.29.0.staging" / "half.dll", "half");
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options());
+        REQUIRE(r.ok());
+        CHECK(r.kept_existing);
+        CHECK_FALSE(on_disk(versions::versions_dir(temp.anvil()) / "1.29.0.staging"));
+    }
+    SECTION("a whole folder whose manifest.txt is not the package's is replaced") {
+        install_version(temp.anvil(), "1.29.0");  // valid, but its own manifest
+        REQUIRE(versions::check_at_start(folder, "1.29.0").empty());
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options());
+        REQUIRE(r.ok());
+        CHECK_FALSE(r.kept_existing);
+        CHECK(read(folder / "anvil_core.dll") == "core 1.29.0");
+        CHECK(on_disk(folder / "anvil-crash.exe"));
+    }
+    SECTION("a folder matching a package without anvil_core.dll is not kept") {
+        PackageSpec spec;
+        spec.files.erase("anvil_core.dll");
+        const fs::path zip = package_file(temp, make_package(spec));
+        std::string error;
+        const auto archive = zip::ZipArchive::open_file(zip, error);
+        REQUIRE(archive);
+        for (const zip::ZipEntry& entry : archive->entries()) {
+            if (!entry.path.starts_with("anvil/versions/1.29.0/")) continue;
+            write(folder / fs::path(entry.path.substr(22)), *archive->read(entry, error));
+        }
+        const StageResult r = stage_package(temp.dir, zip, stage_options());
+        INFO(r.message);
+        CHECK_FALSE(r.kept_existing);
+        CHECK(r.error == Error::ManifestMismatch);
+        CHECK(r.message.find("anvil_core.dll") != std::string::npos);
+    }
+}
+
+TEST_CASE("update: a loader that cannot be renamed waits, and its next try", "[update][stage]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    const fs::path next = versions::version_dir(temp.anvil(), "1.29.0") / "version.dll.next";
+
+    SECTION("a core the old loader starts is switched to all the same") {
+        Held held(temp.dir / "version.dll");
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options(1));
+        INFO(r.message);
+        REQUIRE(r.ok());
+        CHECK(r.loader == LoaderStep::Waiting);
+        CHECK(r.switched);
+        CHECK(r.win32 != 0);
+        CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
+        CHECK(read(next) == "loader 1.29.0");
+        CHECK(read_update_state(temp.anvil()).loader_waiting == "1.29.0");
+        held.release();
+        const StageResult again = place_waiting_loader(temp.dir, stage_options(1));
+        REQUIRE(again.ok());
+        CHECK(again.loader == LoaderStep::Replaced);
+        CHECK_FALSE(again.switched);  // current already
+        CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+        CHECK(read_update_state(temp.anvil()).loader_waiting.empty());
+    }
+    SECTION("a core that needs the new loader is staged, not switched, until it is in place") {
+        PackageSpec spec;
+        spec.loader_abi = 2;
+        spec.core_min_loader_abi = 2;
+        Held held(temp.dir / "version.dll");
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package(spec)), stage_options(1));
+        CHECK(r.error == Error::LoaderWaiting);
+        CHECK(r.loader == LoaderStep::Waiting);
+        CHECK_FALSE(r.switched);
+        CHECK(r.not_switched.find("needs loader ABI 2") != std::string::npos);
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
+        const UpdateState state = read_update_state(temp.anvil());
+        CHECK(state.loader_waiting == "1.29.0");
+        CHECK(state.staged.empty());
+        // Still held: it waits again.
+        CHECK(place_waiting_loader(temp.dir, stage_options(1)).error == Error::LoaderWaiting);
+        held.release();
+        const StageResult again = place_waiting_loader(temp.dir, stage_options(1));
+        REQUIRE(again.ok());
+        CHECK(again.loader == LoaderStep::Replaced);
+        CHECK(again.switched);
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+        CHECK(current_of(temp.anvil()).previous == "1.28.0");
+        CHECK(read_update_state(temp.anvil()).staged == "1.29.0");
+    }
+    SECTION("a half-done rename puts the old loader back") {
+        REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
+        // A newer .next waits; the rename of the old loader works, the .next one is held.
+        write(temp.dir / "version.dll", "loader 1.28.0");
+        write(next, "loader 1.29.0");
+        UpdateState state = read_update_state(temp.anvil());
+        state.loader_waiting = "1.29.0";
+        std::string error;
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        Held held(next);
+        const StageResult r = place_waiting_loader(temp.dir, stage_options(1));
+        CHECK(r.loader == LoaderStep::Waiting);
+        CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
+        CHECK(on_disk(next));
+        CHECK(read_update_state(temp.anvil()).loader_waiting == "1.29.0");
+    }
+    SECTION("the loader's state is written before its first rename") {
+        bool checked = false;
+        StageOptions options = stage_options();
+        options.before_move = [&](const fs::path& from) {
+            if (from.filename() != "version.dll.next") return;
+            // The old loader is retired already: a crash here leaves no version.dll,
+            // and update-state.toml names the .next to put in place.
+            CHECK_FALSE(on_disk(temp.dir / "version.dll"));
+            CHECK(read_update_state(temp.anvil()).loader_waiting == "1.29.0");
+            checked = true;
+        };
+        REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), options).ok());
+        CHECK(checked);
+        CHECK(read_update_state(temp.anvil()).loader_waiting.empty());
+        // The crash itself: no version.dll, the .next and the record are there.
+        std::error_code ec;
+        fs::rename(temp.dir / "version.dll", next, ec);
+        REQUIRE_FALSE(ec);
+        UpdateState state = read_update_state(temp.anvil());
+        state.loader_waiting = "1.29.0";
+        std::string error;
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        const StageResult again = place_waiting_loader(temp.dir, stage_options());
+        REQUIRE(again.ok());
+        CHECK(again.loader == LoaderStep::Replaced);
+        CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+    }
+    SECTION("a folder retention took part of: stage it again") {
+        {
+            Held held(temp.dir / "version.dll");
+            REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
+        }
+        REQUIRE(read_update_state(temp.anvil()).loader_waiting == "1.29.0");
+        set_current(temp.anvil(), "1.28.0");
+        std::error_code ec;
+        fs::remove(versions::version_dir(temp.anvil(), "1.29.0") / "anvil_core.dll", ec);
+        const StageResult r = place_waiting_loader(temp.dir, stage_options());
+        CHECK(r.error == Error::FileError);
+        CHECK(r.message.find("stage the version again") != std::string::npos);
+        CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK(read_update_state(temp.anvil()).loader_waiting.empty());
+    }
+    SECTION("switched already: only the loader goes in, current.toml is not written") {
+        {
+            Held held(temp.dir / "version.dll");
+            REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
+        }
+        versions::CurrentFile current = current_of(temp.anvil());
+        REQUIRE(current.current == "1.29.0");
+        current.pending_starts = 1;  // it started once, still pending
+        std::string error;
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), current, error));
+        const StageResult r = place_waiting_loader(temp.dir, stage_options());
+        REQUIRE(r.ok());
+        CHECK(r.loader == LoaderStep::Replaced);
+        CHECK_FALSE(r.switched);
+        CHECK(current_of(temp.anvil()).pending);
+        CHECK(current_of(temp.anvil()).pending_starts == 1);
+    }
+    SECTION("a waiting version that was declined, rolled back from or is older is dropped") {
+        {
+            Held held(temp.dir / "version.dll");
+            REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
+        }
+        // "Keep 1.28.0": unswitch ends the wait.
+        REQUIRE(unswitch(temp.dir).empty());
+        UpdateState state = read_update_state(temp.anvil());
+        CHECK(state.loader_waiting.empty());
+        CHECK(state.declined == "1.29.0");
+        // Were it still recorded, notify and auto would not switch, nor clear declined.
+        state.loader_waiting = "1.29.0";
+        std::string error;
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        StageResult r = place_waiting_loader(temp.dir, stage_options());
+        CHECK(r.ok());
+        CHECK(r.loader == LoaderStep::Same);
+        CHECK(r.not_switched == "the player declined it");
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
+        CHECK(read_update_state(temp.anvil()).declined == "1.29.0");
+        CHECK(read_update_state(temp.anvil()).loader_waiting.empty());
+        CHECK_FALSE(on_disk(next));
+
+        // Rolled back from twice: no switch back, and read_state ends the wait.
+        write(next, "loader 1.29.0");
+        state = read_update_state(temp.anvil());
+        state.declined.clear();
+        state.loader_waiting = "1.29.0";
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        versions::CurrentFile rolled;
+        rolled.current = "1.28.0";
+        rolled.rolled_back_from = "1.29.0";
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+        r = place_waiting_loader(temp.dir, stage_options());
+        CHECK(r.ok());
+        CHECK(r.not_switched == "it was rolled back from");
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        write(next, "loader 1.29.0");
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        CHECK(read_state(temp.dir).update.loader_waiting.empty());
+        CHECK(read_update_state(temp.anvil()).loader_waiting.empty());
+
+        // An older version than the current one: never a downgrade.
+        install_version(temp.anvil(), "1.30.0");
+        set_current(temp.anvil(), "1.30.0", "1.28.0");
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        r = place_waiting_loader(temp.dir, stage_options());
+        CHECK(r.ok());
+        CHECK(r.not_switched == "the current 1.30.0 is newer");
+        CHECK(current_of(temp.anvil()).current == "1.30.0");
+        CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
+    }
+    SECTION("by_player, a declined version's waiting loader goes in and it is switched to") {
+        {
+            Held held(temp.dir / "version.dll");
+            REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
+        }
+        REQUIRE(unswitch(temp.dir).empty());
+        UpdateState state = read_update_state(temp.anvil());
+        state.loader_waiting = "1.29.0";
+        std::string error;
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        StageOptions options = stage_options();
+        options.by_player = true;
+        const StageResult r = place_waiting_loader(temp.dir, options);
+        REQUIRE(r.ok());
+        CHECK(r.switched);
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+        CHECK(read_update_state(temp.anvil()).declined.empty());
+    }
+    SECTION("nothing waits") {
+        const StageResult r = place_waiting_loader(temp.dir, stage_options());
+        CHECK(r.ok());
+        CHECK(r.loader == LoaderStep::Same);
+    }
+}
+
+TEST_CASE("update: a cancel stops staging until the loader step starts", "[update][stage]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    for (const Step at : {Step::Unpack, Step::VerifyManifest, Step::Stage, Step::Loader, Step::Switch}) {
+        Temp fresh;
+        install_version(fresh.anvil(), "1.28.0");
+        set_current(fresh.anvil(), "1.28.0");
+        write(fresh.dir / "version.dll", "loader 1.28.0");
+        bool cancel = false;
+        StageOptions options = stage_options();
+        // Cancelled once the step before `at` ends.
+        options.progress = [&](Step step, uint64_t done, uint64_t total) {
+            if (static_cast<int>(step) == static_cast<int>(at) - 1 && done == total) cancel = true;
+        };
+        options.cancelled = [&] { return cancel; };
+        if (at == Step::Unpack) cancel = true;
+        const StageResult r = stage_package(fresh.dir, package_file(fresh, make_package({})), options);
+        INFO(step_name(at));
+        CHECK_FALSE(on_disk(versions::versions_dir(fresh.anvil()) / "1.29.0.staging"));
+        CHECK(read_update_state(fresh.anvil()).error.empty());
+        CHECK(read_update_state(fresh.anvil()).loader_waiting.empty());
+        if (at == Step::Switch) {
+            // Cancelled once Loader started: the loader and the switch finish.
+            CHECK(r.ok());
+            CHECK(current_of(fresh.anvil()).current == "1.29.0");
+            CHECK(read(fresh.dir / "version.dll") == "loader 1.29.0");
+            continue;
+        }
+        CHECK(r.error == Error::Cancelled);
+        CHECK(current_of(fresh.anvil()).current == "1.28.0");
+        CHECK(on_disk(versions::version_dir(fresh.anvil(), "1.29.0")) == (at == Step::Loader));
+        CHECK(read(fresh.dir / "version.dll") == "loader 1.28.0");
+    }
+}
+
+TEST_CASE("update: the installed loader's ABI from its version resource", "[update][stage]") {
+    Temp temp;
+    CHECK(installed_loader_abi(temp.dir / "version.dll") == 0);
+    write(temp.dir / "version.dll", "not a PE file");
+    CHECK(installed_loader_abi(temp.dir / "version.dll") == 0);
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    CHECK(installed_loader_abi(fs::path(system) / L"version.dll") == 0);  // Windows' own: no such string
+    if (anvil_test::argc() < 2) SKIP("no version.dll given");
+    CHECK(installed_loader_abi(anvil_test::argv()[1]) == versions::kLoaderAbi);
+}
+
+// ---- update-state.toml (§8) ------------------------------------------------
+
+TEST_CASE("update: update-state.toml round trip and a damaged file", "[update][state]") {
+    Temp temp;
+    CHECK(read_update_state(temp.anvil()) == UpdateState{});
+    UpdateState state;
+    state.last_check = "2026-12-08T18:00:00Z";
+    state.latest = "1.29.0";
+    state.staged = "1.29.0";
+    state.loader_waiting = "";
+    state.error = "cannot write C:\\Games\\EU4\\version.dll (error 5): \"denied\"\nsecond line\t\x01";
+    state.declined = "1.28.5";
+    state.previous_before_switch = "1.27.0";
+    std::string error;
+    REQUIRE(write_update_state(temp.anvil(), state, error));
+    CHECK(on_disk(update_state_file(temp.anvil())));
+    CHECK(read_update_state(temp.anvil()) == state);
+    CHECK(parse_update_state(format_update_state(state)) == state);
+
+    const UpdateState lenient = parse_update_state(
+        "schema = 1 # mine\nlatest = \"1.30.0\"  # a comment\nfuture = \"x\"\nstaged = 1.29.0\nnot a line\n"
+        "declined = \"broken\\q\"\r\nprevious_before_switch = \"1.27.0\"\r\nseen_notes = \"1.29.0\"\r\n");
+    CHECK(lenient.latest == "1.30.0");
+    CHECK(lenient.staged.empty());
+    CHECK(lenient.declined.empty());
+    CHECK(lenient.previous_before_switch == "1.27.0");
+    CHECK(parse_update_state("\xEF\xBB\xBFschema = 1\nlatest = \"1.30.0\"\n").latest == "1.30.0");  // a BOM
+    CHECK(parse_update_state("schema = 2\nlatest = \"1.30.0\"\n") == UpdateState{});
+    CHECK(parse_update_state("latest = \"1.30.0\"\n") == UpdateState{});
+}
+
+// ---- the setting (§9) ------------------------------------------------------
+
+TEST_CASE("update: the updates setting and the older ones", "[update][setting]") {
+    for (const Updates value : {Updates::Ask, Updates::Off, Updates::Notify, Updates::Auto}) {
+        CHECK(parse_updates(updates_name(value)) == value);
+    }
+    CHECK_FALSE(parse_updates("on"));
+    CHECK_FALSE(parse_updates("Auto"));
+    CHECK(read_updates(std::nullopt, std::nullopt, std::nullopt) == Updates::Ask);
+    CHECK(read_updates("auto", "off", false) == Updates::Auto);
+    CHECK(read_updates("off", "on", true) == Updates::Off);
+    CHECK(read_updates("bogus", "on", std::nullopt) == Updates::Notify);
+    CHECK(read_updates(std::nullopt, "on", std::nullopt) == Updates::Notify);
+    CHECK(read_updates(std::nullopt, "off", true) == Updates::Off);
+    CHECK(read_updates(std::nullopt, "ask", std::nullopt) == Updates::Ask);
+    CHECK(read_updates(std::nullopt, "ask", true) == Updates::Notify);
+    CHECK(read_updates(std::nullopt, std::nullopt, false) == Updates::Off);
+}
+
+// ---- staged catalog plugins (§7) -------------------------------------------
+
+TEST_CASE("update: staged catalog plugins are swapped in", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    const fs::path replaced = replaced_plugins_dir(temp.anvil());
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.0\"\n[deps]\nversion = \"9\"\n");
+    write(plugins / "map-tools" / "map_tools.dll", "old");
+    write(staged / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.1.0\"\n");
+    write(staged / "map-tools" / "map_tools.dll", "new");
+    write(replaced / "map-tools-1.0.0" / "stale.txt", "an older copy");
+    write(staged / "fresh" / "plugin.toml", "id = \"fresh\"\nversion = \"0.1.0\"\n");
+    write(plugins / "odd" / "plugin.toml", "id = \"odd\"\n");
+    write(staged / "odd" / "plugin.toml", "id = \"odd\"\nversion = \"2.0.0\"\n");
+
+    const SwapResult r = swap_staged_plugins(temp.anvil());
+    CHECK(r.swapped == std::vector<std::string>{"fresh", "map-tools", "odd"});
+    CHECK(r.failed.empty());
+    CHECK(read(plugins / "map-tools" / "map_tools.dll") == "new");
+    CHECK(read(replaced / "map-tools-1.0.0" / "map_tools.dll") == "old");
+    CHECK_FALSE(on_disk(replaced / "map-tools-1.0.0" / "stale.txt"));
+    CHECK(on_disk(plugins / "fresh" / "plugin.toml"));
+    CHECK(on_disk(replaced / "odd-unknown" / "plugin.toml"));
+    CHECK_FALSE(on_disk(staged));
+    CHECK(r.log.size() == 5);
+}
+
+TEST_CASE("update: a staged plugin that cannot move leaves both as they were", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    write(staged / "Bad_Id" / "plugin.toml", "id = \"x\"\n");
+    write(staged / "anvil" / "plugin.toml", "id = \"anvil\"\n");
+    write(staged / "no-toml" / "x.dll", "x");
+    write(staged / "loose.txt", "a file, passed by");
+    write(plugins / "held" / "plugin.toml", "version = \"1.0.0\"\n");
+    write(plugins / "held" / "held.dll", "old");
+    write(staged / "held" / "plugin.toml", "version = \"1.1.0\"\n");
+    write(plugins / "busy" / "plugin.toml", "version = \"1.0.0\"\n");
+    write(staged / "busy" / "plugin.toml", "version = \"1.1.0\"\n");
+    write(staged / "busy" / "busy.dll", "new");
+    {
+        Held old_dll(plugins / "held" / "held.dll");     // the installed one cannot move aside
+        Held new_dll(staged / "busy" / "busy.dll");      // the staged one cannot move in
+        const SwapResult r = swap_staged_plugins(temp.anvil());
+        INFO(r.log.size());
+        CHECK(r.swapped.empty());
+        CHECK(r.failed == std::vector<std::string>{"anvil", "Bad_Id", "busy", "held", "no-toml"});
+    }
+    CHECK(read(plugins / "held" / "held.dll") == "old");
+    CHECK(on_disk(staged / "held" / "plugin.toml"));
+    CHECK(read(plugins / "busy" / "plugin.toml") == "version = \"1.0.0\"\n");
+    CHECK(on_disk(staged / "busy" / "busy.dll"));
+    CHECK_FALSE(on_disk(replaced_plugins_dir(temp.anvil()) / "busy-1.0.0"));
+    CHECK(swap_staged_plugins(temp.anvil()).swapped == std::vector<std::string>{"busy", "held"});
+}
+
+// ---- the facade (update.hpp) -----------------------------------------------
+
+TEST_CASE("update: check reads the pin and records what it saw", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    FakeNet net;
+    const std::string package = make_package({});
+    net.bodies[std::string(kCatalog) + "anvil.json"] = pin_json("1.29.0", package);
+    Options options = options_for(temp, net);
+
+    CheckResult r = check(options);
+    REQUIRE(r.ok());
+    CHECK(r.current == "1.28.0");
+    CHECK(r.latest == "1.29.0");
+    CHECK(r.newer);
+    CHECK(r.notes.size() == 2);
+    CHECK(r.notes.at("en") == std::vector<std::string>{"Faster starts.", "Fixes."});
+    CHECK(r.notes.at("de") == std::vector<std::string>{"Schneller."});
+    CHECK(r.package_size == package.size());
+    CHECK_FALSE(r.pin_signed);
+    CHECK(r.min_loader_abi == 1);
+    UpdateState state = read_update_state(temp.anvil());
+    CHECK(state.latest == "1.29.0");
+    CHECK(state.last_check.size() == 20);
+    CHECK(net.asked.size() == 1);  // no download
+
+    // Declined: notify and auto pass it by, a check the player starts offers it.
+    state.declined = "1.29.0";
+    std::string error;
+    REQUIRE(write_update_state(temp.anvil(), state, error));
+    CHECK_FALSE(check(options).newer);
+    CHECK(read_update_state(temp.anvil()).declined == "1.29.0");
+    options.by_player = true;
+    CHECK(check(options).newer);
+    options.by_player = false;
+    // A newer pin clears it.
+    state.declined = "1.28.5";
+    REQUIRE(write_update_state(temp.anvil(), state, error));
+    CHECK(check(options).newer);
+    CHECK(read_update_state(temp.anvil()).declined.empty());
+    state = read_update_state(temp.anvil());
+    options.installed = "1.29.0";
+    state.declined.clear();
+    REQUIRE(write_update_state(temp.anvil(), state, error));
+    CHECK_FALSE(check(options).newer);
+
+    net.bodies.clear();
+    r = check(options);
+    CHECK(r.error == Error::Offline);
+    CHECK(read_update_state(temp.anvil()).error == r.message);
+
+    SECTION("a pin of nothing") {
+        net.bodies[std::string(kCatalog) + "anvil.json"] = "{\"schema\": 1, \"anvil\": null}";
+        r = check(options);
+        CHECK(r.ok());
+        CHECK(r.latest.empty());
+        CHECK_FALSE(r.newer);
+        std::atomic<bool> cancel{false};
+        const RunResult ran = run(options, {}, cancel);
+        CHECK(ran.ok());
+        CHECK(ran.up_to_date);
+    }
+    SECTION("a signed pin") {
+        const TestKey key;
+        net.bodies[std::string(kCatalog) + "anvil.signed.json"] =
+            envelope("anvil.json", 9, pin_json("1.29.0", package), key);
+        options.keys = std::vector<trusted::PublicKey>{key.public_key()};
+        options.trust = PinTrust::Signed;
+        r = check(options);
+        REQUIRE(r.ok());
+        CHECK(r.pin_signed);
+        CHECK(r.sequence == 9);
+    }
+}
+
+TEST_CASE("update: a version rolled back from is not offered again until a newer one is pinned", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    // 1.29.0 failed two starts: the loader went back to 1.28.0 and wrote it down.
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    FakeNet net;
+    const std::string package = make_package({});
+    net.bodies[std::string(kCatalog) + "anvil.json"] = pin_json("1.29.0", package);
+    Options options = options_for(temp, net);
+
+    CheckResult r = check(options);
+    REQUIRE(r.ok());
+    CHECK(r.latest == "1.29.0");
+    CHECK_FALSE(r.newer);
+    std::atomic<bool> cancel{false};
+    const RunResult ran = run(options, {}, cancel);
+    CHECK(ran.ok());
+    CHECK(ran.up_to_date);
+    CHECK(net.asked.size() == 2);  // two pin reads, no download
+    CHECK(current_of(temp.anvil()).current == "1.28.0");
+
+    // The player may ask for it.
+    options.by_player = true;
+    CHECK(check(options).newer);
+    options.by_player = false;
+
+    // A newer pin is offered.
+    net.bodies[std::string(kCatalog) + "anvil.json"] = pin_json("1.30.0", package);
+    CHECK(check(options).newer);
+}
+
+TEST_CASE("update: a switch keeps the version rolled back from until a newer one is current", "[update][stage]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.30.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    StageOptions options = stage_options();
+    options.expected_version = "1.29.0";
+    options.running_version = "1.28.0";
+    StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), options);
+    INFO(r.message);
+    REQUIRE(r.ok());
+    REQUIRE(r.switched);
+    CHECK(current_of(temp.anvil()).current == "1.29.0");
+    CHECK(current_of(temp.anvil()).rolled_back_from == "1.30.0");
+
+    // Once current is newer than it, or is it, the record goes.
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    r = stage_package(temp.dir, package_file(temp, make_package({})), options);
+    INFO(r.message);
+    REQUIRE(r.ok());
+    CHECK(current_of(temp.anvil()).current == "1.29.0");
+    CHECK(current_of(temp.anvil()).rolled_back_from.empty());
+}
+
+TEST_CASE("update: run downloads, verifies and stages the pinned package", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    FakeNet net;
+    const std::string package = make_package({});
+    const std::string pin_url = std::string(kCatalog) + "anvil.json";
+    const Artifact artifact = artifact_of("1.29.0", "anvil-windows-x64.zip", package);
+    net.bodies[pin_url] = pin_json("1.29.0", package);
+    net.bodies[artifact.url] = package;
+    net.piece = 4096;
+    Options options = options_for(temp, net);
+    options.running = "1.28.0";
+    std::atomic<bool> cancel{false};
+
+    SECTION("the whole chain, every step reported in order") {
+        std::vector<Step> steps;
+        const RunResult r = run(options, [&](Step step, uint64_t, uint64_t) {
+            if (steps.empty() || steps.back() != step) steps.push_back(step);
+        }, cancel);
+        INFO(r.message);
+        REQUIRE(r.ok());
+        CHECK(r.version == "1.29.0");
+        CHECK(r.staged_version == "1.29.0");
+        CHECK(r.loader_waiting.empty());
+        CHECK_FALSE(r.up_to_date);
+        CHECK(steps == std::vector<Step>{Step::Download, Step::Verify, Step::Unpack, Step::VerifyManifest,
+                                         Step::Stage, Step::Loader, Step::Switch});
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+        CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+        CHECK_FALSE(on_disk(update_dir(temp.anvil()) / kPackageFileName));
+        const InstallState state = read_state(temp.dir);
+        CHECK(state.current == "1.29.0");
+        CHECK(state.previous == "1.28.0");
+        CHECK(state.pending);
+        CHECK(state.update.staged == "1.29.0");
+        CHECK(state.update.latest == "1.29.0");
+        CHECK(state.update.previous_before_switch.empty());
+
+        // Up to date now: nothing downloaded.
+        const size_t asked = net.count(artifact.url);
+        const RunResult again = run(options, {}, cancel);
+        CHECK(again.ok());
+        CHECK(again.up_to_date);
+        CHECK(net.count(artifact.url) == asked);
+    }
+    SECTION("a wrong package from both URLs") {
+        net.bodies[artifact.url] = make_package({.loader = "loader 1.29.0, another build"});
+        net.bodies[artifact.fallback_url] = net.bodies[artifact.url];
+        const RunResult r = run(options, {}, cancel);
+        CHECK(r.error == Error::HashMismatch);
+        CHECK(r.staged_version.empty());
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK(read_update_state(temp.anvil()).error == r.message);
+    }
+    SECTION("cancelled before and during the download") {
+        cancel = true;
+        CHECK(run(options, {}, cancel).error == Error::Cancelled);
+        CHECK(net.count(artifact.url) == 0);
+        cancel = false;
+        net.piece = 64;
+        const RunResult r = run(options, [&](Step step, uint64_t done, uint64_t) {
+            if (step == Step::Download && done > 0) cancel = true;
+        }, cancel);
+        CHECK(r.error == Error::Cancelled);
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK_FALSE(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
+    }
+    SECTION("a player's run installs the declined version and clears it") {
+        UpdateState declined;
+        declined.declined = "1.29.0";
+        std::string error;
+        REQUIRE(write_update_state(temp.anvil(), declined, error));
+        CHECK(run(options, {}, cancel).up_to_date);
+        options.by_player = true;
+        const RunResult r = run(options, {}, cancel);
+        INFO(r.message);
+        REQUIRE(r.ok());
+        CHECK(r.staged_version == "1.29.0");
+        CHECK(read_update_state(temp.anvil()).declined.empty());
+    }
+    SECTION("a pin whose min_loader_abi is not the manifest's") {
+        net.bodies[pin_url] = pin_json("1.29.0", package, "exe");
+        const size_t at = net.bodies[pin_url].find("\"min_loader_abi\": 1");
+        net.bodies[pin_url].replace(at, 19, "\"min_loader_abi\": 2");
+        const RunResult r = run(options, {}, cancel);
+        CHECK(r.error == Error::ManifestMismatch);
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+    }
+    SECTION("the pin's errors pass through") {
+        net.statuses[pin_url] = 404;
+        const RunResult r = run(options, {}, cancel);
+        CHECK(r.error == Error::PinInvalid);
+        CHECK(r.http_status == 404);
+    }
+    SECTION("a staged version whose loader waits: the loader again, no download") {
+        PackageSpec spec;
+        spec.loader_abi = 2;
+        spec.core_min_loader_abi = 2;
+        const std::string needs_loader = make_package(spec);
+        net.bodies[pin_url] = pin_json("1.29.0", needs_loader);
+        const size_t abi_at = net.bodies[pin_url].find("\"min_loader_abi\": 1");
+        net.bodies[pin_url].replace(abi_at, 19, "\"min_loader_abi\": 2");
+        net.bodies[artifact.url] = needs_loader;
+        RunResult r;
+        {
+            Held held(temp.dir / "version.dll");
+            r = run(options, {}, cancel);
+        }
+        CHECK(r.error == Error::LoaderWaiting);
+        CHECK(r.loader_waiting == "1.29.0");
+        CHECK(r.staged_version.empty());
+        const size_t asked = net.count(artifact.url);
+        const RunResult again = run(options, {}, cancel);
+        INFO(again.message);
+        REQUIRE(again.ok());
+        CHECK(again.staged_version == "1.29.0");
+        CHECK(again.loader_waiting.empty());
+        CHECK(net.count(artifact.url) == asked);
+        CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+    }
+}
+
+TEST_CASE("update: read_state and retry_rolled_back", "[update][facade]") {
+    Temp temp;
+    CHECK(read_state(temp.dir).current.empty());
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    UpdateState update;
+    update.declined = "1.29.0";
+    REQUIRE(write_update_state(temp.anvil(), update, error));
+    InstallState state = read_state(temp.dir);
+    CHECK(state.current == "1.28.0");
+    CHECK(state.rolled_back_from == "1.29.0");
+    CHECK_FALSE(state.pending);
+    CHECK(state.update.declined == "1.29.0");
+
+    CHECK_FALSE(retry_rolled_back(temp.dir, "1.30.0").empty());  // no such folder
+    CHECK_FALSE(retry_rolled_back(temp.dir, "../x").empty());
+    CHECK(current_of(temp.anvil()).current == "1.28.0");
+    CHECK(retry_rolled_back(temp.dir, "1.29.0").empty());
+    state = read_state(temp.dir);
+    CHECK(state.current == "1.29.0");
+    CHECK(state.previous == "1.28.0");
+    CHECK(state.pending);
+    CHECK(state.pending_starts == 0);
+    CHECK(state.rolled_back_from.empty());
+    CHECK(state.update.declined.empty());
+}
+
+TEST_CASE("update: unswitch keeps the old version before the new one starts", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.27.0");
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0", "1.27.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    CHECK(unswitch(temp.dir).find("nothing is staged") != std::string::npos);
+    StageOptions options = stage_options();
+    options.expected_version = "1.29.0";
+    const StageResult staged = stage_package(temp.dir, package_file(temp, make_package({})), options);
+    REQUIRE(staged.ok());
+    REQUIRE(current_of(temp.anvil()).current == "1.29.0");
+
+    SECTION("before its first start") {
+        CHECK(unswitch(temp.dir).empty());
+        const InstallState state = read_state(temp.dir);
+        CHECK(state.current == "1.28.0");
+        CHECK(state.previous == "1.27.0");
+        CHECK_FALSE(state.pending);
+        CHECK(state.pending_starts == 0);
+        CHECK(state.update.staged.empty());
+        CHECK(state.update.previous_before_switch.empty());
+        CHECK(state.update.declined == "1.29.0");
+        CHECK_FALSE(unswitch(temp.dir).empty());  // nothing staged any more
+    }
+    SECTION("it started already") {
+        versions::CurrentFile current = current_of(temp.anvil());
+        current.pending_starts = 1;
+        std::string error;
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), current, error));
+        CHECK(unswitch(temp.dir).find("started already") != std::string::npos);
+        current.pending = false;
+        current.pending_starts = 0;
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), current, error));
+        CHECK(unswitch(temp.dir).find("started already") != std::string::npos);
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+    }
+    SECTION("the previous folder is missing") {
+        std::error_code ec;
+        fs::remove_all(versions::version_dir(temp.anvil(), "1.28.0"), ec);
+        CHECK(unswitch(temp.dir).find("1.28.0") != std::string::npos);
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+        CHECK(read_update_state(temp.anvil()).staged == "1.29.0");
+    }
+    SECTION("current.toml names another version than staged") {
+        set_current(temp.anvil(), "1.28.0", "1.27.0", true);
+        CHECK(unswitch(temp.dir).find("nothing is staged") != std::string::npos);
+    }
+}
+
+TEST_CASE("update: a rename right after a write is tried again while a lock passes", "[update][stage]") {
+    for (const bool forever : {false, true}) {
+        INFO("held for good: " << forever);
+        Temp temp;
+        install_version(temp.anvil(), "1.28.0");
+        set_current(temp.anvil(), "1.28.0");
+        write(temp.dir / "version.dll", "loader 1.28.0");
+        // Something opens the file just written (an antivirus, the indexer) and lets go after 300 ms.
+        std::vector<std::thread> holders;
+        std::vector<std::string> held;
+        StageOptions options = stage_options();
+        options.before_move = [&](const fs::path& from) {
+            const fs::path file = from.filename() == "version.dll.next" ? from : from / "anvil_core.dll";
+            const HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            REQUIRE(h != INVALID_HANDLE_VALUE);
+            held.push_back(file.filename().string());
+            holders.emplace_back([h, forever] {
+                Sleep(forever ? 1500 : 300);
+                CloseHandle(h);
+            });
+        };
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), options);
+        for (std::thread& holder : holders) holder.join();
+        INFO(r.message);
+        if (!forever) {
+            REQUIRE(r.ok());
+            CHECK(held == std::vector<std::string>{"anvil_core.dll", "version.dll.next"});
+            CHECK(r.loader == LoaderStep::Replaced);
+            CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+            CHECK(current_of(temp.anvil()).current == "1.29.0");
+        } else {
+            // Held past the five tries: the staging folder cannot become the version folder.
+            CHECK(r.error == Error::WriteDenied);
+            CHECK(held == std::vector<std::string>{"anvil_core.dll"});
+            CHECK_FALSE(on_disk(versions::version_dir(temp.anvil(), "1.29.0")));
+            CHECK(current_of(temp.anvil()).current == "1.28.0");
+        }
+    }
+}
+
+TEST_CASE("update: the loader is replaced while the game has it mapped", "[update][stage]") {
+    if (anvil_test::argc() < 2) SKIP("no version.dll given");
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    const fs::path installed = temp.dir / "version.dll";
+    std::error_code ec;
+    fs::copy_file(anvil_test::argv()[1], installed, ec);
+    REQUIRE_FALSE(ec);
+    const std::string loader_before = read(installed);
+    // Mapped as an image (SEC_IMAGE), as the game has it, without running its DllMain.
+    const HMODULE mapped = LoadLibraryExW(installed.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    REQUIRE(mapped != nullptr);
+    const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options());
+    INFO(r.message);
+    CHECK(r.ok());
+    CHECK(r.loader == LoaderStep::Replaced);
+    const fs::path retired = versions::version_dir(temp.anvil(), "1.28.0") / "version.dll.retired";
+    CHECK(read(installed) == "loader 1.29.0");
+    CHECK(read(retired) == loader_before);
+    CHECK(read_update_state(temp.anvil()).loader_waiting.empty());
+    FreeLibrary(mapped);
+    CHECK(DeleteFileW(retired.c_str()));
+}
