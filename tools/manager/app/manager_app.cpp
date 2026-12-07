@@ -944,7 +944,7 @@ void ManagerApp::draw_sidebar(bool rail) {
     const std::string game = "EU4" + (build.empty() ? std::string() : " " + build_version(build)) + ", " + (gog_ ? "GOG" : "Steam");
     const Installation* inst = snapshot_ && snapshot_->installation ? &*snapshot_->installation : nullptr;
     const std::string anvil_words = inst != nullptr && inst->dll == Installation::Dll::Anvil
-                                        ? "Anvil " + (update.offered() ? update.from : inst->dll_version) +
+                                        ? "Anvil " + (update.offered() ? update.from : update.state == UpdateState::Done ? update.to : inst->dll_version) +
                                               (update.offered() ? std::string(" · ") + tr("update ready") : std::string())
                                     : inst != nullptr ? std::string(tr("Anvil is not installed"))
                                                       : std::string();
