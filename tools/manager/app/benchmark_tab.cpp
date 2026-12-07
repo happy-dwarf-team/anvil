@@ -197,7 +197,7 @@ void BenchmarkTab::draw_setup(const BenchmarkContext& context) {
                "Nothing in your saves, mods or anvil.toml changes."));
     ImGui::Spacing();
     if (context.report == nullptr || !context.report->cannot_check.empty()) {
-        banner("no-anvil", Tone::Info, tr("Install Anvil on the Anvil page first: the benchmark runs with Anvil and its plugins."));
+        banner("no-anvil", Tone::Info, tr("Install Anvil on the Overview page first: the benchmark runs with Anvil and its plugins."));
         draw_kept(context);
         return;
     }

@@ -18,7 +18,7 @@
 //       --list the From mods line a sample copy of the team's list (unsigned: the list and the
 //       Catalog tab's catalog failed the signature check), --team-list hands a
 //       copy of the team's list over as a fetch would (its warnings), --ask-releases the
-//       Anvil page the release check's question.
+//       Overview page the release check's question.
 #include "core/log.hpp"
 #include "core/playset.hpp"
 #include "core/trusted_list.hpp"
@@ -416,7 +416,7 @@ struct ShotOptions {
 };
 
 // The tabs in their order, by the English names their ids use.
-constexpr const char* kShotTabs[] = {"Anvil", "Catalog", "Plugins", "Benchmark", "Crashes", "Log", "About"};
+constexpr const char* kShotTabs[] = {"Overview", "Catalog", "Plugins", "Benchmark", "Crashes", "Log", "About"};
 
 std::string lower(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
