@@ -225,8 +225,8 @@ How to read the evidence:
     `versions/` with the rest; "remove everything" stays as it is.
 20. **The bridge in the release before the layout.** The release before the layout ships "Update now" in
     `notify` mode, limited to one thing. It downloads the pinned Manager of the new release (the pin's
-    `manager.url`, size and SHA-256), verifies it, and starts it with `--update <game folder>`, so the Manager shows
-    its usual plan for the player to confirm. That one jump is the last time a player is asked to run a new Manager,
+    `manager.url`, size and SHA-256), verifies it, and starts it with `--game <game folder>` (the Manager's own option for the folder
+    it opens on; `--update` is its screenshot option), so the Manager shows its usual plan for the player to confirm. That one jump is the last time a player is asked to run a new Manager,
     and even then they do not download it themselves.
 
 ## Considered options
