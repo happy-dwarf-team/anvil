@@ -30,7 +30,8 @@ From Anvil 1.29 it does that itself, once you say how: Anvil asks the first time
   ([spec](spec/versioned-install-v1.md) §9, design §15).
 - "Nothing is downloaded until you choose": the check reads one pinned file
   (`catalog/anvil.json`); the package is fetched only after **Update now** (ADR 0026, design §19).
-  Automatic works like Tell me until releases are signed, so the sentence holds for every mode.
+  The entry says it for Only tell me; Automatic works the same only until releases are signed, so
+  the entry needs a new sentence in the release that ships signed releases (U5).
 - "fails to start twice": the loader's rollback after two failed starts of a new version
   (ADR 0026, [spec](spec/versioned-install-v1.md) §3).
 - "Go back to…": the Manager's Installation card (design §15).

@@ -46,8 +46,9 @@ Download `AnvilManager.exe` from the
 `anvil-windows-x64.zip` into the game folder.
 
 From 1.29, Anvil updates itself when you allow it (the **updates** setting: Ask, Tell me, Off or
-Automatic); the check reads the pinned version from this repository and downloads nothing until
-you choose **Update now**. To move from 1.28 or older, run the newer Manager once
+Automatic). With **Tell me**, the check reads the pinned version from this repository and
+downloads nothing until you choose **Update now**; **Automatic** works the same until the Anvil
+team signs its releases. To move from 1.28 or older, run the newer Manager once
 ([Update Anvil](https://anvil.happydwarf.dev/docs/install/#update-anvil)).
 
 Releases are not code-signed, so Windows SmartScreen may ask once. Each release has
