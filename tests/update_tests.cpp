@@ -2151,6 +2151,23 @@ TEST_CASE("anvil-update: the test source serves a folder by file name", "[update
     r = fetch(std::string(kCatalog) + "anvil.json", 1 << 20, FetchKind::Small, [](std::string_view) { return false; });
     CHECK(r.cancelled);
 
+    // The pace waits before each 64 KB piece: four pieces wait at least 4 x 25 ms.
+    write(source / "raw.bin", std::string(3 * 64 * 1024 + 5, 'r'));
+    const auto started = std::chrono::steady_clock::now();
+    size_t pieces = 0;
+    r = anvil::update::folder_fetch(source, 25)(std::string(kCatalog) + "raw.bin", 1 << 20, FetchKind::Download,
+                                                [&](std::string_view) { return ++pieces > 0; });
+    CHECK((r.ok && pieces == 4));
+    CHECK(std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(100));
+    SetEnvironmentVariableW(L"ANVIL_UPDATE_TEST_PACE_MS", L"40");
+    CHECK(anvil::update::test_source_pace_ms() == 40);
+    SetEnvironmentVariableW(L"ANVIL_UPDATE_TEST_PACE_MS", L"5000");
+    CHECK(anvil::update::test_source_pace_ms() == 1000);
+    SetEnvironmentVariableW(L"ANVIL_UPDATE_TEST_PACE_MS", L"fast");
+    CHECK(anvil::update::test_source_pace_ms() == 0);
+    SetEnvironmentVariableW(L"ANVIL_UPDATE_TEST_PACE_MS", nullptr);
+    CHECK(anvil::update::test_source_pace_ms() == 0);
+
     UpdaterRig rig;
     anvil_update::Updater u(rig.config(temp, fetch));
     u.game_ready();

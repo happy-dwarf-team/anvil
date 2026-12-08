@@ -72,7 +72,9 @@ The core never shows a blocking dialog.
   - `ANVIL_UPDATE_TEST_SOURCE=<folder>` (for a test on a copy of the game): every request is answered from
     that folder by the URL's file name (`anvil.json` or `anvil.signed.json`, `anvil-windows-x64.zip`,
     `AnvilManager.exe`), never the network, and `anvil.log` warns that it is set. The Manager reads the same
-    variable (`update::folder_fetch`, `src/update/fetch.hpp`) and logs that it is set. With it, set
+    variable (`update::folder_fetch`, `src/update/fetch.hpp`) and logs that it is set.
+    `ANVIL_UPDATE_TEST_PACE_MS=<ms>` (at most 1000) waits that long before each 64 KB of a file from the folder,
+    so a test can watch the download's bar and Cancel; the plugin's warning names it. With it, set
     `ANVIL_MANAGER_SETTINGS=<file>` (design 15) so the Manager's choices go to a file of the test's own.
   - <a id="tried-anvil-update"></a>Tried in the game: see [`anvil-update`](test-journal.md#anvil-update) in the test journal.
 
