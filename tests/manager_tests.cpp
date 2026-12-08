@@ -2535,6 +2535,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "elevated step: the plan is made again from the folder as it is",
     "elevated step: a plugin zip only as the player confirmed it",
     "elevated step: an approval, a revocation, a kept version and a removal change nothing when refused",
+    "elevated step: a version switch goes back to the previous version or tries the rolled-back one again",
     "write gate: one reason per state, and the game looked for again at the click");
 TEST_CASE("zip: names that would leave the folder or alias another are refused", "[manager_tests]") { main_steps.step("zip: names that would leave the folder or alias another are refused"); }
 TEST_CASE("zip: backslashes are separators, UTF-8 names and contents read back", "[manager_tests]") { main_steps.step("zip: backslashes are separators, UTF-8 names and contents read back"); }
@@ -2592,5 +2593,6 @@ TEST_CASE("elevated step: one file below anvil/, while it holds what the Manager
 TEST_CASE("elevated step: the plan is made again from the folder as it is", "[manager_tests]") { main_steps.step("elevated step: the plan is made again from the folder as it is"); }
 TEST_CASE("elevated step: a plugin zip only as the player confirmed it", "[manager_tests]") { main_steps.step("elevated step: a plugin zip only as the player confirmed it"); }
 TEST_CASE("elevated step: an approval, a revocation, a kept version and a removal change nothing when refused", "[manager_tests]") { main_steps.step("elevated step: an approval, a revocation, a kept version and a removal change nothing when refused"); }
+TEST_CASE("elevated step: a version switch goes back to the previous version or tries the rolled-back one again", "[manager_tests]") { main_steps.step("elevated step: a version switch goes back to the previous version or tries the rolled-back one again"); }
 TEST_CASE("write gate: one reason per state, and the game looked for again at the click", "[manager_tests]") { main_steps.step("write gate: one reason per state, and the game looked for again at the click"); }
 
