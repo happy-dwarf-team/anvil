@@ -1909,11 +1909,13 @@ bool draw_notice(const Notice& notice, bool* closed, float& y, int index, float 
         draw_notice_body(notice, closed, footer, true);
         hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (left < 1.0f) {
-            // The time left, at the bottom edge, short of the window's rounded corners.
+            // The time left, at the bottom edge, short of the window's rounded corners: the
+            // inset is the corner's at the bar's lowest row (1 px over the edge, above the
+            // border), where the curve is furthest in; taken at the bar's top row, the bar's
+            // square ends poked past the corners (seen at 150 %, anvil#839's A6 check).
             const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
             const float bar = std::max(2.0f, std::round(anvil::ui::px(3)));
-            const float r = ImGui::GetStyle().WindowRounding;
-            const float inset = r - std::sqrt(std::max(0.0f, r * r - (r - bar) * (r - bar)));
+            const float inset = std::ceil(corner_inset(ImGui::GetStyle().WindowRounding, 1.0f));
             const float x0 = pos.x + inset, x1 = pos.x + size.x - inset, y1 = pos.y + size.y - 1.0f;
             ImDrawList* draw = ImGui::GetWindowDrawList();
             draw->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), false);
