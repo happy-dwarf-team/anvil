@@ -125,7 +125,8 @@ Choice choose_version(const std::optional<CurrentFile>& current, const std::vect
 std::vector<std::string> version_folders(const std::filesystem::path& anvil_dir);
 
 // The core, once a start reaches the main menu: clears `pending` of
-// current.toml when it names `version`. "" or the reason it could not.
+// current.toml when it names `version`. "" or the reason it could not:
+// kFolderBusyReason when another writer holds FolderLock.
 // The version current.toml names, when its folder is there: what the next
 // start loads (tools read it; the loader's own choice is choose_version).
 // nullopt in the layout before ADR 0026.
@@ -135,14 +136,44 @@ std::optional<std::string> installed_version(const std::filesystem::path& anvil_
 std::filesystem::path installed_standard_plugins(const std::filesystem::path& anvil_dir);
 
 // Retention (spec §6): removes the version folders of anvil/versions other
-// than current.toml's `current`, `previous` and `rolled_back_from`, and
-// `.staging` folders last written more than `staging_age` ago. It follows no
+// than current.toml's `current`, `previous` and `rolled_back_from` and the
+// names in `keep` (update-state.toml's `staged` and `loader_waiting`), and
+// `.staging` folders last written more than `staging_age` ago. It holds
+// FolderLock and removes nothing when another writer holds it. It follows no
 // junction, and it removes a folder's anvil_core.dll first, leaving the
 // folder whole when that fails (another game has it mapped). Returns one line per folder removed or left, for anvil.log. Without a
 // readable current.toml it removes nothing.
 std::vector<std::string> remove_old_versions(const std::filesystem::path& anvil_dir,
-                                             std::chrono::seconds staging_age = std::chrono::hours(24));
+                                             std::chrono::seconds staging_age = std::chrono::hours(24),
+                                             const std::vector<std::string>& keep = {});
 
 std::string mark_reached_menu(const std::filesystem::path& anvil_dir, std::string_view version);
+
+// One writer at a time per game folder: the Manager and the in-game updater
+// take this named mutex (Local\, keyed by the folder's full path in lower
+// case) around everything that writes anvil/versions, version.dll,
+// current.toml or update-state.toml; the loader's write of current.toml, the
+// mark of a version that reached the menu and the retention take it without
+// waiting and leave their write for a later start when it is held. The owning
+// thread may take it again.
+class FolderLock {
+public:
+    FolderLock(const std::filesystem::path& game_dir, unsigned long wait_ms);
+    ~FolderLock();
+    FolderLock(const FolderLock&) = delete;
+    FolderLock& operator=(const FolderLock&) = delete;
+    bool held() const { return held_; }
+
+private:
+    void* mutex_ = nullptr;
+    bool held_ = false;
+};
+
+// The game folder of `anvil_dir` (<game>/anvil), for FolderLock.
+std::filesystem::path game_dir_of(const std::filesystem::path& anvil_dir);
+
+// What remove_old_versions and mark_reached_menu answer when another writer
+// holds the folder.
+inline constexpr std::string_view kFolderBusyReason = "another Anvil update works on this game folder";
 
 }  // namespace anvil::versions

@@ -3,6 +3,8 @@
 // File helpers of anvil_update. The core's (src/core/files.hpp) are in
 // anvil_core, which the in-game updater (a standard plugin, like the overlay)
 // does not link; these are the few it needs.
+#include "core/versions.hpp"
+
 #include <windows.h>
 
 #include <cstdint>
@@ -36,22 +38,9 @@ std::optional<std::string> read_file(const std::filesystem::path& file, uint64_t
 // "<what> (error N)".
 std::string with_code(const std::string& what, DWORD code);
 
-// One updater at a time per game folder: the Manager and the in-game updater
-// take this named mutex (Local\, keyed by the folder's full path in lower
-// case) around everything that writes anvil/versions, version.dll,
-// current.toml or update-state.toml. The owning thread may take it again.
-class FolderLock {
-public:
-    FolderLock(const std::filesystem::path& game_dir, DWORD wait_ms);
-    ~FolderLock();
-    FolderLock(const FolderLock&) = delete;
-    FolderLock& operator=(const FolderLock&) = delete;
-    bool held() const { return held_; }
-
-private:
-    HANDLE mutex_ = nullptr;
-    bool held_ = false;
-};
+// One updater at a time per game folder (versions::FolderLock, which the
+// core's retention and the loader take too).
+using FolderLock = versions::FolderLock;
 
 // How long an updater waits for another one on the same folder.
 inline constexpr DWORD kFolderLockWaitMs = 30'000;

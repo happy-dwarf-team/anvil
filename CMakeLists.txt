@@ -412,14 +412,14 @@ endif()
 # in-game updater and the Manager link it; it needs no part of anvil_core.
 # The swap of staged catalog plugins on its own: the core links it at start
 # (spec §7) and gets no network code with it (ADR 0026 point 12).
-add_library(anvil_staged_plugins STATIC src/update/files.cpp src/update/staged_plugins.cpp)
+add_library(anvil_staged_plugins STATIC src/update/files.cpp src/update/staged_plugins.cpp src/update/state.cpp)
 target_include_directories(anvil_staged_plugins PUBLIC src)
 target_link_libraries(anvil_staged_plugins PUBLIC anvil_trusted anvil_versions)
 if(MSVC)
     target_compile_options(anvil_staged_plugins PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
 add_library(anvil_update STATIC src/update/fetch.cpp src/update/pin.cpp src/update/plugin_update.cpp src/update/update.cpp
-    src/update/outcome.cpp src/update/setting.cpp src/update/stage.cpp src/update/state.cpp)
+    src/update/outcome.cpp src/update/setting.cpp src/update/stage.cpp)
 target_include_directories(anvil_update PUBLIC src)
 target_link_libraries(anvil_update PUBLIC anvil_catalog anvil_staged_plugins anvil_net anvil_trusted anvil_versions anvil_zip)
 if(MSVC)
