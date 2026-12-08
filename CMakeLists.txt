@@ -392,11 +392,23 @@ add_dependencies(anvil_trusted anvil_built_in_list)
 if(MSVC)
     target_compile_options(anvil_trusted PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
+# anvil_catalog: the reader of the plugin catalog, catalog/plugins.json (ADR 0002,
+# ADR 0006): its entries, their status against a game folder and the updates it
+# offers. The Manager and anvil_update link it (ADR 0026 point 10); it needs no
+# part of anvil_core.
+add_library(anvil_catalog STATIC src/catalog/catalog.cpp)
+target_include_directories(anvil_catalog PUBLIC src)
+target_link_libraries(anvil_catalog PUBLIC anvil_trusted anvil_semver anvil_zip)
+target_compile_definitions(anvil_catalog PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(anvil_catalog PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
 # anvil_update: Anvil's own update (ADR 0026 point 12, docs/spec/versioned-install-v1.md):
 # the pin catalog/anvil.json and its envelope, the download with its size and
 # SHA-256, staging a package beside the running version, the loader's renames,
 # the switch of current.toml, update-state.toml, the swap of staged catalog
-# plugins, the `updates` setting, and the facade update.hpp over them. The
+# plugins and staging their updates (point 10), the `updates` setting, and the
+# facade update.hpp over them. The
 # in-game updater and the Manager link it; it needs no part of anvil_core.
 # The swap of staged catalog plugins on its own: the core links it at start
 # (spec §7) and gets no network code with it (ADR 0026 point 12).
@@ -406,10 +418,10 @@ target_link_libraries(anvil_staged_plugins PUBLIC anvil_trusted anvil_versions)
 if(MSVC)
     target_compile_options(anvil_staged_plugins PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
-add_library(anvil_update STATIC src/update/fetch.cpp src/update/pin.cpp src/update/update.cpp
+add_library(anvil_update STATIC src/update/fetch.cpp src/update/pin.cpp src/update/plugin_update.cpp src/update/update.cpp
     src/update/outcome.cpp src/update/setting.cpp src/update/stage.cpp src/update/state.cpp)
 target_include_directories(anvil_update PUBLIC src)
-target_link_libraries(anvil_update PUBLIC anvil_staged_plugins anvil_net anvil_trusted anvil_versions anvil_zip)
+target_link_libraries(anvil_update PUBLIC anvil_catalog anvil_staged_plugins anvil_net anvil_trusted anvil_versions anvil_zip)
 if(MSVC)
     target_compile_options(anvil_update PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()

@@ -25,8 +25,9 @@ std::string_view trim(std::string_view s) {
     return s;
 }
 
-// A top-level `key = "..."` of a plugin.toml; nullopt when there is none.
-std::optional<std::string> top_level_string(const fs::path& folder, std::string_view key) {
+}  // namespace
+
+std::optional<std::string> plugin_toml_string(const fs::path& folder, std::string_view key) {
     const std::optional<std::string> text = detail::read_file(folder / "plugin.toml", 1u << 20);
     if (!text) return std::nullopt;
     std::string_view rest = *text;
@@ -49,10 +50,12 @@ std::optional<std::string> top_level_string(const fs::path& folder, std::string_
     return std::nullopt;
 }
 
+namespace {
+
 // The plugin.toml's version when it is a valid version name (it names a
 // folder); "unknown" otherwise.
 std::string plugin_version(const fs::path& folder) {
-    const std::optional<std::string> version = top_level_string(folder, "version");
+    const std::optional<std::string> version = plugin_toml_string(folder, "version");
     return version && versions::valid_version_name(*version) ? *version : std::string("unknown");
 }
 
@@ -89,7 +92,7 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             continue;
         }
         // The inventory takes the id from plugin.toml: a folder must hold the plugin it is named after.
-        if (const std::optional<std::string> declared = top_level_string(from, "id"); declared != id) {
+        if (const std::optional<std::string> declared = plugin_toml_string(from, "id"); declared != id) {
             refuse("its plugin.toml says id " + (declared ? "\"" + *declared + "\"" : std::string("nothing")));
             continue;
         }

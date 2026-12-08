@@ -4,9 +4,9 @@
 # carries, plugin zips (checked with anvil check's own code, anvil_tool), the
 # release check, the problem report and the start-up benchmark (its series,
 # result, report, and the runner that starts the game) and the plugin
-# catalog. The release check is anvil_net's, shared with anvil-overlay, and
-# the zip reader anvil_zip's, shared with anvil_update. The
-# tests link it directly.
+# catalog. The catalog's reader is anvil_catalog's, the release check
+# anvil_net's, shared with anvil-overlay, and the zip reader anvil_zip's,
+# shared with anvil_update. The tests link it directly.
 
 add_library(anvil_manager_core STATIC
     src/benchmark_report.cpp
@@ -30,7 +30,7 @@ add_library(anvil_manager_core STATIC
 target_include_directories(anvil_manager_core PUBLIC src)
 # wbemuuid, ole32, oleaut32: the antivirus names from Security Center (WMI).
 # shell32, uuid: the Start menu shortcut.
-target_link_libraries(anvil_manager_core PUBLIC anvil_tool anvil_versions anvil_i18n anvil_net anvil_ui_model anvil_update anvil_zip PRIVATE advapi32 wbemuuid ole32 oleaut32 shell32 uuid)
+target_link_libraries(anvil_manager_core PUBLIC anvil_catalog anvil_tool anvil_versions anvil_i18n anvil_net anvil_ui_model anvil_update anvil_zip PRIVATE advapi32 wbemuuid ole32 oleaut32 shell32 uuid)
 if(MSVC)
     target_compile_options(anvil_manager_core PRIVATE /W4 /WX)
 endif()
