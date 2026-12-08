@@ -5,6 +5,7 @@
 // a worker thread of its own, so the game's threads never wait for the
 // network or the disk. The plugin (plugin.cpp) makes one for the process and
 // never destroys it; the tests drive one with a fake network.
+#include "core/trusted_list.hpp"
 #include "update/plugin_update.hpp"
 #include "update/update.hpp"
 #include "update/updater_service.h"
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -38,6 +40,10 @@ struct UpdaterConfig {
     // Before the first request: called once on the worker; false when the
     // network cannot be used (winhttp.dll cannot be loaded), with the reason.
     std::function<bool(std::string& why)> network_ready;
+    // The team's list a plugin offer is checked against (a withdrawn pin is neither
+    // offered nor staged); tests. Unset: this module's trusted::run_copies().freshest(),
+    // the list built into this build.
+    std::function<std::shared_ptr<const anvil::trusted::List>()> team_list;
     // The status changed: on the thread that changed it, outside the updater's lock.
     std::function<void()> changed;
     // A line for anvil.log, in English: `warning` or info.
@@ -80,6 +86,7 @@ private:
     // After the pin, in the same check: catalog/plugins.json and its updates.
     void check_plugins(const anvil::update::Options& o);
     void do_stage_plugin(const std::string& id);
+    std::shared_ptr<const anvil::trusted::List> team_list() const;
     bool network_usable();
     anvil::update::Options options(bool by_player) const;
     // Changes the status under the lock and tells the subscribers after it.

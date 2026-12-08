@@ -2715,4 +2715,57 @@ TEST_CASE("anvil-update: the same check reads the plugin catalog and stages an u
         CHECK(u.plugins(nullptr, 0) == 0);
         CHECK(rig.logged("update check: the catalog offers no plugin update"));
     }
+    SECTION("a pin the team's list withdrew is neither offered nor staged") {
+        namespace trusted = anvil::trusted;
+        const auto withdrawing = [&](std::string version, std::string zip_sha256) {
+            trusted::ListedVersion v;
+            v.version = std::move(version);
+            v.zip_sha256 = std::move(zip_sha256);
+            v.withdrawn = trusted::Withdrawal{"2026-12-08", trusted::WithdrawalKind::Other, "a test", false, {}};
+            trusted::ListedPlugin p;
+            p.game = std::string(trusted::kGame);
+            p.id = "map-tools";
+            p.versions.push_back(std::move(v));
+            auto list = std::make_shared<trusted::List>();
+            list->plugins.push_back(std::move(p));
+            return std::shared_ptr<const trusted::List>(std::move(list));
+        };
+        std::shared_ptr<const trusted::List> team = std::make_shared<trusted::List>();
+        anvil_update::UpdaterConfig config = rig.config(temp, net.fetch());
+        config.team_list = [&] { return team; };
+
+        SECTION("withdrawn by id and version before the check") {
+            team = withdrawing("1.1.0", "");
+            anvil_update::Updater u(std::move(config));
+            u.game_ready();
+            CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+            u.wait_idle();
+            CHECK(u.plugins(nullptr, 0) == 0);
+            CHECK(u.stage_plugin("map-tools") == ANVIL_ERROR_NOT_FOUND);
+            CHECK(rig.logged("update check: the team's list withdrew map-tools 1.1.0; it is not offered"));
+            CHECK(net.count(map_tools.zip.url) == 0);
+        }
+        SECTION("withdrawn by its zip under another version") {
+            team = withdrawing("0.9.0", map_tools.zip.sha256);
+            anvil_update::Updater u(std::move(config));
+            u.game_ready();
+            CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+            u.wait_idle();
+            CHECK(u.plugins(nullptr, 0) == 0);
+        }
+        SECTION("withdrawn after the offer, before the click") {
+            anvil_update::Updater u(std::move(config));
+            u.game_ready();
+            CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+            u.wait_idle();
+            REQUIRE(u.plugins(nullptr, 0) == 1);
+            team = withdrawing("1.1.0", "");
+            CHECK(u.stage_plugin("map-tools") == ANVIL_OK);
+            u.wait_idle();
+            CHECK(u.plugins(nullptr, 0) == 0);
+            CHECK_FALSE(on_disk(staged));
+            CHECK(net.count(map_tools.zip.url) == 0);
+            CHECK(rig.logged("update: the team's list withdrew map-tools 1.1.0; it is not staged"));
+        }
+    }
 }

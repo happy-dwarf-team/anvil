@@ -494,6 +494,13 @@ void Updater::do_update() {
     });
 }
 
+std::shared_ptr<const anvil::trusted::List> Updater::team_list() const {
+    if (config_.team_list) {
+        if (std::shared_ptr<const anvil::trusted::List> list = config_.team_list()) return list;
+    }
+    return anvil::trusted::run_copies().freshest();
+}
+
 void Updater::check_plugins(const anvil::update::Options& o) {
     const fs::path anvil_dir = config_.game_dir / "anvil";
     const int64_t seen = anvil::trusted::read_catalog_seen(anvil_dir).of(anvil::trusted::CatalogFile::Plugins);
@@ -514,7 +521,14 @@ void Updater::check_plugins(const anvil::update::Options& o) {
         const std::vector<anvil::update::PluginUpdate> updates =
             anvil::update::plugin_updates(*got.catalog, anvil_dir, config_.build, anvil_version);
         std::string names;
+        const std::shared_ptr<const anvil::trusted::List> list = team_list();
         for (const anvil::update::PluginUpdate& u : updates) {
+            // A pin the team's list withdrew is not offered, as the Manager's Catalog refuses it.
+            if (anvil::trusted::withdrawn_release(*list, u.plugin->id, u.plugin->version, u.plugin->zip.sha256)) {
+                log(true, "update check: the team's list withdrew " + u.plugin->id + " " + u.plugin->version +
+                              "; it is not offered");
+                continue;
+            }
             PluginOffer offer;
             offer.plugin = *u.plugin;
             offer.installed = u.installed;
@@ -539,6 +553,16 @@ void Updater::do_stage_plugin(const std::string& id) {
         if (offer == plugins_.end()) return;
         plugin = offer->plugin;
         o = options(true);
+    }
+    // Checked again at the click: the list may have changed since the offer.
+    if (anvil::trusted::withdrawn_release(*team_list(), plugin.id, plugin.version, plugin.zip.sha256)) {
+        log(true, "update: the team's list withdrew " + id + " " + plugin.version + "; it is not staged");
+        change([&] {
+            plugins_.erase(std::remove_if(plugins_.begin(), plugins_.end(),
+                                          [&](const PluginOffer& p) { return p.plugin.id == id; }),
+                           plugins_.end());
+        });
+        return;
     }
     const auto finish = [&](const anvil::update::Outcome& outcome) {
         change([&] {
