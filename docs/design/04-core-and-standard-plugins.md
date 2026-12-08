@@ -66,7 +66,7 @@ The core never shows a blocking dialog.
     `update_now`, `cancel`, `notes(language)` and `retry_rolled_back`, and publishes `anvil-update.changed`
     whenever the status moves. Like `anvil.control` it is not in the SDK: the overlay and the updater ship in one
     version folder. Nothing is sent until `check` comes with `notify` or `auto`; the check waits for
-    `anvil-game.ready` and runs once per start unless the player asks; a benchmark start never checks.
+    `anvil-game.ready` and runs once per start unless the player asks or a setting changes the mode (which checks again as a check the player did not start, so a declined or rolled-back version stays unoffered); a benchmark start never checks.
     `winhttp.dll` is delay-loaded and loaded from System32 before the first request, only when a check
     runs. Until step U5 `auto` checks as `notify` does and stages nothing by itself.
   - `ANVIL_UPDATE_TEST_SOURCE=<folder>` (for a test on a copy of the game): every request is answered from

@@ -42,7 +42,7 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
     - **the rollback**: a warning that Anvil went back, with "Try 1.29.0 again" and the crash report. "Try again"
       asks once more, then calls `retry_rolled_back` and says the version starts at the next start and when Anvil
       would go back again. `anvil/data/anvil-overlay/rollback-seen.txt` keeps the version it was told for, so it is
-      told once.
+      told once; "Try again" removes it, so a second rollback of the same version is told too.
 
     Safe mode (§10) loads only `anvil-game` and `anvil-overlay`. The loader's rollback follows two failed starts,
     which are also what makes safe mode, so the start that goes back is usually a safe-mode one: its notice is safe

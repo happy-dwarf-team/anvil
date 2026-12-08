@@ -108,7 +108,10 @@ AnvilResult Updater::check(uint32_t mode, bool by_player) {
             // A check under way answers this one too; an update or a retry is not a check.
             return job_ == Job::Check || phase_ == ANVIL_UPDATE_CHECKING ? ANVIL_OK : ANVIL_ERROR_WRONG_PHASE;
         }
-        if (!by_player && checked_) return ANVIL_OK;  // once per start
+        // Once per start, unless the player asks ("Check now") or the mode changes: a setting
+        // changed in this start checks again, with the gates of a check the player did not start
+        // (a declined or rolled-back version stays unoffered, spec §8).
+        if (!by_player && checked_ && mode == mode_) return ANVIL_OK;
         checked_ = true;
         mode_ = mode;
         by_player_ = by_player;
