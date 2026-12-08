@@ -105,8 +105,17 @@ AnvilResult Updater::check(uint32_t mode, bool by_player) {
     {
         std::unique_lock lock(mutex_);
         if (busy_) {
-            // A check under way answers this one too; an update or a retry is not a check.
-            return job_ == Job::Check || phase_ == ANVIL_UPDATE_CHECKING ? ANVIL_OK : ANVIL_ERROR_WRONG_PHASE;
+            // An update or a retry is not a check.
+            if (job_ != Job::Check && phase_ != ANVIL_UPDATE_CHECKING) return ANVIL_ERROR_WRONG_PHASE;
+            // A check under way answers this one too, unless the mode changed: then the new mode
+            // counts once that check ends (off drops its result, another mode checks again), so
+            // turning updates off mid-check does not leave the old mode's offer.
+            if (mode != mode_) {
+                mode_ = mode;
+                by_player_ = false;
+                recheck_ = true;
+            }
+            return ANVIL_OK;
         }
         // Once per start, unless the player asks ("Check now") or the mode changes: a setting
         // changed in this start checks again, with the gates of a check the player did not start
@@ -253,10 +262,25 @@ void Updater::run_worker() {
             }
         } catch (...) {
         }
+        std::string line;
+        bool told = false;
         {
             std::lock_guard lock(mutex_);
+            if (recheck_ && job == Job::Check && job_ == Job::None && !stop_) {
+                recheck_ = false;
+                if (mode_ == ANVIL_UPDATE_MODE_OFF || config_.benchmark) {
+                    phase_ = ANVIL_UPDATE_OFF;
+                    ++generation_;
+                    line = "update check: updates were turned off during the check; its result is dropped";
+                } else {
+                    start_locked(Job::Check);
+                }
+                told = true;
+            }
             busy_ = job_ != Job::None;
         }
+        if (!line.empty()) log(false, line);
+        if (told && config_.changed) config_.changed();
         idle_.notify_all();
     }
 }

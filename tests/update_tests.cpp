@@ -2303,6 +2303,61 @@ TEST_CASE("anvil-update: a setting changed in the start checks again, not as the
     }
 }
 
+TEST_CASE("anvil-update: a mode chosen while a check runs counts when it ends", "[update][updater]") {
+    // anvil#869: the player picks another mode while the start's check reads the pin.
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    FakeNet net;
+    const std::string package = make_package({});
+    const std::string pin_url = std::string(kCatalog) + "anvil.json";
+    net.bodies[pin_url] = pin_json("1.29.0", package);
+    std::atomic<bool> entered{false}, release{false};
+    Fetch inner = net.fetch();
+    Fetch slow = [&](const std::string& url, uint64_t limit, FetchKind kind, const Sink& sink) {
+        if (!entered.exchange(true)) {
+            while (!release) Sleep(1);
+        }
+        return inner(url, limit, kind, sink);
+    };
+    UpdaterRig rig;
+    anvil_update::Updater u(rig.config(temp, slow));
+    rig.updater = &u;
+    u.game_ready();
+    CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+    while (!entered) Sleep(1);
+
+    SECTION("off drops the running check's result") {
+        CHECK(u.check(ANVIL_UPDATE_MODE_OFF, 0) == ANVIL_OK);
+        CHECK(status_of(u).mode == ANVIL_UPDATE_MODE_OFF);
+        release = true;
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_OFF);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_OFF);
+        CHECK(rig.logged("updates were turned off during the check"));
+        CHECK(net.count(pin_url) == 1);
+    }
+    SECTION("another mode checks again once the running check ends") {
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        release = true;
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_NEWER);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_AUTO);
+        CHECK(s.by_player == 0);
+        CHECK(net.count(pin_url) == 2);
+    }
+    SECTION("the same mode again is answered by the running check") {
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        release = true;
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK(net.count(pin_url) == 1);
+    }
+}
+
 TEST_CASE("anvil-update: Try again when the version folder is gone", "[update][updater]") {
     Temp temp;
     FakeNet net;
