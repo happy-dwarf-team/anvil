@@ -4,7 +4,9 @@
 // staged in anvil/plugins/.staged/<id>/ and swapped in by the core at the
 // next start, before its plugin inventory.
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace anvil::update {
@@ -15,6 +17,11 @@ inline constexpr const char* kStagedFolder = ".staged";
 std::filesystem::path staged_plugins_dir(const std::filesystem::path& anvil_dir);
 // anvil/data/anvil/replaced: where a replaced plugin folder goes.
 std::filesystem::path replaced_plugins_dir(const std::filesystem::path& anvil_dir);
+
+// A top-level `key = "..."` (a basic or literal string) of `folder`/plugin.toml,
+// read line by line up to its first table; nullopt when there is none or the
+// file cannot be read. Enough for `id` and `version`, without a TOML library.
+std::optional<std::string> plugin_toml_string(const std::filesystem::path& folder, std::string_view key);
 
 // A plugin whose installed folder was moved aside and could not be put back:
 // it is missing for this start.

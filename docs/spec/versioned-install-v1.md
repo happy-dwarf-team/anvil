@@ -199,6 +199,21 @@ start, before the inventory, the core:
 
 A move that fails leaves both folders as they were and logs why. `.staged` is never part of the inventory.
 
+**Staging an update** (`stage_plugin_update` in `src/update/plugin_update.hpp`) takes the catalog entry of an
+installed plugin and:
+1. downloads its pinned zip to `anvil/data/anvil/update/<id>-<version>.zip`, which must end with the pin's size and
+   SHA-256 (as `download` does for the package, §6);
+2. opens it with the zip checks and takes the folder of its shallowest `plugin.toml`, as the Manager's install does
+   (a zip with none, or with two at the same depth, is refused);
+3. unpacks that folder to `anvil/data/anvil/update/<id>.staging/`, outside `anvil/plugins`, and refuses it unless
+   its `plugin.toml` names the pinned id and version;
+4. removes an update staged before for that id and moves the folder to `anvil/plugins/.staged/<id>`; the zip goes.
+
+An id with no folder in `anvil/plugins` is not staged: an update never installs a plugin. The catalog's updates for a
+game folder (`plugin_updates`) are the Manager's (ADR 0006): a plugin of `anvil/plugins` at an older version than the
+pin, which the game's build and the installed Anvil can run; one whose pinned version waits in `.staged` is marked as
+staged.
+
 - **Only an installed plugin is updated.** A staged folder whose `plugin.toml` `id` is not its folder's name is left
   as it is. A staged update for an id with no `anvil/plugins/<id>` (the player removed the plugin after the update was
   staged) is removed: an update never installs a plugin.

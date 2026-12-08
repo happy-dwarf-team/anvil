@@ -12,6 +12,7 @@
 #include "harness.hpp"
 #include "update/fetch.hpp"
 #include "update/pin.hpp"
+#include "update/plugin_update.hpp"
 #include "update/setting.hpp"
 #include "update/stage.hpp"
 #include "update/staged_plugins.hpp"
@@ -1298,6 +1299,152 @@ TEST_CASE("update: a staged plugin whose installed copy a start lost comes in at
 }
 
 // ---- the facade (update.hpp) -----------------------------------------------
+
+// ---- catalog plugins staged while the game runs (ADR 0026 point 10) --------
+
+catalog::CatalogPlugin catalog_plugin(const std::string& id, const std::string& version, const std::string& zip_bytes) {
+    catalog::CatalogPlugin plugin;
+    plugin.id = id;
+    plugin.name = id;
+    plugin.version = version;
+    plugin.page = "https://anvil.happydwarf.dev/plugins/" + id + "/";
+    plugin.zip.url = "https://github.com/happy-dwarf-team/" + id + "/releases/download/v" + version + "/" + id + "-" +
+                     version + ".zip";
+    plugin.zip.size = zip_bytes.size();
+    plugin.zip.sha256 = hex(sha256(zip_bytes));
+    return plugin;
+}
+
+std::string plugin_zip(const std::string& id, const std::string& version, const std::string& root = "") {
+    const auto bytes = zip::make_zip({{root + "plugin.toml", "id = \"" + id + "\"\nversion = \"" + version + "\"\n"},
+                                      {root + id + ".dll", "new " + version},
+                                      {root + "translations/de.toml", "x = \"y\"\n"},
+                                      {"SHA256SUMS.txt", "not installed"}});
+    return std::string(bytes.begin(), bytes.end());
+}
+
+TEST_CASE("update: the catalog's updates for anvil/plugins", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.0\"\n");
+    write(plugins / "sieges" / "plugin.toml", "id = \"sieges\"\nversion = \"2.0.0\"\n");
+    write(plugins / "renamed" / "plugin.toml", "id = \"other\"\nversion = \"0.1.0\"\n");
+    write(plugins / ".staged" / "fresh" / "plugin.toml", "id = \"fresh\"\nversion = \"0.1.0\"\n");
+    CHECK(installed_plugins(temp.anvil()) ==
+          std::vector<std::pair<std::string, std::string>>{{"map-tools", "1.0.0"}, {"sieges", "2.0.0"}});
+
+    catalog::Catalog catalog;
+    catalog.plugins = {catalog_plugin("map-tools", "1.1.0", "zip"), catalog_plugin("sieges", "2.0.0", "zip"),
+                       catalog_plugin("fresh", "0.2.0", "zip"), catalog_plugin("other", "0.2.0", "zip")};
+    catalog.plugins.push_back(catalog_plugin("gated", "9.0.0", "zip"));
+    catalog.plugins.back().anvil = ">=2.0.0";
+    write(plugins / "gated" / "plugin.toml", "id = \"gated\"\nversion = \"1.0.0\"\n");
+    // An update: installed in anvil/plugins at an older version than the pin, which this Anvil can run.
+    auto updates = plugin_updates(catalog, temp.anvil(), "", "1.29.0");
+    REQUIRE(updates.size() == 1);
+    CHECK((updates[0].plugin->id == "map-tools" && updates[0].installed == "1.0.0" && !updates[0].staged));
+    // Once the pinned version waits in .staged, it is the update that comes in at the next start.
+    write(plugins / ".staged" / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.1.0\"\n");
+    updates = plugin_updates(catalog, temp.anvil(), "", "1.29.0");
+    REQUIRE(updates.size() == 1);
+    CHECK(updates[0].staged);
+    write(plugins / ".staged" / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.5\"\n");
+    CHECK_FALSE(plugin_updates(catalog, temp.anvil(), "", "1.29.0")[0].staged);
+}
+
+TEST_CASE("update: a catalog plugin's update is staged for the next start", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.0\"\n");
+    write(plugins / "map-tools" / "map-tools.dll", "old");
+    const std::string bytes = plugin_zip("map-tools", "1.1.0", "map-tools/");
+    const catalog::CatalogPlugin plugin = catalog_plugin("map-tools", "1.1.0", bytes);
+    FakeNet net;
+    net.bodies[plugin.zip.url] = bytes;
+    uint64_t last = 0;
+    const PluginStageResult r =
+        stage_plugin_update(temp.dir, plugin, net.fetch(), [&](uint64_t received, uint64_t) { last = received; });
+    REQUIRE(r.ok());
+    CHECK(last == bytes.size());
+    CHECK(r.folder == staged / "map-tools");
+    CHECK(read(staged / "map-tools" / "map-tools.dll") == "new 1.1.0");
+    CHECK(on_disk(staged / "map-tools" / "translations" / "de.toml"));
+    CHECK_FALSE(on_disk(staged / "map-tools" / "SHA256SUMS.txt"));
+    CHECK_FALSE(on_disk(staged / "map-tools" / "map-tools"));
+    // The running game keeps its copy; the download and the unpacked folder are gone.
+    CHECK(read(plugins / "map-tools" / "map-tools.dll") == "old");
+    CHECK(fs::is_empty(update_dir(temp.anvil())));
+    CHECK(r.log.back() == "plugin map-tools 1.1.0 is staged in " + (staged / "map-tools").string() +
+                              " (52 bytes); it replaces 1.0.0 at the next start");
+
+    // The next start swaps it in.
+    const SwapResult swap = swap_staged_plugins(temp.anvil());
+    CHECK(swap.swapped == std::vector<std::string>{"map-tools"});
+    CHECK(read(plugins / "map-tools" / "map-tools.dll") == "new 1.1.0");
+
+    // A zip with the plugin at its root, over an update staged before.
+    write(staged / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.9\"\n");
+    write(staged / "map-tools" / "stale.dll", "left from before");
+    const std::string flat = plugin_zip("map-tools", "1.2.0");
+    const catalog::CatalogPlugin next = catalog_plugin("map-tools", "1.2.0", flat);
+    net.bodies[next.zip.url] = flat;
+    REQUIRE(stage_plugin_update(temp.dir, next, net.fetch()).ok());
+    CHECK(read(staged / "map-tools" / "map-tools.dll") == "new 1.2.0");
+    CHECK_FALSE(on_disk(staged / "map-tools" / "stale.dll"));
+}
+
+TEST_CASE("update: each catalog plugin update that is not staged", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.0\"\n");
+    FakeNet net;
+
+    // Not installed: an update never installs a plugin, and nothing is fetched.
+    const std::string sieges = plugin_zip("sieges", "2.0.0");
+    const PluginStageResult missing = stage_plugin_update(temp.dir, catalog_plugin("sieges", "2.0.0", sieges), net.fetch());
+    CHECK(missing.error == Error::FileError);
+    CHECK(missing.message.ends_with("an update never installs a plugin"));
+    CHECK(net.asked.empty());
+
+    // Another SHA-256 than the pin's.
+    const std::string bytes = plugin_zip("map-tools", "1.1.0");
+    catalog::CatalogPlugin plugin = catalog_plugin("map-tools", "1.1.0", bytes);
+    std::string changed = bytes;
+    changed[changed.size() / 2] ^= 0x55;
+    net.bodies[plugin.zip.url] = changed;
+    CHECK(stage_plugin_update(temp.dir, plugin, net.fetch()).error == Error::HashMismatch);
+
+    // plugin.toml names another version than the pin.
+    const std::string other = plugin_zip("map-tools", "1.0.5");
+    plugin = catalog_plugin("map-tools", "1.1.0", other);
+    net.bodies[plugin.zip.url] = other;
+    PluginStageResult r = stage_plugin_update(temp.dir, plugin, net.fetch());
+    CHECK(r.error == Error::ManifestMismatch);
+    CHECK(r.message == "plugin map-tools: the zip holds version 1.0.5, the catalog says 1.1.0");
+
+    // No plugin.toml, and two plugins side by side.
+    const auto none = zip::make_zip({{"map-tools.dll", "x"}});
+    plugin = catalog_plugin("map-tools", "1.1.0", std::string(none.begin(), none.end()));
+    net.bodies[plugin.zip.url] = std::string(none.begin(), none.end());
+    CHECK(stage_plugin_update(temp.dir, plugin, net.fetch()).error == Error::ZipRefused);
+    const auto two = zip::make_zip({{"a/plugin.toml", "id = \"map-tools\"\nversion = \"1.1.0\"\n"},
+                                    {"b/plugin.toml", "id = \"map-tools\"\nversion = \"1.1.0\"\n"}});
+    plugin = catalog_plugin("map-tools", "1.1.0", std::string(two.begin(), two.end()));
+    net.bodies[plugin.zip.url] = std::string(two.begin(), two.end());
+    r = stage_plugin_update(temp.dir, plugin, net.fetch());
+    CHECK((r.error == Error::ZipRefused && r.message == "plugin map-tools: the zip holds more than one plugin"));
+
+    // A cancel before the download ends.
+    plugin = catalog_plugin("map-tools", "1.1.0", bytes);
+    net.bodies[plugin.zip.url] = bytes;
+    CHECK(stage_plugin_update(temp.dir, plugin, net.fetch(), {}, [] { return true; }).error == Error::Cancelled);
+
+    // None of them left anything for the next start, or a download behind.
+    CHECK_FALSE(on_disk(staged));
+    CHECK(fs::is_empty(update_dir(temp.anvil())));
+}
 
 TEST_CASE("update: check reads the pin and records what it saw", "[update][facade]") {
     Temp temp;
