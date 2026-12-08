@@ -148,8 +148,14 @@ void start_anvil(const fs::path& game_dir) {
     versions::Choice choice = versions::choose_version(file, versions::version_folders(anvil_dir),
         [&](const std::string& v) { return versions::check_at_start(versions::version_dir(anvil_dir, v), v); });
     if (choice.write) {
+        // Without waiting: an updater that holds the folder writes current.toml itself; this start
+        // then goes uncounted, and the next one decides again.
+        const versions::FolderLock lock(game_dir, 0);
         std::string error;
-        if (!versions::write_current(current, choice.updated, error)) {
+        if (!lock.held()) {
+            choice.log.push_back("anvil/versions/current.toml is not written: " +
+                                 std::string(versions::kFolderBusyReason));
+        } else if (!versions::write_current(current, choice.updated, error)) {
             choice.log.push_back("cannot write anvil/versions/current.toml: " + error);
         }
     }

@@ -184,8 +184,15 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
   7. Write `anvil/anvil.toml` only when it is missing.
 - **Retention.** At each start the core removes version folders other than `current`, `previous` and
   `rolled_back_from` (kept until a newer version is installed, ADR 0026 point 7), along with `.staging` folders older
-  than a day. It follows no junction. It deletes a folder's `anvil_core.dll` first and keeps the folder whole when
-  that fails: a game that runs the version has the core mapped.
+  than a day. It also keeps the versions `update-state.toml` names as `staged` or `loader_waiting` (§8): a version
+  whose `version.dll.next` still waits for its place is not current yet. It follows no junction. It deletes a
+  folder's `anvil_core.dll` first and keeps the folder whole when that fails: a game that runs the version has the
+  core mapped.
+- **One writer at a time.** The Manager and the in-game updater hold the game folder's named mutex
+  (`Local\anvil-update-<hash of the folder's path>`) while they write `anvil/versions`, `version.dll`,
+  `current.toml` or `update-state.toml`. The loader's write of `current.toml`, the core's mark of a version that
+  reached the menu and the retention take it without waiting. When another writer holds it, they write nothing and
+  log why: that start goes uncounted, the version stays pending or the old folders stay, and a later start does it.
 - **The loader's own files.** `version.dll.next` and `version.dll.retired` at the root of a version folder belong to
   the updater (step 5): the full check (§2) and the Manager's repair do not count them as extra files.
 

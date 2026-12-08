@@ -6,9 +6,11 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -268,6 +270,54 @@ TEST_CASE("versions: retention keeps current and previous, old staging folders g
     CHECK(fs::exists(version_dir(anvil, "1.29.0")));
     CHECK(fs::exists(version_dir(anvil, "1.28.0")));
     CHECK(fs::exists(versions_dir(anvil) / "notes" / "keep.txt"));
+}
+
+TEST_CASE("versions: retention keeps a staged version and waits for another writer", "[versions]") {
+    Temp t;
+    const fs::path anvil = t.dir / "anvil";
+    for (const char* v : {"1.30.0", "1.29.0", "1.28.0", "1.27.0"}) make_version(anvil, v);
+    std::string error;
+    REQUIRE(write_current(current_file(anvil), CurrentFile{"1.29.0", "1.28.0", true, 1, ""}, error));
+    CHECK(game_dir_of(anvil) == t.dir.lexically_normal());
+    CHECK(game_dir_of(t.dir / "anvil" / "") == t.dir.lexically_normal());
+
+    {
+        // Another writer holds the folder: on a thread of its own, since the owning thread may take it again.
+        std::atomic<bool> held{false}, done{false};
+        std::thread writer([&] {
+            const FolderLock lock(t.dir, 0);
+            held = lock.held();
+            while (!done) Sleep(1);
+        });
+        while (!held) Sleep(1);
+        CHECK(mark_reached_menu(anvil, "1.29.0") == kFolderBusyReason);
+        CHECK(read_current(current_file(anvil))->pending);
+        const auto log = remove_old_versions(anvil, std::chrono::seconds(0));
+        REQUIRE(log.size() == 1);
+        CHECK(log[0] == "anvil/versions: old versions stay until a later start (another Anvil update works on this "
+                        "game folder)");
+        CHECK(fs::exists(version_dir(anvil, "1.27.0")));
+        // The same thread takes it again.
+        const FolderLock again(t.dir, 0);
+        done = true;
+        writer.join();
+    }
+    {
+        const FolderLock mine(t.dir, 0);
+        CHECK(mine.held());
+        const FolderLock nested(t.dir / "anvil" / "..", 0);  // the owning thread, another spelling of the folder
+        CHECK(nested.held());
+    }
+
+    CHECK(mark_reached_menu(anvil, "1.29.0").empty());
+    // update-state.toml's staged or loader_waiting: the version folder stays with its loader.
+    write(version_dir(anvil, "1.30.0") / "version.dll.next", "loader 1.30.0");
+    const auto log = remove_old_versions(anvil, std::chrono::seconds(0), {"", "1.30.0"});
+    REQUIRE(log.size() == 1);
+    CHECK(log[0] == "anvil/versions/1.27.0 removed (neither current nor previous)");
+    CHECK(fs::exists(version_dir(anvil, "1.30.0") / "version.dll.next"));
+    CHECK(fs::exists(version_dir(anvil, "1.29.0")));
+    CHECK(fs::exists(version_dir(anvil, "1.28.0")));
 }
 
 TEST_CASE("versions: the rolled-back version stays; a BOM parses; the fallback keeps a previous", "[versions]") {

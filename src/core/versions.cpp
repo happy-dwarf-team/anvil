@@ -674,8 +674,43 @@ bool remove_tree_here(const fs::path& folder) {
 
 }  // namespace
 
-std::vector<std::string> remove_old_versions(const fs::path& anvil_dir, std::chrono::seconds staging_age) {
+FolderLock::FolderLock(const fs::path& game_dir, unsigned long wait_ms) {
+    std::error_code ec;
+    std::wstring key = fs::absolute(game_dir, ec).lexically_normal().wstring();
+    while (!key.empty() && (key.back() == L'\\' || key.back() == L'/')) key.pop_back();
+    CharLowerBuffW(key.data(), static_cast<DWORD>(key.size()));
+    uint64_t hash = 14695981039346656037ull;  // FNV-1a: a mutex name holds no backslash
+    for (const wchar_t c : key) {
+        hash ^= static_cast<uint16_t>(c);
+        hash *= 1099511628211ull;
+    }
+    wchar_t name[64];
+    swprintf_s(name, L"Local\\anvil-update-%016llx", static_cast<unsigned long long>(hash));
+    mutex_ = CreateMutexW(nullptr, FALSE, name);
+    if (mutex_ == nullptr) return;
+    const DWORD wait = WaitForSingleObject(mutex_, wait_ms);
+    held_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;  // abandoned: its owner ended, the state is on disk
+}
+
+FolderLock::~FolderLock() {
+    if (held_) ReleaseMutex(mutex_);
+    if (mutex_ != nullptr) CloseHandle(mutex_);
+}
+
+fs::path game_dir_of(const fs::path& anvil_dir) {
+    fs::path folder = anvil_dir.lexically_normal();
+    if (!folder.has_filename()) folder = folder.parent_path();  // "<game>\anvil\"
+    return folder.parent_path();
+}
+
+std::vector<std::string> remove_old_versions(const fs::path& anvil_dir, std::chrono::seconds staging_age,
+                                             const std::vector<std::string>& keep) {
     std::vector<std::string> log;
+    const FolderLock lock(game_dir_of(anvil_dir), 0);
+    if (!lock.held()) {
+        log.push_back("anvil/versions: old versions stay until a later start (" + std::string(kFolderBusyReason) + ")");
+        return log;
+    }
     const auto cur = read_current(current_file(anvil_dir));
     if (!cur) return log;
     std::error_code ec;
@@ -692,6 +727,8 @@ std::vector<std::string> remove_old_versions(const fs::path& anvil_dir, std::chr
         } else if (!valid_version_name(name) || name == cur->current || name == cur->previous ||
                    name == cur->rolled_back_from) {
             continue;  // the rolled-back version stays until a newer one is installed (ADR 0026 point 7)
+        } else if (std::find(keep.begin(), keep.end(), name) != keep.end()) {
+            continue;  // staged, or its loader waits (update-state.toml): the next start may need it
         }
         // The core goes first: a game that runs this version has it mapped, and Windows refuses
         // to delete a mapped image (opening it for delete does not tell). Then the folder stays whole.
@@ -714,6 +751,8 @@ std::vector<std::string> remove_old_versions(const fs::path& anvil_dir, std::chr
 }
 
 std::string mark_reached_menu(const fs::path& anvil_dir, std::string_view version) {
+    const FolderLock lock(game_dir_of(anvil_dir), 0);
+    if (!lock.held()) return std::string(kFolderBusyReason);
     const fs::path file = current_file(anvil_dir);
     std::optional<CurrentFile> cur = read_current(file);
     if (!cur || cur->current != version || (!cur->pending && cur->pending_starts == 0)) return {};
