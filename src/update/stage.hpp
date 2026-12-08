@@ -48,7 +48,8 @@ struct StageOptions {
     // Loader and Switch run to the end. May be empty.
     std::function<bool()> cancelled;
     // Tests: called with the source just before the renames that retry on a
-    // transient lock (<v>.staging to <v>, version.dll.next to version.dll).
+    // transient lock (<v>.staging to <v>; version.dll.next, before the
+    // installed loader moves aside to make room for it).
     std::function<void(const std::filesystem::path& from)> before_move;
 };
 
