@@ -196,6 +196,11 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
                               "The next start loads every plugin again.",
                               {std::to_string(facts.unfinished_starts)}));
         if (crash_before) n.lines.push_back(crash_sentence(*facts.crash));
+        if (!facts.kept_version.empty()) {
+            n.lines.push_back(trf("If this began after an Anvil update, Anvil Manager can go back to {0}: Overview, "
+                                  "Installation, \"Go back to {0}\".",
+                                  {facts.kept_version}));
+        }
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Open the panel")});
         notices.push_back(std::move(n));
     } else if (!left_out.empty()) {

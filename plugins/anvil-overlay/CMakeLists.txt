@@ -55,7 +55,7 @@ endif()
 # anvil_net: the opt-in release check it shares with the Manager. Its DLLs are
 # delay-loaded, so the static imports stay KERNEL32 and USER32; winhttp.dll is
 # loaded from System32 before the first call (src/ui.cpp).
-target_link_libraries(anvil_overlay PRIVATE anvil_overlay_imgui anvil_i18n anvil_net anvil_ui_model delayimp)
+target_link_libraries(anvil_overlay PRIVATE anvil_overlay_imgui anvil_i18n anvil_net anvil_ui_model anvil_versions delayimp)
 target_link_options(anvil_overlay PRIVATE /DELAYLOAD:winhttp.dll /DELAYLOAD:shell32.dll /DELAYLOAD:ole32.dll)
 target_sources(anvil_overlay PRIVATE ${ANVIL_CJK_FONTS_RC})
 target_compile_definitions(anvil_overlay PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
