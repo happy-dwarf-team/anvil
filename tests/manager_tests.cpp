@@ -600,6 +600,30 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(inspect_installation(*package, game).intact());
     });
 
+    co_yield "install: a switch over a pending version keeps the version before it as previous";
+    anvil_test::guarded([&] {
+        const auto package = make_package(version_dll);
+        if (!package) return;
+        const TempDir temp("install-over-pending");
+        const fs::path game = make_game(temp.dir / "game");
+        CHECK(apply_plan(*package, plan_install(*package, inspect_installation(*package, game), game, {}, false), game, {}).ok);
+        // An update staged 0.9.1 over 0.9.0 and the game has not started it yet; 0.9.2 failed before.
+        const fs::path anvil = game / "anvil";
+        fs::create_directories(versions::version_dir(anvil, "0.9.0"));
+        fs::create_directories(versions::version_dir(anvil, "0.9.1"));
+        std::string error;
+        CHECK(versions::write_current(versions::current_file(anvil),
+                                      versions::CurrentFile{"0.9.1", "0.9.0", true, 0, "99.0.0"}, error));
+        const Plan plan = plan_install(*package, inspect_installation(*package, game), game, {}, false);
+        CHECK(has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
+        CHECK(apply_plan(*package, plan, game, {}).ok);
+        const auto current = versions::read_current(versions::current_file(anvil));
+        // 0.9.1 never reached the menu: a rollback goes back to 0.9.0, which retention then keeps.
+        CHECK((current && current->current == ANVIL_VERSION && current->pending && current->previous == "0.9.0"));
+        // The version Anvil went back from is newer than this one: it stays recorded.
+        CHECK((current && current->rolled_back_from == "99.0.0"));
+    });
+
     co_yield "repair: a package file on disk in another case is the package's, not an extra one";
     anvil_test::guarded([&] {
         const auto package = make_package(version_dll);

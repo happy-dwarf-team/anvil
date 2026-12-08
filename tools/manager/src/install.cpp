@@ -643,10 +643,22 @@ ApplyResult apply_plan(const Package& package, const Plan& plan, const fs::path&
             const fs::path file = versions::current_file(anvil_dir);
             const auto before = versions::read_current(file);
             versions::CurrentFile next{step.path, "", true, 0, ""};
-            if (before && before->current != step.path && is_dir(versions::version_dir(anvil_dir, before->current))) {
-                next.previous = before->current;
-            } else if (before && before->previous != step.path) {
-                next.previous = before->previous;
+            if (before) {
+                // As anvil_update's switch (spec §3): a pending `current` has not reached the menu, so the
+                // version before it stays the one a failed start goes back to.
+                const std::string& kept =
+                    before->pending && !before->previous.empty() ? before->previous : before->current;
+                if (kept != step.path && is_dir(versions::version_dir(anvil_dir, kept))) {
+                    next.previous = kept;
+                } else if (before->previous != step.path) {
+                    next.previous = before->previous;
+                }
+                // The version Anvil went back from stays recorded until a newer one is installed (ADR 0026
+                // point 7): retention keeps its folder and the updater does not offer it again.
+                if (!before->rolled_back_from.empty() &&
+                    versions::compare_versions(step.path, before->rolled_back_from) < 0) {
+                    next.rolled_back_from = before->rolled_back_from;
+                }
             }
             std::string error;
             if (!versions::write_current(file, next, error)) return {error, GetLastError()};
