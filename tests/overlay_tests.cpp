@@ -650,7 +650,9 @@ TEST_CASE("notices: safe mode explains itself", "[overlay_tests]") {
     // the updater does not load in safe mode, so the game offers none.
     CHECK(find(start_notices(facts), "safe-mode")->lines.size() == 2);
     facts.kept_version = "1.28.0";
-    const Notice* kept = find(start_notices(facts), "safe-mode");
+    const auto with_kept = start_notices(facts);
+    const Notice* kept = find(with_kept, "safe-mode");
+    REQUIRE(kept != nullptr);
     CHECK((kept->lines.size() == 3 &&
            kept->lines[2] == "If this began after an Anvil update, Anvil Manager can go back to 1.28.0: Overview, "
                              "Installation, \"Go back to 1.28.0\"."));
