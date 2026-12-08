@@ -167,7 +167,7 @@ status = "draft"
 "What's new" = { text = "Neuigkeiten", status = "draft" }
 "Windows asks you to confirm." = "Windows fragt nach deiner Bestätigung."
 "Windows didn't let Anvil write to the game folder" = "Windows ließ Anvil nicht in den Spielordner schreiben"
-"With either check, the Manager also reads plugin updates and withdrawn versions when it starts." = "Mit einer Prüfung liest der Manager beim Start auch Plugin-Updates und zurückgezogene Versionen."
+"With either check, the Manager and the game also read plugin updates, and the Manager reads withdrawn versions when it starts." = "Mit einer Prüfung lesen der Manager und das Spiel auch Plugin-Updates, und der Manager liest beim Start zurückgezogene Versionen."
 "You can cancel until the switch. Nothing changes before it." = "Bis zur Umstellung kannst du abbrechen. Vorher ändert sich nichts."
 "You can change it later in the settings." = "Du kannst es später in den Einstellungen ändern."
 "You can keep playing." = "Du kannst weiterspielen."

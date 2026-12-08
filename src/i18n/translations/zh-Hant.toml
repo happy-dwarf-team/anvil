@@ -167,7 +167,7 @@ status = "draft"
 "What's new" = { text = "更新內容", status = "draft" }
 "Windows asks you to confirm." = "Windows 會請你確認。"
 "Windows didn't let Anvil write to the game folder" = "Windows 不允許 Anvil 寫入遊戲資料夾"
-"With either check, the Manager also reads plugin updates and withdrawn versions when it starts." = "選擇任一檢查方式時，Manager 啟動時也會讀取插件更新和已撤回的版本。"
+"With either check, the Manager and the game also read plugin updates, and the Manager reads withdrawn versions when it starts." = "選擇任一檢查方式時，Manager 和遊戲也會讀取插件更新，Manager 啟動時還會讀取已撤回的版本。"
 "You can cancel until the switch. Nothing changes before it." = "切換之前都可以取消。在此之前不會有任何改變。"
 "You can change it later in the settings." = "之後可以在設定中變更。"
 "You can keep playing." = "你可以繼續遊戲。"

@@ -168,7 +168,7 @@ status = "checked"
 "What's new" = { text = "Co nowego", status = "draft" }
 "Windows asks you to confirm." = { text = "Windows poprosi o potwierdzenie.", status = "draft" }
 "Windows didn't let Anvil write to the game folder" = { text = "Windows nie pozwolił Anvilowi zapisać w folderze gry", status = "draft" }
-"With either check, the Manager also reads plugin updates and withdrawn versions when it starts." = { text = "Przy każdym z tych sprawdzeń Manager czyta też przy starcie aktualizacje wtyczek i wycofane wersje.", status = "draft" }
+"With either check, the Manager and the game also read plugin updates, and the Manager reads withdrawn versions when it starts." = { text = "Przy każdym z tych sprawdzeń Manager i gra czytają też aktualizacje wtyczek, a Manager przy starcie czyta wycofane wersje.", status = "draft" }
 "You can cancel until the switch. Nothing changes before it." = { text = "Możesz anulować aż do przełączenia. Wcześniej nic się nie zmienia.", status = "draft" }
 "You can change it later in the settings." = { text = "Możesz to później zmienić w ustawieniach.", status = "draft" }
 "You can keep playing." = { text = "Możesz grać dalej.", status = "draft" }

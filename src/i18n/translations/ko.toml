@@ -167,7 +167,7 @@ status = "draft"
 "What's new" = { text = "새 소식", status = "draft" }
 "Windows asks you to confirm." = "Windows가 확인을 요청합니다."
 "Windows didn't let Anvil write to the game folder" = "Windows가 게임 폴더에 쓰기를 허용하지 않았습니다"
-"With either check, the Manager also reads plugin updates and withdrawn versions when it starts." = "어느 쪽을 고르든 Manager는 시작할 때 플러그인 업데이트와 철회된 버전도 읽습니다."
+"With either check, the Manager and the game also read plugin updates, and the Manager reads withdrawn versions when it starts." = "어느 쪽을 고르든 Manager와 게임은 플러그인 업데이트도 읽고, Manager는 시작할 때 철회된 버전도 읽습니다."
 "You can cancel until the switch. Nothing changes before it." = "전환 전까지 취소할 수 있습니다. 그 전에는 아무것도 바뀌지 않습니다."
 "You can change it later in the settings." = "나중에 설정에서 바꿀 수 있습니다."
 "You can keep playing." = "계속 플레이해도 됩니다."

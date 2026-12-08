@@ -73,7 +73,7 @@ values = [
 ]
 default = "ask"
 label = "Updates"
-description = "Whether Anvil looks for a newer release that the Anvil team pinned (catalog/anvil.json on GitHub). Tell me: once per start, a notice with Update now; nothing is downloaded until you click, and the new version starts with the next game start. Off: nothing goes online for updates. Automatic needs releases signed by the Anvil team; until then it works as Tell me. Ask: follow Anvil Manager's choice, or ask once in the main menu. One choice counts for the game and Anvil Manager."
+description = "Whether Anvil looks for a newer release that the Anvil team pinned (catalog/anvil.json on GitHub). The same check reads updates of your catalog plugins (catalog/plugins.json). Tell me: once per start, a notice with Update now; nothing is downloaded until you click, and the new version starts with the next game start. Off: nothing goes online for updates. Automatic needs releases signed by the Anvil team; until then it works as Tell me. Ask: follow Anvil Manager's choice, or ask once in the main menu. One choice counts for the game and Anvil Manager."
 restart = false
 [setting.release_check]
 type = "enum"
