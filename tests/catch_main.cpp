@@ -90,6 +90,10 @@ void Steps::step(const char* name) {
             FAIL("the sequence stopped before this case (code " << sequence_.stop_code() << "): an earlier case failed");
         }
         const size_t at = index(sequence_.pending());
+        // A yielded name missing from the list would read as "went past" and skip every case after it.
+        if (at >= names_.size()) {
+            FAIL("the sequence yields the case \"" << sequence_.pending() << "\", which its ANVIL_SEQUENCE list does not name");
+        }
         if (at > want) SKIP("the sequence went past this case: its condition was false on this machine");
         g_skip.clear();
         sequence_.resume();  // this case (or one a filter left out) and the setup after it
