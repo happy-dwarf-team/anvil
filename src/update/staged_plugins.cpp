@@ -154,8 +154,17 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir, const HeldFn& held) {
             out.log.push_back("staged plugin " + id + ": the plugin is no longer installed; its staged update was removed");
             continue;
         }
-        // Held since it was staged: the start plan would skip it, so the installed copy stays.
-        if (const std::string why = held ? held(from, id) : std::string(); !why.empty()) {
+        // Not newer than the installed copy (installed since, by the Manager or by hand), or held since it
+        // was staged (the start plan would skip it): the staged update goes and the installed copy stays.
+        const std::string staged_version = plugin_version(from), installed_version = plugin_version(target);
+        std::string why;
+        if (staged_version != "unknown" && installed_version != "unknown" &&
+            versions::compare_versions(staged_version, installed_version) <= 0) {
+            why = "its version " + staged_version + " is not newer than the installed " + installed_version;
+        } else if (held) {
+            why = held(from, id);
+        }
+        if (!why.empty()) {
             if (const DWORD code = detail::remove_tree(from); code != 0) {
                 refuse(detail::with_code(why + ", and its staged update cannot be removed", code));
                 continue;
