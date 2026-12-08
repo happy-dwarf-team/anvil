@@ -51,7 +51,7 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
     `anvil-update` stays out of safe mode (§10: `anvil-game` and `anvil-overlay` only), so a safe-mode start offers no
     update action in the game. Going back by hand lives in the Manager only (§15, Overview, "Go back to {0}..."). When
     `current.toml` names a `previous` whose folder is there, the safe-mode notice says so in one more line: "If this
-    began after an Anvil update, Anvil Manager can go back to {0}: Overview, Installation, "Go back to {0}"." A
+    began after an Anvil update, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, "Go back to {0}")." A
     rollback start has no `previous` (the loader removed it), so the line shows only for a version that reached the
     menu before and fails now.
   - **What's new after an update** (1.29, an item of the EU4 Harmony follow-ups): when Anvil or a plugin runs another version than when the player was last told, one notice says what changed, once per version. It is the one surface after any update: a manual one, the Manager's, and the updates of [ADR 0026](../adr/0026-versioned-install-and-updates.md), whose "Update now" leads to the same notice at the next start.

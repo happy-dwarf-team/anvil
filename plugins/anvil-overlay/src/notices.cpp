@@ -197,8 +197,8 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
                               {std::to_string(facts.unfinished_starts)}));
         if (crash_before) n.lines.push_back(crash_sentence(*facts.crash));
         if (!facts.kept_version.empty()) {
-            n.lines.push_back(trf("If this began after an Anvil update, Anvil Manager can go back to {0}: Overview, "
-                                  "Installation, \"Go back to {0}\".",
+            n.lines.push_back(trf("If this began after an Anvil update, quit the game: Anvil Manager can then go back to "
+                                  "{0} (Overview, Installation, \"Go back to {0}\").",
                                   {facts.kept_version}));
         }
         n.actions.push_back({NoticeAction::Type::OpenPanel, {}, tr("Open the panel")});

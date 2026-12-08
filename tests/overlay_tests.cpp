@@ -654,8 +654,8 @@ TEST_CASE("notices: safe mode explains itself", "[overlay_tests]") {
     const Notice* kept = find(with_kept, "safe-mode");
     REQUIRE(kept != nullptr);
     CHECK((kept->lines.size() == 3 &&
-           kept->lines[2] == "If this began after an Anvil update, Anvil Manager can go back to 1.28.0: Overview, "
-                             "Installation, \"Go back to 1.28.0\"."));
+           kept->lines[2] == "If this began after an Anvil update, quit the game: Anvil Manager can then go back to "
+                             "1.28.0 (Overview, Installation, \"Go back to 1.28.0\")."));
     // Only safe mode says it: a safe start with plugins off loads anvil-update.
     facts.safe_mode = false;
     CHECK(find(start_notices(facts), "safe-mode") == nullptr);
