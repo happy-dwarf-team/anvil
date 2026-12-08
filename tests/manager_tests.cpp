@@ -2494,6 +2494,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "repair: a version that failed to start here twice is repaired, not switched to",
     "repair: what differs is written again, extra files go, anvil.toml stays",
     "repair: a standard plugin's folder that is a junction: the link goes, nothing behind it",
+    "install: a switch over a pending version keeps the version before it as previous",
     "repair: a package file on disk in another case is the package's, not an extra one",
     "install: another mod's version.dll is replaced only on purpose",
     "pe_machine: x64, x86 and not a PE",
@@ -2550,6 +2551,7 @@ TEST_CASE("install: a version folder that does not match its manifest stops befo
 TEST_CASE("repair: a version that failed to start here twice is repaired, not switched to", "[manager_tests]") { main_steps.step("repair: a version that failed to start here twice is repaired, not switched to"); }
 TEST_CASE("repair: what differs is written again, extra files go, anvil.toml stays", "[manager_tests]") { main_steps.step("repair: what differs is written again, extra files go, anvil.toml stays"); }
 TEST_CASE("repair: a standard plugin's folder that is a junction: the link goes, nothing behind it", "[manager_tests]") { main_steps.step("repair: a standard plugin's folder that is a junction: the link goes, nothing behind it"); }
+TEST_CASE("install: a switch over a pending version keeps the version before it as previous", "[manager_tests]") { main_steps.step("install: a switch over a pending version keeps the version before it as previous"); }
 TEST_CASE("repair: a package file on disk in another case is the package's, not an extra one", "[manager_tests]") { main_steps.step("repair: a package file on disk in another case is the package's, not an extra one"); }
 TEST_CASE("install: another mod's version.dll is replaced only on purpose", "[manager_tests]") { main_steps.step("install: another mod's version.dll is replaced only on purpose"); }
 TEST_CASE("pe_machine: x64, x86 and not a PE", "[manager_tests]") { main_steps.step("pe_machine: x64, x86 and not a PE"); }
