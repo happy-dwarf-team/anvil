@@ -226,6 +226,9 @@ staged.
 - **Only an installed plugin is updated.** A staged folder whose `plugin.toml` `id` is not its folder's name is left
   as it is. A staged update for an id with no `anvil/plugins/<id>` (the player removed the plugin after the update was
   staged) is removed: an update never installs a plugin.
+- **Not a held version.** A staged folder whose hash `trust.toml` holds (blocked, or withdrawn as harmful, ADR 0016
+  A2; not overruled by the player) is removed, and the installed copy stays: the start plan would skip the held
+  version, and the player would have no working copy in `anvil/plugins`.
 - **Not in a benchmark start.** A start with `ANVIL_BENCHMARK` set swaps nothing (ADR 0026 point 18); the staged
   folders wait for the next start without it.
 - **When the old folder cannot go back.** If the new copy cannot move in and the old one then cannot move back, the

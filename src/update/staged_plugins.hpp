@@ -4,6 +4,7 @@
 // staged in anvil/plugins/.staged/<id>/ and swapped in by the core at the
 // next start, before its plugin inventory.
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +47,12 @@ struct SwapResult {
 // update staged for a plugin with no anvil/plugins/<id> (the player removed
 // it after the update was staged) is removed, never installed. An empty
 // .staged goes.
-SwapResult swap_staged_plugins(const std::filesystem::path& anvil_dir);
+//
+// `held` answers why the team holds a staged folder (ADR 0016 A2: its hash is
+// blocked, or withdrawn as harmful, and the player did not overrule it), or ""
+// when it does not. A held update is removed rather than swapped in: the start
+// plan would skip it, and the installed copy would be gone from anvil/plugins.
+using HeldFn = std::function<std::string(const std::filesystem::path& folder, const std::string& id)>;
+SwapResult swap_staged_plugins(const std::filesystem::path& anvil_dir, const HeldFn& held = {});
 
 }  // namespace anvil::update

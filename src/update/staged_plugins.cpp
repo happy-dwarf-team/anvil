@@ -89,7 +89,7 @@ fs::path staged_plugins_dir(const fs::path& anvil_dir) { return anvil_dir / "plu
 
 fs::path replaced_plugins_dir(const fs::path& anvil_dir) { return anvil_dir / "data" / "anvil" / "replaced"; }
 
-SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
+SwapResult swap_staged_plugins(const fs::path& anvil_dir, const HeldFn& held) {
     SwapResult out;
     const fs::path staged = staged_plugins_dir(anvil_dir);
     std::error_code ec;
@@ -152,6 +152,17 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             }
             out.dropped.push_back(id);
             out.log.push_back("staged plugin " + id + ": the plugin is no longer installed; its staged update was removed");
+            continue;
+        }
+        // Held since it was staged: the start plan would skip it, so the installed copy stays.
+        if (const std::string why = held ? held(from, id) : std::string(); !why.empty()) {
+            if (const DWORD code = detail::remove_tree(from); code != 0) {
+                refuse(detail::with_code(why + ", and its staged update cannot be removed", code));
+                continue;
+            }
+            out.dropped.push_back(id);
+            out.log.push_back("staged plugin " + id + ": " + why + "; its staged update was removed and the installed "
+                              "copy stays");
             continue;
         }
         const fs::path replaced = replaced_plugins_dir(anvil_dir) / detail::widen(id + "-" + plugin_version(target));
