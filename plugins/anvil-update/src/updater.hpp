@@ -91,6 +91,7 @@ private:
     bool ready_ = false;          // anvil-game.ready seen (or no anvil-game)
     bool waiting_check_ = false;  // a check asked for before ready
     bool checked_ = false;        // the start's own check was asked for
+    bool recheck_ = false;        // the mode changed while a check ran: act on mode_ when it ends
     bool network_checked_ = false;
     std::string network_error_;
     std::atomic<bool> cancel_{false};

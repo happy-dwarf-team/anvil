@@ -132,7 +132,9 @@ typedef struct AnvilUpdateService {
      * start, unless `by_player` (the player's "Check now", which also offers a
      * declined version, spec §8) or another mode than the last call's (a
      * setting changed: checked again as a check the player did not start); a
-     * later call with neither does nothing and answers OK. OFF records the mode and sends nothing. Before anvil-game is
+     * later call with neither does nothing and answers OK. OFF records the mode and sends nothing. While a check
+     * runs, a call answers OK at once; another mode is recorded and counts when that check ends (OFF drops its
+     * result and the phase is OFF, another mode checks again). Before anvil-game is
      * ready the check waits for anvil-game.ready. ANVIL_ERROR_WRONG_PHASE
      * while an update runs; ANVIL_ERROR_INVALID_ARGUMENT for another mode. */
     AnvilResult (*check)(uint32_t mode, uint32_t by_player);
