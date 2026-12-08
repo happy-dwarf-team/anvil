@@ -200,9 +200,11 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
 
 `anvil/plugins/.staged/<id>/` holds a plugin folder that passed the catalog checks (ADR 0002) and the zip check. At
 start, before the inventory, the core:
-1. moves `anvil/plugins/<id>` to `anvil/data/anvil/replaced/<id>-<old version>/`, replacing an older copy there;
-2. moves `.staged/<id>` to `anvil/plugins/<id>`;
-3. logs both moves.
+1. writes `.staged/<id>.installed` (a swap that cannot write it does not start);
+2. moves `anvil/plugins/<id>` to `anvil/data/anvil/replaced/<id>-<old version>/`, replacing every older copy of that
+   plugin there (`replaced/` keeps one per plugin);
+3. moves `.staged/<id>` to `anvil/plugins/<id>`;
+4. removes the mark and logs both moves.
 
 A move that fails leaves both folders as they were and logs why. `.staged` is never part of the inventory.
 
@@ -227,8 +229,9 @@ staged.
 - **Not in a benchmark start.** A start with `ANVIL_BENCHMARK` set swaps nothing (ADR 0026 point 18); the staged
   folders wait for the next start without it.
 - **When the old folder cannot go back.** If the new copy cannot move in and the old one then cannot move back, the
-  plugin is missing for this start. The log names it and the old copy's folder in `replaced/`. The core writes
-  `.staged/<id>.installed`, so the next start moves the staged copy in rather than taking the plugin for removed.
+  plugin is missing for this start. The log names it and the old copy's folder in `replaced/`. The mark stays, so the
+  next start moves the staged copy in rather than taking the plugin for removed. The mark does the same for a start
+  that ends between the two moves; a mark whose `.staged/<id>` is gone (a start that ended after both) is removed.
 - **A folder it cannot read** (any error other than "not found" on `anvil/plugins/<id>`) is not a removal: the staged
   update stays for the next start.
 - **No rollback of a plugin.** A staged version that turns out broken is not brought back by the core (ADR 0026

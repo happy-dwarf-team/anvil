@@ -59,6 +59,30 @@ std::string plugin_version(const fs::path& folder) {
     return version && versions::valid_version_name(*version) ? *version : std::string("unknown");
 }
 
+// Removes replaced/<id>-<version> for every version but `keep`, and says what it did. A plugin id has no
+// dot and a version starts with major.minor, so another plugin's copy (map-tools-extra-1.0.0 beside
+// map-tools) never reads as one of these.
+std::vector<std::string> remove_other_copies(const fs::path& replaced_dir, const std::string& id,
+                                             const fs::path& keep) {
+    std::vector<std::string> log;
+    const std::string prefix = id + "-";
+    std::error_code ec;
+    std::vector<fs::path> copies;
+    for (fs::directory_iterator it(replaced_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path p = it->path();
+        const std::string name = utf8(p.filename());
+        if (p.filename() == keep || !name.starts_with(prefix)) continue;
+        const std::string version = name.substr(prefix.size());
+        if (version == "unknown" || versions::valid_version_name(version)) copies.push_back(p);
+    }
+    for (const fs::path& p : copies) {
+        const DWORD code = detail::remove_tree(p);
+        log.push_back(code == 0 ? "removed the older copy " + utf8(p)
+                                : detail::with_code("cannot remove the older copy " + utf8(p), code));
+    }
+    return log;
+}
+
 }  // namespace
 
 fs::path staged_plugins_dir(const fs::path& anvil_dir) { return anvil_dir / "plugins" / kStagedFolder; }
@@ -136,8 +160,20 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             refuse(detail::with_code("cannot remove the older copy " + utf8(replaced), code));
             continue;
         }
+        // replaced/ keeps one copy of a plugin: the copies of its other versions go (spec §7).
+        for (const std::string& line : remove_other_copies(replaced.parent_path(), id, replaced.filename())) {
+            out.log.push_back("staged plugin " + id + ": " + line);
+        }
+        // The mark goes first: a start that ends between the two moves below leaves no anvil/plugins/<id>,
+        // and without the mark the next start would take that for a plugin the player removed.
+        if (const DWORD code = detail::write_file(mark, "installed\n"); code != 0) {
+            refuse(detail::with_code("cannot write " + utf8(mark), code));
+            continue;
+        }
         if (!MoveFileExW(target.c_str(), replaced.c_str(), 0)) {
-            refuse(detail::with_code("cannot move " + utf8(target) + " aside", GetLastError()));
+            const DWORD code = GetLastError();
+            DeleteFileW(mark.c_str());
+            refuse(detail::with_code("cannot move " + utf8(target) + " aside", code));
             continue;
         }
         out.log.push_back("staged plugin " + id + ": moved " + utf8(target) + " to " + utf8(replaced));
@@ -147,22 +183,28 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             if (!MoveFileExW(replaced.c_str(), target.c_str(), 0)) {
                 const DWORD back = GetLastError();
                 out.lost.push_back({id, replaced});
-                // The next start moves the staged copy in rather than taking the plugin for removed.
-                if (const DWORD mark_code = detail::write_file(mark, "installed\n"); mark_code != 0) {
-                    out.log.push_back("staged plugin " + id + ": " +
-                                      detail::with_code("cannot write " + utf8(mark), mark_code));
-                }
+                // The mark stays: the next start moves the staged copy in rather than taking the plugin for removed.
                 out.log.push_back("staged plugin " + id + ": " + detail::with_code("cannot move it in", code) + ", and " +
                                   detail::with_code("cannot move the old folder back from " + utf8(replaced), back));
                 continue;
             }
+            DeleteFileW(mark.c_str());
             out.log.push_back("staged plugin " + id + ": moved " + utf8(target) + " back");
             refuse(detail::with_code("cannot move it to " + utf8(target), code));
             continue;
         }
-        if (was_installed) DeleteFileW(mark.c_str());
+        DeleteFileW(mark.c_str());
         out.swapped.push_back(id);
         out.log.push_back("staged plugin " + id + ": moved " + utf8(from) + " to " + utf8(target));
+    }
+    // A mark without its staged folder is left by a start that ended after both moves: the swap is done.
+    for (const fs::path& p : entries) {
+        const std::wstring name = p.filename().wstring();
+        const std::wstring suffix = detail::widen(kInstalledMark);
+        if (name.size() > suffix.size() && name.ends_with(suffix) &&
+            GetFileAttributesW((staged / name.substr(0, name.size() - suffix.size())).c_str()) == INVALID_FILE_ATTRIBUTES) {
+            DeleteFileW(p.c_str());
+        }
     }
     if (!entries.empty() || fs::exists(staged)) RemoveDirectoryW(staged.c_str());  // only when empty
     return out;

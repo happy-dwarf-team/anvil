@@ -1298,6 +1298,64 @@ TEST_CASE("update: a staged plugin whose installed copy a start lost comes in at
     CHECK_FALSE(on_disk(staged));  // the mark went with the swap, and .staged with it
 }
 
+TEST_CASE("update: a swap keeps one replaced copy of a plugin", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    const fs::path replaced = replaced_plugins_dir(temp.anvil());
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.1.0\"\n");
+    write(staged / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.2.0\"\n");
+    write(replaced / "map-tools-1.0.0" / "plugin.toml", "an update before");
+    write(replaced / "map-tools-unknown" / "plugin.toml", "one without a version");
+    write(replaced / "map-tools-extra-1.0.0" / "plugin.toml", "another plugin's copy");
+    write(replaced / "map-tools-notes" / "x.txt", "not a copy");
+
+    const SwapResult r = swap_staged_plugins(temp.anvil());
+    CHECK(r.swapped == std::vector<std::string>{"map-tools"});
+    CHECK(on_disk(replaced / "map-tools-1.1.0" / "plugin.toml"));
+    CHECK_FALSE(on_disk(replaced / "map-tools-1.0.0"));
+    CHECK_FALSE(on_disk(replaced / "map-tools-unknown"));
+    CHECK(on_disk(replaced / "map-tools-extra-1.0.0" / "plugin.toml"));
+    CHECK(on_disk(replaced / "map-tools-notes" / "x.txt"));
+}
+
+TEST_CASE("update: a swap writes its mark before the first move", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    write(plugins / "held" / "plugin.toml", "id = \"held\"\nversion = \"1.0.0\"\n");
+    write(staged / "held" / "plugin.toml", "id = \"held\"\nversion = \"1.1.0\"\n");
+    // A start that ends between the two moves leaves no anvil/plugins/held: only the mark tells the next start
+    // that the plugin was installed. A mark that cannot be written stops the swap before anything moves.
+    fs::create_directories(staged / "held.installed");
+    {
+        const SwapResult r = swap_staged_plugins(temp.anvil());
+        CHECK(r.swapped.empty());
+        CHECK(std::find(r.failed.begin(), r.failed.end(), "held") != r.failed.end());
+        CHECK(read(plugins / "held" / "plugin.toml") == "id = \"held\"\nversion = \"1.0.0\"\n");
+        CHECK(on_disk(staged / "held" / "plugin.toml"));
+        CHECK_FALSE(on_disk(replaced_plugins_dir(temp.anvil()) / "held-1.0.0"));
+    }
+    fs::remove(staged / "held.installed");
+    const SwapResult r = swap_staged_plugins(temp.anvil());
+    CHECK(r.swapped == std::vector<std::string>{"held"});
+    CHECK_FALSE(on_disk(staged));  // no mark is left after a swap that went through
+}
+
+TEST_CASE("update: a mark left after a finished swap goes", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    // A start ended after both moves but before it removed the mark: the plugin is in place.
+    write(plugins / "done" / "plugin.toml", "id = \"done\"\nversion = \"1.1.0\"\n");
+    write(staged / "done.installed", "installed\n");
+    const SwapResult r = swap_staged_plugins(temp.anvil());
+    CHECK(r.swapped.empty());
+    CHECK(r.failed.empty());
+    CHECK_FALSE(on_disk(staged));
+    CHECK(on_disk(plugins / "done" / "plugin.toml"));
+}
+
 // ---- the facade (update.hpp) -----------------------------------------------
 
 // ---- catalog plugins staged while the game runs (ADR 0026 point 10) --------
