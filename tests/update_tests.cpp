@@ -2238,6 +2238,71 @@ TEST_CASE("anvil-update: Try again after a rollback", "[update][updater]") {
     CHECK(rig.logged("update: Anvil 1.29.0 is tried again from the next start"));
 }
 
+TEST_CASE("anvil-update: a setting changed in the start checks again, not as the player's Check now", "[update][updater]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    FakeNet net;
+    net.piece = 4096;
+    const std::string package = make_package({});
+    const std::string pin_url = std::string(kCatalog) + "anvil.json";
+    net.bodies[pin_url] = pin_json("1.29.0", package);
+    UpdaterRig rig;
+
+    const auto settings_changed = [&](const char* what) {
+        INFO(what);
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_UP_TO_DATE);
+        // The same mode again: once per start.
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(net.count(pin_url) == 1);
+        // The player turns Updates to Automatic: checked again, and the version stays unoffered.
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(net.count(pin_url) == 2);
+        AnvilUpdateStatus s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_UP_TO_DATE);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_AUTO);
+        CHECK(s.by_player == 0);
+        CHECK(u.update_now() == ANVIL_ERROR_WRONG_PHASE);
+        // Off and back: the same.
+        CHECK(u.check(ANVIL_UPDATE_MODE_OFF, 0) == ANVIL_OK);
+        CHECK(status_of(u).phase == ANVIL_UPDATE_OFF);
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(net.count(pin_url) == 3);
+        CHECK(status_of(u).phase == ANVIL_UPDATE_UP_TO_DATE);
+        // Only the player's Check now offers it (spec §8).
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 1) == ANVIL_OK);
+        u.wait_idle();
+        s = status_of(u);
+        CHECK(s.phase == ANVIL_UPDATE_NEWER);
+        CHECK(s.by_player == 1);
+    };
+
+    SECTION("the version the loader rolled back from") {
+        versions::CurrentFile rolled;
+        rolled.current = "1.28.0";
+        rolled.rolled_back_from = "1.29.0";
+        std::string error;
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+        settings_changed("rolled back from");
+    }
+    SECTION("the version the player declined") {
+        set_current(temp.anvil(), "1.28.0");
+        UpdateState state;
+        state.declined = "1.29.0";
+        std::string error;
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        settings_changed("declined");
+    }
+}
+
 TEST_CASE("anvil-update: Try again when the version folder is gone", "[update][updater]") {
     Temp temp;
     FakeNet net;

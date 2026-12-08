@@ -580,11 +580,12 @@ void take_updater_status() {
     if (*u.rollback_tell) put_notice("rollback", rollback_notice(status, u.rollback_from, u.rollback_confirming), retried);
 }
 
-// Once the game is ready, and again when a setting changes (`changed`: the
-// player's choice, which anvil-update checks again in this start): ask, check
+// Once the game is ready, and again when a setting changes (anvil-update
+// checks again when the mode changes, never as the player's "Check now": a
+// declined or rolled-back version stays unoffered, spec §8): ask, check
 // through anvil-update, or nothing. Without anvil-update the older check of
 // GitHub's latest release stands in (release.hpp).
-void plan_updates(bool changed) {
+void plan_updates() {
     Ui& u = ui();
     static const char* const kReleaseCheck[] = {"ask", "on", "off"};
     const auto option = static_cast<UpdatesOption>(shared().updates.load());
@@ -614,7 +615,7 @@ void plan_updates(bool changed) {
     const uint32_t mode = value == anvil::update::Updates::Off    ? ANVIL_UPDATE_MODE_OFF
                           : value == anvil::update::Updates::Auto ? ANVIL_UPDATE_MODE_AUTO
                                                                   : ANVIL_UPDATE_MODE_NOTIFY;
-    const AnvilResult result = service->check(mode, changed ? 1 : 0);
+    const AnvilResult result = service->check(mode, 0);
     if (result != ANVIL_OK) log_warning(("updates: the check was refused (" + std::to_string(result) + ")").c_str());
 }
 
@@ -1156,7 +1157,7 @@ void build_start_notices() {
             const std::string text = std::to_string(u.start.size() - before) + " notice(s) at the start";
             log_info(text.c_str());
         }
-        plan_updates(false);
+        plan_updates();
         take_updater_status();
     }
     if (u.list_requests.busy()) return;  // the answer marks the frame dirty
@@ -1674,7 +1675,16 @@ void run_action(const Notice& notice, const NoticeAction& action) {
         return;
     case NoticeAction::Type::RollbackRetry:
         ui().rollback_confirming = false;
-        if (const AnvilUpdateService* service = updater()) updater_call(service->retry_rolled_back, "Try again");
+        if (const AnvilUpdateService* service = updater()) {
+            // The version is tried again: should it fail twice more, the loader names it again, and
+            // that second rollback is told too (rollback-seen.txt holds only the version).
+            if (service->retry_rolled_back != nullptr && service->retry_rolled_back() == ANVIL_OK) {
+                std::error_code ec;
+                if (!rollback_seen_file().empty()) std::filesystem::remove(rollback_seen_file(), ec);
+            } else {
+                log_warning("update: Try again was refused");
+            }
+        }
         return;
     case NoticeAction::Type::OpenManager: open_manager(); return;
     case NoticeAction::Type::Restart:
@@ -2768,7 +2778,7 @@ void ui_frame(IDirect3DDevice9* device) {
         if (s.release_done.exchange(false)) take_release_result();
         const bool replan = s.release_consent_changed.exchange(false);
         if (s.updates_changed.exchange(false) || replan) {
-            if (u.start_built) plan_updates(true);
+            if (u.start_built) plan_updates();
         }
         if (s.updater_changed.exchange(false)) take_updater_status();
         if (s.panel_open.load()) refresh(true);
