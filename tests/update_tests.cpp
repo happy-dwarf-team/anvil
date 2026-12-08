@@ -1356,6 +1356,57 @@ TEST_CASE("update: a mark left after a finished swap goes", "[update][plugins]")
     CHECK(on_disk(plugins / "done" / "plugin.toml"));
 }
 
+TEST_CASE("update: a staged plugin the team held since is removed, the installed copy stays", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.0\"\n");
+    write(plugins / "map-tools" / "map_tools.dll", "old");
+    write(staged / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.1.0\"\n");
+    write(plugins / "fine" / "plugin.toml", "id = \"fine\"\nversion = \"1.0.0\"\n");
+    write(staged / "fine" / "plugin.toml", "id = \"fine\"\nversion = \"1.1.0\"\n");
+    std::vector<std::string> asked;
+    const SwapResult r = swap_staged_plugins(temp.anvil(), [&](const fs::path& folder, const std::string& id) {
+        asked.push_back(id);
+        CHECK(folder == staged / id);  // the staged copy is the one asked about
+        return id == "map-tools" ? std::string("the team holds this version (blocked since 2026-12-08)") : std::string();
+    });
+    CHECK(asked == std::vector<std::string>{"fine", "map-tools"});
+    CHECK(r.swapped == std::vector<std::string>{"fine"});
+    CHECK(r.dropped == std::vector<std::string>{"map-tools"});
+    CHECK(r.failed.empty());
+    CHECK(read(plugins / "map-tools" / "map_tools.dll") == "old");
+    CHECK_FALSE(on_disk(replaced_plugins_dir(temp.anvil()) / "map-tools-1.0.0"));
+    CHECK_FALSE(on_disk(staged));
+    CHECK(std::any_of(r.log.begin(), r.log.end(), [](const std::string& l) {
+        return l.find("map-tools: the team holds this version") != std::string::npos;
+    }));
+}
+
+TEST_CASE("update: a staged plugin no newer than the installed copy is removed", "[update][plugins]") {
+    Temp temp;
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    // Staged in the game as 1.1.0; the Manager has installed 1.2.0 since.
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.2.0\"\n");
+    write(staged / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.1.0\"\n");
+    // The same version again: nothing to swap.
+    write(plugins / "same" / "plugin.toml", "id = \"same\"\nversion = \"1.0.0\"\n");
+    write(staged / "same" / "plugin.toml", "id = \"same\"\nversion = \"1.0.0\"\n");
+    // An installed copy without a version: swapped as before.
+    write(plugins / "odd" / "plugin.toml", "id = \"odd\"\n");
+    write(staged / "odd" / "plugin.toml", "id = \"odd\"\nversion = \"2.0.0\"\n");
+    const SwapResult r = swap_staged_plugins(temp.anvil());
+    CHECK(r.dropped == std::vector<std::string>{"map-tools", "same"});
+    CHECK(r.swapped == std::vector<std::string>{"odd"});
+    CHECK(read(plugins / "map-tools" / "plugin.toml") == "id = \"map-tools\"\nversion = \"1.2.0\"\n");
+    CHECK_FALSE(on_disk(replaced_plugins_dir(temp.anvil()) / "map-tools-1.2.0"));
+    CHECK_FALSE(on_disk(staged));
+    CHECK(std::any_of(r.log.begin(), r.log.end(), [](const std::string& l) {
+        return l.find("map-tools: its version 1.1.0 is not newer than the installed 1.2.0") != std::string::npos;
+    }));
+}
+
 // ---- the facade (update.hpp) -----------------------------------------------
 
 // ---- catalog plugins staged while the game runs (ADR 0026 point 10) --------

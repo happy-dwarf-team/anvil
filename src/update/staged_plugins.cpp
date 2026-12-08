@@ -89,7 +89,7 @@ fs::path staged_plugins_dir(const fs::path& anvil_dir) { return anvil_dir / "plu
 
 fs::path replaced_plugins_dir(const fs::path& anvil_dir) { return anvil_dir / "data" / "anvil" / "replaced"; }
 
-SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
+SwapResult swap_staged_plugins(const fs::path& anvil_dir, const HeldFn& held) {
     SwapResult out;
     const fs::path staged = staged_plugins_dir(anvil_dir);
     std::error_code ec;
@@ -152,6 +152,26 @@ SwapResult swap_staged_plugins(const fs::path& anvil_dir) {
             }
             out.dropped.push_back(id);
             out.log.push_back("staged plugin " + id + ": the plugin is no longer installed; its staged update was removed");
+            continue;
+        }
+        // Not newer than the installed copy (installed since, by the Manager or by hand), or held since it
+        // was staged (the start plan would skip it): the staged update goes and the installed copy stays.
+        const std::string staged_version = plugin_version(from), installed_version = plugin_version(target);
+        std::string why;
+        if (staged_version != "unknown" && installed_version != "unknown" &&
+            versions::compare_versions(staged_version, installed_version) <= 0) {
+            why = "its version " + staged_version + " is not newer than the installed " + installed_version;
+        } else if (held) {
+            why = held(from, id);
+        }
+        if (!why.empty()) {
+            if (const DWORD code = detail::remove_tree(from); code != 0) {
+                refuse(detail::with_code(why + ", and its staged update cannot be removed", code));
+                continue;
+            }
+            out.dropped.push_back(id);
+            out.log.push_back("staged plugin " + id + ": " + why + "; its staged update was removed and the installed "
+                              "copy stays");
             continue;
         }
         const fs::path replaced = replaced_plugins_dir(anvil_dir) / detail::widen(id + "-" + plugin_version(target));

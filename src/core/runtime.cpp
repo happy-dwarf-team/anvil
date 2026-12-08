@@ -694,7 +694,16 @@ std::filesystem::path take_plugin_inventory(const GameExe& exe, const i18n::Mess
                      "ANVIL_BENCHMARK");
         }
     } else {
-        const update::SwapResult swapped = update::swap_staged_plugins(g_runtime->anvil_dir);
+        // A version the team held since it was staged (ADR 0016 A2) is not swapped in: the plan would skip it.
+        const TrustFile trust = read_trust(g_runtime->anvil_dir / "trust.toml");
+        const update::SwapResult swapped = update::swap_staged_plugins(
+            g_runtime->anvil_dir, [&trust](const std::filesystem::path& folder, const std::string& id) -> std::string {
+                if (!trust.holds_id(id)) return {};
+                const FolderHash hash = hash_plugin_folder(folder);
+                const Hold* hold = hash.error.empty() ? trust.hold(hash.sha256) : nullptr;
+                if (hold == nullptr || !hold->holds()) return {};
+                return "the team holds this version (" + hold->why + " since " + hold->since.substr(0, 10) + ")";
+            });
         for (const std::string& line : swapped.log) log_info(line);
         for (const std::string& id : swapped.failed) {
             log_warning("the update of plugin " + id + " waits in anvil/plugins/.staged: it could not be swapped in "
