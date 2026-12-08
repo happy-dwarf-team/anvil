@@ -19,6 +19,7 @@
 
 #include <windows.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -891,6 +892,14 @@ TEST_CASE("notices: the bar and the words say the time left; three stand, the re
     CHECK(time_left(30'000, 30) == 0.0f);
     CHECK(time_left(90'000, 30) == 0.0f);
     CHECK(time_left(5'000, 0) == 1.0f);  // 0: it stays until closed
+    // The bar's ends keep inside the rounded corners: at its lowest row the curve is
+    // furthest in (radius 10 at 100 %, 15 at 150 %; the bar 3 and 5 px tall).
+    CHECK(corner_inset(10.0f, 0.0f) == 10.0f);
+    CHECK(corner_inset(10.0f, 10.0f) == 0.0f);
+    CHECK(corner_inset(0.0f, 1.0f) == 0.0f);
+    CHECK(std::abs(corner_inset(10.0f, 1.0f) - (10.0f - std::sqrt(19.0f))) < 1e-4f);
+    CHECK(corner_inset(15.0f, 1.0f) > corner_inset(15.0f, 5.0f));
+    CHECK(std::abs(corner_inset(15.0f, 1.0f) - (15.0f - std::sqrt(29.0f))) < 1e-4f);
     CHECK(closes_in_text(0, 30) == "Closes in 30 s. It stays in Notices.");
     CHECK(closes_in_text(20'001, 30) == "Closes in 10 s. It stays in Notices.");  // rounded up
     CHECK(closes_in_text(29'999, 30) == "Closes in 1 s. It stays in Notices.");

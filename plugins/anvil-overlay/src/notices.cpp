@@ -1,6 +1,7 @@
 #include "notices.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace overlay {
@@ -417,6 +418,12 @@ float time_left(uint64_t seen, int64_t seconds) {
     if (seconds <= 0) return 1.0f;
     const uint64_t total = static_cast<uint64_t>(seconds) * 1000;
     return seen >= total ? 0.0f : static_cast<float>(total - seen) / static_cast<float>(total);
+}
+
+float corner_inset(float radius, float above) {
+    if (radius <= 0.0f || above >= radius) return 0.0f;
+    const float d = radius - std::max(0.0f, above);  // from the corner's centre down to that row
+    return radius - std::sqrt(std::max(0.0f, radius * radius - d * d));
 }
 
 std::string closes_in_text(uint64_t seen, int64_t seconds) {

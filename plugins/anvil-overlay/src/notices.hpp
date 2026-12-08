@@ -151,6 +151,10 @@ inline constexpr size_t kMaxStackedNotices = 3;
 // The share of a notice's time that is left after `seen` of `seconds` (0 and below:
 // it stays until closed, and the share is 1).
 float time_left(uint64_t seen, int64_t seconds);
+// How far in from its side a window's rounded corner of `radius` is, `above` pixels
+// over the window's bottom edge: the time-left bar keeps that far in at its lowest
+// row, so no part of it pokes past the corner.
+float corner_inset(float radius, float above);
 // "Closes in 9 s. It stays in Notices.": the whole seconds left, rounded up.
 std::string closes_in_text(uint64_t seen, int64_t seconds);
 // "2 more in the Anvil panel": the notices the stack holds back.
