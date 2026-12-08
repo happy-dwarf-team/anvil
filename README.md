@@ -25,6 +25,9 @@ starts vanilla.
 - **Tools for modders:** a capped `error.log` with a script errors panel, an inspector for flags
   and variables, a script profiler, map modes from text files and live model reload.
 - **Crash reports** that name the plugins involved, and a safe mode after repeated failed starts.
+- **Updates with a way back** (from 1.29): Anvil asks once how it should update, gets a new
+  version only when you allow it, keeps the version before, and goes back to it by itself if the
+  new one fails to start twice. The Manager's **Go back to…** returns to it by hand.
 
 Details: [Using Anvil](https://anvil.happydwarf.dev/docs/using-anvil/),
 [Is it safe?](https://anvil.happydwarf.dev/docs/safety/),
@@ -41,6 +44,11 @@ Download `AnvilManager.exe` from the
 [latest release](https://github.com/happy-dwarf-team/anvil/releases/latest), run it and click
 **Install Anvil**. It finds the game through Steam or GOG. To install by hand, extract
 `anvil-windows-x64.zip` into the game folder.
+
+From 1.29, Anvil updates itself when you allow it (the **updates** setting: Ask, Tell me, Off or
+Automatic); the check reads the pinned version from this repository and downloads nothing until
+you choose **Update now**. To move from 1.28 or older, run the newer Manager once
+([Update Anvil](https://anvil.happydwarf.dev/docs/install/#update-anvil)).
 
 Releases are not code-signed, so Windows SmartScreen may ask once. Each release has
 `SHA256SUMS.txt` and a build attestation
