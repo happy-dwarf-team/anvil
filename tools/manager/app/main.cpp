@@ -475,6 +475,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         // Started by the Manager it replaces (self_update.hpp, ADR 0026 point 14).
         if (args[i] == L"--updated-from" && i + 1 < args.size()) relaunched.updated_from = anvil::narrow(args[++i]);
         if (args[i] == L"--retry-elevated") relaunched.retry_elevated = true;
+        if (args[i] == L"--staged" && i + 1 < args.size()) relaunched.staged = anvil::narrow(args[++i]);
         if (args[i] == L"--team-list" && i + 1 < args.size()) shot_options().team_lists.push_back(args[++i]);
         if (args[i] == L"--scale" && i + 1 < args.size()) shot_options().scale = std::max(50, _wtoi(args[++i].c_str()));
         if (args[i] == L"--width" && i + 1 < args.size()) shot_options().width = std::max(720, _wtoi(args[++i].c_str()));

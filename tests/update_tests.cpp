@@ -944,9 +944,9 @@ TEST_CASE("update: a loader that cannot be renamed waits, and its next try", "[u
         CHECK(current_of(temp.anvil()).previous == "1.28.0");
         CHECK(read_update_state(temp.anvil()).staged == "1.29.0");
     }
-    SECTION("a half-done rename puts the old loader back") {
+    SECTION("a held .next leaves the old loader where it is") {
         REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
-        // A newer .next waits; the rename of the old loader works, the .next one is held.
+        // A newer .next waits and is held: the old loader does not move aside for it (#858).
         write(temp.dir / "version.dll", "loader 1.28.0");
         write(next, "loader 1.29.0");
         UpdateState state = read_update_state(temp.anvil());
@@ -965,9 +965,9 @@ TEST_CASE("update: a loader that cannot be renamed waits, and its next try", "[u
         StageOptions options = stage_options();
         options.before_move = [&](const fs::path& from) {
             if (from.filename() != "version.dll.next") return;
-            // The old loader is retired already: a crash here leaves no version.dll,
-            // and update-state.toml names the .next to put in place.
-            CHECK_FALSE(on_disk(temp.dir / "version.dll"));
+            // The wait for a scanner to let go of .next comes before the old loader moves (#858):
+            // the folder keeps a version.dll meanwhile, and update-state.toml names the .next already.
+            CHECK(read(temp.dir / "version.dll") == "loader 1.28.0");
             CHECK(read_update_state(temp.anvil()).loader_waiting == "1.29.0");
             checked = true;
         };

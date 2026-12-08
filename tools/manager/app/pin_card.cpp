@@ -241,7 +241,8 @@ void ManagerApp::poll_pin() {
         for (const std::string& line : p.download.log) log_to_folder(ANVIL_LOG_INFO, "Manager: " + line);
         if (p.download.ok()) {
             const Relaunch r = replace_and_relaunch(exe_, p.download.file, run.manager_sha256, ANVIL_VERSION, run.game,
-                                                    launch_process(), run.retry_elevated);
+                                                    launch_process(), run.retry_elevated,
+                                                    run.stage ? std::string_view(run.to) : std::string_view());
             for (const std::string& line : r.log) log_to_folder(ANVIL_LOG_INFO, "Manager: " + line);
             if (r.ok) {
                 log_to_folder(ANVIL_LOG_INFO, "Manager: started Anvil Manager " + run.to + " from " + u8(r.started));

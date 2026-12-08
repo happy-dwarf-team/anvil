@@ -600,6 +600,30 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(inspect_installation(*package, game).intact());
     });
 
+    co_yield "install: a switch over a pending version keeps the version before it as previous";
+    anvil_test::guarded([&] {
+        const auto package = make_package(version_dll);
+        if (!package) return;
+        const TempDir temp("install-over-pending");
+        const fs::path game = make_game(temp.dir / "game");
+        CHECK(apply_plan(*package, plan_install(*package, inspect_installation(*package, game), game, {}, false), game, {}).ok);
+        // An update staged 0.9.1 over 0.9.0 and the game has not started it yet; 0.9.2 failed before.
+        const fs::path anvil = game / "anvil";
+        fs::create_directories(versions::version_dir(anvil, "0.9.0"));
+        fs::create_directories(versions::version_dir(anvil, "0.9.1"));
+        std::string error;
+        CHECK(versions::write_current(versions::current_file(anvil),
+                                      versions::CurrentFile{"0.9.1", "0.9.0", true, 0, "99.0.0"}, error));
+        const Plan plan = plan_install(*package, inspect_installation(*package, game), game, {}, false);
+        CHECK(has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
+        CHECK(apply_plan(*package, plan, game, {}).ok);
+        const auto current = versions::read_current(versions::current_file(anvil));
+        // 0.9.1 never reached the menu: a rollback goes back to 0.9.0, which retention then keeps.
+        CHECK((current && current->current == ANVIL_VERSION && current->pending && current->previous == "0.9.0"));
+        // The version Anvil went back from is newer than this one: it stays recorded.
+        CHECK((current && current->rolled_back_from == "99.0.0"));
+    });
+
     co_yield "repair: a package file on disk in another case is the package's, not an extra one";
     anvil_test::guarded([&] {
         const auto package = make_package(version_dll);
@@ -2470,6 +2494,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "repair: a version that failed to start here twice is repaired, not switched to",
     "repair: what differs is written again, extra files go, anvil.toml stays",
     "repair: a standard plugin's folder that is a junction: the link goes, nothing behind it",
+    "install: a switch over a pending version keeps the version before it as previous",
     "repair: a package file on disk in another case is the package's, not an extra one",
     "install: another mod's version.dll is replaced only on purpose",
     "pe_machine: x64, x86 and not a PE",
@@ -2526,6 +2551,7 @@ TEST_CASE("install: a version folder that does not match its manifest stops befo
 TEST_CASE("repair: a version that failed to start here twice is repaired, not switched to", "[manager_tests]") { main_steps.step("repair: a version that failed to start here twice is repaired, not switched to"); }
 TEST_CASE("repair: what differs is written again, extra files go, anvil.toml stays", "[manager_tests]") { main_steps.step("repair: what differs is written again, extra files go, anvil.toml stays"); }
 TEST_CASE("repair: a standard plugin's folder that is a junction: the link goes, nothing behind it", "[manager_tests]") { main_steps.step("repair: a standard plugin's folder that is a junction: the link goes, nothing behind it"); }
+TEST_CASE("install: a switch over a pending version keeps the version before it as previous", "[manager_tests]") { main_steps.step("install: a switch over a pending version keeps the version before it as previous"); }
 TEST_CASE("repair: a package file on disk in another case is the package's, not an extra one", "[manager_tests]") { main_steps.step("repair: a package file on disk in another case is the package's, not an extra one"); }
 TEST_CASE("install: another mod's version.dll is replaced only on purpose", "[manager_tests]") { main_steps.step("install: another mod's version.dll is replaced only on purpose"); }
 TEST_CASE("pe_machine: x64, x86 and not a PE", "[manager_tests]") { main_steps.step("pe_machine: x64, x86 and not a PE"); }

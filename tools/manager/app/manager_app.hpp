@@ -90,6 +90,7 @@ public:
     struct Relaunched {
         std::string updated_from;
         bool retry_elevated = false;
+        std::string staged;  // the version the Manager before staged in the game folder; "" when none (#857)
     };
 
     ManagerApp(HWND window, std::optional<Package> package, std::string package_error, std::filesystem::path game,

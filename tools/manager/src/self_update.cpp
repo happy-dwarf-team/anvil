@@ -106,6 +106,22 @@ std::string not_startable(const HeldFile& held, const fs::path& file, std::strin
     return same_hex(held.sha256(), sha256) ? std::string() : changed;
 }
 
+// Copies `from` to `to` (which must not exist; a leftover of an earlier try
+// goes first) and flushes it to the disk. 0, or Windows' error; nothing is
+// left at `to` on an error.
+DWORD copy_flushed(const fs::path& from, const fs::path& to) {
+    if (on_disk(to) && !DeleteFileW(to.c_str())) return GetLastError();
+    if (!CopyFileW(from.c_str(), to.c_str(), TRUE)) return GetLastError();
+    const HANDLE h = CreateFileW(to.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD code = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        if (!FlushFileBuffers(h)) code = GetLastError();
+        CloseHandle(h);
+    }
+    if (code != 0) DeleteFileW(to.c_str());
+    return code;
+}
+
 // Starts `exe` from where it is, held from its hash to its start.
 Relaunch start_downloaded(Relaunch r, const fs::path& downloaded, std::string_view sha256, const std::wstring& arguments,
                           const Launch& launch) {
@@ -173,18 +189,20 @@ Launch launch_process() {
     };
 }
 
-std::wstring relaunch_arguments(std::string_view old_version, const fs::path& game_dir, bool retry_elevated) {
+std::wstring relaunch_arguments(std::string_view old_version, const fs::path& game_dir, bool retry_elevated,
+                                std::string_view staged) {
     std::wstring out = L"--updated-from " + quoted(widen(old_version));
     if (!game_dir.empty()) out += L" --game " + quoted(game_dir.wstring());
     if (retry_elevated) out += L" --retry-elevated";
+    if (!staged.empty()) out += L" --staged " + quoted(widen(staged));
     return out;
 }
 
 Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downloaded, std::string_view sha256,
                               std::string_view old_version, const fs::path& game_dir, const Launch& launch,
-                              bool retry_elevated) {
+                              bool retry_elevated, std::string_view staged) {
     Relaunch r;
-    const std::wstring arguments = relaunch_arguments(old_version, game_dir, retry_elevated);
+    const std::wstring arguments = relaunch_arguments(old_version, game_dir, retry_elevated, staged);
     if (!same_hex(versions::sha256_file(downloaded), sha256)) {
         r.error = "the downloaded Manager does not have the pinned SHA-256; nothing was started";
         return r;
@@ -198,24 +216,29 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
                         "); the new Manager starts from where it was downloaded");
         return start_downloaded(std::move(r), downloaded, sha256, arguments, launch);
     }
+    // The new copy is written whole beside the running one first (#856): the download's folder may be on
+    // another volume, and a copy cut short there must not cost the folder its Manager. The renames
+    // below are then on one volume and follow each other at once.
+    const fs::path fresh = running_exe.parent_path() / kNewManagerName;
+    if (const DWORD code = copy_flushed(downloaded, fresh); code != 0) {
+        r.log.push_back("cannot write " + utf8(fresh) + " (error " + std::to_string(code) +
+                        "); the new Manager starts from where it was downloaded");
+        return start_downloaded(std::move(r), downloaded, sha256, arguments, launch);
+    }
     // A running exe may be renamed, not replaced.
     if (!MoveFileExW(running_exe.c_str(), old.c_str(), MOVEFILE_WRITE_THROUGH)) {
         r.log.push_back("cannot rename " + utf8(running_exe) + " (error " + std::to_string(GetLastError()) +
                         "); the new Manager starts from where it was downloaded");
+        DeleteFileW(fresh.c_str());
         return start_downloaded(std::move(r), downloaded, sha256, arguments, launch);
     }
     // The files as they were; "" when they are, else what is where now.
+    // The download stays where it is until the end: the new copy in place is a copy of it.
     const auto put_back = [&](bool new_in_place) -> std::string {
         std::string problem;
-        if (new_in_place &&
-            !MoveFileExW(running_exe.c_str(), downloaded.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) {
-            if (!DeleteFileW(running_exe.c_str())) {
-                problem = "the new Manager is still at " + utf8(running_exe) + " (error " + std::to_string(GetLastError()) + ")";
-                return problem;  // the old one cannot go back over it
-            }
-            // It could not go back to the download folder: a retry downloads it again.
-            r.log.push_back("the new Manager could not go back to " + utf8(downloaded) + " and was removed");
-            problem = "the download is gone; updating again downloads it";
+        if (new_in_place && !DeleteFileW(running_exe.c_str())) {
+            problem = "the new Manager is still at " + utf8(running_exe) + " (error " + std::to_string(GetLastError()) + ")";
+            return problem;  // the old one cannot go back over it
         }
         if (!MoveFileExW(old.c_str(), running_exe.c_str(), MOVEFILE_WRITE_THROUGH)) {
             problem = (problem.empty() ? "" : problem + "; ") + utf8(running_exe) + " is missing; the old Manager is " + utf8(old) + " (error " +
@@ -228,8 +251,9 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
         r.error = std::move(error);
         return r;
     };
-    if (!MoveFileExW(downloaded.c_str(), running_exe.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) {
+    if (!MoveFileExW(fresh.c_str(), running_exe.c_str(), MOVEFILE_WRITE_THROUGH)) {
         const DWORD code = GetLastError();
+        DeleteFileW(fresh.c_str());
         if (const std::string problem = put_back(false); !problem.empty()) {
             r.error = "cannot move the new Manager to " + utf8(running_exe) + " (error " + std::to_string(code) + "); " + problem;
             r.win32 = code;
@@ -255,6 +279,7 @@ Relaunch replace_and_relaunch(const fs::path& running_exe, const fs::path& downl
         }
     }
     if (!start_error.empty()) return failed(std::move(start_error), true);
+    DeleteFileW(downloaded.c_str());  // its copy runs now
     r.ok = true;
     r.in_place = true;
     r.started = running_exe;

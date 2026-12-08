@@ -225,10 +225,11 @@ ManagerApp::ManagerApp(HWND window, std::optional<Package> package, std::string 
         std::thread([exe = exe_, from = relaunched_.updated_from] { remove_old_manager(exe, from); }).detach();
         if (relaunched_.retry_elevated) {
             retry_elevated_due_ = true;
-        } else {
-            // The pin's update staged this version; the card says so once more, here.
+        } else if (!relaunched_.staged.empty()) {
+            // The pin's update staged this version; the card says so once more, here. A Manager-only
+            // update staged nothing, and the game folder keeps its Anvil (#857).
             pin_end_.state = UpdateState::Done;
-            pin_end_.to = package_ ? package_->version : std::string(ANVIL_VERSION);
+            pin_end_.to = relaunched_.staged;
             pin_end_.manager_restarted = true;
         }
     }

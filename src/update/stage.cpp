@@ -110,10 +110,31 @@ bool cancelled(const StageOptions& options) { return options.cancelled && option
 
 // MoveFileExW, tried again on a lock that passes (an antivirus or the indexer
 // opening a file just written): 5 tries 200 ms apart. 0, or the last error.
-DWORD move_retrying(const fs::path& from, const fs::path& to, DWORD flags, const StageOptions& options) {
-    if (options.before_move) options.before_move(from);
+DWORD move_retrying(const fs::path& from, const fs::path& to, DWORD flags, const StageOptions& options,
+                    bool hook = true) {
+    if (hook && options.before_move) options.before_move(from);
     for (int attempt = 1;; ++attempt) {
         if (MoveFileExW(from.c_str(), to.c_str(), flags)) return 0;
+        const DWORD code = GetLastError();
+        if ((code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION) || attempt == 5) return code;
+        Sleep(200);
+    }
+}
+
+// Waits, as move_retrying does, until `file` could be renamed: no other handle
+// on it lacks FILE_SHARE_DELETE. The loader's .next is checked so before the
+// installed loader moves away, so the two renames follow each other at once
+// rather than leaving the game folder without a version.dll while a scanner
+// reads the file just written (#858). 0, or the last error.
+DWORD wait_movable(const fs::path& file, const StageOptions& options) {
+    if (options.before_move) options.before_move(file);
+    for (int attempt = 1;; ++attempt) {
+        const HANDLE h = CreateFileW(file.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+            return 0;
+        }
         const DWORD code = GetLastError();
         if ((code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION) || attempt == 5) return code;
         Sleep(200);
@@ -145,6 +166,9 @@ LoaderStep place_loader(const fs::path& game_dir, const std::string& version, co
         r.log.push_back(detail::with_code("loader: " + what, code) + "; the new loader waits for the next try");
         return LoaderStep::Waiting;
     };
+    if (const DWORD code = wait_movable(next, options); code != 0) {
+        return waiting("cannot move " + utf8(next) + " to version.dll", code);
+    }
     if (on_disk(installed)) {
         // An older retired loader goes first: renaming over it is not allowed.
         if (on_disk(retired) && !DeleteFileW(retired.c_str())) {
@@ -155,7 +179,7 @@ LoaderStep place_loader(const fs::path& game_dir, const std::string& version, co
         }
         moved_old = true;
     }
-    if (const DWORD code = move_retrying(next, installed, MOVEFILE_WRITE_THROUGH, options); code != 0) {
+    if (const DWORD code = move_retrying(next, installed, MOVEFILE_WRITE_THROUGH, options, false); code != 0) {
         std::string what = "cannot move " + utf8(next) + " to version.dll";
         if (moved_old) {
             if (MoveFileExW(retired.c_str(), installed.c_str(), MOVEFILE_WRITE_THROUGH)) {
