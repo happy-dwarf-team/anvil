@@ -41,10 +41,12 @@ the catalog's parser is a library both programs link (`anvil_catalog`), and the 
 `anvil-update` does; and the read rides on a request the game already makes.
 
 - **What goes to the network.** Under the `updates` setting only, in the same check that reads the Anvil pin
-  (`anvil-update` when the game is ready, once per start, and the player's "Check now"), the plugin also reads
+  (`anvil-update` when the game is ready, once per start, and again when the player changes the setting in the
+  overlay; the overlay has no "Check now", which is the Manager's), the plugin also reads
   `raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/plugins.json` (`plugins.signed.json` in a build
   that knows a signing key, [ADR 0021](0021-signed-catalog-and-checked-mirror.md)): the same file the Manager reads,
-  validated, signature-checked and held to the recorded sequence the same way. It is one more GET of the same kind
+  validated and signature-checked the same way, and refused when its sequence is older than the one the Manager
+  recorded (the game reads that record but does not write it). It is one more GET of the same kind
   (no query, cookie or body, User-Agent `anvil-update/<version>`), with no separate moment or consent; nothing about
   the game, its folder or its plugins is sent. `off`, `ask` before the player's answer and a benchmark start send
   nothing, as for the pin.
