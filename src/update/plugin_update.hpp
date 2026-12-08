@@ -11,16 +11,35 @@
 // checks the plugin as it checks every plugin. An update never installs a
 // plugin: only an id with a folder in anvil/plugins is staged.
 #include "catalog/catalog.hpp"
+#include "core/catalog_signature.hpp"
 #include "update/fetch.hpp"
 #include "update/outcome.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace anvil::update {
+
+// error: Offline (no answer), PinInvalid (an HTTP error, or not a valid
+// catalog), PinUnsigned (the signature check refused the envelope), Cancelled.
+struct CatalogFetch : Outcome {
+    std::optional<catalog::Catalog> catalog;
+    int64_t sequence = 0;  // the envelope's; 0 for the plain file
+    std::string url;       // what was fetched, for anvil.log
+    std::string log;       // the signature check's word, for anvil.log
+};
+
+// Fetches catalog/plugins.json from main as the Manager reads it at its start
+// (ADR 0006): the signed envelope when this build requires signatures (ADR
+// 0021), checked against `keys` and the sequence floor `seen`, the plain file
+// otherwise. One GET of at most catalog::kMaxCatalogBytes; it sends nothing
+// but the request.
+CatalogFetch fetch_plugin_catalog(const Fetch& fetch, int64_t seen, const std::vector<trusted::PublicKey>& keys,
+                                  bool signatures_required);
 
 // One update the catalog offers for this game folder.
 struct PluginUpdate {

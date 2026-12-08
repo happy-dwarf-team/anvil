@@ -123,6 +123,35 @@ typedef struct AnvilUpdateStatus {
 
 typedef void (*AnvilUpdateNoteLine)(const char *line, void *context);
 
+/* A catalog plugin's update (ADR 0026 point 10), found by the same check as
+ * Anvil's: catalog/plugins.json from main, read only when check() runs with a
+ * mode other than OFF. Staged in anvil/plugins/.staged/<id>/, it comes in at
+ * the next start; the running game keeps the plugin it loaded. */
+typedef enum AnvilUpdatePluginState {
+    ANVIL_UPDATE_PLUGIN_OFFERED = 0, /* installed at `installed`, the catalog pins `version` */
+    ANVIL_UPDATE_PLUGIN_STAGING = 1, /* stage_plugin(): downloading (`done` of `total` bytes) and unpacking */
+    ANVIL_UPDATE_PLUGIN_STAGED = 2,  /* waits in .staged: comes in at the next start */
+    ANVIL_UPDATE_PLUGIN_FAILED = 3   /* the last stage_plugin() failed: `error`, `message` */
+} AnvilUpdatePluginState;
+
+#define ANVIL_UPDATE_ID_CHARS 72
+#define ANVIL_UPDATE_NAME_CHARS 128
+
+typedef struct AnvilUpdatePlugin {
+    uint32_t size;  /* set by the caller: sizeof(AnvilUpdatePlugin) as it knows it */
+    uint32_t state; /* AnvilUpdatePluginState */
+    uint32_t affects_gameplay; /* the catalog says it changes the game (ADR 0011) */
+    uint32_t error;            /* AnvilUpdateError of a FAILED stage, else NONE */
+    uint32_t win32;
+    int32_t http_status;
+    uint64_t done, total;
+    char id[ANVIL_UPDATE_ID_CHARS];
+    char name[ANVIL_UPDATE_NAME_CHARS];       /* the catalog's name */
+    char installed[ANVIL_UPDATE_VERSION_CHARS]; /* in anvil/plugins */
+    char version[ANVIL_UPDATE_VERSION_CHARS];   /* the catalog's pin */
+    char message[ANVIL_UPDATE_MESSAGE_CHARS];   /* a failure in English, for anvil.log */
+} AnvilUpdatePlugin;
+
 typedef struct AnvilUpdateService {
     uint32_t size; /* sizeof(AnvilUpdateService) as anvil-update knows it */
 
@@ -145,8 +174,8 @@ typedef struct AnvilUpdateService {
     AnvilResult (*update_now)(void);
     /* Stops a check or an update that runs; staging finishes once its loader
      * step started (anvil::update::run). A stopped check goes back to IDLE, a
-     * stopped update back to NEWER, without an error. ANVIL_ERROR_NOT_FOUND
-     * when none runs. */
+     * stopped update back to NEWER, a stopped plugin stage back to OFFERED,
+     * without an error. ANVIL_ERROR_NOT_FOUND when none runs. */
     AnvilResult (*cancel)(void);
     /* The pin's "What's new" lines of the last check in `language` (a code of
      * spec §5: "en", "de", "zh-Hans", ...), in English when it has none:
@@ -160,6 +189,18 @@ typedef struct AnvilUpdateService {
      * ANVIL_ERROR_NOT_FOUND when current.toml names no version rolled back
      * from; ANVIL_ERROR_WRONG_PHASE while a check or an update runs. */
     AnvilResult (*retry_rolled_back)(void);
+    /* The catalog plugins' updates of the last check, in the catalog's order:
+     * fills up to `capacity` entries of `out` (each entry's `size` set first;
+     * `out` may be NULL with capacity 0) and returns how many there are. Empty
+     * before a check, after a check with OFF and when the catalog could not be
+     * read (anvil.log says why). */
+    uint32_t (*plugins)(AnvilUpdatePlugin *out, uint32_t capacity);
+    /* "Update at the next start" for plugin `id` (ADR 0026 point 10): on the
+     * worker thread, downloads its pinned zip, checks it and stages it
+     * (anvil::update::stage_plugin_update), then STAGED or FAILED in plugins().
+     * ANVIL_ERROR_NOT_FOUND for an id the last check did not offer;
+     * ANVIL_ERROR_WRONG_PHASE while a check, an update or another stage runs. */
+    AnvilResult (*stage_plugin)(const char *id);
 } AnvilUpdateService;
 
 #ifdef __cplusplus

@@ -18,7 +18,7 @@ More players use Anvil and its plugins, and the team releases plugins more often
 
 - *A separate question for plugin updates.* Rejected, but it is the alternative the maintainer may prefer. It keeps the release check's consent to what its first wording said (one link for Anvil), at the cost of a second question and a second setting for a request to the same company at the same moment that tells it nothing more. ADR 0005 rejected two settings that mean almost the same for the same reason. A player who said yes in an older Manager said it for Anvil's releases only; the Manager that brings this check rewords the question and names the plugin list in its Catalog tab, and the About checkbox turns both off.
 - *Fetch the list at start without asking.* Rejected: it is a request to GitHub that the player did not agree to, and design §19 promises that nothing happens on the network by itself.
-- *Read the list in the game, through the overlay.* Not now: the notice would have to say "open the Manager and update there", the overlay would need the catalog's parser and the plugins' versions, and the game starts far more often than plugins are released. The overlay's release check may later name plugin updates once this one has been used.
+- *Read the list in the game, through the overlay.* Not now, changed by the amendment below (proposed): the notice would have to say "open the Manager and update there", the overlay would need the catalog's parser and the plugins' versions, and the game starts far more often than plugins are released. The overlay's release check may later name plugin updates once this one has been used.
 - *Install updates automatically.* Rejected: a plugin is native code, and the player confirms the file and the zip dialog before it lands (ADR 0002). An update can also change the game (`affects_gameplay`) and needs the player's eye.
 - *Keep the fetched list on disk and read it at the next start without the network.* Not done: a list from the last start is older than a fresh one and newer than the built-in copy only for a while, and a file in `%LOCALAPPDATA%` that changes what the Manager offers is one more thing to validate. The built-in list stays the offline answer.
 - *Ask GitHub's API for each plugin's latest release.* Rejected for the reasons of ADR 0002: the pin, not the latest release, is what CI verified, and one request per plugin would grow with the catalog.
@@ -29,3 +29,40 @@ More players use Anvil and its plugins, and the team releases plugins more often
 - Players who agreed to the release check see plugin updates the first time they open a Manager that brings this change, a few minutes after the pin is merged.
 - A pin merged on `main` reaches those Managers at their next start, before the next Anvil release; the pin's review in its pull request carries more weight than before.
 - The Manager's question, About checkbox and Catalog tab gain texts in all seven catalogs, machine-drafted until a native speaker checks them.
+
+## Amendment: plugin updates in the game (proposed on 2026-12-08)
+
+Status: proposed, for the maintainer's decision. It takes up the option *Read the list in the game*, which this
+record left for later, now that [ADR 0026](0026-versioned-install-and-updates.md) gave the game an updater
+(`anvil-update`) and a place for a plugin's next version (`anvil/plugins/.staged`, point 10). The reasons for "Not
+now" no longer hold: the notice does not send the player to the Manager, because the game stages the update itself
+(while the game runs the Manager's write gate refuses, ADR 0013 point 6, so the game is the only writer that can);
+the catalog's parser is a library both programs link (`anvil_catalog`), and the overlay needs none of it, only
+`anvil-update` does; and the read rides on a request the game already makes.
+
+- **What goes to the network.** Under the `updates` setting only, in the same check that reads the Anvil pin
+  (`anvil-update` when the game is ready, once per start, and the player's "Check now"), the plugin also reads
+  `raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/plugins.json` (`plugins.signed.json` in a build
+  that knows a signing key, [ADR 0021](0021-signed-catalog-and-checked-mirror.md)): the same file the Manager reads,
+  validated, signature-checked and held to the recorded sequence the same way. It is one more GET of the same kind
+  (no query, cookie or body, User-Agent `anvil-update/<version>`), with no separate moment or consent; nothing about
+  the game, its folder or its plugins is sent. `off`, `ask` before the player's answer and a benchmark start send
+  nothing, as for the pin.
+- **What the player sees.** For each plugin in `anvil/plugins` whose pinned version is newer than the installed one
+  and that this build and the installed Anvil can run, a notice: "Map Tools 1.1.0 is out", the version the player
+  has, that the update comes in at the next start while this game keeps the version it loaded, the multiplayer line
+  when the plugin has `affects_gameplay`; **Update at the next start** and **Not now**. Not now closes it for this
+  start; the next start offers it again until the player updates in the game or in the Manager, or turns updates
+  off.
+- **What the click does.** Only the click downloads: the pinned zip from the plugin's release on GitHub, checked
+  against the pin's size and SHA-256, and its `plugin.toml` against the pin's id and version, is unpacked into
+  `anvil/plugins/.staged/<id>`, and the next start swaps it in before any plugin loads (ADR 0026 point 10). The
+  running game keeps the copy it loaded. A download that fails says why and offers Try again; Cancel stops it and
+  leaves nothing.
+- **What does not change.** Nothing installs by itself, `auto` included: `auto` is for Anvil, and a plugin is native
+  code from another repository whose update the player clicks. An update never installs a plugin the player does
+  not have, and plugins of Workshop mods are not counted, as above. The Manager's **Update** and its confirmations
+  stay as they are.
+- **The difference from the Manager.** The Manager's **Update** names the file, its size and its host before it
+  downloads and shows the zip dialog; the notice's click is the only confirmation in the game. The notice names the
+  plugin and both versions, and only a pin the team merged can be downloaded this way.

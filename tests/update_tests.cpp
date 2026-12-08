@@ -2557,3 +2557,162 @@ TEST_CASE("anvil-update: the test source serves a folder by file name", "[update
     CHECK(s.phase == ANVIL_UPDATE_STAGED);
     CHECK(read(versions::version_dir(temp.anvil(), "1.29.0") / "big.bin") == spec.files["big.bin"]);
 }
+
+// ---- catalog plugin updates in the game (ADR 0006 amendment, ADR 0026 point 10) ----
+
+namespace {
+
+std::string catalog_json(const std::vector<catalog::CatalogPlugin>& list) {
+    std::string out = "{\"schema\": 1, \"plugins\": [";
+    for (size_t i = 0; i < list.size(); ++i) {
+        const catalog::CatalogPlugin& p = list[i];
+        out += std::string(i == 0 ? "" : ", ") + "{\"id\": \"" + p.id + "\", \"name\": \"" + p.name + "\", \"page\": \"" +
+               p.page + "\", \"version\": \"" + p.version + "\", \"affects_gameplay\": " +
+               (p.affects_gameplay ? "true" : "false") +
+               (p.anvil.empty() ? std::string() : ", \"anvil\": \"" + p.anvil + "\"") + ", \"zip\": {\"url\": \"" + p.zip.url + "\", \"size\": " +
+               std::to_string(p.zip.size) + ", \"sha256\": \"" + p.zip.sha256 + "\"}}";
+    }
+    return out + "]}";
+}
+
+std::vector<AnvilUpdatePlugin> plugins_of(const anvil_update::Updater& updater) {
+    std::vector<AnvilUpdatePlugin> list(updater.plugins(nullptr, 0));
+    for (AnvilUpdatePlugin& p : list) p.size = sizeof(p);
+    CHECK(updater.plugins(list.data(), static_cast<uint32_t>(list.size())) == list.size());
+    return list;
+}
+
+}  // namespace
+
+TEST_CASE("anvil-update: the same check reads the plugin catalog and stages an update", "[update][updater][plugins]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    const fs::path plugins = temp.anvil() / "plugins";
+    const fs::path staged = staged_plugins_dir(temp.anvil());
+    write(plugins / "map-tools" / "plugin.toml", "id = \"map-tools\"\nversion = \"1.0.0\"\n");
+    write(plugins / "map-tools" / "map-tools.dll", "old");
+    write(plugins / "sieges" / "plugin.toml", "id = \"sieges\"\nversion = \"2.0.0\"\n");
+    FakeNet net;
+    net.piece = 4096;
+    const std::string package = make_package({});
+    const std::string pin_url = std::string(kCatalog) + "anvil.json";
+    const std::string catalog_url = std::string(kCatalog) + "plugins.json";
+    net.bodies[pin_url] = pin_json("1.28.0", package);
+    const std::string bytes = plugin_zip("map-tools", "1.1.0", "map-tools/");
+    catalog::CatalogPlugin map_tools = catalog_plugin("map-tools", "1.1.0", bytes);
+    map_tools.name = "Map Tools";
+    map_tools.affects_gameplay = true;
+    net.bodies[catalog_url] = catalog_json({map_tools, catalog_plugin("sieges", "2.0.0", "zip")});
+    net.bodies[map_tools.zip.url] = bytes;
+    UpdaterRig rig;
+
+    SECTION("off reads no catalog") {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_OFF, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(net.asked.empty());
+        CHECK(u.plugins(nullptr, 0) == 0);
+        CHECK(u.stage_plugin("map-tools") == ANVIL_ERROR_NOT_FOUND);
+    }
+    SECTION("offered, staged for the next start, and asked once") {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        rig.updater = &u;
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        // The plugin catalog comes with the pin, in the same check: one read of each.
+        CHECK(status_of(u).phase == ANVIL_UPDATE_UP_TO_DATE);
+        CHECK(net.count(pin_url) == 1);
+        CHECK(net.count(catalog_url) == 1);
+        CHECK(net.count(map_tools.zip.url) == 0);
+        CHECK(rig.logged("update check: the catalog offers map-tools 1.0.0 -> 1.1.0"));
+        std::vector<AnvilUpdatePlugin> list = plugins_of(u);
+        REQUIRE(list.size() == 1);
+        CHECK(list[0].state == ANVIL_UPDATE_PLUGIN_OFFERED);
+        CHECK(std::string(list[0].id) == "map-tools");
+        CHECK(std::string(list[0].name) == "Map Tools");
+        CHECK(std::string(list[0].installed) == "1.0.0");
+        CHECK(std::string(list[0].version) == "1.1.0");
+        CHECK(list[0].affects_gameplay == 1);
+        // A short entry gets what fits.
+        AnvilUpdatePlugin small{};
+        small.size = static_cast<uint32_t>(offsetof(AnvilUpdatePlugin, error));
+        CHECK(u.plugins(&small, 1) == 1);
+        CHECK(small.state == ANVIL_UPDATE_PLUGIN_OFFERED);
+        CHECK(small.error == 0);
+
+        CHECK(u.stage_plugin("sieges") == ANVIL_ERROR_NOT_FOUND);
+        CHECK(u.stage_plugin("map-tools") == ANVIL_OK);
+        u.wait_idle();
+        list = plugins_of(u);
+        REQUIRE(list.size() == 1);
+        INFO(list[0].message);
+        CHECK(list[0].state == ANVIL_UPDATE_PLUGIN_STAGED);
+        CHECK(list[0].done == bytes.size());
+        CHECK(list[0].total == bytes.size());
+        CHECK(read(staged / "map-tools" / "map-tools.dll") == "new 1.1.0");
+        CHECK(read(plugins / "map-tools" / "map-tools.dll") == "old");  // the running game keeps its copy
+        CHECK(rig.logged("update: staging plugin map-tools 1.1.0 for the next start"));
+        CHECK(rig.logged("it replaces 1.0.0 at the next start"));
+        CHECK(u.stage_plugin("map-tools") == ANVIL_OK);  // already staged: nothing more
+        u.wait_idle();
+        CHECK(net.count(map_tools.zip.url) == 1);
+
+        // The next check sees the staged copy and offers it as staged.
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 1) == ANVIL_OK);
+        u.wait_idle();
+        list = plugins_of(u);
+        REQUIRE(list.size() == 1);
+        CHECK(list[0].state == ANVIL_UPDATE_PLUGIN_STAGED);
+        CHECK(rig.logged("map-tools 1.0.0 -> 1.1.0 (staged)"));
+    }
+    SECTION("a download that fails, and Try again") {
+        std::string changed = bytes;
+        changed[changed.size() / 2] ^= 0x55;
+        net.bodies[map_tools.zip.url] = changed;
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(u.stage_plugin("map-tools") == ANVIL_OK);
+        u.wait_idle();
+        std::vector<AnvilUpdatePlugin> list = plugins_of(u);
+        REQUIRE(list.size() == 1);
+        CHECK(list[0].state == ANVIL_UPDATE_PLUGIN_FAILED);
+        CHECK(list[0].error == static_cast<uint32_t>(Error::HashMismatch));
+        CHECK_FALSE(std::string(list[0].message).empty());
+        CHECK_FALSE(on_disk(staged));
+        CHECK(rig.logged("update: plugin map-tools: "));
+
+        net.bodies[map_tools.zip.url] = bytes;
+        CHECK(u.stage_plugin("map-tools") == ANVIL_OK);
+        u.wait_idle();
+        list = plugins_of(u);
+        CHECK(list[0].state == ANVIL_UPDATE_PLUGIN_STAGED);
+        CHECK(list[0].error == 0);
+        CHECK(read(staged / "map-tools" / "map-tools.dll") == "new 1.1.0");
+    }
+    SECTION("a catalog that cannot be read offers nothing and leaves the Anvil check as it was") {
+        net.bodies.erase(catalog_url);
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_UP_TO_DATE);
+        CHECK(u.plugins(nullptr, 0) == 0);
+        CHECK(rig.logged("warn update check: the plugin catalog: "));
+    }
+    SECTION("a plugin this Anvil cannot run is not offered") {
+        map_tools.anvil = ">=2.0.0";
+        net.bodies[catalog_url] = catalog_json({map_tools});
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(u.plugins(nullptr, 0) == 0);
+        CHECK(rig.logged("update check: the catalog offers no plugin update"));
+    }
+}
