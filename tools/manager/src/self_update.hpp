@@ -28,6 +28,8 @@ namespace anvil::manager {
 
 // The running copy's name while the new one starts; the new one removes it.
 inline constexpr const wchar_t* kOldManagerName = L"AnvilManager.old.exe";
+// The new copy, written whole beside the running one before the renames.
+inline constexpr const wchar_t* kNewManagerName = L"AnvilManager.new.exe";
 
 // What the pin offers the Manager. error: as update::fetch_pin's.
 struct ManagerUpdateCheck : update::Outcome {
@@ -57,9 +59,10 @@ Launch launch_process();
 
 // `--updated-from <old_version> --game "<game_dir>"` (no --game when it is empty), and
 // `--retry-elevated` with `retry_elevated`: the new Manager installs its package into the
-// game folder as administrator at once (the player chose Retry as administrator).
+// game folder as administrator at once (the player chose Retry as administrator), and
+// `--staged <version>` when the old Manager staged that version in the game folder (#857).
 std::wstring relaunch_arguments(std::string_view old_version, const std::filesystem::path& game_dir,
-                                bool retry_elevated = false);
+                                bool retry_elevated = false, std::string_view staged = {});
 
 struct Relaunch {
     bool ok = false;         // the new Manager started: the caller exits now
@@ -71,9 +74,10 @@ struct Relaunch {
 };
 
 // Puts `downloaded` (which must have `sha256`, lower- or upper-case hex)
-// where `running_exe` is: the running copy becomes AnvilManager.old.exe
-// beside it (an older one there goes first), the new one moves in and is
-// hashed again, then started with relaunch_arguments(). A step that fails
+// where `running_exe` is: it is copied whole to AnvilManager.new.exe beside
+// it, the running copy becomes AnvilManager.old.exe (an older one there goes
+// first), the new one is renamed in and hashed again, then started with
+// relaunch_arguments(); the download is removed once it has started. A step that fails
 // puts every file back, and `error` says where they are when it cannot.
 // When the folder refuses the renames, the downloaded file is started from
 // where it is. The file that starts is opened with FILE_SHARE_READ only from
@@ -82,7 +86,8 @@ struct Relaunch {
 // does what it starts.
 Relaunch replace_and_relaunch(const std::filesystem::path& running_exe, const std::filesystem::path& downloaded,
                               std::string_view sha256, std::string_view old_version,
-                              const std::filesystem::path& game_dir, const Launch& launch, bool retry_elevated = false);
+                              const std::filesystem::path& game_dir, const Launch& launch, bool retry_elevated = false,
+                              std::string_view staged = {});
 
 // After --updated-from <old_version>: removes AnvilManager.old.exe beside
 // `running_exe` when its version resource says Anvil Manager <old_version>

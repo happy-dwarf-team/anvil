@@ -98,6 +98,7 @@ TEST_CASE("self update: the new Manager takes the running one's place and starts
     CHECK(calls[0].arguments == L"--updated-from 1.28.0 --game \"" + (l.dir / "game dir").wstring() + L"\"");
     CHECK(read(l.dir / "manager" / "AnvilManager.old.exe") == l.old_bytes);
     CHECK_FALSE(fs::exists(l.downloaded));
+    CHECK_FALSE(fs::exists(l.dir / "manager" / "AnvilManager.new.exe"));
 
     // Only the copy of the version it updated from goes.
     CHECK(remove_old_manager(l.running, "0.0.1", std::chrono::milliseconds(0)) == OldManager::NotOurs);
@@ -127,6 +128,32 @@ TEST_CASE("self update: a new Manager that does not start puts the old one back"
     CHECK(read(l.running) == l.old_bytes);
     CHECK(read(l.downloaded) == "new manager");
     CHECK_FALSE(fs::exists(l.dir / "manager" / "AnvilManager.old.exe"));
+    CHECK_FALSE(fs::exists(l.dir / "manager" / "AnvilManager.new.exe"));
+}
+
+TEST_CASE("self update: the new copy is written whole beside the running one before it moves (#856)", "[self_update]") {
+    const Layout l = layout("anvil-self-update-new-copy");
+    const fs::path fresh = l.dir / "manager" / "AnvilManager.new.exe";
+    // A copy that cannot be written there (held, like a scanner's file): the running Manager does not move.
+    write(fresh, "left by a try that was cut short");
+    const HANDLE held = CreateFileW(fresh.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    std::vector<Launched> calls;
+    const Relaunch r = replace_and_relaunch(l.running, l.downloaded, l.sha, "1.28.0", {}, recording(calls));
+    CloseHandle(held);
+    CHECK(r.ok);
+    CHECK_FALSE(r.in_place);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].exe == l.downloaded);
+    CHECK(read(l.running) == l.old_bytes);
+    CHECK_FALSE(fs::exists(l.dir / "manager" / "AnvilManager.old.exe"));
+    // A leftover that can go is replaced, and the update goes on in place.
+    std::vector<Launched> again;
+    const Relaunch r2 = replace_and_relaunch(l.running, l.downloaded, l.sha, "1.28.0", {}, recording(again));
+    CHECK((r2.ok && r2.in_place));
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].bytes == "new manager");
+    CHECK_FALSE(fs::exists(fresh));
 }
 
 TEST_CASE("self update: an old copy that cannot go makes the new Manager start from its download", "[self_update]") {
@@ -213,6 +240,8 @@ TEST_CASE("self update: relaunch arguments quote what CommandLineToArgvW must re
     LocalFree(argv);
     // Retry as administrator after a refused stage: the new Manager installs elevated at once.
     CHECK(relaunch_arguments("1.28.0", L"D:\\EU4", true) == L"--updated-from 1.28.0 --game D:\\EU4 --retry-elevated");
+    // The version the old Manager staged, so the new one tells only that (#857).
+    CHECK(relaunch_arguments("1.28.0", L"D:\\EU4", false, "1.29.0") == L"--updated-from 1.28.0 --game D:\\EU4 --staged 1.29.0");
 }
 
 TEST_CASE("self update: an AnvilManager.old.exe that is no Anvil Manager is left alone", "[self_update]") {
