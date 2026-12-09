@@ -84,51 +84,29 @@ jobs:
         with:
           persist-credentials: false
 
-      # The MSVC environment (cl, link, rc on PATH, INCLUDE, LIB) for Ninja, as in
-      # build.yml: what vcvars64.bat adds or changes, saved to msvc.env and loaded
-      # by the steps that run cl.
-      - name: MSVC environment
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
-            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
-            $name, $value = $_ -split '=', 2
-            if ($name -and $null -ne $value -and [Environment]::GetEnvironmentVariable($name) -ne $value) { "$name=$value" }
-          } | Out-File (Join-Path $env:RUNNER_TEMP msvc.env) -Encoding utf8
-
       # The FetchContent sources and sub-builds, keyed on the CMake files that pin
-      # them (a key of its own: build.yml configures them with sccache and the tests).
-      # When the key misses, the last cache is restored: FetchContent fetches again
-      # only what its pins changed.
+      # them (a key of its own: build.yml configures them with Ninja).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             build/_deps/*-src
             build/_deps/*-subbuild
-          key: fetchcontent-codeql-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake') }}
-          restore-keys: fetchcontent-codeql-${{ runner.os }}-
+          key: fetchcontent-vs-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake') }}
 
-      # What ships: version.dll, anvil.exe, the Manager and the standard plugins.
-      # Ninja, not the Visual Studio generator: MSBuild compiles the sources of one
-      # project one after another (no /MP), so the traced build of the big projects
-      # used about one core of the runner's four (995 s median, December 2026).
+      # What ships, in parallel: version.dll, anvil.exe, the Manager and the standard plugins.
+      # The Visual Studio generator, not Ninja: with Ninja and one compiler per core the
+      # traced build took 616 s (#880) against a 612 s median of pull requests here;
+      # CodeQL's extraction of each source sets the pace, not the cores.
       # Configure and the third-party libraries (Zydis, SafetyHook, miniz, the two ImGui
       # builds) run before init, so CodeQL neither traces nor analyses them (their
       # results were dropped from the upload anyway).
       - name: Configure
-        shell: pwsh
-        run: |
-          Get-Content (Join-Path $env:RUNNER_TEMP msvc.env) |
-            ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
-          cmake -S . -B build -G "Ninja Multi-Config" -DANVIL_BUILD_TESTS=OFF -DANVIL_BUILD_EXAMPLES=OFF -DANVIL_BUILD_BENCH=OFF
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DANVIL_BUILD_TESTS=OFF -DANVIL_BUILD_EXAMPLES=OFF -DANVIL_BUILD_BENCH=OFF
 
       - name: Third-party libraries
-        shell: pwsh
-        run: |
-          Get-Content (Join-Path $env:RUNNER_TEMP msvc.env) |
-            ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
-          cmake --build build --config Release --target Zycore Zydis safetyhook anvil_miniz anvil_manager_imgui anvil_overlay_imgui
+        run: >-
+          cmake --build build --config Release --parallel
+          --target Zycore Zydis safetyhook anvil_miniz anvil_manager_imgui anvil_overlay_imgui
 
       # Not tools: linked here, unlike the plugins: the traced build took 350 and 429 s
       # in the two runs with the linked bundle (2.27.3), 126 and 129 s in the two with
@@ -139,16 +117,8 @@ jobs:
           languages: c-cpp
           build-mode: manual
 
-      # msvc.env was saved before init: PATH keeps what init put on it after
-      # vcvars' entries, every other variable of msvc.env is vcvars' own.
       - name: Build
-        shell: pwsh
-        run: |
-          $path = $env:PATH
-          Get-Content (Join-Path $env:RUNNER_TEMP msvc.env) |
-            ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
-          $env:PATH = "$env:PATH;$path"
-          cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
 
       - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
