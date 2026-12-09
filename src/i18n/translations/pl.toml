@@ -1100,3 +1100,4 @@ status = "checked"
 "update ready" = { text = "aktualizacja gotowa", status = "draft" }
 "This Manager carries it. The game still starts with {0}." = { text = "Zawiera go ten Manager. Gra nadal uruchamia się z {0}.", status = "draft" }
 "Anvil is being updated in this folder. Try again when it is done." = { text = "Anvil jest właśnie aktualizowany w tym folderze. Spróbuj ponownie, gdy skończy.", status = "draft" }
+"If this began after an Anvil update, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\")." = { text = "Jeśli zaczęło się to po aktualizacji Anvila, zamknij grę: Anvil Manager może wtedy wrócić do {0} (Przegląd, Instalacja, „Wróć do {0}”).", status = "draft" }
