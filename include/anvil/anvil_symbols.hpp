@@ -17,14 +17,34 @@ namespace anvil {
 // A symbol's id: its declaration order in symbols.toml.
 using SymbolId = AnvilSymbol;
 
+// Where the id of a symbol of `anvil gen --split` is: a constant that
+// symbols.gen.cpp defines, so that sym/<name>.gen.hpp does not change when
+// another symbol is added or moved before it (design §16).
+struct SymbolAt {
+    const SymbolId* id;
+};
+
+// A symbol constant's id: the id itself (symbols.gen.hpp) or where it is
+// (`--split`). It converts to SymbolId; in a constant expression only the
+// first kind can be read.
+struct SymbolRef {
+    SymbolId value = 0;
+    const SymbolId* at = nullptr;
+
+    constexpr SymbolRef() noexcept = default;
+    constexpr SymbolRef(SymbolId id) noexcept : value(id) {}
+    constexpr SymbolRef(SymbolAt where) noexcept : at(where.id) {}
+    constexpr operator SymbolId() const noexcept { return at != nullptr ? *at : value; }
+};
+
 // A place in code: a mid hook, a block replacement, a call redirect or a byte patch.
 struct Site {
-    SymbolId id;
+    SymbolRef id;
 };
 
 // A pointer slot (`points_to`): a pointer swap.
 struct Slot {
-    SymbolId id;
+    SymbolRef id;
 };
 
 // Data of type T (`type`): read or written through its verified address.
@@ -32,7 +52,7 @@ struct Slot {
 // it names that value of symbol `id`, whose result is the data's RVA.
 template <class T> struct Data {
     using Type = T;
-    SymbolId id;
+    SymbolRef id;
     const char* value = nullptr;
 };
 
@@ -41,7 +61,7 @@ template <class F> struct Function;
 template <class R, class... A> struct Function<R(A...)> {
     using Signature = R(A...);
     using Pointer = R (*)(A...);
-    SymbolId id;
+    SymbolRef id;
 };
 
 }  // namespace anvil

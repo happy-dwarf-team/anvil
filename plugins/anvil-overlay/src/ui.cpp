@@ -4,6 +4,7 @@
 #include <anvil/anvil.hpp>
 
 #include "core/semver.hpp"
+#include "core/versions.hpp"
 #include "core/withdrawn_kept.hpp"
 #include "i18n/cjk_font.hpp"
 #include "net/https.hpp"
@@ -489,6 +490,19 @@ AnvilUpdateStatus updater_status() {
 std::filesystem::path rollback_seen_file() {
     const std::filesystem::path& dir = shared().data_dir;
     return dir.empty() ? dir : dir / "rollback-seen.txt";
+}
+
+// current.toml's `previous`, the version the Manager's "Go back to" returns to
+// (ADR 0026 point 8); "" without one, or in the layout before ADR 0026.
+std::string kept_version() {
+    const std::filesystem::path& dir = shared().data_dir;
+    if (dir.empty()) return {};
+    const std::filesystem::path anvil_dir = dir.parent_path().parent_path();
+    const auto current = anvil::versions::read_current(anvil::versions::current_file(anvil_dir));
+    if (!current || current->previous.empty() || current->previous == current->current) return {};
+    std::error_code ec;
+    if (!std::filesystem::is_directory(anvil::versions::version_dir(anvil_dir, current->previous), ec)) return {};
+    return current->previous;
 }
 
 // Puts up the notice `id`, or makes the one up follow the status; `fresh` (a
@@ -1176,6 +1190,7 @@ void build_start_notices() {
         facts.safe_mode = status.safe_mode != 0;
         facts.unfinished_starts = status.unfinished_starts;
         facts.plugins = control.plugins();
+        if (facts.safe_mode) facts.kept_version = kept_version();
         load_crash();
         facts.crash = u.crash;
         u.waiting_for_build = plugins_waiting_for_build(facts.plugins);

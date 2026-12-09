@@ -94,6 +94,9 @@ jobs:
           key: fetchcontent-vs-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake') }}
 
       # What ships, in parallel: version.dll, anvil.exe, the Manager and the standard plugins.
+      # The Visual Studio generator, not Ninja: with Ninja and one compiler per core the
+      # traced build took 616 s (#880) against a 612 s median of pull requests here;
+      # CodeQL's extraction of each source sets the pace, not the cores.
       # Configure and the third-party libraries (Zydis, SafetyHook, miniz, the two ImGui
       # builds) run before init, so CodeQL neither traces nor analyses them (their
       # results were dropped from the upload anyway).

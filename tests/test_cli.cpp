@@ -19,6 +19,7 @@
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -287,6 +288,70 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(contains(fingerprint_mismatch(fingerprint_of(inserted), fp),
                        "its DLL was built from another symbols.toml (the DLL's list: 8 symbol(s), anvil-symbols-1:8:"));
         CHECK(contains(fingerprint_mismatch(fingerprint_of(inserted), fp), "; symbols.toml: 7 symbol(s), anvil-symbols-1:7:"));
+    });
+
+    co_yield "gen --split writes a header per symbol that another symbol does not change (design §16)";
+    anvil_test::guarded([] {
+        const auto split_of = [](const std::string& text) {
+            const auto f = parse_symbols_text(text);
+            CHECK(f.file.has_value());
+            std::map<std::string, std::string> files;
+            if (!f.file) return files;
+            const GeneratedHeaders h = generate_headers(*f.file, "symbols.toml", false, true, false, false, true);
+            CHECK((h.error.empty() && h.cpp.empty()));
+            for (const auto& file : h.cpp_files) files[file.path] = file.text;
+            return files;
+        };
+        const auto text_of = [](const std::map<std::string, std::string>& files, const std::string& path) {
+            const auto it = files.find(path);
+            CHECK(it != files.end());
+            return it != files.end() ? it->second : std::string();
+        };
+        const std::string good = kGoodSymbols;
+        const auto files = split_of(good);
+        CHECK(files.size() == 7u + 2u);
+        const std::string speed = text_of(files, "sym/speed_object.gen.hpp");
+        CHECK(contains(speed, "extern const ::anvil::SymbolId speed_object;"));
+        CHECK(contains(speed, "inline constexpr Types::speed_object speed_object{{::anvil::SymbolAt{&ids::speed_object}}};"));
+        CHECK(contains(text_of(files, "sym/root_and_date.gen.hpp"),
+                       "inline constexpr ::anvil::Data<Root> root{::anvil::SymbolAt{&ids::root_and_date}, \"root\"};"));
+        CHECK(contains(text_of(files, "symbols.gen.hpp"), "#include \"sym/speed_object.gen.hpp\"\n"));
+        CHECK(contains(text_of(files, "symbols.gen.cpp"), "extern const ::anvil::SymbolId speed_object = 0;\n"));
+        CHECK(contains(text_of(files, "symbols.gen.cpp"), "extern const ::anvil::SymbolId short_site = 6;\n"));
+        CHECK(contains(text_of(files, "symbols.gen.cpp"), "char anvil_symbols_fingerprint[] = ANVIL_SYMBOLS_FINGERPRINT;"));
+        CHECK(!contains(text_of(files, "symbols.gen.hpp"), "anvil_symbols_fingerprint"));
+
+        // A symbol added before the others moves every id after it: only the ids,
+        // symbols.gen.hpp and the new file change.
+        const size_t first = good.find("[symbol.");
+        CHECK(first != std::string::npos);
+        std::string inserted = good;
+        inserted.insert(first, "[symbol.extra]\nrva = 0x1050\nbytes = \"90\"\nmemory = \"code\"\n\n");
+        const auto moved = split_of(inserted);
+        CHECK(moved.size() == files.size() + 1);
+        for (const auto& [path, text] : files) {
+            if (!path.starts_with("sym/")) continue;
+            CHECK(moved.count(path) == 1u);
+            if (moved.count(path)) CHECK(moved.at(path) == text);
+        }
+        CHECK(contains(text_of(moved, "symbols.gen.cpp"), "extern const ::anvil::SymbolId speed_object = 1;\n"));
+
+        // A name the split files cannot hold: sym::ids.
+        const auto error_of = [](const std::string& text) {
+            const auto f = parse_symbols_text(text);
+            return f.file ? generate_headers(*f.file, "symbols.toml", false, true, false, false, true).error : f.error;
+        };
+        const std::string extra = "\n[symbol.%s]\nrva = 0x1050\nbytes = \"90\"\nmemory = \"code\"\n";
+        const auto with = [&](const std::string& name) {
+            std::string e = extra;
+            e.replace(e.find("%s"), 2, name);
+            return good + e;
+        };
+        CHECK(contains(error_of(with("ids")), "sym::ids holds the ids with --split"));
+        CHECK(error_of(with("other")).empty());
+        // Without --split the same names are fine.
+        const auto f = parse_symbols_text(with("ids"));
+        CHECK((f.file && generate_headers(*f.file, "symbols.toml", false, true).error.empty()));
     });
 
     co_yield "gen writes ids, function types, values and typed data";
@@ -1547,6 +1612,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "symbols.toml errors carry their line",
     "plugin.toml errors carry their line",
     "gen writes the symbols fingerprint of names, kinds and constants (design §5.2)",
+    "gen --split writes a header per symbol that another symbol does not change (design §16)",
     "gen writes ids, function types, values and typed data",
     "gen refuses names the headers cannot hold",
     "gen rust: ids, function types, values and warnings",
@@ -1575,6 +1641,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
 TEST_CASE("symbols.toml errors carry their line", "[test_cli]") { main_steps.step("symbols.toml errors carry their line"); }
 TEST_CASE("plugin.toml errors carry their line", "[test_cli]") { main_steps.step("plugin.toml errors carry their line"); }
 TEST_CASE("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)", "[test_cli]") { main_steps.step("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)"); }
+TEST_CASE("gen --split writes a header per symbol that another symbol does not change (design §16)", "[test_cli]") { main_steps.step("gen --split writes a header per symbol that another symbol does not change (design §16)"); }
 TEST_CASE("gen writes ids, function types, values and typed data", "[test_cli]") { main_steps.step("gen writes ids, function types, values and typed data"); }
 TEST_CASE("gen refuses names the headers cannot hold", "[test_cli]") { main_steps.step("gen refuses names the headers cannot hold"); }
 TEST_CASE("gen rust: ids, function types, values and warnings", "[test_cli]") { main_steps.step("gen rust: ids, function types, values and warnings"); }

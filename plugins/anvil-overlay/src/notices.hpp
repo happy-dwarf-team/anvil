@@ -121,6 +121,10 @@ struct StartFacts {
     std::vector<std::string> unlisted_updates;
     bool list_failed = false;
     bool can_restart = false;  // anvil-game has restart(): [Restart game...]
+    // current.toml's `previous` (ADR 0026 point 8): the version the Manager's
+    // "Go back to {0}" returns to; "" without one. Safe mode names it, since the
+    // updater does not load in safe mode and the game offers no way back.
+    std::string kept_version;
 };
 // The plugins this start left out because a crash of the failed starts before
 // it was in them (a safe start with plugins off, design §10), in list order.
