@@ -11,6 +11,7 @@
 #include "core/start_plan.hpp"
 #include "core/trusted_list.hpp"
 #include "core/withdrawn_kept.hpp"
+#include "update/update.hpp"
 #include "files.hpp"
 #include "i18n/cjk_font.hpp"
 #include "i18n/translate.hpp"
@@ -380,6 +381,21 @@ void ManagerApp::poll() {
         if (!pin_->log.empty()) log_to_folder(pin_->ok() ? ANVIL_LOG_INFO : ANVIL_LOG_WARNING, "Manager: the Anvil pin: " + pin_->log);
         if (!pin_->ok()) log_to_folder(ANVIL_LOG_WARNING, "Manager: the Anvil pin was not read: " + pin_->message);
         if (pin_->ok() && pin_->sequence > 0) record_seen(trusted::CatalogFile::Anvil, pin_->sequence);
+        // ADR 0026 point 17: a withdrawn version staged here and not started yet is dropped before the game
+        // starts it. Not while EU4 runs from the folder: its updater does the same at its next check.
+        if (pin_->ok() && !pin_->withdrawn.empty() && !game_.empty() && !running_ && !read_only() && !screenshot_) {
+            std::string dropped;
+            const std::string why = update::drop_withdrawn(game_, pin_->withdrawn, dropped);
+            if (!why.empty()) {
+                log_to_folder(ANVIL_LOG_WARNING,
+                              "Manager: the Anvil team withdrew the staged version, but it cannot be dropped: " + why);
+            } else if (!dropped.empty()) {
+                log_to_folder(ANVIL_LOG_INFO, "Manager: the Anvil team withdrew Anvil " + dropped +
+                                                  "; it was staged and not started, so the game keeps the version "
+                                                  "before it");
+                refresh();
+            }
+        }
     }
     if (catalog_pending_.valid() && catalog_pending_.wait_for(0s) == std::future_status::ready) {
         CatalogFetch fetch = catalog_pending_.get();

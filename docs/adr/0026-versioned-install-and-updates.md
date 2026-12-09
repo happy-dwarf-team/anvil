@@ -205,8 +205,18 @@ How to read the evidence:
     With no hold, the signed pin is the only gate before every `auto` player stages a version. Point 7 rolls back a
     version that fails to start twice, but not one that starts and misbehaves in the game, and pinning an older
     version again takes nobody back, since an update only moves forward. Recovery is then a newer fixed release,
-    pinned quickly. *Open, to decide before U5:* a way to withdraw a pinned version, such as a `withdrawn` list in the
-    pin that a staged but unused version and `current` both honour.
+    pinned quickly.
+
+    **Withdrawal** (decided 2026-12-09 for 1.29.0, the maintainer's option A): `anvil.json` may list released versions
+    in a top-level `withdrawn` (`catalog/update.py --anvil-withdraw <version>`; the pinned version itself cannot be
+    listed). Readers honour the list only from a verified envelope, never from the plain file. A listed version is
+    never offered or staged, `auto` included and even when the player asks. A listed version that is staged but has
+    not started yet (current.toml names it, pending, no start counted) is dropped: current goes back to its
+    `previous`, as before the switch, and the version is recorded as declined. The Manager drops it when it reads the
+    pin at its start, before the game can start it; the game's updater drops it at a later check in the same start
+    (the check that staged it ran once already). A listed version that has started keeps running: the way out is a
+    newer fixed pin. Option B, the loader leaving a withdrawn `current` for its `previous`, waits for after 1.29: it
+    changes the loader, and the list's main job, stopping a bad pin before `auto` spreads it, does not need it.
 18. **Benchmarks and the lab.** A start with `ANVIL_BENCHMARK` set never checks or stages. The lab's measurement
     copies set `updates = off`, and its series scripts refuse a game folder with `auto`, so a series never changes
     Anvil under its runs.

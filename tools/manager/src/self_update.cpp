@@ -155,6 +155,7 @@ ManagerUpdateCheck check_manager_update(const update::Fetch& fetch, int64_t seen
         return out;
     }
     out.pin = std::move(fetched.pin);
+    out.withdrawn = std::move(fetched.withdrawn);
     // The player asked: a declined version is offered too (spec §8).
     out.newer = out.pin && update::pin_is_newer(*out.pin, running_version, {});
     return out;

@@ -339,6 +339,17 @@ void Updater::do_check(uint32_t mode, bool by_player) {
     log(false, std::string("update check (") + mode_name(mode) + (by_player ? ", asked by the player" : "") +
                    "): reading the Anvil pin");
     const anvil::update::CheckResult r = anvil::update::check(o);
+    if (r.ok() && !r.withdrawn.empty()) {
+        // ADR 0026 point 17: a withdrawn version staged here and not started yet is dropped.
+        std::string dropped;
+        const std::string why = anvil::update::drop_withdrawn(config_.game_dir, r.withdrawn, dropped);
+        if (!why.empty()) {
+            log(true, "update: the Anvil team withdrew the staged version, but it cannot be dropped: " + why);
+        } else if (!dropped.empty()) {
+            log(false, "update: the Anvil team withdrew Anvil " + dropped +
+                           "; it was staged and not started, so the next start keeps the version before it");
+        }
+    }
     const anvil::update::InstallState install = anvil::update::read_state(config_.game_dir);
     if (!r.log.empty()) log(false, "update check: " + r.log);
     if (!r.ok()) {

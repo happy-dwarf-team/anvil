@@ -62,6 +62,13 @@ const std::vector<std::string>& notes_for(const Pin& pin, std::string_view langu
 // `error` empty and `*no_pin` set (when given). Unknown members are passed by.
 std::optional<Pin> parse_pin(std::string_view json, std::string& error, bool* no_pin = nullptr);
 
+// anvil.json's top-level `withdrawn` (ADR 0026 point 17): the stable SemVer versions it lists, in its order. An
+// entry that is not one is passed by (catalog/update.py refuses it), and so is a file without the list.
+std::vector<std::string> parse_withdrawn(std::string_view json);
+
+// Whether `version` is in `withdrawn`.
+bool is_withdrawn(const std::vector<std::string>& withdrawn, std::string_view version);
+
 // "" when `url` is exactly where the pin may name `asset` of `version`/`tag`:
 // https://dl.happydwarf.dev/anvil/<version>/<asset> (primary) or
 // https://github.com/happy-dwarf-team/anvil/releases/download/<tag>/<asset>;
@@ -94,6 +101,9 @@ struct PinFetch : Outcome {
     int64_t sequence = 0;    // the envelope's; 0 for the plain file
     std::string url;         // what was fetched, for anvil.log
     std::string log;         // a line for anvil.log: the signature check's word
+    // anvil.json's `withdrawn`, only from an envelope that verified (ADR 0026 point 17): a plain file withdraws
+    // nothing.
+    std::vector<std::string> withdrawn;
 };
 
 // Fetches the pin from raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/

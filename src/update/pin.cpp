@@ -194,6 +194,27 @@ std::optional<Pin> parse_pin(std::string_view json, std::string& error, bool* no
     }
 }
 
+std::vector<std::string> parse_withdrawn(std::string_view json) {
+    std::vector<std::string> out;
+    if (json.size() > kMaxPinBytes) return out;
+    std::string parse_error;
+    const std::optional<Json> document = parse_json(json, parse_error);
+    if (!document || !document->is_object()) return out;
+    const Json* list = document->find("withdrawn");
+    if (list == nullptr || !list->is_array()) return out;
+    for (const Json& item : list->items()) {
+        if (!item.is_string()) continue;
+        const std::string& version = item.as_string();
+        if (!versions::valid_version_name(version) || version.find_first_of("-+") != std::string::npos) continue;
+        if (!is_withdrawn(out, version)) out.push_back(version);
+    }
+    return out;
+}
+
+bool is_withdrawn(const std::vector<std::string>& withdrawn, std::string_view version) {
+    return std::find(withdrawn.begin(), withdrawn.end(), version) != withdrawn.end();
+}
+
 bool pin_is_newer(const Pin& pin, std::string_view installed, std::string_view declined) {
     if (!declined.empty() && pin.version == declined) return false;
     return installed.empty() || versions::compare_versions(pin.version, installed) > 0;
@@ -248,6 +269,7 @@ PinFetch fetch_pin(const Fetch& fetch, PinTrust trust, int64_t seen, const std::
     }
     out.verified = envelope;
     out.sequence = checked.sequence;
+    if (envelope) out.withdrawn = parse_withdrawn(checked.payload);
     return out;
 }
 

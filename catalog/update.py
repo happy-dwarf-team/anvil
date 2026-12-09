@@ -24,6 +24,9 @@ catalog/trusted.json, the team's trusted list (ADR 0016, design §14.2).
     python catalog/update.py --anvil-pin <version> [--notes F]
         pin a published Anvil release in catalog/anvil.json, the release that Anvil's
         updater installs (ADR 0026 point 11, the versioned install spec §5)
+    python catalog/update.py --anvil-withdraw <version>
+        list a release in anvil.json's withdrawn: updaters drop it while it is staged
+        and unused, and automatic updates never stage it (ADR 0026 point 17)
 
 The commands that write print the pull request's title and write its body
 (`--pr-body`, or a file in the temporary folder). A pull request that changes
@@ -1405,6 +1408,7 @@ ANVIL_WORKFLOW = ".github/workflows/release.yml"  # the workflow that attests th
 ANVIL_MIRROR = "https://dl.happydwarf.dev/anvil/"
 ANVIL_ASSETS = {"package": "anvil-windows-x64.zip", "manager": "AnvilManager.exe"}
 MAX_ANVIL_BYTES = 256 << 20
+MAX_WITHDRAWN = 32  # anvil.json's withdrawn versions
 MAX_NOTES = 20
 MAX_NOTE = 300
 MAX_PACKAGE_ENTRIES = 4096  # the zip check of the spec's §6
@@ -1451,17 +1455,37 @@ def notes_problems(notes: object, where: str = "anvil.json: notes") -> list[str]
     return problems
 
 
+def withdrawn_problems(withdrawn: object) -> list[str]:
+    """anvil.json's `withdrawn` (ADR 0026 point 17): stable SemVer versions, each once, at most MAX_WITHDRAWN."""
+    if not isinstance(withdrawn, list):
+        return ["anvil.json: withdrawn is not a list"]
+    problems = []
+    if len(withdrawn) > MAX_WITHDRAWN:
+        problems.append(f"anvil.json: withdrawn lists more than {MAX_WITHDRAWN} versions")
+    for version in withdrawn:
+        if not isinstance(version, str) or version_key(version) is None or "-" in version or "+" in version:
+            problems.append(f"anvil.json: withdrawn {version!r} is not a stable SemVer version")
+    if len(set(map(str, withdrawn))) != len(withdrawn):
+        problems.append("anvil.json: withdrawn lists a version twice")
+    return problems
+
+
 def anvil_pin_problems(document: object) -> list[str]:
     """catalog/anvil.json as CI requires it: {"schema": 1, "anvil": null} or a pin in the form of spec §5. Unknown
     keys are refused here, so that a misspelt key never reaches readers, which ignore unknown keys."""
-    problems = keys_problems(document, "anvil.json", ("schema", "anvil"))
+    problems = keys_problems(document, "anvil.json", ("schema", "anvil"), ("withdrawn",))
     if problems:
         return problems
     if type(document["schema"]) is not int or document["schema"] != ANVIL_PIN_SCHEMA:
         return [f"anvil.json: schema is not {ANVIL_PIN_SCHEMA}"]
+    problems = withdrawn_problems(document.get("withdrawn", []))
     pin = document["anvil"]
     if pin is None:
-        return []
+        return problems
+    if isinstance(pin, dict) and pin.get("version") in document.get("withdrawn", []):
+        problems.append(f"anvil.json: the pinned version {pin['version']} is withdrawn")
+    if problems:
+        return problems
     problems = keys_problems(pin, "anvil.json: anvil",
                              ("version", "tag", "package", "manager", "min_loader_abi", "notes", "published"))
     if problems:
@@ -1731,6 +1755,32 @@ def notes_from_whats_new(text: str, version: str) -> dict | None:
     return {"en": entry.get("notes"), **translations}
 
 
+def anvil_withdraw(args: argparse.Namespace) -> int:
+    """--anvil-withdraw <version>: list a released Anvil version in anvil.json's `withdrawn` (ADR 0026 point 17).
+    Updaters drop it while it is staged and unused, and `auto` never stages it; pin a fixed release as well."""
+    version = args.anvil_withdraw.removeprefix("v")
+    document = load_json(args.anvil, "anvil.json")
+    if anvil_pin_problems(document):
+        raise SystemExit("anvil.json does not validate; run --check")
+    withdrawn = list(document.get("withdrawn", []))
+    if version in withdrawn:
+        raise SystemExit(f"--anvil-withdraw: {version} is withdrawn already")
+    withdrawn.append(version)
+    withdrawn.sort(key=version_key)
+    document["withdrawn"] = withdrawn
+    problems = withdrawn_problems(withdrawn)
+    if document["anvil"] is not None and document["anvil"]["version"] == version:
+        problems.append(f"{version} is the pinned version: pin a fixed release (--anvil-pin) first")
+    if problems:
+        print(f"Anvil {version}: FAIL, nothing is written")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1
+    write_json(args.anvil, document)
+    print(f"anvil.json: Anvil {version} withdrawn; sign the catalog (--sign) so updaters act on it")
+    return 0
+
+
 def anvil_pin(args: argparse.Namespace) -> int:
     """--anvil-pin <version>: pin a published Anvil release in catalog/anvil.json."""
     version = args.anvil_pin.removeprefix("v")
@@ -1748,6 +1798,9 @@ def anvil_pin(args: argparse.Namespace) -> int:
     old = current["anvil"]["version"] if current["anvil"] else None
     if old == version:
         raise SystemExit(f"--anvil-pin: {version} is pinned already")
+    withdrawn = current.get("withdrawn", [])
+    if version in withdrawn:
+        raise SystemExit(f"--anvil-pin: {version} is withdrawn (anvil.json's withdrawn); pin a fixed release")
     # A lower version withdraws a bad release: updaters stop offering the newer one and never downgrade by themselves.
     backwards = old is not None and version_key(old) > key
     release = release_of(ANVIL_REPO, tag)
@@ -1783,6 +1836,8 @@ def anvil_pin(args: argparse.Namespace) -> int:
     pin["notes"] = notes
     pin["published"] = str(release.get("publishedAt") or today())[:10]
     document = {"schema": ANVIL_PIN_SCHEMA, "anvil": pin}
+    if withdrawn:
+        document["withdrawn"] = withdrawn
     problems = anvil_pin_problems(document)
     if any("anvil.json: notes" in p for p in problems):
         problems.append(f"the notes come from {source}; write a JSON object of languages ({', '.join(NOTE_LANGUAGES)}"
@@ -2390,6 +2445,8 @@ def main() -> int:
     parser.add_argument("--notes", type=pathlib.Path,
                         help="with --anvil-pin: a JSON object of the players' notes by language (default: "
                              "the release's whats-new.json entry, else its CHANGELOG.md section)")
+    parser.add_argument("--anvil-withdraw", metavar="VERSION",
+                        help="list an Anvil release in catalog/anvil.json's withdrawn (ADR 0026 point 17)")
     parser.add_argument("--pr-body", type=pathlib.Path, help="where to write the pull request's body")
     parser.add_argument("--catalog", type=pathlib.Path, default=CATALOG, help=argparse.SUPPRESS)
     parser.add_argument("--trusted", type=pathlib.Path, default=TRUSTED, help=argparse.SUPPRESS)
@@ -2397,9 +2454,9 @@ def main() -> int:
     parser.add_argument("--anvil", type=pathlib.Path, default=ANVIL_PIN, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if sum(map(bool, (args.id, args.check, args.withdraw, args.block, args.clear, args.sign, args.add_key,
-                      args.anvil_pin))) != 1:
+                      args.anvil_pin, args.anvil_withdraw))) != 1:
         parser.error("give one of: a plugin id, --check, --withdraw, --block, --clear, --sign, --add-key, "
-                     "--anvil-pin")
+                     "--anvil-pin, --anvil-withdraw")
     if args.notes and not args.anvil_pin:
         parser.error("--notes goes with --anvil-pin")
     if (args.base or args.all or args.report or args.base_signed) and not args.check:
@@ -2433,6 +2490,8 @@ def main() -> int:
             return add_key(args)
         if args.anvil_pin:
             return anvil_pin(args)
+        if args.anvil_withdraw:
+            return anvil_withdraw(args)
     except Problem as problem:
         print(f"FAIL, nothing is written: {problem}")
         return 1

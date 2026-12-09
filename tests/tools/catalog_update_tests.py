@@ -7,6 +7,7 @@ No network: the downloads and the gh calls are replaced. The signing keys are ma
 tests/fixtures/catalog; every refusal is that list with one change. The plugin "demo" and its zips are
 invented here.
 """
+import argparse
 import base64
 import contextlib
 import copy
@@ -1382,6 +1383,43 @@ class AnvilPin(unittest.TestCase):
         with self.net.installed(), contextlib.redirect_stdout(out):
             self.assertTrue(update.check_anvil_pin(head, update.anvil_pin_changed(head, base)))
         self.assertIn("anvil.json (Anvil 1.29.0): ok", out.getvalue())
+
+    def test_withdrawn(self):
+        """ADR 0026 point 17: anvil.json may list withdrawn releases; --anvil-withdraw adds one."""
+        good = self.pin()
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": good, "withdrawn": ["1.28.1"]}), [])
+        self.assertEqual(update.anvil_pin_problems({"schema": 1, "anvil": None, "withdrawn": ["1.29.1"]}), [])
+        cases = {
+            "withdrawn is not a list": {"schema": 1, "anvil": None, "withdrawn": "1.29.1"},
+            "withdrawn '1.29' is not a stable SemVer version": {"schema": 1, "anvil": None, "withdrawn": ["1.29"]},
+            "withdrawn '1.30.0-rc.1' is not": {"schema": 1, "anvil": None, "withdrawn": ["1.30.0-rc.1"]},
+            "withdrawn lists a version twice": {"schema": 1, "anvil": None, "withdrawn": ["1.29.1", "1.29.1"]},
+            "withdrawn lists more than 32": {"schema": 1, "anvil": None,
+                                             "withdrawn": [f"1.{n}.0" for n in range(33)]},
+            f"the pinned version {ANVIL_VERSION} is withdrawn": {"schema": 1, "anvil": good,
+                                                                 "withdrawn": [ANVIL_VERSION]},
+        }
+        for expected, document in cases.items():
+            problems = update.anvil_pin_problems(document)
+            self.assertTrue(any(expected in p for p in problems), (expected, problems))
+
+        head = self.folder / "anvil.json"
+        update.write_json(head, {"schema": 1, "anvil": good})
+        args = argparse.Namespace(anvil=head, anvil_withdraw="v1.28.2")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(update.anvil_withdraw(args), 0)
+            args.anvil_withdraw = "1.28.1"
+            self.assertEqual(update.anvil_withdraw(args), 0)
+        document = json.loads(head.read_text(encoding="utf-8"))
+        self.assertEqual(document["withdrawn"], ["1.28.1", "1.28.2"])
+        self.assertEqual(document["anvil"], good)
+        with self.assertRaises(SystemExit):
+            update.anvil_withdraw(args)  # listed already
+        args.anvil_withdraw = ANVIL_VERSION
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(update.anvil_withdraw(args), 1)
+        self.assertIn("is the pinned version", out.getvalue())
 
     def test_the_pull_request_check_downloads_only_a_changed_pin(self):
         head = self.folder / "anvil.json"
