@@ -109,6 +109,59 @@ Notice failed_notice(const AnvilUpdateStatus& s) {
 
 }  // namespace
 
+Notice plugin_update_notice(const AnvilUpdatePlugin& p) {
+    Notice n;
+    n.id = std::string("plugin-update:") + p.id;
+    n.kind = NoticeKind::Info;
+    const std::string name = p.name[0] != '\0' ? p.name : p.id;
+    const std::string version = p.version;
+    NoticeAction stage{NoticeAction::Type::StagePlugin, p.id, tr("Update at the next start"), {}};
+    switch (p.state) {
+    case ANVIL_UPDATE_PLUGIN_STAGING:
+        n.title = trf("Downloading {0} {1}", {name, version});
+        n.lines.push_back(trf("{0} of {1} MB", {megabytes(p.done), megabytes(p.total)}));
+        if (p.total > 0) n.progress = static_cast<float>(static_cast<double>(p.done) / static_cast<double>(p.total));
+        n.actions.push_back(action(NoticeAction::Type::UpdateCancel, tr("Cancel")));
+        n.until_closed = true;
+        return n;
+    case ANVIL_UPDATE_PLUGIN_STAGED:
+        n.title = trf("{0} {1} comes in at the next start", {name, version});
+        n.lines.push_back(tr("This game keeps the version it loaded."));
+        return n;
+    case ANVIL_UPDATE_PLUGIN_FAILED:
+        n.kind = NoticeKind::Warning;
+        n.title = trf("{0} {1} couldn't be downloaded", {name, version});
+        switch (p.error) {
+        case ANVIL_UPDATE_ERROR_OFFLINE:
+        case ANVIL_UPDATE_ERROR_DOWNLOAD_FAILED: n.lines.push_back(tr("Check your connection, then try again.")); break;
+        case ANVIL_UPDATE_ERROR_HASH_MISMATCH:
+        case ANVIL_UPDATE_ERROR_ZIP_REFUSED:
+        case ANVIL_UPDATE_ERROR_MANIFEST_MISMATCH:
+            n.lines.push_back(tr("It differs from the file the Anvil team checked, so Anvil deleted it."));
+            break;
+        case ANVIL_UPDATE_ERROR_WRITE_DENIED: n.lines.push_back(tr("Windows didn't let Anvil write to the game folder")); break;
+        case ANVIL_UPDATE_ERROR_DISK_FULL: n.lines.push_back(tr("The disk of the game folder is full.")); break;
+        default: n.lines.push_back(tr("Nothing changed.")); break;
+        }
+        stage.label = tr("Try again");
+        n.actions.push_back(std::move(stage));
+        if (p.message[0] != '\0') n.actions.push_back({NoticeAction::Type::CopyLink, {}, tr("Copy a problem report"), p.message});
+        return n;
+    default:
+        break;
+    }
+    n.title = trf("{0} {1} is out", {name, version});
+    n.lines.push_back(trf("You have {0}. The update comes in at the next start; this game keeps the version it loaded.",
+                          {p.installed}));
+    if (p.affects_gameplay != 0) {
+        n.lines.push_back(tr("It changes the game: everyone in a multiplayer game needs the same version."));
+    }
+    n.actions.push_back(std::move(stage));
+    n.actions.push_back(action(NoticeAction::Type::Close, tr("Not now")));
+    n.until_closed = true;
+    return n;
+}
+
 std::optional<Updates> toml_updates(std::string_view text) {
     while (!text.empty()) {
         const size_t end = text.find('\n');

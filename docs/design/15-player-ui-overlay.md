@@ -42,7 +42,12 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
     - **the rollback**: a warning that Anvil went back, with "Try 1.29.0 again" and the crash report. "Try again"
       asks once more, then calls `retry_rolled_back` and says the version starts at the next start and when Anvil
       would go back again. `anvil/data/anvil-overlay/rollback-seen.txt` keeps the version it was told for, so it is
-      told once; "Try again" removes it, so a second rollback of the same version is told too.
+      told once; "Try again" removes it, so a second rollback of the same version is told too;
+    - **a plugin's update** (`plugin-update:<id>`, from `plugins` when the service is new enough; ADR 0006's
+      amendment): "Map Tools 1.1.0 is out", the version the player has, that it comes in at the next start while
+      this game keeps the version it loaded, and the multiplayer line for a plugin with `affects_gameplay`;
+      Update at the next start (`stage_plugin`) and Not now. Then its download with a bar and Cancel, "Map Tools
+      1.1.0 comes in at the next start", or a failure with Try again and the problem report.
 
     Safe mode (§10) loads only `anvil-game` and `anvil-overlay`. The loader's rollback follows two failed starts,
     which are also what makes safe mode, so the start that goes back is usually a safe-mode one: its notice is safe

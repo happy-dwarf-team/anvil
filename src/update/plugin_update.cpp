@@ -42,6 +42,43 @@ void fail(PluginStageResult& out, Error error, const std::string& message, uint3
 
 }  // namespace
 
+CatalogFetch fetch_plugin_catalog(const Fetch& fetch, int64_t seen, const std::vector<trusted::PublicKey>& keys,
+                                  bool signatures_required) {
+    using trusted::CatalogFile;
+    CatalogFetch out;
+    const std::string_view name = signatures_required ? trusted::envelope_name(CatalogFile::Plugins)
+                                                      : trusted::plain_name(CatalogFile::Plugins);
+    out.url = "https://raw.githubusercontent.com/happy-dwarf-team/anvil/main/catalog/" + std::string(name);
+    std::string body;
+    const FetchResult got = fetch_text(fetch, out.url, catalog::kMaxCatalogBytes, body);
+    if (!got.ok) {
+        if (got.cancelled) {
+            set_failure(out, Error::Cancelled, "cancelled");
+        } else {
+            set_failure(out, got.http_status == 0 && offline_error(got.win32) ? Error::Offline : Error::PinInvalid,
+                        out.url + ": " + got.error, got.win32);
+            out.http_status = got.http_status;
+        }
+        return out;
+    }
+    const trusted::Checked checked = trusted::check_fetched(body, CatalogFile::Plugins, seen, keys, signatures_required);
+    out.log = checked.log;
+    if (!checked.ok) {
+        set_failure(out, Error::PinUnsigned,
+                    std::string("the signature check refused plugins.signed.json: ") +
+                        trusted::refusal_text(checked.refusal));
+        return out;
+    }
+    std::string error;
+    out.catalog = catalog::parse_catalog(checked.payload, error);
+    if (!out.catalog) {
+        set_failure(out, Error::PinInvalid, "plugins.json: " + error);
+        return out;
+    }
+    out.sequence = checked.sequence;
+    return out;
+}
+
 std::vector<std::pair<std::string, std::string>> installed_plugins(const fs::path& anvil_dir) {
     std::vector<std::pair<std::string, std::string>> out;
     std::error_code ec;
