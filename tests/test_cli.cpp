@@ -302,19 +302,24 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
             for (const auto& file : h.cpp_files) files[file.path] = file.text;
             return files;
         };
+        const auto text_of = [](const std::map<std::string, std::string>& files, const std::string& path) {
+            const auto it = files.find(path);
+            CHECK(it != files.end());
+            return it != files.end() ? it->second : std::string();
+        };
         const std::string good = kGoodSymbols;
         const auto files = split_of(good);
         CHECK(files.size() == 7u + 2u);
-        const std::string speed = files.count("sym/speed_object.gen.hpp") ? files.at("sym/speed_object.gen.hpp") : "";
+        const std::string speed = text_of(files, "sym/speed_object.gen.hpp");
         CHECK(contains(speed, "extern const ::anvil::SymbolId speed_object;"));
         CHECK(contains(speed, "inline constexpr Types::speed_object speed_object{{::anvil::SymbolAt{&ids::speed_object}}};"));
-        CHECK(contains(files["sym/root_and_date.gen.hpp"],
+        CHECK(contains(text_of(files, "sym/root_and_date.gen.hpp"),
                        "inline constexpr ::anvil::Data<Root> root{::anvil::SymbolAt{&ids::root_and_date}, \"root\"};"));
-        CHECK(contains(files["symbols.gen.hpp"], "#include \"sym/speed_object.gen.hpp\"\n"));
-        CHECK(contains(files["symbols.gen.cpp"], "extern const ::anvil::SymbolId speed_object = 0;\n"));
-        CHECK(contains(files["symbols.gen.cpp"], "extern const ::anvil::SymbolId short_site = 6;\n"));
-        CHECK(contains(files["symbols.gen.cpp"], "char anvil_symbols_fingerprint[] = ANVIL_SYMBOLS_FINGERPRINT;"));
-        CHECK(!contains(files["symbols.gen.hpp"], "anvil_symbols_fingerprint"));
+        CHECK(contains(text_of(files, "symbols.gen.hpp"), "#include \"sym/speed_object.gen.hpp\"\n"));
+        CHECK(contains(text_of(files, "symbols.gen.cpp"), "extern const ::anvil::SymbolId speed_object = 0;\n"));
+        CHECK(contains(text_of(files, "symbols.gen.cpp"), "extern const ::anvil::SymbolId short_site = 6;\n"));
+        CHECK(contains(text_of(files, "symbols.gen.cpp"), "char anvil_symbols_fingerprint[] = ANVIL_SYMBOLS_FINGERPRINT;"));
+        CHECK(!contains(text_of(files, "symbols.gen.hpp"), "anvil_symbols_fingerprint"));
 
         // A symbol added before the others moves every id after it: only the ids,
         // symbols.gen.hpp and the new file change.
@@ -329,7 +334,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
             CHECK(moved.count(path) == 1u);
             if (moved.count(path)) CHECK(moved.at(path) == text);
         }
-        CHECK(contains(moved.at("symbols.gen.cpp"), "extern const ::anvil::SymbolId speed_object = 1;\n"));
+        CHECK(contains(text_of(moved, "symbols.gen.cpp"), "extern const ::anvil::SymbolId speed_object = 1;\n"));
 
         // Names the split files cannot hold: sym::ids, and two files that differ only in case.
         const auto error_of = [](const std::string& text) {
