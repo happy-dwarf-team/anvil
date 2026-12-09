@@ -1613,6 +1613,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "symbols.toml errors carry their line",
     "plugin.toml errors carry their line",
     "gen writes the symbols fingerprint of names, kinds and constants (design §5.2)",
+    "gen --split writes a header per symbol that another symbol does not change (design §16)",
     "gen writes ids, function types, values and typed data",
     "gen refuses names the headers cannot hold",
     "gen rust: ids, function types, values and warnings",
@@ -1641,6 +1642,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
 TEST_CASE("symbols.toml errors carry their line", "[test_cli]") { main_steps.step("symbols.toml errors carry their line"); }
 TEST_CASE("plugin.toml errors carry their line", "[test_cli]") { main_steps.step("plugin.toml errors carry their line"); }
 TEST_CASE("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)", "[test_cli]") { main_steps.step("gen writes the symbols fingerprint of names, kinds and constants (design §5.2)"); }
+TEST_CASE("gen --split writes a header per symbol that another symbol does not change (design §16)", "[test_cli]") { main_steps.step("gen --split writes a header per symbol that another symbol does not change (design §16)"); }
 TEST_CASE("gen writes ids, function types, values and typed data", "[test_cli]") { main_steps.step("gen writes ids, function types, values and typed data"); }
 TEST_CASE("gen refuses names the headers cannot hold", "[test_cli]") { main_steps.step("gen refuses names the headers cannot hold"); }
 TEST_CASE("gen rust: ids, function types, values and warnings", "[test_cli]") { main_steps.step("gen rust: ids, function types, values and warnings"); }
