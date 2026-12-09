@@ -3,7 +3,7 @@
 #   include(FetchContent)
 #   FetchContent_Declare(anvil_sdk URL <anvil-sdk-windows-x64.zip of a release> URL_HASH SHA256=<hash>)
 #   FetchContent_MakeAvailable(anvil_sdk)         # or find_package(AnvilPlugin REQUIRED)
-#   anvil_add_plugin(<target> SOURCES src/plugin.cpp ...)
+#   anvil_add_plugin(<target> SOURCES src/plugin.cpp ... [SPLIT_SYMBOLS])
 #
 # anvil_add_plugin reads plugin.toml and symbols.toml in the calling
 # CMakeLists.txt's folder, runs `anvil gen`, builds the DLL with the static CRT
@@ -75,7 +75,7 @@ endfunction()
 # Reads plugin.toml (id, entry, symbols, settings) in CMAKE_CURRENT_SOURCE_DIR.
 # Optional: PLUGIN_DIR <dir> for a folder other than the current one.
 function(anvil_add_plugin target)
-    cmake_parse_arguments(ARG "" "PLUGIN_DIR" "SOURCES" ${ARGN})
+    cmake_parse_arguments(ARG "SPLIT_SYMBOLS" "PLUGIN_DIR" "SOURCES" ${ARGN})
     get_property(ANVIL_SDK_INCLUDE_DIR GLOBAL PROPERTY ANVIL_SDK_INCLUDE_DIR)
     get_property(ANVIL_SDK_TOOL GLOBAL PROPERTY ANVIL_SDK_TOOL)
     get_property(ANVIL_SDK_VERSION GLOBAL PROPERTY ANVIL_SDK_VERSION)
@@ -129,13 +129,26 @@ function(anvil_add_plugin target)
             message(FATAL_ERROR "anvil_add_plugin(${target}): ${symbols_path} (plugin.toml `symbols`) does not exist")
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${symbols_path}")
-        add_custom_command(
-            OUTPUT "${gen_dir}/symbols.gen.h" "${gen_dir}/symbols.gen.hpp"
-            COMMAND ${ANVIL_SDK_TOOL} gen "${symbols_path}" "${gen_dir}"
-            DEPENDS ${ANVIL_SDK_TOOL} "${symbols_path}"
-            COMMENT "anvil gen ${symbols}"
-            VERBATIM)
-        list(APPEND generated "${gen_dir}/symbols.gen.h" "${gen_dir}/symbols.gen.hpp")
+        if(ARG_SPLIT_SYMBOLS)
+            # One header per symbol (sym/<name>.gen.hpp) and symbols.gen.cpp with
+            # the ids, compiled into the DLL: a source that includes only the
+            # symbols it uses is not recompiled when another one changes.
+            add_custom_command(
+                OUTPUT "${gen_dir}/symbols.gen.h" "${gen_dir}/symbols.gen.hpp" "${gen_dir}/symbols.gen.cpp"
+                COMMAND ${ANVIL_SDK_TOOL} gen --split "${symbols_path}" "${gen_dir}"
+                DEPENDS ${ANVIL_SDK_TOOL} "${symbols_path}"
+                COMMENT "anvil gen --split ${symbols}"
+                VERBATIM)
+            list(APPEND generated "${gen_dir}/symbols.gen.h" "${gen_dir}/symbols.gen.hpp" "${gen_dir}/symbols.gen.cpp")
+        else()
+            add_custom_command(
+                OUTPUT "${gen_dir}/symbols.gen.h" "${gen_dir}/symbols.gen.hpp"
+                COMMAND ${ANVIL_SDK_TOOL} gen "${symbols_path}" "${gen_dir}"
+                DEPENDS ${ANVIL_SDK_TOOL} "${symbols_path}"
+                COMMENT "anvil gen ${symbols}"
+                VERBATIM)
+            list(APPEND generated "${gen_dir}/symbols.gen.h" "${gen_dir}/symbols.gen.hpp")
+        endif()
         list(APPEND copied "${symbols_path}")
     endif()
     if(settings)

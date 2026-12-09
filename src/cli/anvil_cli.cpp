@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -36,13 +37,16 @@ void print_usage(std::FILE* out) {
                "Tools for Anvil plugin authors.\n"
                "\n"
                "Commands:\n"
-               "  gen [--lang c|cpp|rust|rust-sdk] [--settings <settings.toml>] <symbols.toml|settings.toml>... <out-dir>\n"
+               "  gen [--lang c|cpp|rust|rust-sdk] [--split] [--settings <settings.toml>] <symbols.toml|settings.toml>... <out-dir>\n"
                "      write symbols.gen.h (C) and symbols.gen.hpp (C++) from symbols.toml, and\n"
                "      settings.gen.h and settings.gen.hpp from settings.toml (--settings, a file named\n"
                "      *settings.toml or one with [setting.<name>] tables); both languages without --lang.\n"
                "      --lang rust writes symbols.gen.rs and settings.gen.rs only; --lang rust-sdk the same\n"
                "      with sym::typed and cfg::typed: the symbols with their kinds (a function with its type,\n"
                "      for Host::hook_symbol) and the settings with their types, for anvil-sdk.\n"
+               "      --split writes the C++ symbols as sym/<name>.gen.hpp per symbol, symbols.gen.cpp (the ids,\n"
+               "      compiled into the plugin) and symbols.gen.hpp (every sym/ file): a source that includes\n"
+               "      only the symbols it uses is not recompiled when another symbol changes.\n"
                "      --lang given more than once writes each language named.\n"
                "      A file whose content would not change is not rewritten.\n"
                "  check <plugin-dir> [--exe <eu4.exe> [--dump-bytes <file>]] [--format text|json|github]\n"
@@ -172,6 +176,7 @@ bool is_settings_file(const std::filesystem::path& file) {
 int run_gen(const std::vector<std::wstring>& args) {
     bool c = true, cpp = true, rust = false, rust_sdk = false;
     bool lang_given = false;  // the first --lang replaces the default C and C++; later ones add
+    bool split = false;       // --split: the C++ symbols as one header per symbol
     std::vector<std::wstring> positional;
     std::vector<std::wstring> settings_files;  // --settings: whatever the name or content
     for (size_t i = 2; i < args.size(); ++i) {
@@ -186,6 +191,8 @@ int run_gen(const std::vector<std::wstring>& args) {
             else if (lang == L"cpp") cpp = true;
             else if (lang == L"rust") rust = true;
             else rust = rust_sdk = true;
+        } else if (args[i] == L"--split") {
+            split = true;
         } else if (is_option(args[i], L"--settings")) {
             const auto file = option_value(args, i, L"--settings");
             if (!file || file->empty()) return usage_error("gen: --settings needs the path of settings.toml");
@@ -234,7 +241,7 @@ int run_gen(const std::vector<std::wstring>& args) {
         } else {
             const anvil::SymbolFileResult parsed = anvil::load_symbols(source);
             if (!parsed.file) return report(parsed.error, parsed.line);
-            out.headers = generate_headers(*parsed.file, name, c, cpp, rust, rust_sdk);
+            out.headers = generate_headers(*parsed.file, name, c, cpp, rust, rust_sdk, split);
         }
         if (!out.headers.error.empty()) return report(out.headers.error, out.headers.line);
         for (const auto& warning : out.headers.warnings) {
@@ -252,7 +259,8 @@ int run_gen(const std::vector<std::wstring>& args) {
         for (const auto& [extension, content, wanted] : {std::tuple{".gen.h", &output.headers.c, c},
                                                          std::tuple{".gen.hpp", &output.headers.cpp, cpp},
                                                          std::tuple{".gen.rs", &output.headers.rust, rust}}) {
-            if (!wanted) continue;
+            // With --split, symbols.gen.hpp is one of cpp_files below.
+            if (!wanted || (content == &output.headers.cpp && !output.headers.cpp_files.empty())) continue;
             const std::filesystem::path path = out_dir / (output.stem + extension);
             bool written = false;
             if (!write_if_changed(path, *content, written)) {
@@ -261,6 +269,38 @@ int run_gen(const std::vector<std::wstring>& args) {
             }
             std::printf("%s: %s\n", shown(path).c_str(), written ? "written" : "unchanged");
         }
+        if (output.headers.cpp_files.empty()) continue;
+        // --split: every file, each written only when its text changed (so the
+        // build recompiles only the sources of the symbols that changed), and
+        // the sym/ files of symbols that are gone removed.
+        std::set<std::filesystem::path> kept;
+        size_t written_count = 0;
+        for (const auto& file : output.headers.cpp_files) {
+            const std::filesystem::path path = out_dir / std::filesystem::path(std::u8string(
+                reinterpret_cast<const char8_t*>(file.path.data()), file.path.size()));
+            std::filesystem::create_directories(path.parent_path(), ec);
+            bool written = false;
+            if (!write_if_changed(path, file.text, written)) {
+                std::fprintf(stderr, "anvil gen: cannot write %s\n", shown(path).c_str());
+                return kExitCannotCheck;
+            }
+            if (written) ++written_count;
+            kept.insert(path.lexically_normal());
+            if (!file.path.starts_with("sym/")) {
+                std::printf("%s: %s\n", shown(path).c_str(), written ? "written" : "unchanged");
+            }
+        }
+        size_t removed = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(out_dir / "sym", ec)) {
+            const auto name = entry.path().filename().wstring();
+            if (!entry.is_regular_file() || !name.ends_with(L".gen.hpp") || kept.contains(entry.path().lexically_normal())) {
+                continue;
+            }
+            std::error_code remove_error;
+            if (std::filesystem::remove(entry.path(), remove_error)) ++removed;
+        }
+        std::printf("%s: %zu files, %zu written, %zu removed\n", shown(out_dir / "sym").c_str(),
+                    output.headers.cpp_files.size() - 2, written_count, removed);
     }
     return kExitOk;
 }

@@ -212,7 +212,9 @@ std::string cpp_type(const Symbol& s) {
     return {};
 }
 
-std::string generate_cpp(const SymbolFile& file, const std::string& source) {
+// The names of namespace sym, checked as generate_cpp and generate_cpp_split
+// need them; `split` also refuses what only the split files cannot hold.
+void check_cpp_names(const SymbolFile& file, bool split) {
     // Every name in namespace sym: the symbols and the typed values.
     std::map<std::string, std::string> names;
     auto claim = [&](const std::string& name, const std::string& owner, uint32_t line) {
@@ -241,40 +243,90 @@ std::string generate_cpp(const SymbolFile& file, const std::string& source) {
         }
     }
 
+    // sym::ids holds the ids with --split. (Names are [a-z][a-z0-9_]*, so no two
+    // sym/<name>.gen.hpp differ only in case.)
+    if (split) {
+        for (const auto& [name, owner] : names) {
+            if (name == "ids") throw Fail{owner + ": sym::ids holds the ids with --split; rename it", 0};
+        }
+    }
+}
+
+// One symbol's part of namespace sym: its type, its constant and its typed
+// values, the id written as `id` (a number, or ::anvil::SymbolAt{...}).
+std::string cpp_symbol(const Symbol& s, const std::string& id) {
+    std::string out;
+    const std::string type = cpp_type(s);
+    const std::string note = s.note.empty() ? "" : "  // " + comment_text(s.note, false);
+    out += "\n// " + comment_text(where_of(s), false) + "\n";
+    // Each symbol has a type of its own, so that a compiler error about it
+    // (the wrapper's static_asserts) names it. Values become static
+    // constexpr members: sym::<symbol>.<value>.
+    out += "namespace Types {\nstruct " + s.name + " : " + type + " {\n";
+    out += "    static constexpr const char* symbol_name = \"" + s.name + "\";\n";
+    for (const auto& v : s.values) {
+        const auto constant = constant_of(s, v);
+        const std::string what = v.rip_relative != 0 ? "rva" : std::to_string(v.size) + " bytes";
+        if (!constant) {
+            out += "    // " + v.name + ": " + unknown_why(s, v) + "\n";
+            continue;
+        }
+        out += "    static constexpr ::std::uint64_t " + v.name + " = " + hex(*constant) + ";  // " + what +
+               (v.type.empty() ? "" : ", type " + comment_text(v.type, false)) + "\n";
+    }
+    out += "};\n}  // namespace Types\n";
+    out += "inline constexpr Types::" + s.name + " " + s.name + "{{" + id + "}};" + note + "\n";
+    // A typed rip_relative value addresses data: sym::<value> is an anvil::Data<type>.
+    for (const auto& v : s.values) {
+        if (v.type.empty() || v.rip_relative == 0) continue;
+        out += "inline constexpr ::anvil::Data<" + v.type + "> " + v.name + "{" + id + ", \"" + v.name +
+               "\"};  // at rva " + s.name + "." + v.name + "\n";
+    }
+    return out;
+}
+
+std::string generate_cpp(const SymbolFile& file, const std::string& source) {
+    check_cpp_names(file, false);
     std::string out = "// " + header_comment(file, source) + "\n#pragma once\n\n";
     out += "#include <anvil/anvil_symbols.hpp>\n\n#include <cstddef>\n#include <cstdint>\n\n";
     out += "// Types named in symbols.toml (signature, type) must be declared before this header.\n";
     out += "namespace sym {\n";
-    for (const auto& s : file.symbols) {
-        const std::string type = cpp_type(s);
-        const std::string note = s.note.empty() ? "" : "  // " + comment_text(s.note, false);
-        out += "\n// " + comment_text(where_of(s), false) + "\n";
-        // Each symbol has a type of its own, so that a compiler error about it
-        // (the wrapper's static_asserts) names it. Values become static
-        // constexpr members: sym::<symbol>.<value>.
-        out += "namespace Types {\nstruct " + s.name + " : " + type + " {\n";
-        out += "    static constexpr const char* symbol_name = \"" + s.name + "\";\n";
-        for (const auto& v : s.values) {
-            const auto constant = constant_of(s, v);
-            const std::string what = v.rip_relative != 0 ? "rva" : std::to_string(v.size) + " bytes";
-            if (!constant) {
-                out += "    // " + v.name + ": " + unknown_why(s, v) + "\n";
-                continue;
-            }
-            out += "    static constexpr ::std::uint64_t " + v.name + " = " + hex(*constant) + ";  // " + what +
-                   (v.type.empty() ? "" : ", type " + comment_text(v.type, false)) + "\n";
-        }
-        out += "};\n}  // namespace Types\n";
-        out += "inline constexpr Types::" + s.name + " " + s.name + "{{" + std::to_string(s.id) + "}};" + note + "\n";
-        // A typed rip_relative value addresses data: sym::<value> is an anvil::Data<type>.
-        for (const auto& v : s.values) {
-            if (v.type.empty() || v.rip_relative == 0) continue;
-            out += "inline constexpr ::anvil::Data<" + v.type + "> " + v.name + "{" + std::to_string(s.id) + ", \"" + v.name +
-                   "\"};  // at rva " + s.name + "." + v.name + "\n";
-        }
-    }
+    for (const auto& s : file.symbols) out += cpp_symbol(s, std::to_string(s.id));
     out += "\n}  // namespace sym\n";
     out += fingerprint_block(file, true);
+    return out;
+}
+
+// --split (design §16): sym/<name>.gen.hpp per symbol, whose text depends on
+// that symbol alone (its id is a constant of symbols.gen.cpp), so that adding,
+// moving or removing another symbol recompiles only the sources that include
+// it; symbols.gen.cpp with the ids and the fingerprint; and symbols.gen.hpp,
+// which includes every sym/ header.
+std::vector<GeneratedFile> generate_cpp_split(const SymbolFile& file, const std::string& source) {
+    check_cpp_names(file, true);
+    std::vector<GeneratedFile> out;
+    std::string umbrella = "// " + header_comment(file, source) + "\n#pragma once\n\n";
+    umbrella += "// Every symbol (anvil gen --split). A source that includes only the sym/<name>.gen.hpp it\n"
+                "// uses is not recompiled when another symbol changes.\n";
+    std::string ids = "// " + header_comment(file, source) + "\n\n#include <anvil/anvil_symbols.hpp>\n\n";
+    ids += "// The ids of the symbols: their declaration order in symbols.toml.\nnamespace sym::ids {\n";
+    for (const auto& s : file.symbols) {
+        std::string text = "// Generated by anvil gen " ANVIL_VERSION " from " + comment_text(source) +
+                           " (anvil gen --split). Do not edit.\n#pragma once\n\n";
+        text += "#include <anvil/anvil_symbols.hpp>\n\n#include <cstddef>\n#include <cstdint>\n\n";
+        text += "// Types named in the signature or type must be declared before this header.\n";
+        text += "namespace sym {\nnamespace ids {\nextern const ::anvil::SymbolId " + s.name +
+                ";  // in symbols.gen.cpp\n}  // namespace ids\n";
+        text += cpp_symbol(s, "::anvil::SymbolAt{&ids::" + s.name + "}");
+        text += "\n}  // namespace sym\n";
+        out.push_back({"sym/" + s.name + ".gen.hpp", std::move(text)});
+        umbrella += "#include \"sym/" + s.name + ".gen.hpp\"\n";
+        ids += "extern const ::anvil::SymbolId " + s.name + " = " + std::to_string(s.id) + ";\n";
+    }
+    ids += "}  // namespace sym::ids\n";
+    ids += fingerprint_block(file, true);
+    out.push_back({"symbols.gen.hpp", std::move(umbrella)});
+    out.push_back({"symbols.gen.cpp", std::move(ids)});
     return out;
 }
 
@@ -884,11 +936,12 @@ GeneratedHeaders generate_settings_headers(const SettingsFile& file, const std::
 }
 
 GeneratedHeaders generate_headers(const SymbolFile& file, const std::string& source, bool c, bool cpp, bool rust,
-                                  bool rust_sdk) {
+                                  bool rust_sdk, bool split) {
     GeneratedHeaders out;
     try {
         if (c) out.c = generate_c(file, source);
-        if (cpp) out.cpp = generate_cpp(file, source);
+        if (cpp && split) out.cpp_files = generate_cpp_split(file, source);
+        else if (cpp) out.cpp = generate_cpp(file, source);
         if (rust || rust_sdk) out.rust = generate_rust(file, source, out.warnings, rust_sdk);
     } catch (const Fail& f) {
         out = {};
