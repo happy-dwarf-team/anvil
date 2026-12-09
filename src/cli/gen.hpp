@@ -16,12 +16,19 @@ struct GenWarning {
     uint32_t line = 0;  // the line of the .toml; 0 = the whole file
 };
 
+// A file of `anvil gen --split`: its path under the output folder and its text.
+struct GeneratedFile {
+    std::string path;
+    std::string text;
+};
+
 // The generated headers for one symbols.toml or settings.toml (design §16). A
 // header is empty when it was not asked for or when `error` is set.
 struct GeneratedHeaders {
     std::string c;     // symbols.gen.h / settings.gen.h
     std::string cpp;   // symbols.gen.hpp / settings.gen.hpp
     std::string rust;  // symbols.gen.rs / settings.gen.rs
+    std::vector<GeneratedFile> cpp_files;  // --split: sym/<name>.gen.hpp, symbols.gen.hpp, symbols.gen.cpp
     std::string error;
     uint32_t line = 0;  // the line of the .toml the error is about; 0 = the whole file
     std::vector<GenWarning> warnings;
@@ -42,9 +49,14 @@ struct GeneratedHeaders {
 // `pub const <NAME>: anvil::FnSymbol<super::<Name>Fn>` for the safe
 // Host::hook_symbol, left out (with a comment why) for a variadic signature,
 // more than 12 parameters or a type gen had to guess.
+// `split` (--split) writes the C++ symbols as `cpp_files` instead of `cpp`:
+// sym/<name>.gen.hpp per symbol, the same declarations with the id taken from
+// sym::ids::<name> (anvil::SymbolAt), so the file changes only with that symbol;
+// symbols.gen.cpp, which defines the ids and the fingerprint export, to be
+// compiled into the plugin; and symbols.gen.hpp, which includes every sym/ file.
 // `source` names symbols.toml in the header comment.
 GeneratedHeaders generate_headers(const SymbolFile& file, const std::string& source, bool c, bool cpp, bool rust = false,
-                                  bool rust_sdk = false);
+                                  bool rust_sdk = false, bool split = false);
 
 // The headers for one settings.toml (design §16): `c` is settings.gen.h,
 // `cpp` settings.gen.hpp, `line` a line of settings.toml.
