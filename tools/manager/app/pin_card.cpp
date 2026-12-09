@@ -345,6 +345,11 @@ void ManagerApp::draw_pin_card(const UpdateView& view, const UpdateFacts& facts)
         ImGui::SameLine();
         if (::anvil::ui::ghost_button(tr("Not now"))) update_not_now(view.to);
         weak_wrapped(tr("Nothing changes until you click."));
+        // Offering `auto` (ADR 0026 point 15), as the game's notice does: only while it can work.
+        if (signed_pin && auto_available() && updates_now() == Updates::Notify &&
+            text_button(tr("Update automatically from now on"))) {
+            choose_updates(Updates::Auto);
+        }
         end_card();
         break;
     }

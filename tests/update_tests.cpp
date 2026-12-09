@@ -2557,3 +2557,85 @@ TEST_CASE("anvil-update: the test source serves a folder by file name", "[update
     CHECK(s.phase == ANVIL_UPDATE_STAGED);
     CHECK(read(versions::version_dir(temp.anvil(), "1.29.0") / "big.bin") == spec.files["big.bin"]);
 }
+
+TEST_CASE("anvil-update: auto stages a signed pin without a click (ADR 0026 step U5)", "[update][updater]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    FakeNet net;
+    net.piece = 4096;
+    const std::string package = make_package({});
+    const std::string plain_url = std::string(kCatalog) + "anvil.json";
+    const std::string signed_url = std::string(kCatalog) + "anvil.signed.json";
+    const Artifact artifact = artifact_of("1.29.0", "anvil-windows-x64.zip", package);
+    const TestKey key;
+    net.bodies[plain_url] = pin_json("1.29.0", package);
+    net.bodies[signed_url] = envelope("anvil.json", 7, pin_json("1.29.0", package), key);
+    net.bodies[artifact.url] = package;
+    UpdaterRig rig;
+    anvil_update::UpdaterConfig config = rig.config(temp, net.fetch());
+    config.keys = std::vector<trusted::PublicKey>{key.public_key()};
+    config.auto_available = true;
+
+    SECTION("a signed pin: downloaded and staged for the next start") {
+        anvil_update::Updater u(std::move(config));
+        rig.updater = &u;
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        INFO(s.message);
+        CHECK(s.phase == ANVIL_UPDATE_STAGED);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_AUTO);
+        CHECK(s.pin_signed == 1);
+        CHECK(s.by_player == 0);
+        CHECK(std::string(s.staged) == "1.29.0");
+        CHECK(net.count(plain_url) == 0);  // auto reads only the envelope
+        CHECK(net.count(artifact.url) == 1);
+        CHECK(rig.logged("update: automatic updates: Anvil 1.29.0 has a pin signed by the Anvil team"));
+        CHECK(fs::exists(versions::version_dir(temp.anvil(), "1.29.0") / "manifest.txt"));
+        // The overlay never saw an offer: the phases went from the check to the download.
+        CHECK(std::find(rig.phases.begin(), rig.phases.end(), static_cast<uint32_t>(ANVIL_UPDATE_NEWER)) == rig.phases.end());
+    }
+    SECTION("notify with the same signed pin only offers") {
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK(status_of(u).auto_available == 1);
+        CHECK(net.count(artifact.url) == 0);
+    }
+    SECTION("an envelope that does not verify stages nothing") {
+        const TestKey other;
+        net.bodies[signed_url] = envelope("anvil.json", 7, pin_json("1.29.0", package), other);
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_FAILED);
+        CHECK(net.count(artifact.url) == 0);
+        CHECK_FALSE(fs::exists(versions::version_dir(temp.anvil(), "1.29.0")));
+    }
+    SECTION("a build that knows no key: auto stays an offer") {
+        config.keys = std::vector<trusted::PublicKey>{};
+        config.auto_available = false;
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK(net.count(artifact.url) == 0);
+        CHECK(rig.logged("update: automatic updates need a pin signed by a key this build knows; Anvil 1.29.0 is offered instead"));
+    }
+    SECTION("a benchmark start never stages") {
+        config.benchmark = true;
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_OFF);
+        CHECK(net.asked.empty());
+    }
+}

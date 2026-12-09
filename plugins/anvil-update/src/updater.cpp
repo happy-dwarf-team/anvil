@@ -149,6 +149,7 @@ AnvilResult Updater::update_now() {
         if (busy_ || !newer_ || (phase_ != ANVIL_UPDATE_NEWER && phase_ != ANVIL_UPDATE_FAILED)) {
             return ANVIL_ERROR_WRONG_PHASE;
         }
+        automatic_job_ = false;
         start_locked(Job::Update);
     }
     if (config_.changed) config_.changed();
@@ -303,8 +304,8 @@ anvil::update::Options Updater::options(bool by_player) const {
                                            const anvil::update::Sink& sink) {
         return fetch(url, limit, kind, [&](std::string_view piece) { return !cancel_.load() && sink(piece); });
     };
-    // Automatic updates are step U5 of ADR 0026: until then every mode reads
-    // the pin as "Update now" does, from main.
+    // "Update now" and `notify` read the pin from main (ADR 0026 point 13); the
+    // check in `auto` asks for the signed envelope (do_check).
     o.trust = anvil::update::PinTrust::FromMain;
     o.running = config_.running;
     {
@@ -332,6 +333,9 @@ void Updater::do_check(uint32_t mode, bool by_player) {
         std::lock_guard lock(mutex_);
         o = options(by_player);
     }
+    // `auto` stages only a pin signed by a key this build knows (ADR 0026 point 13): its check reads the
+    // envelope, also where the build would read the plain file.
+    if (mode == ANVIL_UPDATE_MODE_AUTO && config_.auto_available) o.trust = anvil::update::PinTrust::Signed;
     log(false, std::string("update check (") + mode_name(mode) + (by_player ? ", asked by the player" : "") +
                    "): reading the Anvil pin");
     const anvil::update::CheckResult r = anvil::update::check(o);
@@ -345,6 +349,7 @@ void Updater::do_check(uint32_t mode, bool by_player) {
         log(false, "update check: the pin is Anvil " + r.latest + ", installed " + r.current +
                        (r.newer ? ": newer, offered" : ": not offered"));
     }
+    bool automatic = false, offered = false;
     change([&] {
         install_ = install;
         retried_.clear();
@@ -360,7 +365,25 @@ void Updater::do_check(uint32_t mode, bool by_player) {
                  : newer_ ? ANVIL_UPDATE_NEWER
                           : ANVIL_UPDATE_UP_TO_DATE;
         if (r.error == Error::Cancelled) failure_ = {};
+        // `auto` (ADR 0026 point 15, step U5): a newer version whose pin a key this build knows
+        // signed is downloaded and staged without a click, effective at the next start. Without a
+        // verified signature, or while the setting changed during the check, it stays an offer.
+        automatic = phase_ == ANVIL_UPDATE_NEWER && mode == ANVIL_UPDATE_MODE_AUTO && mode_ == ANVIL_UPDATE_MODE_AUTO &&
+                    config_.auto_available && r.pin_signed && !config_.benchmark && !recheck_ && !stop_;
+        offered = phase_ == ANVIL_UPDATE_NEWER && mode == ANVIL_UPDATE_MODE_AUTO && !automatic;
+        if (automatic) {
+            by_player_ = false;
+            automatic_job_ = true;
+            start_locked(Job::Update);
+        }
     });
+    if (automatic) {
+        log(false, "update: automatic updates: Anvil " + r.latest + " has a pin signed by the Anvil team; downloading "
+                   "and staging it for the next start");
+    } else if (offered && !(config_.auto_available && r.pin_signed)) {
+        log(false, "update: automatic updates need a pin signed by a key this build knows; Anvil " + r.latest +
+                   " is offered instead");
+    }
 }
 
 void Updater::do_update() {
@@ -375,8 +398,11 @@ void Updater::do_update() {
     std::string version;
     {
         std::lock_guard lock(mutex_);
-        // "Update now" is the player's click (a declined version included).
+        // "Update now" is the player's click (a declined version included); an automatic update stages
+        // the signed pin its check read, and reads it signed again.
         o = options(true);
+        if (automatic_job_) o.trust = anvil::update::PinTrust::Signed;
+        automatic_job_ = false;
         version = latest_;
     }
     log(false, "update: downloading and staging Anvil " + version);

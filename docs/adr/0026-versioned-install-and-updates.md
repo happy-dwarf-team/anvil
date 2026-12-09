@@ -278,6 +278,15 @@ tried on a copy of the game, so that 1.29 is the release that brings the layout.
 maintainer's key: without it, 1.29 offers `notify` and the Manager's update, and `auto` turns on once
 `catalog/keys.json` lists a key.
 
+On 2026-12-09 the maintainer put U5 into 1.29.0 ("we build this mode so we can give it to players right away"): the
+key ceremony and anvil#759 merge before the release, so 1.29.0 is built with the keys and `auto` works from it. What
+U5 does: a check in `auto` reads `anvil.signed.json` (ADR 0021) even where the build would read the plain file; a
+newer version whose envelope a built-in key verifies is downloaded and staged without a click, effective at the next
+start, where "What's new" shows its notes. A pin that does not verify fails the check and stages nothing; in a build
+without a key, `auto` stays an offer as in `notify`. A declined or rolled-back version stays unoffered in `auto` too.
+The new-version notice in `notify`, and the Manager's update card, offer **Update automatically from now on** while a
+signed pin and a built-in key make it work (point 15).
+
 - **The key ceremony** of ADR 0021 happens during the delay, right after U2 lands (answer (d)), so that U5 is tried
   on a real signed pin. The maintainer generates the key offline.
 - **Forge 2 comes first for U3.** The update card is Forge 2's step 4, which needs its steps 1–3 (colours, type and

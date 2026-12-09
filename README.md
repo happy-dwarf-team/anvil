@@ -48,8 +48,9 @@ Download `AnvilManager.exe` from the
 From 1.29, Anvil updates itself when you allow it (the **updates** setting: Ask, Tell me, Off or
 Automatic). With **Tell me**, the check reads the pinned version from this repository and, in the
 same check, the updates of your catalog plugins (`catalog/plugins.json`); it downloads nothing
-until you choose **Update now**, or **Update at the next start** for a plugin; **Automatic** works the same until the Anvil
-team signs its releases. To move from 1.28 or older, run the newer Manager once
+until you choose **Update now**, or **Update at the next start** for a plugin. With **Automatic**,
+Anvil downloads a release the Anvil team signed by itself and uses it from the next start; catalog
+plugins still wait for your click. To move from 1.28 or older, run the newer Manager once
 ([Update Anvil](https://anvil.happydwarf.dev/docs/install/#update-anvil)).
 
 Releases are not code-signed, so Windows SmartScreen may ask once. Each release has

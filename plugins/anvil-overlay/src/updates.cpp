@@ -202,6 +202,10 @@ std::optional<Notice> update_notice(const AnvilUpdateStatus& s, const std::vecto
         n.weak_lines.push_back(tr("In multiplayer, every player needs the same Anvil and plugins."));
         n.actions.push_back(action(NoticeAction::Type::UpdateNow, tr("Update now")));
         n.actions.push_back(action(NoticeAction::Type::Close, tr("Not now")));
+        // Offering `auto` (ADR 0026 point 15): only while it can work, a signed pin in a build that knows the key.
+        if (s.mode == ANVIL_UPDATE_MODE_NOTIFY && s.auto_available != 0 && s.pin_signed != 0) {
+            n.actions.push_back(action(NoticeAction::Type::UpdatesAuto, tr("Update automatically from now on")));
+        }
         return n;
     case ANVIL_UPDATE_RUNNING: {
         n.title = trf("Downloading Anvil {0}", {latest});
