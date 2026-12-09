@@ -2557,3 +2557,35 @@ TEST_CASE("anvil-update: the test source serves a folder by file name", "[update
     CHECK(s.phase == ANVIL_UPDATE_STAGED);
     CHECK(read(versions::version_dir(temp.anvil(), "1.29.0") / "big.bin") == spec.files["big.bin"]);
 }
+
+TEST_CASE("anvil-update: a pending version in a folder that refuses current.toml's replace (anvil#865)", "[update][updater]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    set_current(temp.anvil(), "1.29.0", "1.28.0", true);
+    write(temp.dir / "version.dll", "loader 1.29.0");
+    UpdaterRig rig;
+    FakeNet net;
+    {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        CHECK(status_of(u).rollback_off == 0);
+    }
+    const fs::path file = versions::current_file(temp.anvil());
+    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
+    {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(s.rollback_off == 1);
+        CHECK(s.pending == 1);
+        CHECK(rig.logged("update: 1.29.0 is pending and anvil/versions/current.toml cannot be replaced here"));
+    }
+    // Not pending: nothing to tell, whatever the folder allows.
+    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL));
+    set_current(temp.anvil(), "1.29.0", "1.28.0", false);
+    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
+    {
+        anvil_update::Updater u(rig.config(temp, net.fetch()));
+        CHECK(status_of(u).rollback_off == 0);
+    }
+    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL));
+}

@@ -762,4 +762,23 @@ std::string mark_reached_menu(const fs::path& anvil_dir, std::string_view versio
     return write_current(file, *cur, error) ? std::string() : error;
 }
 
+bool current_replaceable(const fs::path& anvil_dir) {
+    const fs::path file = current_file(anvil_dir);
+    const DWORD attributes = GetFileAttributesW(file.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) return true;  // nothing to replace: not this case
+    if ((attributes & FILE_ATTRIBUTE_READONLY) != 0) return false;
+    // write_current replaces the file by a rename, which needs DELETE on it ...
+    const HANDLE h = CreateFileW(file.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() != ERROR_ACCESS_DENIED;
+    CloseHandle(h);
+    // ... and a new file next to it.
+    const fs::path probe = file.parent_path() / (L".write-check-" + std::to_wstring(GetCurrentProcessId()));
+    const HANDLE p = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                 FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (p == INVALID_HANDLE_VALUE) return GetLastError() != ERROR_ACCESS_DENIED;
+    CloseHandle(p);
+    return true;
+}
+
 }  // namespace anvil::versions

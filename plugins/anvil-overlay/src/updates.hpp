@@ -59,6 +59,12 @@ std::optional<float> update_progress(const AnvilUpdateStatus& status);
 // longer names the rollback then) it says so. nullopt when `from` is "".
 std::optional<Notice> rollback_notice(const AnvilUpdateStatus& status, std::string_view from, bool confirming);
 
+// A pending version in a folder only an administrator can write (anvil#865,
+// status.rollback_off), id "rollback-off": Anvil does not go back on its own
+// there, and the Manager's "Go back to" does. nullopt when it is not the case
+// or no version is kept to go back to.
+std::optional<Notice> rollback_off_notice(const AnvilUpdateStatus& status);
+
 // The words of the setting in the panel: a sentence under each option.
 std::string updates_sentence(UpdatesOption option);
 

@@ -119,6 +119,10 @@ typedef struct AnvilUpdateStatus {
     char loader_waiting[ANVIL_UPDATE_VERSION_CHARS];   /* update-state.toml: a version whose loader waits */
     char declined[ANVIL_UPDATE_VERSION_CHARS];         /* update-state.toml: a version not offered again unasked */
     char message[ANVIL_UPDATE_MESSAGE_CHARS];          /* the last failure in English, for anvil.log; "" */
+    /* `pending`, and this process may not replace current.toml (a folder only an
+     * administrator can write): the loader cannot count the starts, so Anvil does
+     * not go back on its own if `installed` fails to start (anvil#865). */
+    uint32_t rollback_off;
 } AnvilUpdateStatus;
 
 typedef void (*AnvilUpdateNoteLine)(const char *line, void *context);

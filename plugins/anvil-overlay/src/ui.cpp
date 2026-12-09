@@ -116,6 +116,7 @@ struct Ui {
     std::vector<std::string> update_notes;
     std::string update_notes_for;
     std::optional<bool> rollback_tell;
+    bool rollback_off_told = false;  // anvil#865: once per start
     std::string rollback_from;  // the version the loader went back from, as first told
     bool rollback_confirming = false;
     int64_t pin_sequence_recorded = 0;  // the signed pin's sequence written to catalog-seen.toml
@@ -575,6 +576,15 @@ void take_updater_status() {
         u.pin_sequence_recorded = status.sequence;
         const std::string error = shared().control.record_catalog_seen("anvil.json", status.sequence);
         if (!error.empty()) log_warning(("update: cannot record the pin's sequence: " + error).c_str());
+    }
+    // A pending version that cannot go back on its own here (anvil#865): told once per start, since
+    // such a folder keeps nothing the overlay writes either.
+    if (!u.rollback_off_told && status.rollback_off != 0) {
+        u.rollback_off_told = true;
+        if (std::optional<Notice> n = rollback_off_notice(status)) {
+            log_info("update: told that Anvil cannot go back on its own in this folder (anvil#865)");
+            put_notice("rollback-off", std::move(n), true);
+        }
     }
     // The loader went back (ADR 0026 point 7): told once per version, which
     // current.toml keeps naming until a newer one is installed.

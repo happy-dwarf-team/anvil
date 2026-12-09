@@ -38,7 +38,15 @@ const char* mode_name(uint32_t mode) {
 }  // namespace
 
 Updater::Updater(UpdaterConfig config) : config_(std::move(config)) {
-    if (!config_.game_dir.empty()) install_ = anvil::update::read_state(config_.game_dir);
+    if (!config_.game_dir.empty()) {
+        install_ = anvil::update::read_state(config_.game_dir);
+        rollback_off_ = install_.pending && !anvil::versions::current_replaceable(config_.game_dir / "anvil");
+        if (rollback_off_) {
+            log(true, "update: " + install_.current + " is pending and anvil/versions/current.toml cannot be replaced "
+                      "here (a folder only an administrator can write): Anvil cannot go back on its own if it fails "
+                      "to start; Anvil Manager's \"Go back to\" can");
+        }
+    }
 }
 
 Updater::~Updater() {
@@ -92,6 +100,7 @@ void Updater::status(AnvilUpdateStatus* out) const {
         copy_text(s.loader_waiting, install_.update.loader_waiting);
         copy_text(s.declined, install_.update.declined);
         copy_message(s.message, failure_.message);
+        s.rollback_off = rollback_off_ ? 1 : 0;
     }
     const uint32_t size = std::min<uint32_t>(out->size, sizeof(s));
     s.size = size;

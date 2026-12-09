@@ -1313,6 +1313,27 @@ TEST_CASE("updates: the rollback, its question, and the version tried again", "[
     CHECK(!update_notice(s, {}, false));
 }
 
+TEST_CASE("updates: a pending version that cannot go back on its own (anvil#865)", "[overlay_tests]") {
+    AnvilUpdateStatus s = update_status(ANVIL_UPDATE_UP_TO_DATE);
+    std::snprintf(s.installed, sizeof s.installed, "%s", "1.29.0");
+    std::snprintf(s.previous, sizeof s.previous, "%s", "1.28.0");
+    s.pending = 1;
+    CHECK(!rollback_off_notice(s));  // a folder the player can write: the loader goes back by itself
+    s.rollback_off = 1;
+    const auto n = rollback_off_notice(s);
+    REQUIRE(n.has_value());
+    CHECK((n->id == "rollback-off" && n->kind == NoticeKind::Info && !n->until_closed && n->actions.empty()));
+    CHECK(n->title == "Anvil can't go back on its own here");
+    REQUIRE(n->lines.size() == 1);
+    CHECK(n->lines[0] == "Only an administrator can change this game folder, so if Anvil 1.29.0 fails to start twice, "
+                         "Anvil doesn't go back to 1.28.0 by itself.");
+    REQUIRE(n->weak_lines.size() == 1);
+    CHECK(n->weak_lines[0] == "To go back, quit the game: Anvil Manager can then go back to 1.28.0 (Overview, "
+                              "Installation, \"Go back to 1.28.0\"), with administrator rights.");
+    s.previous[0] = '\0';  // nothing kept: nothing to go back to
+    CHECK(!rollback_off_notice(s));
+}
+
 TEST_CASE("panel key: exact match with modifiers", "[overlay_tests]") {
     const int64_t ctrl_shift_f12 = 0x7B | 0x100 | 0x200;
     CHECK(key_matches(ctrl_shift_f12, VK_F12, true, true, false));

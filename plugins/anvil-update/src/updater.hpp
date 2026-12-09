@@ -111,6 +111,8 @@ private:
     std::string retried_;  // the version "Try again" switched back to
     std::map<std::string, std::vector<std::string>> notes_;
     anvil::update::InstallState install_;
+    // install_.pending, and current.toml cannot be replaced here (anvil#865): read once at the start.
+    bool rollback_off_ = false;
 };
 
 }  // namespace anvil_update
