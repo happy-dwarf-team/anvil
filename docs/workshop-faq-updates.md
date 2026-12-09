@@ -31,7 +31,9 @@ From Anvil 1.29 it does that itself, once you say how: Anvil asks the first time
 - "Nothing is downloaded until you choose": the check reads one pinned file
   (`catalog/anvil.json`); the package is fetched only after **Update now** (ADR 0026, design §19).
   The entry says it for Only tell me; Automatic works the same only until releases are signed, so
-  the entry needs a new sentence in the release that ships signed releases (U5).
+  the entry needs a new sentence in the release that ships signed releases (U5). The same
+  check reads the catalog's plugin pins (`catalog/plugins.json`), and a catalog plugin's zip is
+  fetched only after **Update at the next start** in the game (ADR 0006's amendment).
 - "fails to start twice": the loader's rollback after two failed starts of a new version
   (ADR 0026, [spec](spec/versioned-install-v1.md) §3).
 - "Go back to…": the Manager's Installation card (design §15).
