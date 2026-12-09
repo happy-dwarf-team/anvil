@@ -347,6 +347,8 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
         out.current_version = current->current;
         out.previous_version = current->previous;
         out.rolled_back_from = current->rolled_back_from;
+        // anvil#865: the loader cannot count a pending version's starts where current.toml cannot be replaced.
+        out.rollback_off = current->pending && !versions::current_replaceable(game_dir / "anvil");
         if (out.dll == Installation::Dll::Anvil) out.dll_version = current->current;
     }
     // A version that failed to start here twice is not switched to again by a repair (ADR 0026 point 7).

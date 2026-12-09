@@ -60,14 +60,7 @@ void FolderLog::flush(const fs::path& game, bool hold) {
 
 std::optional<trusted::Withdrawal> withdrawn_pin(std::string_view id, std::string_view version, std::string_view zip_sha256,
                                                  const trusted::List& list) {
-    for (const trusted::ListedPlugin& p : list.plugins) {
-        if (p.game != trusted::kGame) continue;
-        for (const trusted::ListedVersion& v : p.versions) {
-            if (!v.withdrawn) continue;
-            const bool same_zip = !zip_sha256.empty() && v.zip_sha256 == zip_sha256;
-            if (same_zip || (p.id == id && v.version == version)) return v.withdrawn;
-        }
-    }
+    if (const trusted::Withdrawal* w = trusted::withdrawn_release(list, id, version, zip_sha256)) return *w;
     return std::nullopt;
 }
 

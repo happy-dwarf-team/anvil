@@ -63,8 +63,11 @@ The core never shows a blocking dialog.
     started at the first request and never stopped, so no game thread waits for the network or the disk. It
     registers the internal service `anvil-update.updater` version 1
     ([`src/update/updater_service.h`](../../src/update/updater_service.h)): `status`, `check(mode, by_player)`,
-    `update_now`, `cancel`, `notes(language)` and `retry_rolled_back`, and publishes `anvil-update.changed`
-    whenever the status moves. Like `anvil.control` it is not in the SDK: the overlay and the updater ship in one
+    `update_now`, `cancel`, `notes(language)` and `retry_rolled_back`, then (appended, checked by `size`)
+    `plugins` and `stage_plugin(id)`, and publishes `anvil-update.changed` whenever the status moves. The
+    check also reads the plugin catalog and keeps the updates of the catalog plugins in `anvil/plugins`
+    (`update::plugin_updates`); `stage_plugin` downloads one and stages it in `anvil/plugins/.staged` for
+    the next start (`update::stage_plugin_update`, ADR 0006's amendment, ADR 0026 point 10). Like `anvil.control` it is not in the SDK: the overlay and the updater ship in one
     version folder. Nothing is sent until `check` comes with `notify` or `auto`; the check waits for
     `anvil-game.ready` and runs once per start unless the player asks or a setting changes the mode (which checks again as a check the player did not start, so a declined or rolled-back version stays unoffered); a benchmark start never checks.
     `winhttp.dll` is delay-loaded and loaded from System32 before the first request, only when a check
@@ -73,7 +76,7 @@ The core never shows a blocking dialog.
     build without a key offers the version as `notify` does.
   - `ANVIL_UPDATE_TEST_SOURCE=<folder>` (for a test on a copy of the game): every request is answered from
     that folder by the URL's file name (`anvil.json` or `anvil.signed.json`, `anvil-windows-x64.zip`,
-    `AnvilManager.exe`), never the network, and `anvil.log` warns that it is set. The Manager reads the same
+    `AnvilManager.exe`, `plugins.json` and a plugin's `<id>-<version>.zip`), never the network, and `anvil.log` warns that it is set. The Manager reads the same
     variable (`update::folder_fetch`, `src/update/fetch.hpp`) and logs that it is set.
     `ANVIL_UPDATE_TEST_PACE_MS=<ms>` (at most 1000) waits that long before each 64 KB of a file from the folder,
     so a test can watch the download's bar and Cancel; the plugin's warning names it. With it, set

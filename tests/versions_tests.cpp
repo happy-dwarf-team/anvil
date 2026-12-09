@@ -233,6 +233,27 @@ TEST_CASE("versions: reaching the menu clears pending, and folders are listed", 
     CHECK(after->previous == "1.28.0");
 }
 
+TEST_CASE("versions: whether current.toml can be replaced here (anvil#865)", "[versions]") {
+    Temp t;
+    const fs::path anvil = t.dir / "anvil";
+    CHECK(current_replaceable(anvil));  // no current.toml: not the case it tells
+    std::string error;
+    REQUIRE(write_current(current_file(anvil), CurrentFile{"1.29.0", "1.28.0", true, 0, ""}, error));
+    CHECK(current_replaceable(anvil));
+    // A read-only current.toml refuses the replace, as a folder only an administrator can write does.
+    const fs::path file = current_file(anvil);
+    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
+    CHECK_FALSE(current_replaceable(anvil));
+    CHECK_FALSE(write_current(file, CurrentFile{"1.29.0", "1.28.0", true, 1, ""}, error));
+    CHECK(error.find("(error 5)") != std::string::npos);
+    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL));
+    CHECK(current_replaceable(anvil));
+    // The probe leaves nothing behind.
+    size_t entries = 0;
+    for (const auto& e : fs::directory_iterator(versions_dir(anvil))) entries += e.path().filename() != "current.toml";
+    CHECK(entries == 0);
+}
+
 TEST_CASE("versions: retention keeps current and previous, old staging folders go", "[versions]") {
     Temp t;
     const fs::path anvil = t.dir / "anvil";

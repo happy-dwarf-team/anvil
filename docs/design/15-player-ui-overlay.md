@@ -42,11 +42,29 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
     - **the rollback**: a warning that Anvil went back, with "Try 1.29.0 again" and the crash report. "Try again"
       asks once more, then calls `retry_rolled_back` and says the version starts at the next start and when Anvil
       would go back again. `anvil/data/anvil-overlay/rollback-seen.txt` keeps the version it was told for, so it is
-      told once; "Try again" removes it, so a second rollback of the same version is told too.
+      told once; "Try again" removes it, so a second rollback of the same version is told too;
+    - **no rollback here** (anvil#865): when the running version is still pending and Windows refuses to replace
+      `current.toml` (a folder only an administrator can write, after the Manager's elevated install), the loader
+      cannot count the starts and never goes back by itself. `anvil-update` sets `rollback_off` in its status, and an
+      info notice says so once per start (such a folder keeps nothing the overlay writes) and points to the Manager's
+      "Go back to", which asks for administrator rights. The Manager's Installation card says the same under "Kept
+      to go back to". A start count kept per user instead (option B of the issue) waits for reports.
+    - **a plugin's update** (`plugin-update:<id>`, from `plugins` when the service is new enough; ADR 0006's
+      amendment): "Map Tools 1.1.0 is out", the version the player has, that it comes in at the next start while
+      this game keeps the version it loaded, and the multiplayer line for a plugin with `affects_gameplay`;
+      Update at the next start (`stage_plugin`) and Not now. Then its download with a bar and Cancel, "Map Tools
+      1.1.0 comes in at the next start", or a failure with Try again and the problem report.
 
     Safe mode (§10) loads only `anvil-game` and `anvil-overlay`. The loader's rollback follows two failed starts,
     which are also what makes safe mode, so the start that goes back is usually a safe-mode one: its notice is safe
     mode's, and the rollback's comes at the next start, with every plugin.
+
+    `anvil-update` stays out of safe mode (§10: `anvil-game` and `anvil-overlay` only), so a safe-mode start offers no
+    update action in the game. Going back by hand lives in the Manager only (§15, Overview, "Go back to {0}..."). When
+    `current.toml` names a `previous` whose folder is there, the safe-mode notice says so in one more line: "If this
+    began after an Anvil update, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, "Go back to {0}")." A
+    rollback start has no `previous` (the loader removed it), so the line shows only for a version that reached the
+    menu before and fails now.
   - **What's new after an update** (1.29, an item of the EU4 Harmony follow-ups): when Anvil or a plugin runs another version than when the player was last told, one notice says what changed, once per version. It is the one surface after any update: a manual one, the Manager's, and the updates of [ADR 0026](../adr/0026-versioned-install-and-updates.md), whose "Update now" leads to the same notice at the next start.
     - The lines come with the package, so it works offline: `whats-new.json` in a plugin's folder (`{"schema": 1, "releases": [{"version", "notes", "translations": {"<code>": [...]}}]}`, newest first), anvil-overlay's holding Anvil's own. In the versioned layout of ADR 0026 the overlay's folder is the running version's, so its file is too. The limits are the pin's `notes` (`docs/spec/versioned-install-v1.md` §5): at most 20 lines of at most 300 characters, one line each; a longer line is cut with "…". The player's language picks a release's `translations` when it has them; a release with a character the overlay's font does not have (its CJK fonts hold Anvil's own texts only) shows its English lines. Line breaks, tabs and the Unicode line separators become spaces. Any plugin may ship the file; a plugin from a mod shows its versions only. Model: `src/ui/whats_new.hpp` (in `anvil_ui_model`, which the Manager links too); drawing: `src/ui/whats_new_view.hpp`.
     - What the player was told is `anvil/data/anvil-overlay/whats-new-seen.json`: the Anvil version and each plugin's. When the game is ready, Anvil changed when its version differs from the record, a plugin when its version differs from the one recorded; a plugin the record does not have is new and not reported. Going back to an older version, as a rollback of ADR 0026 does, shows nothing (its own notice tells the player) and the record follows it, so the next update forward is news again. Without a record (the first start of an overlay with it) Anvil changed from a version not known when the start journal (§10) has an earlier start, and nothing is reported on a new install. With nothing to tell the record is written at once; otherwise when the notice ends: closed with its "x" or Esc, [All changes] or its release page clicked, its notification time used up, or notifications turned off. On a new install the overlay records the running Anvil version when it loads, so a first start that never gets to the menu (quit, a crash, a benchmark start) does not make the next one look like an update. A start of the start-up benchmark reads and writes nothing. It stands for the updater's `seen_notes` (ADR 0026, the spec's §8): the overlay is the one that writes what the player was told.

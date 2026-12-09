@@ -270,4 +270,11 @@ private:
 // The copies of this run of the program, made from the built-in copy on first use.
 Copies& run_copies();
 
+// The withdrawal in force of a pinned release: a version of `id` the list
+// withdrew, or any listed version whose zip has `zip_sha256` (a renamed
+// plugin); nullptr for none. The Manager's Catalog refuses such a pin, and
+// anvil-update neither offers nor stages it (design §15, §19).
+const Withdrawal* withdrawn_release(const List& list, std::string_view id, std::string_view version,
+                                    std::string_view zip_sha256);
+
 }  // namespace anvil::trusted

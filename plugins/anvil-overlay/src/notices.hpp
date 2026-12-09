@@ -23,14 +23,15 @@ struct NoticeAction {
     // the update of anvil-update's service; RollbackAsk, RollbackBack: "Try <new>
     // again" and its Cancel; RollbackRetry: "Try at the next start"; OpenManager:
     // Anvil Manager, which writes where Windows asks for an administrator
-    // (updates.hpp).
+    // (updates.hpp). StagePlugin: "Update at the next start" of the catalog
+    // plugin `plugin` (ADR 0026 point 10).
     enum class Type {
         OpenPanel, DisablePlugin, OpenLink, CopyLink, Close, Restart,
         UpdatesAuto, UpdatesNotify, UpdatesOff, UpdateNow, UpdateCancel, RollbackAsk, RollbackBack, RollbackRetry,
-        OpenManager
+        OpenManager, StagePlugin
     };
     Type type = Type::OpenPanel;
-    std::string plugin;  // DisablePlugin; OpenPanel: the plugin the Plugins tab selects, "" for none
+    std::string plugin;  // DisablePlugin, StagePlugin; OpenPanel: the plugin the Plugins tab selects, "" for none
     std::string label;
     std::string url;  // OpenLink, CopyLink
 };
@@ -50,7 +51,8 @@ struct NoticeRow {
 
 struct Notice {
     // Stable: "safe-mode", "safe-start", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
-    // "plugins-look-quiet", "release" (release.hpp), "update-question", "update", "rollback" (updates.hpp), "whats-new",
+    // "plugins-look-quiet", "release" (release.hpp), "update-question", "update", "rollback",
+    // "plugin-update:<id>" (updates.hpp), "whats-new",
     // "ironman", "multiplayer".
     std::string id;
     NoticeKind kind = NoticeKind::Info;
@@ -119,6 +121,10 @@ struct StartFacts {
     std::vector<std::string> unlisted_updates;
     bool list_failed = false;
     bool can_restart = false;  // anvil-game has restart(): [Restart game...]
+    // current.toml's `previous` (ADR 0026 point 8): the version the Manager's
+    // "Go back to {0}" returns to; "" without one. Safe mode names it, since the
+    // updater does not load in safe mode and the game offers no way back.
+    std::string kept_version;
 };
 // The plugins this start left out because a crash of the failed starts before
 // it was in them (a safe start with plugins off, design §10), in list order.

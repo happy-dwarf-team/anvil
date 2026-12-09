@@ -59,6 +59,19 @@ std::optional<float> update_progress(const AnvilUpdateStatus& status);
 // longer names the rollback then) it says so. nullopt when `from` is "".
 std::optional<Notice> rollback_notice(const AnvilUpdateStatus& status, std::string_view from, bool confirming);
 
+// A pending version in a folder only an administrator can write (anvil#865,
+// status.rollback_off), id "rollback-off": Anvil does not go back on its own
+// there, and the Manager's "Go back to" does. nullopt when it is not the case
+// or no version is kept to go back to.
+std::optional<Notice> rollback_off_notice(const AnvilUpdateStatus& status);
+
+// The notice of a catalog plugin's update (ADR 0026 point 10), id
+// "plugin-update:<id>", from anvil-update's plugins(): the newer version with
+// "Update at the next start" (and that it changes the game, when it does), the
+// download, the update staged for the next start, or what failed. The running
+// game keeps the plugin it loaded in every case.
+Notice plugin_update_notice(const AnvilUpdatePlugin& plugin);
+
 // The words of the setting in the panel: a sentence under each option.
 std::string updates_sentence(UpdatesOption option);
 

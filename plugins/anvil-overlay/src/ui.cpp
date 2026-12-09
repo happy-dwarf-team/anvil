@@ -4,6 +4,7 @@
 #include <anvil/anvil.hpp>
 
 #include "core/semver.hpp"
+#include "core/versions.hpp"
 #include "core/withdrawn_kept.hpp"
 #include "i18n/cjk_font.hpp"
 #include "net/https.hpp"
@@ -111,10 +112,13 @@ struct Ui {
     // "Try <new> again" waiting for the confirmation.
     bool updates_questioned = false;
     bool update_offer_closed = false;
+    // The catalog plugins' updates (ADR 0026 point 10): the state each was last shown in.
+    std::map<std::string, uint32_t> plugin_update_states;
     uint32_t update_phase = ANVIL_UPDATE_IDLE;
     std::vector<std::string> update_notes;
     std::string update_notes_for;
     std::optional<bool> rollback_tell;
+    bool rollback_off_told = false;  // anvil#865: once per start
     std::string rollback_from;  // the version the loader went back from, as first told
     bool rollback_confirming = false;
     int64_t pin_sequence_recorded = 0;  // the signed pin's sequence written to catalog-seen.toml
@@ -489,6 +493,19 @@ std::filesystem::path rollback_seen_file() {
     return dir.empty() ? dir : dir / "rollback-seen.txt";
 }
 
+// current.toml's `previous`, the version the Manager's "Go back to" returns to
+// (ADR 0026 point 8); "" without one, or in the layout before ADR 0026.
+std::string kept_version() {
+    const std::filesystem::path& dir = shared().data_dir;
+    if (dir.empty()) return {};
+    const std::filesystem::path anvil_dir = dir.parent_path().parent_path();
+    const auto current = anvil::versions::read_current(anvil::versions::current_file(anvil_dir));
+    if (!current || current->previous.empty() || current->previous == current->current) return {};
+    std::error_code ec;
+    if (!std::filesystem::is_directory(anvil::versions::version_dir(anvil_dir, current->previous), ec)) return {};
+    return current->previous;
+}
+
 // Puts up the notice `id`, or makes the one up follow the status; `fresh` (a
 // new phase) shows it again with its full time, and nothing (nullopt) closes
 // it. In the same phase, nothing leaves it as it is.
@@ -532,6 +549,33 @@ void read_update_notes(const AnvilUpdateStatus& status) {
     if (u.update_notes.size() > 4) u.update_notes.resize(4);
 }
 
+// anvil-update's catalog plugin updates (ADR 0026 point 10) to their notices:
+// one per plugin, shown again when its state changes. A service from before
+// them has no plugins().
+void take_plugin_updates() {
+    Ui& u = ui();
+    const AnvilUpdateService* service = updater();
+    if (service == nullptr || service->size < offsetof(AnvilUpdateService, stage_plugin) + sizeof(service->stage_plugin) ||
+        service->plugins == nullptr) {
+        return;
+    }
+    std::vector<AnvilUpdatePlugin> plugins(32);
+    for (AnvilUpdatePlugin& p : plugins) p.size = sizeof p;
+    const uint32_t count = service->plugins(plugins.data(), static_cast<uint32_t>(plugins.size()));
+    plugins.resize(std::min<size_t>(count, plugins.size()));
+    for (const AnvilUpdatePlugin& p : plugins) {
+        const auto seen = u.plugin_update_states.find(p.id);
+        const bool fresh = seen == u.plugin_update_states.end() || seen->second != p.state;
+        if (fresh && p.state == ANVIL_UPDATE_PLUGIN_STAGED) {
+            log_info(("update: plugin " + std::string(p.id) + " " + p.version + " comes in at the next start").c_str());
+        } else if (fresh && p.state == ANVIL_UPDATE_PLUGIN_FAILED) {
+            log_warning(("update: plugin " + std::string(p.id) + ": " + p.message).c_str());
+        }
+        u.plugin_update_states[p.id] = p.state;
+        put_notice(("plugin-update:" + std::string(p.id)).c_str(), plugin_update_notice(p), fresh);
+    }
+}
+
 // anvil-update's status to the notices "update" and "rollback".
 void take_updater_status() {
     Ui& u = ui();
@@ -555,12 +599,22 @@ void take_updater_status() {
     // A version tried again after the rollback has the rollback's notice.
     const bool retried = !u.rollback_from.empty() && u.rollback_from == status.staged;
     if (!cancelled && !retried) put_notice("update", update_notice(status, u.update_notes, u.update_offer_closed), fresh);
+    take_plugin_updates();
     // A signed pin it accepted raises the floor of ADR 0021 point 4: the game
     // writes catalog-seen.toml while it runs, through anvil.control.
     if (status.sequence > u.pin_sequence_recorded) {
         u.pin_sequence_recorded = status.sequence;
         const std::string error = shared().control.record_catalog_seen("anvil.json", status.sequence);
         if (!error.empty()) log_warning(("update: cannot record the pin's sequence: " + error).c_str());
+    }
+    // A pending version that cannot go back on its own here (anvil#865): told once per start, since
+    // such a folder keeps nothing the overlay writes either.
+    if (!u.rollback_off_told && status.rollback_off != 0) {
+        u.rollback_off_told = true;
+        if (std::optional<Notice> n = rollback_off_notice(status)) {
+            log_info("update: told that Anvil cannot go back on its own in this folder (anvil#865)");
+            put_notice("rollback-off", std::move(n), true);
+        }
     }
     // The loader went back (ADR 0026 point 7): told once per version, which
     // current.toml keeps naming until a newer one is installed.
@@ -1146,6 +1200,7 @@ void build_start_notices() {
         facts.safe_mode = status.safe_mode != 0;
         facts.unfinished_starts = status.unfinished_starts;
         facts.plugins = control.plugins();
+        if (facts.safe_mode) facts.kept_version = kept_version();
         load_crash();
         facts.crash = u.crash;
         u.waiting_for_build = plugins_waiting_for_build(facts.plugins);
@@ -1687,6 +1742,16 @@ void run_action(const Notice& notice, const NoticeAction& action) {
         }
         return;
     case NoticeAction::Type::OpenManager: open_manager(); return;
+    case NoticeAction::Type::StagePlugin:
+        if (const AnvilUpdateService* service = updater();
+            service != nullptr && service->size >= offsetof(AnvilUpdateService, stage_plugin) + sizeof(service->stage_plugin) &&
+            service->stage_plugin != nullptr) {
+            const AnvilResult result = service->stage_plugin(action.plugin.c_str());
+            if (result != ANVIL_OK) {
+                log_warning(("update: staging plugin " + action.plugin + " was refused (" + std::to_string(result) + ")").c_str());
+            }
+        }
+        return;
     case NoticeAction::Type::Restart:
         // The panel's confirmation says what happens to a campaign (ADR 0012).
         for (ShownNotice& shown : ui().start) {

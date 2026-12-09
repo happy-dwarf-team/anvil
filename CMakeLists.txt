@@ -723,6 +723,24 @@ if(ANVIL_BUILD_TESTS)
     endif()
     add_test(NAME anvil_gen_compile COMMAND anvil_gen_compile)
 
+    # anvil gen --split on the same file: a source that includes only the sym/
+    # headers it uses compiles warning free and, linked with symbols.gen.cpp,
+    # reads the ids symbols.toml gives.
+    set(ANVIL_GEN_SPLIT_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen_split_compile)
+    add_custom_command(
+        OUTPUT ${ANVIL_GEN_SPLIT_DIR}/symbols.gen.hpp ${ANVIL_GEN_SPLIT_DIR}/symbols.gen.cpp
+        COMMAND anvil gen --lang cpp --split ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/gen/symbols.toml
+            ${ANVIL_GEN_SPLIT_DIR}
+        DEPENDS anvil ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/gen/symbols.toml
+        COMMENT "anvil gen --split tests/fixtures/gen/symbols.toml")
+    add_executable(anvil_gen_split_compile tests/gen_split_compile.cpp
+        ${ANVIL_GEN_SPLIT_DIR}/symbols.gen.hpp ${ANVIL_GEN_SPLIT_DIR}/symbols.gen.cpp)
+    target_include_directories(anvil_gen_split_compile PRIVATE include ${ANVIL_GEN_SPLIT_DIR})
+    if(MSVC)
+        target_compile_options(anvil_gen_split_compile PRIVATE /W4 /WX /utf-8)
+    endif()
+    add_test(NAME anvil_gen_split_compile COMMAND anvil_gen_split_compile)
+
     # The C++ SDK's hook and swap objects against a fake host table.
     add_executable(anvil_cpp_sdk_tests tests/cpp_sdk_tests.cpp)
     anvil_catch_test(anvil_cpp_sdk_tests)

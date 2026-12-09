@@ -587,6 +587,19 @@ bool Copies::newer_schema_seen() const {
     return newer_schema_;
 }
 
+const Withdrawal* withdrawn_release(const List& list, std::string_view id, std::string_view version,
+                                    std::string_view zip_sha256) {
+    for (const ListedPlugin& p : list.plugins) {
+        if (p.game != kGame) continue;
+        for (const ListedVersion& v : p.versions) {
+            if (!v.withdrawn) continue;
+            const bool same_zip = !zip_sha256.empty() && v.zip_sha256 == zip_sha256;
+            if (same_zip || (p.id == id && v.version == version)) return &*v.withdrawn;
+        }
+    }
+    return nullptr;
+}
+
 Copies& run_copies() {
     static Copies copies;
     return copies;

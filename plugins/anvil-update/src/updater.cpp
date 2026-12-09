@@ -1,5 +1,6 @@
 #include "updater.hpp"
 
+#include "core/catalog_signature.hpp"
 #include "core/versions.hpp"
 #include "update/files.hpp"
 
@@ -17,8 +18,10 @@ namespace fs = std::filesystem;
 using anvil::update::Error;
 using anvil::update::Step;
 
-void copy_text(char (&to)[ANVIL_UPDATE_VERSION_CHARS], const std::string& from) {
-    const size_t n = std::min(from.size(), sizeof(to) - 1);
+template <size_t N> void copy_text(char (&to)[N], const std::string& from) {
+    size_t n = std::min(from.size(), N - 1);
+    // Not in the middle of a UTF-8 sequence.
+    while (n > 0 && n < from.size() && (static_cast<unsigned char>(from[n]) & 0xC0) == 0x80) --n;
     std::memcpy(to, from.data(), n);
     to[n] = '\0';
 }
@@ -38,7 +41,15 @@ const char* mode_name(uint32_t mode) {
 }  // namespace
 
 Updater::Updater(UpdaterConfig config) : config_(std::move(config)) {
-    if (!config_.game_dir.empty()) install_ = anvil::update::read_state(config_.game_dir);
+    if (!config_.game_dir.empty()) {
+        install_ = anvil::update::read_state(config_.game_dir);
+        rollback_off_ = install_.pending && !anvil::versions::current_replaceable(config_.game_dir / "anvil");
+        if (rollback_off_) {
+            log(true, "update: " + install_.current + " is pending and anvil/versions/current.toml cannot be replaced "
+                      "here (a folder only an administrator can write): Anvil cannot go back on its own if it fails "
+                      "to start; Anvil Manager's \"Go back to\" can");
+        }
+    }
 }
 
 Updater::~Updater() {
@@ -92,6 +103,7 @@ void Updater::status(AnvilUpdateStatus* out) const {
         copy_text(s.loader_waiting, install_.update.loader_waiting);
         copy_text(s.declined, install_.update.declined);
         copy_message(s.message, failure_.message);
+        s.rollback_off = rollback_off_ ? 1 : 0;
     }
     const uint32_t size = std::min<uint32_t>(out->size, sizeof(s));
     s.size = size;
@@ -174,6 +186,50 @@ AnvilResult Updater::retry_rolled_back() {
     return ANVIL_OK;
 }
 
+uint32_t Updater::plugins(AnvilUpdatePlugin* out, uint32_t capacity) const {
+    std::lock_guard lock(mutex_);
+    const auto count = static_cast<uint32_t>(plugins_.size());
+    for (uint32_t i = 0; out != nullptr && i < capacity && i < count; ++i) {
+        const PluginOffer& offer = plugins_[i];
+        AnvilUpdatePlugin p{};
+        p.state = static_cast<uint32_t>(offer.state);
+        p.affects_gameplay = offer.plugin.affects_gameplay ? 1 : 0;
+        p.error = static_cast<uint32_t>(offer.failure.error);
+        p.win32 = offer.failure.win32;
+        p.http_status = offer.failure.http_status;
+        p.done = offer.done;
+        p.total = offer.total;
+        copy_text(p.id, offer.plugin.id);
+        copy_text(p.name, offer.plugin.name);
+        copy_text(p.installed, offer.installed);
+        copy_text(p.version, offer.plugin.version);
+        copy_message(p.message, offer.failure.message);
+        const uint32_t size = std::min<uint32_t>(out[i].size, sizeof(p));
+        p.size = size;
+        std::memcpy(&out[i], &p, size);
+    }
+    return count;
+}
+
+AnvilResult Updater::stage_plugin(std::string_view id) {
+    {
+        std::lock_guard lock(mutex_);
+        if (busy_) return ANVIL_ERROR_WRONG_PHASE;
+        const auto offer = std::find_if(plugins_.begin(), plugins_.end(),
+                                        [&](const PluginOffer& o) { return o.plugin.id == id; });
+        if (offer == plugins_.end()) return ANVIL_ERROR_NOT_FOUND;
+        if (offer->state == ANVIL_UPDATE_PLUGIN_STAGED) return ANVIL_OK;
+        offer->state = ANVIL_UPDATE_PLUGIN_STAGING;
+        offer->failure = {};
+        offer->done = 0;
+        offer->total = offer->plugin.zip.size;
+        job_plugin_ = std::string(id);
+        start_locked(Job::StagePlugin);
+    }
+    if (config_.changed) config_.changed();
+    return ANVIL_OK;
+}
+
 uint32_t Updater::notes(std::string_view language, AnvilUpdateNoteLine line, void* context) const {
     std::vector<std::string> lines;
     {
@@ -250,6 +306,15 @@ void Updater::run_worker() {
             case Job::Check: do_check(mode, by_player); break;
             case Job::Update: do_update(); break;
             case Job::Retry: do_retry(); break;
+            case Job::StagePlugin: {
+                std::string id;
+                {
+                    std::lock_guard lock(mutex_);
+                    id = job_plugin_;
+                }
+                do_stage_plugin(id);
+                break;
+            }
             case Job::None: break;
             }
         } catch (const std::exception& e) {
@@ -350,6 +415,9 @@ void Updater::do_check(uint32_t mode, bool by_player) {
                            "; it was staged and not started, so the next start keeps the version before it");
         }
     }
+    // The same check reads the catalog's plugin pins (ADR 0026 point 10), unless
+    // the network is out of reach or the player stopped it.
+    if (r.error != Error::Offline && r.error != Error::Cancelled && !cancel_.load()) check_plugins(o);
     const anvil::update::InstallState install = anvil::update::read_state(config_.game_dir);
     if (!r.log.empty()) log(false, "update check: " + r.log);
     if (!r.ok()) {
@@ -470,6 +538,128 @@ void Updater::do_update() {
             phase_ = ANVIL_UPDATE_FAILED;
         }
     });
+}
+
+std::shared_ptr<const anvil::trusted::List> Updater::team_list() const {
+    if (config_.team_list) {
+        if (std::shared_ptr<const anvil::trusted::List> list = config_.team_list()) return list;
+    }
+    return anvil::trusted::run_copies().freshest();
+}
+
+void Updater::check_plugins(const anvil::update::Options& o) {
+    const fs::path anvil_dir = config_.game_dir / "anvil";
+    const int64_t seen = anvil::trusted::read_catalog_seen(anvil_dir).of(anvil::trusted::CatalogFile::Plugins);
+    const std::vector<anvil::trusted::PublicKey> keys = config_.keys ? *config_.keys : anvil::trusted::built_in_keys();
+    const bool required = config_.keys ? config_.signatures_required : anvil::trusted::signatures_required();
+    log(false, "update check: reading the plugin catalog");
+    const anvil::update::CatalogFetch got = anvil::update::fetch_plugin_catalog(o.fetch, seen, keys, required);
+    if (!got.log.empty()) log(false, "update check: " + got.log);
+    std::vector<PluginOffer> offers;
+    if (!got.ok()) {
+        if (got.error != Error::Cancelled) {
+            log(true, std::string("update check: the plugin catalog: ") + anvil::update::error_name(got.error) + ": " +
+                          got.message);
+        }
+    } else {
+        // The next start's Anvil decides whether a plugin's range fits.
+        const std::string anvil_version = o.installed.empty() ? config_.running : o.installed;
+        const std::vector<anvil::update::PluginUpdate> updates =
+            anvil::update::plugin_updates(*got.catalog, anvil_dir, config_.build, anvil_version);
+        std::string names;
+        const std::shared_ptr<const anvil::trusted::List> list = team_list();
+        for (const anvil::update::PluginUpdate& u : updates) {
+            // A pin the team's list withdrew is not offered, as the Manager's Catalog refuses it.
+            if (anvil::trusted::withdrawn_release(*list, u.plugin->id, u.plugin->version, u.plugin->zip.sha256)) {
+                log(true, "update check: the team's list withdrew " + u.plugin->id + " " + u.plugin->version +
+                              "; it is not offered");
+                continue;
+            }
+            PluginOffer offer;
+            offer.plugin = *u.plugin;
+            offer.installed = u.installed;
+            offer.state = u.staged ? ANVIL_UPDATE_PLUGIN_STAGED : ANVIL_UPDATE_PLUGIN_OFFERED;
+            names += (names.empty() ? "" : ", ") + u.plugin->id + " " + u.installed + " -> " + u.plugin->version +
+                     (u.staged ? " (staged)" : "");
+            offers.push_back(std::move(offer));
+        }
+        log(false, offers.empty() ? std::string("update check: the catalog offers no plugin update")
+                                  : "update check: the catalog offers " + names);
+    }
+    change([&] { plugins_ = std::move(offers); });
+}
+
+void Updater::do_stage_plugin(const std::string& id) {
+    anvil::catalog::CatalogPlugin plugin;
+    anvil::update::Options o;
+    {
+        std::lock_guard lock(mutex_);
+        const auto offer = std::find_if(plugins_.begin(), plugins_.end(),
+                                        [&](const PluginOffer& p) { return p.plugin.id == id; });
+        if (offer == plugins_.end()) return;
+        plugin = offer->plugin;
+        o = options(true);
+    }
+    // Checked again at the click: the list may have changed since the offer.
+    if (anvil::trusted::withdrawn_release(*team_list(), plugin.id, plugin.version, plugin.zip.sha256)) {
+        log(true, "update: the team's list withdrew " + id + " " + plugin.version + "; it is not staged");
+        change([&] {
+            plugins_.erase(std::remove_if(plugins_.begin(), plugins_.end(),
+                                          [&](const PluginOffer& p) { return p.plugin.id == id; }),
+                           plugins_.end());
+        });
+        return;
+    }
+    const auto finish = [&](const anvil::update::Outcome& outcome) {
+        change([&] {
+            for (PluginOffer& offer : plugins_) {
+                if (offer.plugin.id != id) continue;
+                if (outcome.error == Error::Cancelled) {
+                    offer.state = ANVIL_UPDATE_PLUGIN_OFFERED;  // the player stopped it: still offered
+                    offer.failure = {};
+                } else {
+                    offer.state = outcome.ok() ? ANVIL_UPDATE_PLUGIN_STAGED : ANVIL_UPDATE_PLUGIN_FAILED;
+                    offer.failure = outcome;
+                }
+            }
+        });
+    };
+    if (!network_usable()) {
+        anvil::update::Outcome offline;
+        anvil::update::set_failure(offline, Error::Offline, network_error_);
+        finish(offline);
+        return;
+    }
+    log(false, "update: staging plugin " + id + " " + plugin.version + " for the next start");
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point told{};
+    const anvil::update::Progress progress = [&](uint64_t received, uint64_t total) {
+        const Clock::time_point now = Clock::now();
+        const bool tell = received == total || now - told >= std::chrono::milliseconds(200);
+        const auto set = [&] {
+            for (PluginOffer& offer : plugins_) {
+                if (offer.plugin.id == id) {
+                    offer.done = received;
+                    offer.total = total;
+                }
+            }
+        };
+        if (!tell) {
+            std::lock_guard lock(mutex_);
+            set();
+            return;
+        }
+        told = now;
+        change(set);
+    };
+    const anvil::update::PluginStageResult r = anvil::update::stage_plugin_update(
+        config_.game_dir, plugin, o.fetch, progress, [this] { return cancel_.load(); });
+    for (const std::string& line : r.log) log(false, "update: " + line);
+    if (!r.ok()) {
+        log(r.error != Error::Cancelled, "update: plugin " + id + ": " + anvil::update::error_name(r.error) + ": " +
+                                             r.message);
+    }
+    finish(r);
 }
 
 void Updater::do_retry() {

@@ -168,7 +168,7 @@ status = "checked"
 "What's new" = { text = "Co nowego", status = "draft" }
 "Windows asks you to confirm." = { text = "Windows poprosi o potwierdzenie.", status = "draft" }
 "Windows didn't let Anvil write to the game folder" = { text = "Windows nie pozwolił Anvilowi zapisać w folderze gry", status = "draft" }
-"With either check, the Manager also reads plugin updates and withdrawn versions when it starts." = { text = "Przy każdym z tych sprawdzeń Manager czyta też przy starcie aktualizacje wtyczek i wycofane wersje.", status = "draft" }
+"With either check, the Manager and the game also read plugin updates, and the Manager reads withdrawn versions when it starts." = { text = "Przy każdym z tych sprawdzeń Manager i gra czytają też aktualizacje wtyczek, a Manager przy starcie czyta wycofane wersje.", status = "draft" }
 "You can cancel until the switch. Nothing changes before it." = { text = "Możesz anulować aż do przełączenia. Wcześniej nic się nie zmienia.", status = "draft" }
 "You can change it later in the settings." = { text = "Możesz to później zmienić w ustawieniach.", status = "draft" }
 "You can keep playing." = { text = "Możesz grać dalej.", status = "draft" }
@@ -1101,3 +1101,16 @@ status = "checked"
 "This Manager carries it. The game still starts with {0}." = { text = "Zawiera go ten Manager. Gra nadal uruchamia się z {0}.", status = "draft" }
 "Anvil is being updated in this folder. Try again when it is done." = { text = "Anvil jest właśnie aktualizowany w tym folderze. Spróbuj ponownie, gdy skończy.", status = "draft" }
 "Update automatically from now on" = { text = "Od teraz aktualizuj automatycznie", status = "draft" }
+"Update at the next start" = { text = "Zaktualizuj przy następnym uruchomieniu", status = "draft" }
+"Downloading {0} {1}" = { text = "Pobieranie {0} {1}", status = "draft" }
+"{0} {1} comes in at the next start" = { text = "{0} {1} wejdzie przy następnym uruchomieniu", status = "draft" }
+"This game keeps the version it loaded." = { text = "Ta gra zostaje przy wersji, którą wczytała.", status = "draft" }
+"{0} {1} couldn't be downloaded" = { text = "Nie udało się pobrać {0} {1}", status = "draft" }
+"{0} {1} is out" = { text = "Wyszedł {0} {1}", status = "draft" }
+"You have {0}. The update comes in at the next start; this game keeps the version it loaded." = { text = "Masz {0}. Aktualizacja wejdzie przy następnym uruchomieniu; ta gra zostaje przy wersji, którą wczytała.", status = "draft" }
+"It changes the game: everyone in a multiplayer game needs the same version." = { text = "Zmienia rozgrywkę: wszyscy w grze wieloosobowej potrzebują tej samej wersji.", status = "draft" }
+"If this began after an Anvil update, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\")." = { text = "Jeśli zaczęło się to po aktualizacji Anvila, zamknij grę: Anvil Manager może wtedy wrócić do {0} (Przegląd, Instalacja, „Wróć do {0}”).", status = "draft" }
+"Anvil can't go back on its own here" = { text = "Anvil nie cofnie się tu sam", status = "draft" }
+"Only an administrator can change this game folder, so if Anvil {0} fails to start twice, Anvil doesn't go back to {1} by itself." = { text = "Tylko administrator może zmieniać ten folder gry, więc jeśli Anvil {0} dwa razy się nie uruchomi, Anvil nie wróci sam do {1}.", status = "draft" }
+"To go back, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\"), with administrator rights." = { text = "Aby wrócić, zamknij grę: Anvil Manager może wtedy wrócić do {0} (Przegląd, Instalacja, „Wróć do {0}”), z uprawnieniami administratora.", status = "draft" }
+"Only an administrator can change this game folder, so Anvil doesn't go back to {0} by itself if {1} fails to start. Go back asks for administrator rights." = { text = "Tylko administrator może zmieniać ten folder gry, więc Anvil nie wróci sam do {0}, jeśli {1} się nie uruchomi. Powrót prosi o uprawnienia administratora.", status = "draft" }

@@ -1467,6 +1467,16 @@ void ManagerApp::draw_overview_tab() {
                 ask_switch({kept, kept_shot ? update.to : inst.current_version, false});
             }
             ImGui::EndDisabled();
+            if (!kept_shot && inst.rollback_off) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TableNextColumn();
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(kTextWeak, "%s",
+                                   trf("Only an administrator can change this game folder, so Anvil doesn't go back to {0} by itself if {1} fails to start. Go back asks for administrator rights.",
+                                       {kept, inst.current_version}).c_str());
+                ImGui::PopTextWrapPos();
+            }
         }
         fact(tr("Loader"), inst.dll == Installation::Dll::Anvil     ? tr("version.dll is in place")
                            : inst.dll == Installation::Dll::Missing ? tr("no version.dll")

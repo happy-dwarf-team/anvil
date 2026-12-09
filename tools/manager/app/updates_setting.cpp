@@ -158,7 +158,7 @@ void ManagerApp::draw_updates_question() {
     if (option_row("ask-notify", tr("Only tell me"), sentence_of(Updates::Notify), false, false, false)) choose_updates(Updates::Notify);
     if (option_row("ask-off", tr("Never check"), sentence_of(Updates::Off), false, false, false)) choose_updates(Updates::Off);
     // ADR 0016: the check also reads the catalog and the team's list here.
-    weak_wrapped(tr("With either check, the Manager also reads plugin updates and withdrawn versions when it starts."));
+    weak_wrapped(tr("With either check, the Manager and the game also read plugin updates, and the Manager reads withdrawn versions when it starts."));
     weak_wrapped(std::string(tr("One choice counts for the game and Anvil Manager.")) + " " + tr("You can change it later in the settings."));
     end_banner(Tone::Info);
     ImGui::Spacing();

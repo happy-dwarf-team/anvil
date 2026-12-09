@@ -647,6 +647,19 @@ TEST_CASE("notices: safe mode explains itself", "[overlay_tests]") {
     CHECK(find(start_notices(facts), "safe-start") == nullptr);
     CHECK(find(start_notices(facts), "safe-mode")->lines[0] ==
           "The last 2 starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again.");
+    // With a version kept (current.toml's previous), it names the Manager's way back:
+    // the updater does not load in safe mode, so the game offers none.
+    CHECK(find(start_notices(facts), "safe-mode")->lines.size() == 2);
+    facts.kept_version = "1.28.0";
+    const auto with_kept = start_notices(facts);
+    const Notice* kept = find(with_kept, "safe-mode");
+    REQUIRE(kept != nullptr);
+    CHECK((kept->lines.size() == 3 &&
+           kept->lines[2] == "If this began after an Anvil update, quit the game: Anvil Manager can then go back to "
+                             "1.28.0 (Overview, Installation, \"Go back to 1.28.0\")."));
+    // Only safe mode says it: a safe start with plugins off loads anvil-update.
+    facts.safe_mode = false;
+    CHECK(find(start_notices(facts), "safe-mode") == nullptr);
 }
 
 TEST_CASE("notices: a safe start with plugins off names only the plugins it left out", "[overlay_tests]") {
@@ -1276,6 +1289,59 @@ TEST_CASE("updates: the offer, the download, the version for the next start, wha
     CHECK(update_notice(failed, {}, false)->title == "The Anvil team's release list can't be read");
 }
 
+TEST_CASE("updates: a catalog plugin's update, offered, downloading, staged, failed", "[overlay_tests]") {
+    AnvilUpdatePlugin p{};
+    p.size = sizeof p;
+    p.state = ANVIL_UPDATE_PLUGIN_OFFERED;
+    std::snprintf(p.id, sizeof p.id, "%s", "map-tools");
+    std::snprintf(p.name, sizeof p.name, "%s", "Map Tools");
+    std::snprintf(p.installed, sizeof p.installed, "%s", "1.0.0");
+    std::snprintf(p.version, sizeof p.version, "%s", "1.1.0");
+
+    const Notice offer = plugin_update_notice(p);
+    CHECK((offer.id == "plugin-update:map-tools" && offer.kind == NoticeKind::Info && offer.until_closed));
+    CHECK(offer.title == "Map Tools 1.1.0 is out");
+    CHECK(offer.lines == std::vector<std::string>{
+                             "You have 1.0.0. The update comes in at the next start; this game keeps the version it loaded."});
+    REQUIRE(offer.actions.size() == 2);
+    CHECK((offer.actions[0].type == NoticeAction::Type::StagePlugin && offer.actions[0].plugin == "map-tools" &&
+           offer.actions[0].label == "Update at the next start"));
+    CHECK((offer.actions[1].type == NoticeAction::Type::Close && offer.actions[1].label == "Not now"));
+    p.affects_gameplay = 1;
+    CHECK(plugin_update_notice(p).lines.back() == "It changes the game: everyone in a multiplayer game needs the same version.");
+    p.name[0] = '\0';
+    CHECK(plugin_update_notice(p).title == "map-tools 1.1.0 is out");  // no name: the id
+    std::snprintf(p.name, sizeof p.name, "%s", "Map Tools");
+
+    p.state = ANVIL_UPDATE_PLUGIN_STAGING;
+    p.done = 1024 * 1024;
+    p.total = 4 * 1024 * 1024;
+    const Notice download = plugin_update_notice(p);
+    CHECK((download.id == offer.id && download.title == "Downloading Map Tools 1.1.0" && download.until_closed));
+    CHECK(download.lines == std::vector<std::string>{"1.0 of 4.0 MB"});
+    CHECK((download.progress && *download.progress > 0.24f && *download.progress < 0.26f));
+    CHECK((download.actions.size() == 1 && download.actions[0].type == NoticeAction::Type::UpdateCancel));
+
+    p.state = ANVIL_UPDATE_PLUGIN_STAGED;
+    const Notice staged = plugin_update_notice(p);
+    CHECK((staged.title == "Map Tools 1.1.0 comes in at the next start" && !staged.until_closed && staged.actions.empty()));
+    CHECK(staged.lines == std::vector<std::string>{"This game keeps the version it loaded."});
+
+    p.state = ANVIL_UPDATE_PLUGIN_FAILED;
+    p.error = ANVIL_UPDATE_ERROR_HASH_MISMATCH;
+    std::snprintf(p.message, sizeof p.message, "%s", "the zip's SHA-256 differs from the catalog's");
+    const Notice failed = plugin_update_notice(p);
+    CHECK((failed.kind == NoticeKind::Warning && failed.title == "Map Tools 1.1.0 couldn't be downloaded"));
+    CHECK(failed.lines == std::vector<std::string>{"It differs from the file the Anvil team checked, so Anvil deleted it."});
+    REQUIRE(failed.actions.size() == 2);
+    CHECK((failed.actions[0].type == NoticeAction::Type::StagePlugin && failed.actions[0].label == "Try again"));
+    CHECK((failed.actions[1].type == NoticeAction::Type::CopyLink && failed.actions[1].url == p.message));
+    p.error = ANVIL_UPDATE_ERROR_OFFLINE;
+    p.message[0] = '\0';
+    const Notice offline = plugin_update_notice(p);
+    CHECK((offline.lines[0] == "Check your connection, then try again." && offline.actions.size() == 1));
+}
+
 TEST_CASE("updates: the rollback, its question, and the version tried again", "[overlay_tests]") {
     AnvilUpdateStatus s = update_status(ANVIL_UPDATE_UP_TO_DATE);
     CHECK(!rollback_notice(s, "", false));
@@ -1321,6 +1387,27 @@ TEST_CASE("updates: the new-version notice offers automatic updates only while t
     CHECK(offered->actions[1].type == NoticeAction::Type::Close);
     s.mode = ANVIL_UPDATE_MODE_AUTO;  // already automatic (an offer while the check ran in auto: no key matched)
     CHECK_FALSE(has_auto(update_notice(s, {}, false)));
+}
+
+TEST_CASE("updates: a pending version that cannot go back on its own (anvil#865)", "[overlay_tests]") {
+    AnvilUpdateStatus s = update_status(ANVIL_UPDATE_UP_TO_DATE);
+    std::snprintf(s.installed, sizeof s.installed, "%s", "1.29.0");
+    std::snprintf(s.previous, sizeof s.previous, "%s", "1.28.0");
+    s.pending = 1;
+    CHECK(!rollback_off_notice(s));  // a folder the player can write: the loader goes back by itself
+    s.rollback_off = 1;
+    const auto n = rollback_off_notice(s);
+    REQUIRE(n.has_value());
+    CHECK((n->id == "rollback-off" && n->kind == NoticeKind::Info && !n->until_closed && n->actions.empty()));
+    CHECK(n->title == "Anvil can't go back on its own here");
+    REQUIRE(n->lines.size() == 1);
+    CHECK(n->lines[0] == "Only an administrator can change this game folder, so if Anvil 1.29.0 fails to start twice, "
+                         "Anvil doesn't go back to 1.28.0 by itself.");
+    REQUIRE(n->weak_lines.size() == 1);
+    CHECK(n->weak_lines[0] == "To go back, quit the game: Anvil Manager can then go back to 1.28.0 (Overview, "
+                              "Installation, \"Go back to 1.28.0\"), with administrator rights.");
+    s.previous[0] = '\0';  // nothing kept: nothing to go back to
+    CHECK(!rollback_off_notice(s));
 }
 
 TEST_CASE("panel key: exact match with modifiers", "[overlay_tests]") {
