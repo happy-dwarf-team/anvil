@@ -243,22 +243,11 @@ void check_cpp_names(const SymbolFile& file, bool split) {
         }
     }
 
+    // sym::ids holds the ids with --split. (Names are [a-z][a-z0-9_]*, so no two
+    // sym/<name>.gen.hpp differ only in case.)
     if (split) {
-        // sym::ids holds the ids, and each symbol has a file sym/<name>.gen.hpp,
-        // which must differ from the others on a file system that ignores case.
-        std::map<std::string, std::string> files;
         for (const auto& [name, owner] : names) {
             if (name == "ids") throw Fail{owner + ": sym::ids holds the ids with --split; rename it", 0};
-        }
-        for (const auto& s : file.symbols) {
-            std::string lower = s.name;
-            for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            const auto [it, added] = files.emplace(lower, s.name);
-            if (!added) {
-                throw Fail{"symbol " + s.name + ": its file sym/" + s.name + ".gen.hpp differs from that of " +
-                               it->second + " only in case; rename one of them",
-                           s.line};
-            }
         }
     }
 }

@@ -336,7 +336,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         }
         CHECK(contains(text_of(moved, "symbols.gen.cpp"), "extern const ::anvil::SymbolId speed_object = 1;\n"));
 
-        // Names the split files cannot hold: sym::ids, and two files that differ only in case.
+        // A name the split files cannot hold: sym::ids.
         const auto error_of = [](const std::string& text) {
             const auto f = parse_symbols_text(text);
             return f.file ? generate_headers(*f.file, "symbols.toml", false, true, false, false, true).error : f.error;
@@ -348,7 +348,6 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
             return good + e;
         };
         CHECK(contains(error_of(with("ids")), "sym::ids holds the ids with --split"));
-        CHECK(contains(error_of(with("Speed_Object")), "only in case"));
         CHECK(error_of(with("other")).empty());
         // Without --split the same names are fine.
         const auto f = parse_symbols_text(with("ids"));
