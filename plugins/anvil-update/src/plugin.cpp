@@ -32,9 +32,13 @@ uint32_t notes(const char* language, AnvilUpdateNoteLine line, void* context) {
     return g_updater->notes(language != nullptr ? language : "en", line, context);
 }
 AnvilResult retry_rolled_back() { return g_updater->retry_rolled_back(); }
+uint32_t plugins(AnvilUpdatePlugin* out, uint32_t capacity) { return g_updater->plugins(out, capacity); }
+AnvilResult stage_plugin(const char* id) {
+    return id != nullptr ? g_updater->stage_plugin(id) : ANVIL_ERROR_INVALID_ARGUMENT;
+}
 
 const AnvilUpdateService kService{sizeof(AnvilUpdateService), status, check, update_now, cancel, notes,
-                                  retry_rolled_back};
+                                  retry_rolled_back, plugins, stage_plugin};
 
 std::wstring environment(const wchar_t* name) {
     wchar_t value[MAX_PATH] = {};
@@ -67,6 +71,7 @@ struct Update : anvil::Plugin {
         anvil_update::UpdaterConfig config;
         config.game_dir = game_dir();
         config.running = std::string(host.anvil_version());
+        if (host.game().build_id != nullptr) config.build = host.game().build_id;
         config.benchmark = !environment(L"ANVIL_BENCHMARK").empty();
         config.auto_available = !anvil::trusted::built_in_keys().empty();
         // The in-game test on a copy of the game (docs/design/04-core-and-standard-plugins.md,

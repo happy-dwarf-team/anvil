@@ -49,6 +49,11 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
       info notice says so once per start (such a folder keeps nothing the overlay writes) and points to the Manager's
       "Go back to", which asks for administrator rights. The Manager's Installation card says the same under "Kept
       to go back to". A start count kept per user instead (option B of the issue) waits for reports.
+    - **a plugin's update** (`plugin-update:<id>`, from `plugins` when the service is new enough; ADR 0006's
+      amendment): "Map Tools 1.1.0 is out", the version the player has, that it comes in at the next start while
+      this game keeps the version it loaded, and the multiplayer line for a plugin with `affects_gameplay`;
+      Update at the next start (`stage_plugin`) and Not now. Then its download with a bar and Cancel, "Map Tools
+      1.1.0 comes in at the next start", or a failure with Try again and the problem report.
 
     Safe mode (§10) loads only `anvil-game` and `anvil-overlay`. The loader's rollback follows two failed starts,
     which are also what makes safe mode, so the start that goes back is usually a safe-mode one: its notice is safe
