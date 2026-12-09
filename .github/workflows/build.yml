@@ -240,7 +240,9 @@ jobs:
         run: |
           Get-Content (Join-Path $env:RUNNER_TEMP msvc.env) |
             ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
-          ctest --test-dir build -C Release --output-on-failure
+          # One test per core: each test keeps its files in a folder named after its process ID, and
+          # only anvil_net_tests listens on a port. One after another they took 98 s (December 2026).
+          ctest --test-dir build -C Release --output-on-failure --parallel $env:NUMBER_OF_PROCESSORS
 
       # What each language lacks or keeps stale (CONTRIBUTING.md, "Texts for
       # players and translations"): a list for translators, never a failure.
@@ -336,62 +338,53 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -I tools/manager/screenshots/fixture.py build manager-fixture
+          # A version the team's list marks harmful, held (ADR 0016 A2-A3), overruled, and a hold the team took back (A5).
+          foreach ($held in 'held', 'overruled', 'lifted') {
+            python -I tools/manager/screenshots/fixture.py build "manager-fixture-$held" --held $held
+          }
           $game = (Resolve-Path manager-fixture/game).Path
+          $build = 'eu4-1.37.5-steam-win64'
+          # Each shot is one AnvilManager.exe --screenshot run. The screenshot mode reads the fixture and writes
+          # nothing but its own PNGs, each under a name of its own (<tab>[-<dialog>].png), so the runs go one
+          # per core: one after another they took 116 s (median, December 2026).
+          $shots = [System.Collections.Generic.List[string[]]]::new()
+          function Add-Shot([string]$out, [string[]]$more) {
+            $shots.Add([string[]](@('--screenshot', "manager-screenshots/$out", '--game', "`"$game`"", '--build', $build) + $more))
+          }
           foreach ($lang in 'en', 'de', 'ja') {
             foreach ($scale in 100, 150) {
-              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-                '--screenshot', "manager-screenshots/$lang-$scale", '--game', "`"$game`"",
-                '--build', 'eu4-1.37.5-steam-win64', '--lang', $lang, '--scale', $scale, '--select', 'tuning')
-              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot $lang $scale failed ($($manager.ExitCode))" }
+              Add-Shot "$lang-$scale" @('--lang', $lang, '--scale', $scale, '--select', 'tuning')
               # A plugin with a settings profile (ADR 0015).
-              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-                '--screenshot', "manager-screenshots/$lang-$scale-profile", '--game', "`"$game`"",
-                '--build', 'eu4-1.37.5-steam-win64', '--lang', $lang, '--scale', $scale, '--tab', 'Plugins', '--select', 'pacing')
-              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot $lang $scale profile failed ($($manager.ExitCode))" }
+              Add-Shot "$lang-$scale-profile" @('--lang', $lang, '--scale', $scale, '--tab', 'Plugins', '--select', 'pacing')
             }
           }
           # A narrow window: the sidebar folds to its rail of icons.
-          $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-            '--screenshot', 'manager-screenshots/en-100-narrow', '--game', "`"$game`"",
-            '--build', 'eu4-1.37.5-steam-win64', '--lang', 'en', '--scale', 100, '--select', 'tuning', '--width', 820)
-          if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot narrow failed ($($manager.ExitCode))" }
+          Add-Shot 'en-100-narrow' @('--lang', 'en', '--scale', 100, '--select', 'tuning', '--width', 820)
           # Overview's dialogs over the page, in English.
           foreach ($dialog in 'install', 'uninstall') {
-            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-              '--screenshot', 'manager-screenshots/en-100', '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-              '--lang', 'en', '--scale', 100, '--tab', 'Overview', '--dialog', $dialog)
-            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --dialog $dialog failed ($($manager.ExitCode))" }
+            Add-Shot 'en-100' @('--lang', 'en', '--scale', 100, '--tab', 'Overview', '--dialog', $dialog)
           }
           # The approval prompt and the zip install dialog with the origin card (ui-guidelines §5),
           # in English, German and Japanese; the cards of the team's list from --origin, in English.
           $zip = (Resolve-Path manager-fixture/zips/army-colors-2.1.0.zip).Path
           foreach ($lang in 'en', 'de', 'ja') {
             foreach ($dialog in 'approve', "zip:$zip") {
-              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-                '--screenshot', "manager-screenshots/$lang-100", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-                '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', "`"$dialog`"")
-              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --dialog $dialog $lang failed ($($manager.ExitCode))" }
+              Add-Shot "$lang-100" @('--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', "`"$dialog`"")
             }
           }
           foreach ($origin in 'reviewed', 'withdrawn-security', 'blocked', 'update-not-listed') {
-            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-              '--screenshot', "manager-screenshots/en-100-origin-$origin", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-              '--lang', 'en', '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', 'approve', '--origin', $origin)
-            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --origin $origin failed ($($manager.ExitCode))" }
+            Add-Shot "en-100-origin-$origin" @('--lang', 'en', '--scale', 100, '--tab', 'Plugins', '--select', 'sieges', '--dialog', 'approve', '--origin', $origin)
           }
-          # A version the team's list marks harmful, held (ADR 0016 A2-A3), its Load anyway dialog (A4), overruled,
-          # and a hold the team took back (A5), in English, German and Japanese.
+          # The held version, its Load anyway dialog (A4), overruled, and the lifted hold, in English, German and Japanese.
           foreach ($held in 'held', 'overruled', 'lifted') {
-            python -I tools/manager/screenshots/fixture.py build "manager-fixture-$held" --held $held
             $heldGame = (Resolve-Path "manager-fixture-$held/game").Path
             $dialogs = @{ held = @('', 'load-anyway'); overruled = @(''); lifted = @('mark-cleared') }[$held]
             foreach ($lang in 'en', 'de', 'ja') {
               foreach ($dialog in $dialogs) {
                 $shotArgs = @('--screenshot', "manager-screenshots/$lang-100-$held", '--game', "`"$heldGame`"",
-                  '--build', 'eu4-1.37.5-steam-win64', '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges')
+                  '--build', $build, '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', 'sieges')
                 if ($dialog) { $shotArgs += @('--dialog', $dialog) }
-                $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList $shotArgs
-                if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot $held $dialog $lang failed ($($manager.ExitCode))" }
+                $shots.Add([string[]]$shotArgs)
               }
             }
           }
@@ -400,65 +393,65 @@ jobs:
           # question (ADR 0016), in English, German and Japanese.
           foreach ($lang in 'en', 'de', 'ja') {
             foreach ($list in 'fetched', 'failed', 'unsigned') {
-              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-                '--screenshot', "manager-screenshots/$lang-100-list-$list", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-                '--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', '#mods', '--list', $list, '--height', 1100)
-              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --list $list $lang failed ($($manager.ExitCode))" }
+              Add-Shot "$lang-100-list-$list" @('--lang', $lang, '--scale', 100, '--tab', 'Plugins', '--select', '#mods', '--list', $list, '--height', 1100)
             }
-            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-              '--screenshot', "manager-screenshots/$lang-100-catalog-unsigned", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-              '--lang', $lang, '--scale', 100, '--tab', 'Catalog', '--list', 'unsigned')
-            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --tab Catalog --list unsigned $lang failed ($($manager.ExitCode))" }
-            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-              '--screenshot', "manager-screenshots/$lang-100-ask-releases", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-              '--lang', $lang, '--scale', 100, '--tab', 'Overview', '--ask-releases')
-            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --ask-releases $lang failed ($($manager.ExitCode))" }
+            Add-Shot "$lang-100-catalog-unsigned" @('--lang', $lang, '--scale', 100, '--tab', 'Catalog', '--list', 'unsigned')
+            Add-Shot "$lang-100-ask-releases" @('--lang', $lang, '--scale', 100, '--tab', 'Overview', '--ask-releases')
           }
           # The Benchmark page's Send line for the receiver's busy and daily-limit answers and an unreadable one,
           # in English, German and Japanese.
           foreach ($lang in 'en', 'de', 'ja') {
             foreach ($dialog in 'send-429', 'send-429-tomorrow', 'send-unreadable') {
-              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-                '--screenshot', "manager-screenshots/$lang-100", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-                '--lang', $lang, '--scale', 100, '--tab', 'Benchmark', '--dialog', $dialog)
-              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --dialog $dialog $lang failed ($($manager.ExitCode))" }
+              Add-Shot "$lang-100" @('--lang', $lang, '--scale', 100, '--tab', 'Benchmark', '--dialog', $dialog)
             }
           }
           # Overview's update card (docs/ui-design-system.md, "Update card") in each of its states, the card on the pin's
-          # (pin-*, ADR 0026) too, in English,
-          # German, Japanese and Polish, and the offer at 150 %.
+          # (pin-*, ADR 0026) too, in English, German, Japanese and Polish, and the offer at 150 %.
           foreach ($lang in 'en', 'de', 'ja', 'pl') {
             foreach ($update in 'ready', 'blocked', 'running', 'done', 'newer', 'later', 'pin-ready', 'pin-running',
                                 'pin-cancelled', 'pin-failed-denied', 'pin-failed-offline', 'pin-done', 'pin-newer', 'rolled') {
-              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-                '--screenshot', "manager-screenshots/$lang-100-update-$update", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-                '--lang', $lang, '--scale', 100, '--tab', 'Overview', '--update', $update)
-              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --update $update $lang failed ($($manager.ExitCode))" }
+              Add-Shot "$lang-100-update-$update" @('--lang', $lang, '--scale', 100, '--tab', 'Overview', '--update', $update)
             }
           }
-          $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-            '--screenshot', 'manager-screenshots/en-150-update-ready', '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-            '--lang', 'en', '--scale', 150, '--tab', 'Overview', '--update', 'ready')
-          if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --update ready 150 failed ($($manager.ExitCode))" }
+          Add-Shot 'en-150-update-ready' @('--lang', 'en', '--scale', 150, '--tab', 'Overview', '--update', 'ready')
           # After a rollback (ADR 0026 point 7): the card's Try again confirmation, and Go back from the Installation
           # card's kept version, in English and Polish.
           foreach ($lang in 'en', 'pl') {
             foreach ($shot in @('rolled:try-again', 'kept:go-back')) {
               $update, $dialog = $shot -split ':'
-              $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-                '--screenshot', "manager-screenshots/$lang-100-update-$update-$dialog", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-                '--lang', $lang, '--scale', 100, '--tab', 'Overview', '--update', $update, '--dialog', $dialog, '--height', 2000)
-              if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --update $update --dialog $dialog $lang failed ($($manager.ExitCode))" }
+              Add-Shot "$lang-100-update-$update-$dialog" @('--lang', $lang, '--scale', 100, '--tab', 'Overview', '--update', $update, '--dialog', $dialog, '--height', 2000)
             }
           }
           # The Installation card's Updates block (spec §9) with each choice.
           foreach ($updates in 'off', 'notify') {
-            $manager = Start-Process build/tools/manager/Release/AnvilManager.exe -Wait -PassThru -ArgumentList @(
-              '--screenshot', "manager-screenshots/en-100-updates-$updates", '--game', "`"$game`"", '--build', 'eu4-1.37.5-steam-win64',
-              '--lang', 'en', '--scale', 100, '--tab', 'Overview', '--updates', $updates, '--height', 2000)
-            if ($manager.ExitCode -ne 0) { throw "AnvilManager.exe --screenshot --updates $updates failed ($($manager.ExitCode))" }
+            Add-Shot "en-100-updates-$updates" @('--lang', 'en', '--scale', 100, '--tab', 'Overview', '--updates', $updates, '--height', 2000)
           }
 
+          $manager = (Resolve-Path build/tools/manager/Release/AnvilManager.exe).Path
+          $limit = [Math]::Max(1, [int]$env:NUMBER_OF_PROCESSORS)
+          $running = [System.Collections.Generic.List[object]]::new()
+          $failed = [System.Collections.Generic.List[string]]::new()
+          $next = 0
+          while ($next -lt $shots.Count -or $running.Count -gt 0) {
+            while ($next -lt $shots.Count -and $running.Count -lt $limit) {
+              $process = Start-Process $manager -PassThru -ArgumentList $shots[$next]
+              $null = $process.Handle  # without a handle taken now, ExitCode reads empty after the exit
+              $running.Add([pscustomobject]@{ Process = $process; Args = $shots[$next] -join ' ' })
+              $next++
+            }
+            Start-Sleep -Milliseconds 50
+            foreach ($run in @($running)) {
+              if (-not $run.Process.HasExited) { continue }
+              $run.Process.WaitForExit()
+              if ($run.Process.ExitCode -ne 0) { $failed.Add("AnvilManager.exe $($run.Args): exit $($run.Process.ExitCode)") }
+              $null = $running.Remove($run)
+            }
+          }
+          Write-Host "$($shots.Count) screenshot runs, $limit at a time"
+          if ($failed.Count -gt 0) {
+            $failed | ForEach-Object { Write-Host "::error::$_" }
+            throw "$($failed.Count) of $($shots.Count) screenshot runs failed"
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: anvil-manager-screenshots-${{ github.sha }}
