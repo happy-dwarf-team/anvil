@@ -43,6 +43,12 @@ Decided in [Player UI: in-game overlay and Anvil Manager](https://github.com/hap
       asks once more, then calls `retry_rolled_back` and says the version starts at the next start and when Anvil
       would go back again. `anvil/data/anvil-overlay/rollback-seen.txt` keeps the version it was told for, so it is
       told once; "Try again" removes it, so a second rollback of the same version is told too;
+    - **no rollback here** (anvil#865): when the running version is still pending and Windows refuses to replace
+      `current.toml` (a folder only an administrator can write, after the Manager's elevated install), the loader
+      cannot count the starts and never goes back by itself. `anvil-update` sets `rollback_off` in its status, and an
+      info notice says so once per start (such a folder keeps nothing the overlay writes) and points to the Manager's
+      "Go back to", which asks for administrator rights. The Manager's Installation card says the same under "Kept
+      to go back to". A start count kept per user instead (option B of the issue) waits for reports.
     - **a plugin's update** (`plugin-update:<id>`, from `plugins` when the service is new enough; ADR 0006's
       amendment): "Map Tools 1.1.0 is out", the version the player has, that it comes in at the next start while
       this game keeps the version it loaded, and the multiplayer line for a plugin with `affects_gameplay`;

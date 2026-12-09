@@ -149,6 +149,15 @@ std::vector<std::string> remove_old_versions(const std::filesystem::path& anvil_
 
 std::string mark_reached_menu(const std::filesystem::path& anvil_dir, std::string_view version);
 
+// Whether this process may replace current.toml (anvil#865): false when Windows
+// refuses it (access denied, or the file is read-only), as in a game folder only
+// an administrator can write after the Manager's elevated install. There the
+// loader cannot count a pending version's starts, so it never goes back on its
+// own, and the core cannot clear `pending`. True when the file is missing or
+// any other error comes up. Writes nothing lasting: a probe file next to it
+// that is deleted on close.
+bool current_replaceable(const std::filesystem::path& anvil_dir);
+
 // One writer at a time per game folder: the Manager and the in-game updater
 // take this named mutex (Local\, keyed by the folder's full path in lower
 // case) around everything that writes anvil/versions, version.dll,

@@ -156,7 +156,10 @@ void start_anvil(const fs::path& game_dir) {
             choice.log.push_back("anvil/versions/current.toml is not written: " +
                                  std::string(versions::kFolderBusyReason));
         } else if (!versions::write_current(current, choice.updated, error)) {
-            choice.log.push_back("cannot write anvil/versions/current.toml: " + error);
+            choice.log.push_back("cannot write anvil/versions/current.toml: " + error +
+                                 (choice.updated.pending ? "; the starts of a new version are not counted, so Anvil "
+                                                           "cannot go back on its own in this folder (anvil#865)"
+                                                         : ""));
         }
     }
     if (choice.version.empty()) {

@@ -98,6 +98,9 @@ struct Installation {
     std::string current_version;   // anvil/versions/current.toml's `current`; "" without one
     std::string previous_version;  // ... and its `previous`
     std::string rolled_back_from;  // ... and its `rolled_back_from`: a version that failed to start here
+    // `current` is pending and this process may not replace current.toml (a folder only an
+    // administrator can write): Anvil does not go back on its own there (anvil#865).
+    bool rollback_off = false;
     bool switch_needed = false;    // current.toml does not name the package's version
     // What the layout before ADR 0026 left that the version folder replaces:
     // anvil/plugins/<standard plugin>, anvil/anvil-crash.exe, anvil/docs.

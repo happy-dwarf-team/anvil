@@ -321,6 +321,21 @@ std::optional<Notice> rollback_notice(const AnvilUpdateStatus& s, std::string_vi
     return n;
 }
 
+std::optional<Notice> rollback_off_notice(const AnvilUpdateStatus& s) {
+    if (s.rollback_off == 0 || s.previous[0] == '\0' || s.installed[0] == '\0') return std::nullopt;
+    Notice n;
+    n.id = "rollback-off";
+    n.kind = NoticeKind::Info;
+    n.title = tr("Anvil can't go back on its own here");
+    n.lines.push_back(trf("Only an administrator can change this game folder, so if Anvil {0} fails to start twice, "
+                          "Anvil doesn't go back to {1} by itself.",
+                          {s.installed, s.previous}));
+    n.weak_lines.push_back(trf("To go back, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, "
+                               "\"Go back to {0}\"), with administrator rights.",
+                               {s.previous}));
+    return n;
+}
+
 std::string updates_sentence(UpdatesOption option) {
     switch (option) {
     case UpdatesOption::Off: return tr("Anvil never checks. Nothing goes online for updates.");

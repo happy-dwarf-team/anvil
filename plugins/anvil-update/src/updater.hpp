@@ -136,6 +136,8 @@ private:
     std::vector<PluginOffer> plugins_;
     std::string job_plugin_;  // the id of a StagePlugin job
     anvil::update::InstallState install_;
+    // install_.pending, and current.toml cannot be replaced here (anvil#865): read once at the start.
+    bool rollback_off_ = false;
 };
 
 }  // namespace anvil_update

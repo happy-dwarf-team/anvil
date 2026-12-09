@@ -299,9 +299,11 @@ void on_game_ready(const char*, const void*, void*) {
                      "reaches the main menu");
         } else if (!error.empty()) {
             // Typically a folder only an administrator can write (a game under Program Files installed
-            // through "Retry as administrator"): the version stays pending and nothing is removed.
-            log_warning("anvil/versions/current.toml: " + error + "; this version stays pending and no rollback "
-                        "can happen here until Anvil Manager repairs the folder's permissions");
+            // through "Retry as administrator"): the version stays pending and nothing is removed. The
+            // loader cannot count its starts either, so Anvil never goes back on its own here (anvil#865).
+            log_warning("anvil/versions/current.toml: " + error + "; this version stays pending, and Anvil cannot go "
+                        "back on its own in this folder if a version fails to start. Anvil Manager's \"Go back to\" "
+                        "(Overview, Installation) can, with administrator rights");
         } else {
             // Retention (spec §6), once this version is confirmed.
             const update::UpdateState state = update::read_update_state(g_runtime->anvil_dir);
