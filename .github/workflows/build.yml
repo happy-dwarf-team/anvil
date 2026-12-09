@@ -68,8 +68,9 @@ jobs:
           } | Out-File (Join-Path $env:RUNNER_TEMP msvc.env) -Encoding utf8
 
       # A release build (release.yml passes a ref) neither reads nor writes the
-      # cache: its package is compiled from the sources alone.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # cache: its package is compiled from the sources alone. Restored here,
+      # saved after the build only when it compiled something (below).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ inputs.ref == '' }}
         with:
           path: ${{ runner.temp }}/sccache
@@ -102,6 +103,33 @@ jobs:
             ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
           cmake --build build --config Release
           sccache --show-stats
+
+      # The compiler cache is saved when this run compiled something, and on every
+      # push to main, whose cache the pull requests restore. An entry is about 1 GB
+      # and the repository's 10 GB of Actions cache held 8-10 of them (December
+      # 2026): a run with every source a hit uploaded one more copy and evicted an
+      # older entry. Saved before the tests, so a red test keeps the objects.
+      - name: Compiler cache misses
+        id: sccache-misses
+        if: ${{ inputs.ref == '' }}
+        shell: pwsh
+        run: |
+          # -1 (unknown) saves too.
+          $misses = -1
+          try {
+            $info = sccache --show-stats --stats-format json | ConvertFrom-Json
+            $stats = if ($info.stats) { $info.stats } else { $info }
+            $misses = 0
+            foreach ($count in $stats.cache_misses.counts.PSObject.Properties) { $misses += [int]$count.Value }
+          } catch { Write-Host "sccache stats unreadable: $_" }
+          Write-Host "sccache misses: $misses"
+          "misses=$misses" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ inputs.ref == '' && (github.event_name == 'push' || steps.sccache-misses.outputs.misses != '0') }}
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-${{ runner.os }}-${{ github.run_id }}
 
       # The plugin catalog (ADR 0002): every pinned zip has the size and SHA-256
       # of its entry, the build provenance of its plugin's repository and the
