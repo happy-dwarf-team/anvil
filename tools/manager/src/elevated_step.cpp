@@ -102,6 +102,18 @@ ElevatedResult refused(std::string error) {
     return result;
 }
 
+// Renames the running <game>/AnvilManager.exe to a name nothing else uses;
+// empty when that fails. Windows lets a running program be renamed.
+fs::path set_manager_aside(const fs::path& exe) {
+    for (int n = 0; n < 100; ++n) {
+        const fs::path aside = exe.parent_path() / (L"AnvilManager.removed-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                                                    std::to_wstring(n) + L".exe");
+        if (MoveFileExW(exe.c_str(), aside.c_str(), 0)) return aside;
+        if (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) break;
+    }
+    return {};
+}
+
 ElevatedResult run_plan(const ElevatedStep& step, const Package& package, const fs::path& manager_exe,
                         ScheduleRemoval schedule_removal) {
     const Installation installation = inspect_installation(package, step.game, manager_exe);
@@ -117,9 +129,51 @@ ElevatedResult run_plan(const ElevatedStep& step, const Package& package, const 
     result.done = applied.done;
     result.manager_left = applied.manager_left;
     if (applied.manager_left && schedule_removal != nullptr) {
-        result.manager_scheduled = schedule_removal(step.game / kManagerExe);
+        // Under a name of its own: Windows removes that name at its next restart,
+        // and a Manager installed here before then must not go with it.
+        const fs::path exe = step.game / kManagerExe;
+        const fs::path aside = set_manager_aside(exe);
+        result.manager_scheduled = !aside.empty() && schedule_removal(aside);
+        if (!aside.empty() && !result.manager_scheduled) MoveFileExW(aside.c_str(), exe.c_str(), 0);
     }
     return result;
+}
+
+// The first part of `path` below `game` that is a link, relative to `game`;
+// "" when none is. No step follows a link out of the game folder.
+std::string link_below(const fs::path& game, const fs::path& path) {
+    fs::path at = game;
+    for (const auto& part : path.lexically_relative(game)) {
+        at /= part;
+        if (is_link(at)) return utf8(at.lexically_relative(game).generic_wstring());
+    }
+    return {};
+}
+
+// Holds the folders the step writes into, so that none of them, nor one above
+// it, becomes a link before the step is done with it. False with the refusal
+// in `result`: a link is there now, or Windows refused access.
+bool hold_folders(const fs::path& game, const std::vector<fs::path>& folders, std::vector<FolderPin>& pins,
+                  ElevatedResult& result) {
+    for (const fs::path& folder : folders) {
+        std::string link = link_below(game, folder);
+        DWORD code = 0;
+        if (link.empty()) {
+            code = pins.emplace_back().hold(game, folder);
+            if (code == 0) continue;
+            if (code == ERROR_STOPPED_ON_SYMLINK) link = utf8(folder.lexically_relative(game).generic_wstring());
+        }
+        result.ok = false;
+        if (!link.empty()) {
+            result.error = link + " is a link; nothing was changed";
+        } else {
+            result.error = i18n::trf("Windows refused access to {0} (error {1}); nothing was changed",
+                                     {narrow(folder.wstring()), std::to_string(code)});
+            result.access_denied = code == ERROR_ACCESS_DENIED;
+        }
+        return false;
+    }
+    return true;
 }
 
 ElevatedResult run_plugin_zip(const ElevatedStep& step, const fs::path& folder, const Package& package) {
@@ -135,29 +189,20 @@ ElevatedResult run_plugin_zip(const ElevatedStep& step, const fs::path& folder, 
     // Unpacked for the check in the game folder, which this step may write,
     // rather than in the temporary folder, which any program of the player may.
     const fs::path temp = step.game / "anvil" / "data" / "anvil" / "manager";
+    ElevatedResult result;
+    std::vector<FolderPin> pins;
+    if (!hold_folders(step.game, {temp, step.game / "anvil" / "plugins"}, pins, result)) return result;
     const PluginZipCheck check = check_plugin_zip(*zip, step.game, temp, package.standard_plugins);
     if (!check.error.empty()) return refused(check.error);
     if (check.id != step.plugin_id || !same_hex(check.hash, step.plugin_hash)) {
         return refused("the zip changed after you confirmed it");
     }
     const PluginInstallResult installed = install_plugin_zip(*zip, check, step.game);
-    ElevatedResult result;
     result.ok = installed.ok;
     result.error = installed.error;
     result.access_denied = installed.access_denied;
     result.folder = utf8(installed.folder.filename());
     return result;
-}
-
-// The first part of `path` below `game` that is a link, relative to `game`;
-// "" when none is. No step follows a link out of the game folder.
-std::string link_below(const fs::path& game, const fs::path& path) {
-    fs::path at = game;
-    for (const auto& part : path.lexically_relative(game)) {
-        at /= part;
-        if (is_link(at)) return utf8(at.lexically_relative(game).generic_wstring());
-    }
-    return {};
 }
 
 ElevatedResult run_write_file(const ElevatedStep& step) {
@@ -166,12 +211,17 @@ ElevatedResult run_write_file(const ElevatedStep& step) {
         return refused(link + " is a link; nothing was written");
     }
     std::error_code ec;
+    ElevatedResult result;
+    std::vector<FolderPin> pins;
+    // A removal creates no folder: without one there is nothing to remove.
+    if ((!step.remove || fs::exists(file.parent_path(), ec)) && !hold_folders(step.game, {file.parent_path()}, pins, result)) {
+        return result;
+    }
     const bool exists = fs::exists(file, ec);
     const std::string now = exists ? sha256_file(file) : std::string();
     if ((exists && now.empty()) || !same_hex(now, step.expected_sha256)) {
         return refused(step.target + " changed since the Manager read it; nothing was written");
     }
-    ElevatedResult result;
     if (step.remove) {
         result.ok = !exists || DeleteFileW(file.c_str()) != FALSE;
         if (!result.ok) {
@@ -190,18 +240,28 @@ ElevatedResult run_write_file(const ElevatedStep& step) {
 // refuses one of its files.
 ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package) {
     const fs::path anvil_dir = step.game / "anvil";
-    std::vector<fs::path> written;
+    const fs::path data = anvil_dir / "data" / "anvil";
+    const fs::path approved = data / "approved" / widen(step.plugin_id);
+    std::vector<fs::path> written;  // what the step writes or removes: none may be a link
+    std::vector<fs::path> folders;  // where it does: held until it is done
     switch (step.kind) {
     case ElevatedStep::Kind::Approve:
     case ElevatedStep::Kind::Revoke:
         // trust.toml, list-declined.toml and the plugin's approved copies.
-        written = {anvil_dir / "trust.toml", list_declined_path(anvil_dir),
-                   anvil_dir / "data" / "anvil" / "approved" / widen(step.plugin_id)};
+        written = {anvil_dir / "trust.toml", list_declined_path(anvil_dir), approved};
+        folders = {anvil_dir, data, approved};
         break;
-    case ElevatedStep::Kind::KeepWithdrawn: written = {withdrawn_kept_file(anvil_dir)}; break;
-    case ElevatedStep::Kind::Overrule: written = {anvil_dir / "trust.toml"}; break;
+    case ElevatedStep::Kind::KeepWithdrawn:
+        written = {withdrawn_kept_file(anvil_dir)};
+        folders = {data};
+        break;
+    case ElevatedStep::Kind::Overrule:
+        written = {anvil_dir / "trust.toml"};
+        folders = {anvil_dir};
+        break;
     case ElevatedStep::Kind::RemovePlugin:
-        written = {anvil_dir / "plugins" / widen(step.plugin_folder), anvil_dir / "data" / "anvil" / "manager"};
+        written = {anvil_dir / "plugins" / widen(step.plugin_folder), data / "manager"};
+        folders = {anvil_dir / "plugins", data / "manager"};
         break;
     default: return refused("unknown step");
     }
@@ -210,12 +270,14 @@ ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package)
             return refused(link + " is a link; nothing was changed");
         }
     }
+    ElevatedResult result;
+    std::vector<FolderPin> pins;
+    if (!hold_folders(step.game, folders, pins, result)) return result;
     cli::GameModPlugin shown;
     shown.id = step.plugin_id;
     shown.descriptor = step.mod;
     shown.mod = step.mod_name;
     shown.hash = step.plugin_hash;
-    ElevatedResult result;
     switch (step.kind) {
     case ElevatedStep::Kind::Approve:
         result.ok = approve_shown_plugin(step.game, step.user_dir, local_plugin_ids(step.game), shown, result.error,
@@ -236,12 +298,18 @@ ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package)
                                          &result.access_denied);
         break;
     }
+    pins.clear();
+    // The plugin's folder of approved copies goes when it is empty: the revocation's own removal met the held file.
+    if (std::find(folders.begin(), folders.end(), approved) != folders.end()) RemoveDirectoryW(approved.c_str());
     return result;
 }
 
 // SwitchVersion: the update library's own call, under its folder lock.
 ElevatedResult run_switch_version(const ElevatedStep& step) {
     ElevatedResult result;
+    std::vector<FolderPin> pins;
+    const fs::path anvil_dir = step.game / "anvil";
+    if (!hold_folders(step.game, {versions::versions_dir(anvil_dir), anvil_dir / "data" / "anvil"}, pins, result)) return result;
     result.error = switch_shown_version(step.game, step.version, step.retry);
     result.ok = result.error.empty();
     // The library's write errors carry the Windows code: elevation helps with 5 only.

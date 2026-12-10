@@ -107,9 +107,11 @@ std::optional<ElevatedStep> read_step_request(const std::filesystem::path& folde
 
 // Runs the step against the folder as it is now. `manager_exe` is the
 // running AnvilManager.exe (the Plan's copy of itself); `schedule_removal`
-// is called after an uninstall left <game>/AnvilManager.exe running, and
-// says whether Windows removes it later (the elevated copy has the rights
-// the removal needs, the Manager that waits for it may not).
+// is called after an uninstall left <game>/AnvilManager.exe running, with the
+// name that copy was moved to (AnvilManager.removed-<pid>-<n>.exe), and says
+// whether Windows removes it later (the elevated copy has the rights the
+// removal needs, the Manager that waits for it may not). When it says no, the
+// copy gets its name back.
 using ScheduleRemoval = bool (*)(const std::filesystem::path& exe);
 ElevatedResult run_step(const ElevatedStep& step, const std::filesystem::path& folder, const Package& package,
                         const std::filesystem::path& manager_exe, ScheduleRemoval schedule_removal = nullptr);

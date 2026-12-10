@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <map>
 
 namespace anvil::manager {
 namespace {
@@ -43,10 +44,19 @@ fs::path fresh_folder(const fs::path& parent, const std::string& name, DWORD& co
 // Unpacks the files below `root` into `dir`.
 bool unpack(const ZipArchive& zip, const std::vector<const ZipEntry*>& files, const std::string& root,
             const fs::path& dir, std::string& error, bool* access_denied = nullptr) {
+    std::map<fs::path, FolderPin> pins;  // held while files go into them: none becomes a link
     for (const ZipEntry* entry : files) {
         const auto bytes = zip.read(*entry, error);
         if (!bytes) return false;
-        if (!write_file_atomic(below(dir, entry->path.substr(root.size())), *bytes, error, access_denied)) return false;
+        const fs::path file = below(dir, entry->path.substr(root.size()));
+        if (const auto [pin, fresh] = pins.try_emplace(file.parent_path()); fresh) {
+            if (const DWORD code = pin->second.hold(dir.parent_path(), file.parent_path()); code != 0) {
+                error = "cannot create " + narrow(file.parent_path().wstring()) + " (error " + std::to_string(code) + ")";
+                if (access_denied != nullptr && code == ERROR_ACCESS_DENIED) *access_denied = true;
+                return false;
+            }
+        }
+        if (!write_file_atomic(file, *bytes, error, access_denied)) return false;
     }
     return true;
 }

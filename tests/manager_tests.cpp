@@ -258,6 +258,59 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(remove_tree(temp.dir / "missing") == 0);
     });
 
+    co_yield "files: a held folder stays in place, and a link on the way to it is refused";
+    anvil_test::guarded([] {
+        const TempDir temp("pin");
+        const fs::path root = temp.dir / "game";
+        const fs::path folder = root / "anvil" / "data" / "hello";
+        const fs::path outside = temp.dir / "outside";
+        fs::create_directories(root);
+        write(outside / "keep.txt", "keep");
+        const auto moves = [&](const fs::path& from) {
+            const fs::path to = temp.dir / "moved";
+            if (!MoveFileExW(from.c_str(), to.c_str(), 0)) return false;
+            return MoveFileExW(to.c_str(), from.c_str(), 0) != FALSE;
+        };
+        {
+            FolderPin pin;
+            CHECK(pin.hold(root, folder) == 0);  // created
+            // Neither it nor a folder above it moves away or goes, so no link takes its place.
+            if (under_wine()) {
+                wine_skip("a folder with an open file in it cannot be renamed (Wine allows it)");
+            } else {
+                CHECK((!moves(folder) && !moves(root / "anvil" / "data") && !moves(root / "anvil")));
+            }
+            CHECK(!RemoveDirectoryW(folder.c_str()));
+            // What the step does there still works, by another pin too.
+            std::string error;
+            CHECK((write_file_atomic(folder / "settings.toml", "x = 1\n", error) && read(folder / "settings.toml") == "x = 1\n"));
+            // A file planted at the temporary name, the same file as one elsewhere: that one keeps its bytes.
+            write(outside / "victim.txt", "victim");
+            CHECK(CreateHardLinkW((folder / "settings.toml.anvil-new").c_str(), (outside / "victim.txt").c_str(), nullptr));
+            CHECK((write_file_atomic(folder / "settings.toml", "x = 2\n", error) && read(folder / "settings.toml") == "x = 2\n"));
+            CHECK(read(outside / "victim.txt") == "victim");
+            FolderPin second;
+            CHECK(second.hold(root, folder) == 0);
+            pin = std::move(second);
+            CHECK((DeleteFileW((folder / "settings.toml").c_str()) && !fs::is_empty(folder)));
+        }
+        CHECK((fs::is_empty(folder) && moves(folder)));  // nothing is left of them
+
+        // A link on the way, as one that appeared after a check: refused, and no file is left behind it.
+        CHECK(make_junction(root / "anvil" / "data" / "linked", outside));
+        FolderPin pin;
+        CHECK(pin.hold(root, root / "anvil" / "data" / "linked") == ERROR_STOPPED_ON_SYMLINK);
+        CHECK(pin.hold(root, root / "anvil" / "data" / "linked" / "deeper") == ERROR_STOPPED_ON_SYMLINK);
+        CHECK((!fs::exists(outside / ".pin0") && fs::is_empty(outside / "deeper")));
+        // The game folder itself may be reached through one.
+        CHECK(make_junction(temp.dir / "library", root));
+        CHECK(pin.hold(temp.dir / "library", temp.dir / "library" / "anvil" / "data" / "hello") == 0);
+        pin.release();
+        RemoveDirectoryW((root / "anvil" / "data" / "linked").c_str());  // the junctions alone
+        RemoveDirectoryW((temp.dir / "library").c_str());
+        CHECK(read(outside / "keep.txt") == "keep");
+    });
+
     co_yield "--game: a relative folder is made absolute against the current one (MU7)";
     anvil_test::guarded([] {
         CHECK(absolute_folder("eu4-copy").is_absolute());
@@ -2138,15 +2191,34 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         ElevatedResult r = run_step(step, temp.dir, *package, temp.dir / "Downloads" / "AnvilManager.exe");
         CHECK((r.ok && r.done == package->files.size() + 3));  // + Verify, the Manager's copy, Switch
         CHECK(inspect_installation(*package, game, temp.dir / "Downloads" / "AnvilManager.exe").intact());
-        // Uninstall run by the folder's own copy of the Manager: it stays, and Windows removes it later.
+        // Uninstall run by the folder's own copy of the Manager, which Windows will not remove later: it stays.
         static fs::path scheduled;
+        step.uninstall = true;
+        r = run_step(step, temp.dir, *package, game / kManagerExe, [](const fs::path& exe) {
+            scheduled = exe;
+            return false;
+        });
+        CHECK((r.ok && r.manager_left && !r.manager_scheduled && !fs::exists(scheduled)));
+        CHECK((!fs::exists(game / "version.dll") && read(game / kManagerExe) == "manager"));
+        // Windows removes it later: under a name of its own, so a Manager installed before the restart stays (#818).
+        r = run_step(step, temp.dir, *package, game / kManagerExe, [](const fs::path& exe) {
+            scheduled = exe;
+            return true;
+        });
+        CHECK((r.ok && r.manager_left && r.manager_scheduled && scheduled.parent_path() == game && scheduled != game / kManagerExe));
+        CHECK((read(scheduled) == "manager" && !fs::exists(game / kManagerExe)));
+        const fs::path first = scheduled;
+        step.uninstall = false;
+        write(temp.dir / "Downloads" / "AnvilManager.exe", "manager again");
+        r = run_step(step, temp.dir, *package, temp.dir / "Downloads" / "AnvilManager.exe");
+        CHECK((r.ok && read(game / kManagerExe) == "manager again" && read(first) == "manager"));
+        // A second uninstall before the restart takes another name.
         step.uninstall = true;
         r = run_step(step, temp.dir, *package, game / kManagerExe, [](const fs::path& exe) {
             scheduled = exe;
             return true;
         });
-        CHECK((r.ok && r.manager_left && r.manager_scheduled && scheduled == game / kManagerExe));
-        CHECK((!fs::exists(game / "version.dll") && fs::exists(game / kManagerExe)));
+        CHECK((r.ok && r.manager_scheduled && scheduled != first && read(scheduled) == "manager again" && read(first) == "manager"));
     });
 
     co_yield "elevated step: a plugin zip only as the player confirmed it";
@@ -2256,6 +2328,17 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
             CHECK((!r.ok && r.access_denied));
             CHECK((!fs::exists(anvil / "trust.toml") && !fs::exists(approved)));
         }
+        // The folder of its approved copies is a link: nothing goes behind it.
+        {
+            const fs::path outside = temp.dir / "outside";
+            write(outside / "keep.txt", "keep");
+            fs::create_directories(approved.parent_path());
+            CHECK(make_junction(approved, outside));
+            r = elevated(approve);
+            CHECK((!r.ok && contains(r.error, "is a link") && !fs::exists(anvil / "trust.toml")));
+            CHECK((read(outside / "keep.txt") == "keep" && std::distance(fs::directory_iterator(outside), fs::directory_iterator()) == 1));
+            RemoveDirectoryW(approved.c_str());  // the junction alone
+        }
         ElevatedStep other = approve;
         other.plugin_hash[0] = other.plugin_hash[0] == '0' ? '1' : '0';
         r = elevated(other);
@@ -2285,7 +2368,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
             CHECK(!fs::exists(list_declined_path(anvil)));
         }
         r = elevated(revoke);
-        CHECK((r.ok && read_trust(anvil / "trust.toml").find("probe") == nullptr && !fs::exists(approved / shown.hash)));
+        CHECK((r.ok && read_trust(anvil / "trust.toml").find("probe") == nullptr && !fs::exists(approved)));
         CHECK(read_list_declined(anvil).holds("probe", shown.descriptor));
 
         // Keep a withdrawn version.
@@ -2482,6 +2565,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "zip: names that would leave the folder or alias another are refused",
     "zip: backslashes are separators, UTF-8 names and contents read back",
     "files: remove_tree removes a junction, never what it points to",
+    "files: a held folder stays in place, and a link on the way to it is refused",
     "--game: a relative folder is made absolute against the current one (MU7)",
     "steam: libraryfolders.vdf in both formats, app manifests, game folders",
     "game folder: eu4.exe hashed, its build looked up",
@@ -2540,6 +2624,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
 TEST_CASE("zip: names that would leave the folder or alias another are refused", "[manager_tests]") { main_steps.step("zip: names that would leave the folder or alias another are refused"); }
 TEST_CASE("zip: backslashes are separators, UTF-8 names and contents read back", "[manager_tests]") { main_steps.step("zip: backslashes are separators, UTF-8 names and contents read back"); }
 TEST_CASE("files: remove_tree removes a junction, never what it points to", "[manager_tests]") { main_steps.step("files: remove_tree removes a junction, never what it points to"); }
+TEST_CASE("files: a held folder stays in place, and a link on the way to it is refused", "[manager_tests]") { main_steps.step("files: a held folder stays in place, and a link on the way to it is refused"); }
 TEST_CASE("--game: a relative folder is made absolute against the current one (MU7)", "[manager_tests]") { main_steps.step("--game: a relative folder is made absolute against the current one (MU7)"); }
 TEST_CASE("steam: libraryfolders.vdf in both formats, app manifests, game folders", "[manager_tests]") { main_steps.step("steam: libraryfolders.vdf in both formats, app manifests, game folders"); }
 TEST_CASE("game folder: eu4.exe hashed, its build looked up", "[manager_tests]") { main_steps.step("game folder: eu4.exe hashed, its build looked up"); }
