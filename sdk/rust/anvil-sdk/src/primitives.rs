@@ -106,8 +106,10 @@ impl Primitives {
     }
 
     /// `size` bytes from the game's heap (its operator new), for memory the
-    /// game frees itself. Out of memory the game's runtime throws, as for its
-    /// own allocations.
+    /// game frees itself. When the heap cannot give them, the game's runtime
+    /// throws a C++ exception, which cannot cross into Rust: it **ends the
+    /// process**, where the game's own code would unwind. So pass a size that
+    /// is checked, never one that a file or a save gives as it is.
     pub fn alloc(&self, size: usize) -> Result<*mut c_void> {
         let f = function!(self.table, AnvilGamePrimitivesService, alloc)?;
         // SAFETY: the game's operator new takes any size.

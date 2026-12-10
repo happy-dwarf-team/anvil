@@ -928,7 +928,7 @@ AnvilResult fake_panel_on_event(AnvilPanel*, AnvilPanelEventHandler, void*) { re
 AnvilResult fake_panel_set_refresh(AnvilPanel*, uint32_t) { return ANVIL_OK; }
 const AnvilPanelService kFakePanels = {sizeof(AnvilPanelService), &fake_panel_create, &fake_panel_rows, &fake_panel_click,
                                        &fake_panel_show, &fake_panel_shown, &fake_panel_language,
-                                       &fake_panel_on_event, &fake_panel_set_refresh};
+                                       &fake_panel_on_event, &fake_panel_set_refresh, nullptr};
 
 // A stand-in of anvil-game whose run_on_main_thread runs the work at once and
 // counts it.

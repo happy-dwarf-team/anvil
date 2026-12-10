@@ -83,6 +83,15 @@ CI: build, then `anvil check <plugin folder> --format github` (from
 does not load (`--all-modules` turns every module on; `--with <folder>` adds a plugin
 it requires).
 
+### A plugin with modules, rebuilt with the 1.29 SDK
+
+In C++ and in Rust the host a callback gets by itself (`anvil::Host{}`,
+`Host::current()`) is now the module's when a module's host registered the
+callback (a mid hook, a block replacement, an event or setting handler). A hook
+or subscription made there belongs to the module, so it stops when Anvil or the
+player turns the module off. Built with an older SDK, the plugin itself owned it.
+Keep a copy of the plugin's own host for what should outlive the module.
+
 ## Rust
 
 A Rust plugin is a `cdylib` that depends on the safe crate

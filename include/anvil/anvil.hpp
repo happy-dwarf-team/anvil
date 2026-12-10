@@ -31,6 +31,11 @@
 #include <anvil/anvil_plugin.h>
 #include <anvil/anvil_symbols.hpp>
 
+// anvil_game.h's tables, for anvil::Table::supports.
+struct AnvilGameService;
+struct AnvilGameWorldService;
+struct AnvilGameCommandsService;
+
 #include <algorithm>
 #include <atomic>
 #include <concepts>
@@ -638,12 +643,58 @@ private:
 //     if (!world.has(&AnvilGameWorldService::province_cores)) { /* an older anvil-game */ }
 //     world.call(&AnvilGameWorldService::province_cores, province, cores, 64, &count);
 //
-// The table itself lives for the process; a Table is its address, its size
-// and a name for errors.
+// The table itself lives for the process; a Table is its address, its size,
+// a name for errors and the service version it was asked for.
 template <class T>
 concept SizedTable = std::is_standard_layout_v<T> && std::is_trivially_copyable_v<T> &&
                      requires { requires std::is_same_v<decltype(T::size), std::uint32_t>; } &&
                      (offsetof(T, size) == 0);
+
+template <class T> class Table;
+
+namespace detail {
+// What a provider older than its service's `supports` has (ADR 0024, point
+// 3): nothing it can tell, but for the tables of anvil-game, whose header
+// (anvil_game.h) says what 1.28.0 and older have by the functions of their
+// table, or by the service version the caller found. The numbers are the
+// header's ANVIL_GAME_*_CAN_*; the lists never grow.
+template <class T> struct BeforeSupports {
+    static bool has(const Table<T>&, std::uint32_t) noexcept { return false; }
+};
+template <> struct BeforeSupports<::AnvilGameService> {
+    template <class T> static bool has(const Table<T>& t, std::uint32_t capability) noexcept {
+        switch (capability) {
+        case 1:  // READY
+        case 2:  // FRAME
+        case 3:  // SESSION
+            return static_cast<bool>(t);
+        case 4:  // MAIN_MENU
+            return t.has(&T::main_menu);
+        case 5:   // OOS
+        case 6:   // DAY
+        case 7:   // MONTH
+        case 8:   // YEAR
+        case 9:   // PLAYER
+        case 10:  // WAR
+            return t.has(&T::out_of_sync);
+        case 11:  // PENDING
+            return t.has(&T::restart);
+        default: return false;
+        }
+    }
+};
+template <> struct BeforeSupports<::AnvilGameWorldService> {
+    template <class T> static bool has(const Table<T>& t, std::uint32_t capability) noexcept {
+        return capability >= 1 && capability <= 3 && t.has(&T::province_key);  // HRE, CITY, COASTAL
+    }
+};
+template <> struct BeforeSupports<::AnvilGameCommandsService> {
+    template <class T> static bool has(const Table<T>& t, std::uint32_t capability) noexcept {
+        if (!t || capability == 0 || capability > 9) return false;
+        return t.version() >= (capability <= 3 ? 1u : capability == 4 ? 2u : 3u);  // 4: EVENT_OPTION
+    }
+};
+}  // namespace detail
 
 template <class T> class Table {
     static_assert(SizedTable<T>, "anvil::Table<T>: T must be a C table whose first field is uint32_t size");
@@ -651,13 +702,16 @@ template <class T> class Table {
 public:
     Table() = default;
     // The table at `table` (null: none); only its size is read here. `name`
-    // names it in call()'s errors.
-    explicit Table(const T* table, std::string_view name = {})
-        : table_(table), size_(table != nullptr ? table->size : 0), name_(name) {}
+    // names it in call()'s errors; `version` is the service version it was
+    // asked for.
+    explicit Table(const T* table, std::string_view name = {}, std::uint32_t version = 0)
+        : table_(table), size_(table != nullptr ? table->size : 0), version_(version), name_(name) {}
 
     explicit operator bool() const noexcept { return table_ != nullptr; }
     // The provider's size: how many bytes of T its table has.
     std::uint32_t size() const noexcept { return size_; }
+    // The service version Host::service_table asked for; 0 for another table.
+    std::uint32_t version() const noexcept { return version_; }
     // The table's address, whatever its size: read it only as far as size().
     const T* data() const noexcept { return table_; }
     // The whole table, when the provider's is at least as long as T; null for
@@ -690,20 +744,24 @@ public:
     }
     // Whether the provider has `capability`, a value its service numbers
     // (ANVIL_<SERVICE>_CAN_*, ADR 0024): its table has `supports` and it says
-    // yes. False for a provider older than its service's `supports`; the C
-    // header says what such a provider has. Only for a table with `supports`.
+    // yes. For an anvil-game older than `supports` (1.28.0 and older) the
+    // answer is the one its C header describes, from what its table has; for
+    // another provider without `supports` it is no. Only for a table type
+    // with `supports`.
     bool supports(std::uint32_t capability) const noexcept
         requires requires(const T& t) {
             { t.supports(capability) } -> std::convertible_to<int>;
         }
     {
-        const auto function = read(&T::supports).value_or(nullptr);
-        return function != nullptr && function(capability) != 0;
+        const auto function = read(&T::supports);
+        if (!function.has_value()) return detail::BeforeSupports<T>::has(*this, capability);
+        return *function != nullptr && (*function)(capability) != 0;
     }
 
 private:
     const T* table_ = nullptr;
     std::uint32_t size_ = 0;
+    std::uint32_t version_ = 0;
     std::string name_;
 
     // Where `field` ends in a table of T: T is standard-layout, so the same
@@ -1125,7 +1183,7 @@ public:
     // provider's table has; an empty Table when no plugin registered `name`
     // in a version `version` reads.
     template <class T> Table<T> service_table(const char* name, std::uint32_t version) const {
-        return Table<T>(service<T>(name, version), name);
+        return Table<T>(service<T>(name, version), name, version);
     }
 
     // `handler(std::string_view event, const void* payload)`, `handler(payload)`

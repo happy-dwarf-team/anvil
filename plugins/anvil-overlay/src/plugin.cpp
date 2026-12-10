@@ -598,10 +598,14 @@ AnvilResult panel_on_event(AnvilPanel* panel, AnvilPanelEventHandler handler, vo
 AnvilResult panel_set_refresh(AnvilPanel* panel, std::uint32_t interval_ms) {
     return shared().panels.set_refresh(panel, interval_ms);
 }
+int panel_supports(std::uint32_t capability) {
+    return capability >= ANVIL_PANEL_CAN_SWATCH && capability <= ANVIL_PANEL_CAN_INDENT ? 1 : 0;
+}
 
 constexpr AnvilPanelService kPanelService = {sizeof(AnvilPanelService), panel_create,   panel_set_rows,
                                              panel_on_click,            panel_show,     panel_shown,
-                                             panel_language,            panel_on_event, panel_set_refresh};
+                                             panel_language,            panel_on_event, panel_set_refresh,
+                                             panel_supports};
 
 // The player's language: ANVIL_LANGUAGE, else the `language` setting, else
 // the core's choice (EU4's settings.txt, or with Mei Steam's or Windows').

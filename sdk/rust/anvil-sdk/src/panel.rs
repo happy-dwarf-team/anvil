@@ -18,7 +18,8 @@
 //! [`Panel::set_refresh`]), so a window that needs fresh rows only while the
 //! player looks needs no thread of the plugin's own. It also draws headings
 //! that fold, checkboxes, columns and indented rows. Ask
-//! [`Panels::has_events`] before using them (Anvil's ADR 0019).
+//! [`Panels::has_events`] before using the events and [`Panels::supports`]
+//! before using a row (Anvil's ADR 0019 and ADR 0024).
 
 use std::ffi::{c_char, c_void, CString};
 use std::fmt;
@@ -47,6 +48,16 @@ pub const VERSION: u32 = ANVIL_PANEL_SERVICE_VERSION;
 pub const MAX_INDENT: u32 = ANVIL_PANEL_MAX_INDENT;
 /// The most cells in a [`Row::Columns`] (anvil-overlay 1.29.0).
 pub const MAX_CELLS: usize = ANVIL_PANEL_MAX_CELLS as usize;
+/// [`Panels::supports`]: [`Row::Swatch`].
+pub const CAN_SWATCH: u32 = crate::sys::ANVIL_PANEL_CAN_SWATCH;
+/// [`Panels::supports`]: [`Row::Heading`].
+pub const CAN_HEADING: u32 = crate::sys::ANVIL_PANEL_CAN_HEADING;
+/// [`Panels::supports`]: [`Row::Checkbox`].
+pub const CAN_CHECKBOX: u32 = crate::sys::ANVIL_PANEL_CAN_CHECKBOX;
+/// [`Panels::supports`]: [`Row::Columns`].
+pub const CAN_COLUMNS: u32 = crate::sys::ANVIL_PANEL_CAN_COLUMNS;
+/// [`Panels::supports`]: [`Row::Indent`].
+pub const CAN_INDENT: u32 = crate::sys::ANVIL_PANEL_CAN_INDENT;
 
 /// One row of a panel. Kinds are added with newer overlays, so a `match`
 /// needs a `_` arm.
@@ -244,6 +255,14 @@ impl Panels {
     /// The C table, for what this crate does not wrap.
     pub fn c_api(&self) -> Table<AnvilPanelService> {
         self.table
+    }
+
+    /// Whether this overlay draws a kind of row: `capability` is one of the
+    /// `CAN_*` constants (Anvil's ADR 0024). An overlay before 1.29.0 cannot
+    /// say, and the answer is no: it has none of them but [`Row::Swatch`],
+    /// since 1.26.0, whose rows an older one refuses with `InvalidArgument`.
+    pub fn supports(&self, capability: u32) -> bool {
+        self.table.supports(capability)
     }
 
     /// Whether this overlay has the events, [`Panel::set_refresh`] and the

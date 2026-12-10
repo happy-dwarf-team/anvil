@@ -129,6 +129,7 @@ capabilities!(
     crate::sys::AnvilGameService,
     crate::sys::AnvilGameWorldService,
     crate::sys::AnvilGameCommandsService,
+    crate::sys::AnvilPanelService,
 );
 
 impl<T: Capabilities> Table<T> {
@@ -143,7 +144,8 @@ impl<T: Capabilities> Table<T> {
     /// Whether the provider has `capability`, a value its service numbers
     /// (`ANVIL_<SERVICE>_CAN_*`): its table has `supports` and it says yes.
     /// `false` for a provider without `supports`; the service's wrapper in
-    /// this crate (`Game`, `World`, `Commands`) answers for such a provider.
+    /// this crate (`Game`, `World`, `Commands`, `Panels`) answers for such a
+    /// provider.
     pub fn supports(&self, capability: u32) -> bool {
         // SAFETY: the offset and type of `supports` (Capabilities).
         let function =

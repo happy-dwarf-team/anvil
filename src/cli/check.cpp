@@ -2,6 +2,7 @@
 
 #include "cli/fill.hpp"
 #include "cli/gen.hpp"
+#include "cli/toml_1_0.hpp"
 #include "core/files.hpp"
 #include "core/game_build.hpp"
 #include "core/instructions.hpp"
@@ -732,6 +733,14 @@ CheckReport check_report(const PluginCheck& check, const CheckOptions& options, 
     if (const std::string key = module_settings_key(m, settings); !key.empty() && admits_older(m, kFirstWithModuleSettings)) {
         report.warnings.push_back(
             {manifest_path, 0, range_warning(m, "'" + key + "' (ADR 0013)", kFirstWithModuleSettings, key)});
+    }
+    for (const std::string& name : {std::string("plugin.toml"), m.symbols, m.settings}) {
+        std::string text;
+        if (name.empty() || !read_file(options.plugin_dir / utf8_path(name), text)) continue;
+        if (const auto use = first_toml_1_1(text)) {
+            report.warnings.push_back({shown_path(options.plugin_dir, utf8_path(name)), use->line,
+                                       use->what + " is TOML 1.1: Anvil before 1.29.0 and the plugin catalog refuse the file"});
+        }
     }
     // translations/ (design §5.4): once the texts they translate are known.
     if (options.translations && (m.settings.empty() || settings != nullptr)) {

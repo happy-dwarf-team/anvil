@@ -6,6 +6,7 @@
 #include "cli/fill.hpp"
 #include "cli/gen.hpp"
 #include "cli/load_test.hpp"
+#include "cli/toml_1_0.hpp"
 #include "core/game_build.hpp"
 #include "core/manifest.hpp"
 #include "core/settings.hpp"
@@ -575,6 +576,37 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         const auto broken = fx.check(fx.plugin("broken", symbol("s", "rva = 0x10\nmemory = \"code\"\nbytes = \"4\"\n")), false);
         CHECK((broken.exit_code == kExitProblems && has_problem(broken, 6, "bytes must be pairs")));
         CHECK(broken.problems[0].file.ends_with("broken/symbols.toml"));
+    });
+
+    co_yield "check warns about syntax only TOML 1.1 has (#821)";
+    anvil_test::guarded([&] {
+        const auto use = [](std::string_view text) {
+            const auto found = first_toml_1_1(text);
+            return found ? std::to_string(found->line) + ": " + found->what : std::string();
+        };
+        // TOML 1.0, with what looks like the others.
+        for (const char* ok : {
+                 "a = { b = 1, c = [\n  1,\n  2, # two,\n] }\n", "a = [\n  { b = 1 },\n  { b = 2 },\n]\n",
+                 "# 07:32 { ,}\na = \"07:32 { ,}\"\nb = 'C:\\x\\e'\nc = \"a\\\\x\"\n",
+                 "a = \"\"\"\n{ 07:32\n\"two\" \\\n  more\"\"\"\"\"\nb = \"\"\nc = \"\"\"\"\"\"\nd = { e = \"\"\"\n\"\"\" }\n",
+                 "a = 07:32:00\nb = 1979-05-27T07:32:00.5-07:00\nc = 1979-05-27 00:32:00Z\n", "[a.\"b,\"]\n[[c]]\nd = {}\n", ""}) {
+            CHECK(use(ok) == "");
+        }
+        CHECK(use("a = 1\nb = { c = 1,\n d = 2 }\n") == "2: a line break in an inline table");
+        CHECK(use("b = { # c\n d = 2 }\n") == "1: a line break in an inline table");
+        CHECK(use("a = [\n { c = 1, },\n]\n") == "2: a comma after an inline table's last value");
+        CHECK(use("a = \"\"\"\n\n\"\"\"\nb = \"\\e[0m\"\n") == "4: the escape \\e");
+        CHECK(use("a = \"\"\"\n\\x41\"\"\"\n") == "2: the escape \\x");
+        CHECK(use("a = 07:32\n") == "1: a time without seconds");
+        CHECK(use("a = 1979-05-27T07:32-07:00\n") == "1: a time without seconds");
+        // The check: a warning at the line, and the plugin still passes.
+        const fs::path dir = fx.plugin("newer", "");
+        write(dir / "plugin.toml", plugin_toml("newer", "[[dependencies]]\nid = \"anvil-overlay\"\noptional = true\n"));
+        CHECK(fx.check(dir, false).warnings.empty());
+        write(dir / "plugin.toml", plugin_toml("newer", "dependencies = [{ id = \"anvil-overlay\", optional = true, }]\n"));
+        const auto warned = fx.check(dir, false);
+        CHECK((warned.exit_code == kExitOk && warned.warnings.size() == 1 && warned.warnings[0].line != 0));
+        CHECK((!warned.warnings.empty() && contains(warned.warnings[0].message, "inline table's last value is TOML 1.1")));
     });
 
     co_yield "check lists modules and warns about an anvil range older than modules (ADR 0011)";
@@ -1618,6 +1650,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "gen rust: ids, function types, values and warnings",
     "gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type",
     "check without symbols, and the files it needs",
+    "check warns about syntax only TOML 1.1 has (#821)",
     "check lists modules and warns about an anvil range older than modules (ADR 0011)",
     "check settings.toml: module, retired, the warnings of ADR 0013",
     "check settings.toml: the schema at its line, and the loader's reason",
@@ -1647,6 +1680,7 @@ TEST_CASE("gen refuses names the headers cannot hold", "[test_cli]") { main_step
 TEST_CASE("gen rust: ids, function types, values and warnings", "[test_cli]") { main_steps.step("gen rust: ids, function types, values and warnings"); }
 TEST_CASE("gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type", "[test_cli]") { main_steps.step("gen rust-sdk: the --lang rust file with every symbol typed by its kind, a function by its type"); }
 TEST_CASE("check without symbols, and the files it needs", "[test_cli]") { main_steps.step("check without symbols, and the files it needs"); }
+TEST_CASE("check warns about syntax only TOML 1.1 has (#821)", "[test_cli]") { main_steps.step("check warns about syntax only TOML 1.1 has (#821)"); }
 TEST_CASE("check lists modules and warns about an anvil range older than modules (ADR 0011)", "[test_cli]") { main_steps.step("check lists modules and warns about an anvil range older than modules (ADR 0011)"); }
 TEST_CASE("check settings.toml: module, retired, the warnings of ADR 0013", "[test_cli]") { main_steps.step("check settings.toml: module, retired, the warnings of ADR 0013"); }
 TEST_CASE("check settings.toml: the schema at its line, and the loader's reason", "[test_cli]") { main_steps.step("check settings.toml: the schema at its line, and the loader's reason"); }
