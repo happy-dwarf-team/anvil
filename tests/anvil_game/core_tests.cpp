@@ -526,7 +526,7 @@ anvil_test::Sequence core_sequence(int argc, char** argv) {
         set_app_session(app_session);
         heard.events.clear();
         frame(game.app, 1);
-        CHECK((lobby == std::vector<std::string>{"entered"}) && heard.events.size() == 1);  // no session event
+        CHECK(((lobby == std::vector<std::string>{"entered"}) && heard.events.size() == 1));  // no session event
         CHECK(contains(log, "anvil-game: multiplayer lobby entered (the application's session is not single player's)"));
         CHECK((policy.lobby() && !policy.session() && changes.suspended(gp) && image.base[0x205000] != 0x90));
         CHECK(contains(log, "anvil: multiplayer lobby entered: 1 gameplay plugin(s) or module(s) suspended, "
