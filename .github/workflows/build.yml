@@ -316,28 +316,39 @@ jobs:
           # AnvilManager.exe next to version.dll (design §3); it is also an asset of its own.
           cmake --install build --config Release --component manager --prefix dist/anvil-package
           cmake --install build --config Release --component manager --prefix dist/anvil-manager
-          # The examples, laid out as plugin folders (not installed: docs only), each
-          # with the mod it goes with, when it has one (hello-script's README uses it).
-          # They go into the version folder's docs (ADR 0026), whose manifest is written again.
-          $version = (Get-Content version.txt -TotalCount 1).Trim()
-          $folder = "dist/anvil-package/anvil/versions/$version"
-          New-Item -ItemType Directory -Force $folder/docs/examples | Out-Null
-          foreach ($example in 'hello-c', 'hello-cpp', 'hello-rust', 'panel-rust', 'player-cores', 'hello-script') {
-            Copy-Item build/plugin/$example -Destination $folder/docs/examples/$example -Recurse
-            if (Test-Path examples/$example/mod) {
-              Copy-Item examples/$example/mod -Destination $folder/docs/examples/$example/mod -Recurse
-            }
-          }
-          if (-not (Test-Path $folder/docs/examples/hello-script/mod/descriptor.mod)) {
-            throw 'the package lacks the hello-script example''s mod'
-          }
-          cmake "-DANVIL_MANIFEST_DIR=$((Resolve-Path $folder).Path)" "-DANVIL_MANIFEST_VERSION=$version" -P cmake/write-version-manifest.cmake
           $files = Get-ChildItem dist/anvil-package -Recurse -File
           $files | ForEach-Object {
             $relative = [IO.Path]::GetRelativePath('dist/anvil-package', $_.FullName).Replace('\', '/')
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $relative
           } | Set-Content dist/anvil-package/SHA256SUMS.txt
           Compress-Archive -Path dist/anvil-package/* -DestinationPath dist/anvil-${{ github.sha }}.zip
+
+      # The in-game update and a player who unzips install this zip, Anvil Manager installs the
+      # package it carries. The Manager checks the installed files against its own, so a file only
+      # one of them has would be reported to the player as a broken install.
+      - name: Check the zip against the Manager's package
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Get-ZipFiles($path) {
+            $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $path).Path)
+            try {
+              $zip.Entries | Where-Object { $_.Name } | ForEach-Object {
+                $stream = $_.Open()
+                try { '{0}  {1}' -f (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLower(), $_.FullName.Replace('\', '/') }
+                finally { $stream.Dispose() }
+              }
+            } finally { $zip.Dispose() }
+          }
+          $manager = @(Get-ZipFiles build/tools/manager/anvil-package.zip)
+          $release = @(Get-ZipFiles dist/anvil-${{ github.sha }}.zip | Where-Object { $_ -notmatch '  (AnvilManager\.exe|SHA256SUMS\.txt)$' })
+          if (-not $manager) { throw "the Manager's package has no files" }
+          $differences = @(Compare-Object $manager $release)
+          foreach ($d in $differences) {
+            Write-Host "::error::only in $($d.SideIndicator -eq '<=' ? "the Manager's package" : 'the zip'): $($d.InputObject)"
+          }
+          if ($differences) { throw "the release's zip and the Manager's package differ in $($differences.Count) file(s)" }
+          "$($manager.Count) files, the same in both"
 
       # Per-commit artifact; for a release, release.yml attaches it to the GitHub release.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

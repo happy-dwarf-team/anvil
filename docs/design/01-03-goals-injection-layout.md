@@ -50,7 +50,7 @@ starts that core in the layout before, with the standard plugins in `anvil/plugi
         anvil_core.dll                 the core: everything Anvil does after the loader
         anvil-crash.exe                the crash helper process: minidumps, how a start ended (§12, ADR 0022)
         plugins/<standard plugin>/     the standard plugins of that version
-        docs/                          licenses and the plugin examples
+        docs/                          licenses
         manifest.txt                   every file of the folder with its size and SHA-256
     trust.toml                         approvals of plugins from mods (§14)
     crashes/<time>.json|.txt|.dmp      last 10 crash reports with minidumps (§12)
