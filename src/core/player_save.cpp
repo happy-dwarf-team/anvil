@@ -100,7 +100,7 @@ PlayerSave save_player_state(const SettingsFile& schema, const Manifest& manifes
     PlayerSave out;
     const std::string name = shown(target.player_file.filename());
     if (!state.usable) {
-        out.error = name + " was not read, so it is not rewritten and the choices in it are kept";
+        out.error = unread_refusal(state, name, "it is not rewritten and the choices in it are kept");
         return out;
     }
 

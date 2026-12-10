@@ -982,7 +982,12 @@ anvil_test::Sequence player_save_tests_sequence() {
         PlayerState no_selector = read({"", &plain(), std::nullopt, {}, {}}, no_mods, false).state;
         CHECK((!apply_player_edit(plain(), plugin(), no_selector, PlayerEdit::choose_profile("auto"), error) && has(error, "no settings profiles")));
         PlayerState unread = read({"", &plain(), "budget_mb = = 4\n", {}, {}}, no_mods).state;
-        CHECK((!apply_player_edit(plain(), plugin(), unread, PlayerEdit::set_value(budget, integer(512)), error) && has(error, "was not read")));
+        CHECK((!apply_player_edit(plain(), plugin(), unread, PlayerEdit::set_value(budget, integer(512)), error) && has(error, "was not read") &&
+               !has(error, "update Anvil")));
+        // A newer Anvil's file: what to do (#820).
+        PlayerState newer = read({"", &plain(), "anvil-format = 3\nbudget_mb = 4096\n", {}, {}}, no_mods).state;
+        CHECK((newer.newer && !apply_player_edit(plain(), plugin(), newer, PlayerEdit::set_value(budget, integer(512)), error) &&
+               has(error, "is from a newer Anvil") && has(error, "update Anvil")));
     });
 
     co_yield "player save: a pin goes when its module is switched, and a profile takes the layer aside (points 8 and 9)";
@@ -1171,7 +1176,9 @@ anvil_test::Sequence player_save_tests_sequence() {
         }
         // A state that was not read is not written either.
         PlayerState unread = f.state(plain(), no_mods, false);
-        CHECK((!unread.usable && !save_player_state(plain(), plugin(), unread, f.target()).saved));
+        CHECK((!unread.usable && unread.newer));
+        const PlayerSave refused = save_player_state(plain(), plugin(), unread, f.target());
+        CHECK((!refused.saved && has(refused.error, "settings.toml is from a newer Anvil") && has(refused.error, "update Anvil")));
         // No backup, no migration: the place of the backups is taken by a file.
         write_text(f.player(), "budget_mb = 512\n");
         write_text(f.anvil / "data" / "anvil" / "backup", "not a folder");

@@ -131,6 +131,8 @@ struct PlayerState {
     // False: the player's file was not read (PlayerFile::usable). Nothing of
     // the player's own applies, and an edit is refused.
     bool usable = true;
+    // Why it was not read, when usable is false: a newer Anvil wrote it.
+    bool newer = false;
     // The file exists. Once there is one it stays, marked with its format,
     // also when nothing is left for it to hold (point 7).
     bool on_disk = false;
@@ -246,6 +248,10 @@ struct PlayerEdit {
     static PlayerEdit reset_module(size_t module);
     static PlayerEdit reset_plugin();
 };
+
+// The refusal of a change over a file that was not read (usable is false):
+// `file`, why, then `consequence`; for a file of a newer Anvil also what to do.
+std::string unread_refusal(const PlayerState& state, std::string_view file, std::string_view consequence);
 
 // Applies `edit` to `state`, by the table of point 9:
 // - a value or a switch set to what is underneath (the profile, else the
