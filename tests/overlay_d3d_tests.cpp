@@ -269,7 +269,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
     co_yield "overlay: loads early and hooks Direct3DCreate9(Ex)";
     anvil_test::guarded([&] {
         start.set().load(anvil::Phase::Early);
-        CHECK((start.loaded("anvil-overlay") && changes.count(overlay.owner) == 4));
+        CHECK((start.loaded("anvil-overlay") && changes.count(overlay.owner) == 5));
         CHECK(contains(log, "Direct3DCreate9(Ex) hooked; panel key Ctrl+Shift+F12"));
         control.loading_done();
         bus.publish(ANVIL_GAME_EVENT_READY, nullptr);
@@ -316,7 +316,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
     anvil_test::guarded([&] {
         CHECK(contains(log, "Direct3D 9 device found"));
         // + CreateDevice and CreateDeviceEx (Direct3DCreate9Ex came first), EndScene, Reset.
-        CHECK(changes.count(overlay.owner) == 8);
+        CHECK(changes.count(overlay.owner) == 9);
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, top_right);
         CHECK((contains(log, "ImGui 1.93.1 started") && contains(log, "1 notice(s) at the start")));
