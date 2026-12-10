@@ -107,8 +107,7 @@ function with its type for anvil-sdk's safe `Host::hook_symbol`) and, for a
 `settings.toml`, `cfg::typed` (each setting with its value type, for
 `Host::setting`). `examples/hello-rust` (hooks on declared symbols, with
 a `build.rs`) and `examples/panel-rust` (the world service and an overlay panel,
-no game addresses) are in the repository and in the release package, under
-`anvil/docs/examples`; link the C runtime statically
+no game addresses) are in the repository; link the C runtime statically
 (`-C target-feature=+crt-static`). See
 [docs/design.md §9](../docs/design/09-plugin-api.md#9-plugin-api-2).
 
