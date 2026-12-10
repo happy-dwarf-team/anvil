@@ -709,6 +709,9 @@ class Commands(unittest.TestCase):
                                      translations={code: {} for code in update.LANGUAGES})
         self.write("plugins.json", catalog)
         self.write("trusted.json", fixture("trusted.json"))
+        # The fixtures are not signed: no key, and no envelope next to them (class Signatures has its own).
+        self.write("keys.json", {"keys": []})
+        self.write("anvil.json", {"schema": 1, "anvil": None})
         self.net = Network()
         self.drafts = set()
         self.history = None  # what historic_entry finds
@@ -730,7 +733,8 @@ class Commands(unittest.TestCase):
     def run_tool(self, *argv):
         out = io.StringIO()
         argv = ["update.py", *argv, "--catalog", str(self.folder / "plugins.json"),
-                "--trusted", str(self.folder / "trusted.json")]
+                "--trusted", str(self.folder / "trusted.json"), "--keys", str(self.folder / "keys.json"),
+                "--anvil", str(self.folder / "anvil.json")]
         if "--check" not in argv:
             argv += ["--pr-body", str(self.folder / "body.md")]
         with self.net.installed(), mock.patch.object(update, "release_of", self.release_of), \
@@ -1089,6 +1093,14 @@ class Signatures(unittest.TestCase):
         ok, out = self.check()
         self.assertFalse(ok)
         self.assertIn("an envelope, but keys.json holds no key", out)
+
+    def test_the_yubikey_signer_names_what_it_signs(self):
+        spec = importlib.util.spec_from_file_location("yubikey_signer", TOOL.with_name("yubikey_signer.py"))
+        signer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(signer)
+        self.assertEqual(signer.what(update.signed_message("trusted.json", 7, b"{}")), "trusted.json, sequence 7")
+        with self.assertRaisesRegex(SystemExit, "not a catalog signature message"):
+            signer.what(b"anything else")
 
     def test_add_a_key_then_sign_and_check(self):
         self.assertEqual(self.add(self.primary, "primary"), 0)

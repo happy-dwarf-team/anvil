@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "file": "anvil.json",
+  "sequence": 1,
+  "payload": "ewogICJzY2hlbWEiOiAxLAogICJhbnZpbCI6IG51bGwKfQo=",
+  "signatures": [
+    {
+      "key": "2853548c40dbbace",
+      "signature": "ioL7JRHLHfVgj3QXy+Typ0wtJSCiUZaxFAkvmlHAaDxbUuf0MJOestcnSwO0NaYPjvVjC8nnG31pDGoishUvog=="
+    }
+  ]
+}

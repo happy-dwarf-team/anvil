@@ -511,9 +511,10 @@ TEST_CASE("update: the pin from main, plain or in its envelope", "[update][pin]"
         CHECK_FALSE(got.verified);
         CHECK(got.url == plain_url);
         CHECK(got.log.find("without a signature check") != std::string::npos);
-        // The build's own keys: catalog/keys.json lists none yet.
+        // With the build's own keys (catalog/keys.json): when it lists one, only the envelope is asked for.
         const PinFetch built = fetch_pin(net.fetch(), PinTrust::FromMain, 0);
-        CHECK(built.ok());
+        CHECK(built.ok() == !trusted::signatures_required());
+        CHECK(built.url == (trusted::signatures_required() ? signed_url : plain_url));
     }
     SECTION("auto needs a key: unavailable without one, nothing fetched") {
         FakeNet net;

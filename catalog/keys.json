@@ -1,1 +1,16 @@
-{"keys": []}
+{
+  "keys": [
+    {
+      "id": "2853548c40dbbace",
+      "p256": "044591e042226f6b4054452d4d6157b81ae60eec54c92563e3f89a2b6c90778244d8842460a8fc228c35c7f185b559fd1e1a60850ab3b0e7acb02a30f3539b46f2",
+      "role": "primary",
+      "added": "2026-12-10"
+    },
+    {
+      "id": "0cf4c4f7ebb132b0",
+      "p256": "04c78c6e67340a933febcb7d3b0662d471f73f51a3bdfc62bc38f504f5c581d3a752f31e1a9cfc47da8d299b07c9f56470a865bd0a741752d393949a3949544f88",
+      "role": "recovery",
+      "added": "2026-12-10"
+    }
+  ]
+}
