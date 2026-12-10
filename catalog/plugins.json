@@ -81,7 +81,7 @@
       "repo": "https://github.com/happy-dwarf-team/tongs",
       "page": "https://anvil.happydwarf.dev/plugins/tongs/",
       "workshop": "https://steamcommunity.com/sharedfiles/filedetails/?id=3826695093",
-      "version": "0.38.0",
+      "version": "0.39.0",
       "anvil": ">=1.23.0",
       "affects_gameplay": true,
       "builds": [
@@ -90,9 +90,9 @@
         "eu4-1.37.5.0-gog-win64"
       ],
       "zip": {
-        "url": "https://github.com/happy-dwarf-team/tongs/releases/download/v0.38.0/tongs-windows-x64.zip",
-        "size": 820934,
-        "sha256": "4050eff1cd0a75ee8ec050579c706266903e9846deb2279da73206d5592e2f1a"
+        "url": "https://github.com/happy-dwarf-team/tongs/releases/download/v0.39.0/tongs-windows-x64.zip",
+        "size": 832547,
+        "sha256": "5bbf31ec4fd2288bac09645296c8ddfaadd618c8ca9a939b400968d320f359eb"
       }
     },
     {

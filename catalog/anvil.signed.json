@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "file": "anvil.json",
-  "sequence": 1,
+  "sequence": 2,
   "payload": "ewogICJzY2hlbWEiOiAxLAogICJhbnZpbCI6IG51bGwKfQo=",
   "signatures": [
     {
       "key": "2853548c40dbbace",
-      "signature": "ioL7JRHLHfVgj3QXy+Typ0wtJSCiUZaxFAkvmlHAaDxbUuf0MJOestcnSwO0NaYPjvVjC8nnG31pDGoishUvog=="
+      "signature": "eL01dLe/2MRksYod21lGenAGzcBrIXRYqJ9h6wtT5+fPYZdadQHVrGQovo38WhEXby0mL79WuelrzN2AzjHr0A=="
     }
   ]
 }
