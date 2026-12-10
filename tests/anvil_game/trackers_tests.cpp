@@ -4,6 +4,21 @@
 
 namespace anvil_game_tests {
 
+TEST_CASE("anvil-game: the lobby tracker (anvil#466)", "[anvil_game_plugin_tests]") {
+    using anvil_game::AppSession;
+    anvil_game::LobbyTracker t;
+    CHECK((!t.update(true, AppSession::none_or_dummy).changed && !t.entered()));
+    CHECK(!t.update(false, AppSession::real).changed);  // not the front end: not decided
+    const auto in = t.update(true, AppSession::real);
+    CHECK((in.changed && in.event.size == sizeof(AnvilLobby) && in.event.change == ANVIL_LOBBY_ENTERED &&
+          t.entered()));
+    CHECK(!t.update(true, AppSession::real).changed);                  // once per change
+    CHECK((!t.update(true, AppSession::unread).changed && t.entered()));  // a fault keeps it
+    CHECK((!t.update(false, AppSession::none_or_dummy).changed && t.entered()));  // a session runs
+    const auto out = t.update(true, AppSession::none_or_dummy);
+    CHECK((out.changed && out.event.change == ANVIL_LOBBY_LEFT && !t.entered()));
+}
+
 TEST_CASE("anvil-game: the session tracker", "[anvil_game_plugin_tests]") {
     anvil_game::SessionTracker t;
     anvil_game::SessionView none;
