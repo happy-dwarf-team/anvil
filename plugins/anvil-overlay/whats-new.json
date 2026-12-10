@@ -4,39 +4,102 @@
     {
       "version": "1.29.0",
       "notes": [
+        "Anvil can update itself: automatically, or with one click when it tells you about a new version. If a new version fails to start twice, Anvil goes back to the one before.",
+        "Approve from the team's list (off until you turn it on): plugin versions from mods that the Anvil team has listed load without asking you at each Workshop update.",
+        "In multiplayer, update together: the multiplayer code now covers Anvil's version and the files of the plugins that change the game.",
+        "Your own changes to a plugin's settings now stay on top of its settings profile, marked \"changed by you\".",
+        "After failed starts Anvil leaves out only the plugins that crashed, when it can tell, and more crashes leave a report.",
+        "Anvil Manager and the panel have a new look; the Manager's Anvil page is now Overview.",
+        "The game tells you when a plugin from the catalog has a new version; with a click it comes in at the next start.",
         "The Anvil badge now also shows in the game's menu (Esc) during a campaign; a click opens the panel.",
         "After an update, a short \"What's new\" notice shows the changes once; the panel's What's new tab keeps them."
       ],
       "translations": {
         "de": [
+          "Anvil kann sich selbst aktualisieren: automatisch oder mit einem Klick, wenn es eine neue Version meldet. Startet eine neue Version zweimal nicht, kehrt Anvil zur vorherigen zurück.",
+          "Aus der Liste des Teams freigeben (aus, bis du es einschaltest): Plugin-Versionen aus Mods, die das Anvil-Team aufgeführt hat, laden ohne Nachfrage bei jedem Workshop-Update.",
+          "Im Mehrspieler gemeinsam aktualisieren: Der Mehrspieler-Code umfasst jetzt die Version von Anvil und die Dateien der Plugins, die das Spiel ändern.",
+          "Deine eigenen Änderungen an den Einstellungen eines Plugins gelten jetzt zusätzlich zu seinem Einstellungsprofil und tragen den Vermerk „von dir geändert“.",
+          "Nach fehlgeschlagenen Starts lässt Anvil nur die abgestürzten Plugins weg, wenn es sie erkennt, und mehr Abstürze hinterlassen einen Bericht.",
+          "Anvil Manager und das Panel haben ein neues Aussehen; die Seite Anvil im Manager heißt jetzt Übersicht.",
+          "Das Spiel meldet, wenn ein Plugin aus dem Katalog eine neue Version hat; mit einem Klick gilt sie ab dem nächsten Start.",
           "Das Anvil-Abzeichen erscheint jetzt auch im Menü des Spiels (Esc) während einer Partie; ein Klick öffnet das Panel.",
           "Nach einem Update zeigt ein kurzer Hinweis „Neuigkeiten“ die Änderungen einmal an; der Reiter Neuigkeiten im Panel behält sie."
         ],
         "es": [
+          "Anvil puede actualizarse solo: automáticamente, o con un clic cuando te avisa de una versión nueva. Si una versión nueva no arranca dos veces, Anvil vuelve a la anterior.",
+          "Aprobar desde la lista del equipo (desactivado hasta que lo actives): las versiones de plugins de mods que el equipo de Anvil ha incluido se cargan sin preguntarte en cada actualización del Workshop.",
+          "En multijugador, actualizad juntos: el código multijugador incluye ahora la versión de Anvil y los archivos de los plugins que cambian el juego.",
+          "Tus cambios en los ajustes de un plugin se mantienen ahora por encima de su perfil de ajustes, marcados como «cambiado por ti».",
+          "Tras inicios fallidos, Anvil deja fuera solo los plugins que fallaron, cuando puede saberlo, y más fallos dejan un informe.",
+          "Anvil Manager y el panel tienen un nuevo aspecto; la página Anvil del Manager es ahora Resumen.",
+          "El juego te avisa cuando un plugin del catálogo tiene una versión nueva; con un clic se usa desde el próximo inicio.",
           "La insignia de Anvil ahora también aparece en el menú del juego (Esc) durante la partida; un clic abre el panel.",
           "Tras una actualización, un breve aviso «Novedades» muestra los cambios una vez; la pestaña Novedades del panel los conserva."
         ],
         "fr": [
+          "Anvil peut se mettre à jour : automatiquement, ou d'un clic quand il vous signale une nouvelle version. Si une nouvelle version échoue deux fois au démarrage, Anvil revient à la précédente.",
+          "Approuver depuis la liste de l'équipe (désactivé tant que vous ne l'activez pas) : les versions de plugins de mods que l'équipe d'Anvil a listées se chargent sans vous interroger à chaque mise à jour du Workshop.",
+          "En multijoueur, mettez à jour ensemble : le code multijoueur couvre désormais la version d'Anvil et les fichiers des plugins qui modifient le jeu.",
+          "Vos propres changements aux paramètres d'un plugin s'ajoutent désormais à son profil de paramètres, marqués « modifié par vous ».",
+          "Après des démarrages échoués, Anvil n'écarte que les plugins qui ont planté, quand il peut le savoir, et plus de plantages laissent un rapport.",
+          "Anvil Manager et le panneau ont une nouvelle apparence ; la page Anvil du Manager s'appelle maintenant Vue d'ensemble.",
+          "Le jeu vous prévient quand un plugin du catalogue a une nouvelle version ; d'un clic, elle s'applique au prochain démarrage.",
           "Le badge d'Anvil apparaît aussi dans le menu du jeu (Échap) pendant une partie ; un clic ouvre le panneau.",
           "Après une mise à jour, un court avis « Nouveautés » montre les changements une fois ; l'onglet Nouveautés du panneau les garde."
         ],
         "pl": [
+          "Anvil może aktualizować się sam: automatycznie albo jednym kliknięciem, gdy powie o nowej wersji. Jeśli nowa wersja dwa razy się nie uruchomi, Anvil wraca do poprzedniej.",
+          "Zatwierdzaj z listy zespołu (wyłączone, dopóki nie włączysz): wersje wtyczek z modów, które zespół Anvila wpisał na listę, wczytują się bez pytania przy każdej aktualizacji z Warsztatu.",
+          "W grze wieloosobowej aktualizujcie razem: kod gry wieloosobowej obejmuje teraz wersję Anvila i pliki wtyczek, które zmieniają grę.",
+          "Twoje zmiany ustawień wtyczki obowiązują teraz ponad jej profilem ustawień i mają dopisek „zmienione przez ciebie”.",
+          "Po nieudanych uruchomieniach Anvil pomija tylko wtyczki, które spowodowały awarię, jeśli umie je wskazać, a więcej awarii zostawia raport.",
+          "Anvil Manager i panel mają nowy wygląd; strona Anvil w Managerze to teraz Przegląd.",
+          "Gra mówi, gdy wtyczka z katalogu ma nową wersję; po kliknięciu działa ona od następnego uruchomienia.",
           "Plakietka Anvila pokazuje się teraz także w menu gry (Esc) w trakcie rozgrywki; kliknięcie otwiera panel.",
           "Po aktualizacji krótkie powiadomienie „Co nowego” raz pokazuje zmiany; zakładka Co nowego w panelu je przechowuje."
         ],
         "ja": [
+          "Anvil が自分で更新できるようになりました。自動で更新するか、新しいバージョンの通知からクリックで更新します。新しいバージョンの起動に二回失敗すると、前のバージョンに戻ります。",
+          "「チームのリストから承認」（初期設定はオフ）：Anvil チームのリストにある MOD のプラグインは、ワークショップで更新されるたびに確認せずに読み込まれます。",
+          "マルチプレイでは全員で更新してください。マルチプレイのコードに、Anvil のバージョンと、ゲームを変更するプラグインのファイルも含まれるようになりました。",
+          "プラグインの設定を自分で変更した値は、設定プロファイルより優先され、「自分で変更」と表示されます。",
+          "起動に失敗した後は、わかる場合はクラッシュしたプラグインだけを外して起動します。また、より多くのクラッシュでレポートが残ります。",
+          "Anvil Manager とパネルの見た目が新しくなりました。Manager の Anvil ページは「サマリー」になりました。",
+          "カタログのプラグインに新しいバージョンがあると、ゲーム内で知らせます。クリックすると次回の起動から使われます。",
           "ゲーム中のメニュー（Esc）にも Anvil のバッジが表示されるようになりました。クリックでパネルを開きます。",
           "更新後、「更新情報」通知で変更内容を一度だけ表示します。パネルの「更新情報」タブでいつでも読み返せます。"
         ],
         "ko": [
+          "이제 Anvil이 스스로 업데이트할 수 있습니다. 자동으로 하거나, 새 버전 알림에서 클릭 한 번으로 합니다. 새 버전이 두 번 시작에 실패하면 이전 버전으로 돌아갑니다.",
+          "팀 목록으로 승인(켜기 전에는 꺼져 있음): Anvil 팀의 목록에 있는 모드 플러그인 버전은 창작마당 업데이트 때마다 묻지 않고 불러옵니다.",
+          "멀티플레이에서는 함께 업데이트하세요. 이제 멀티플레이 코드에 Anvil의 버전과 게임을 바꾸는 플러그인의 파일도 들어갑니다.",
+          "플러그인 설정에서 직접 바꾼 값은 이제 설정 프로필보다 우선하며, \"직접 변경함\"으로 표시됩니다.",
+          "시작에 실패한 뒤에는 알 수 있는 경우 충돌한 플러그인만 빼고 시작하며, 더 많은 충돌에서 보고서가 남습니다.",
+          "Anvil Manager와 패널의 모습이 새로워졌습니다. Manager의 Anvil 페이지는 이제 개요입니다.",
+          "카탈로그의 플러그인에 새 버전이 나오면 게임에서 알려 줍니다. 클릭하면 다음 시작부터 쓰입니다.",
           "이제 게임 중 메뉴(Esc)에도 Anvil 배지가 표시됩니다. 클릭하면 패널이 열립니다.",
           "업데이트 후 \"새 소식\" 알림이 변경 사항을 한 번 보여 줍니다. 패널의 새 소식 탭에서 다시 볼 수 있습니다."
         ],
         "zh-Hans": [
+          "Anvil 现在可以自行更新：自动更新，或在通知新版本时点击一次即可。如果新版本两次启动失败，Anvil 会退回之前的版本。",
+          "按团队名单批准（默认关闭）：Anvil 团队名单中的模组插件版本，在创意工坊每次更新后无需询问即可加载。",
+          "多人游戏请一起更新：多人游戏代码现在包含 Anvil 的版本和会更改游戏的插件的文件。",
+          "你对插件设置的更改现在优先于其设置配置，并标有“由你更改”。",
+          "启动失败后，Anvil 在能够判断时只排除崩溃的插件；更多的崩溃会留下报告。",
+          "Anvil Manager 和面板有了新外观；管理器的 Anvil 页面现在叫主页。",
+          "目录中的插件有新版本时，游戏会通知你；点击后，新版本从下次启动时生效。",
           "Anvil 徽标现在也会显示在游戏中菜单（Esc）里；点击即可打开面板。",
           "更新后，更新内容通知会显示一次更改；面板的更新内容标签页会保留它们。"
         ],
         "zh-Hant": [
+          "Anvil 現在可以自行更新：自動更新，或在通知新版本時點擊一次即可。如果新版本兩次啟動失敗，Anvil 會退回之前的版本。",
+          "依團隊名單核准（預設關閉）：Anvil 團隊名單中的模組插件版本，在工作坊每次更新後無需詢問即可載入。",
+          "多人遊戲請一起更新：多人遊戲代碼現在包含 Anvil 的版本和會變更遊戲的插件的檔案。",
+          "你對插件設定的變更現在優先於其設定檔，並標有「由你變更」。",
+          "啟動失敗後，Anvil 在能夠判斷時只排除當機的插件；更多的當機會留下報告。",
+          "Anvil Manager 和面板有了新外觀；管理器的 Anvil 頁面現在叫主頁。",
+          "目錄中的插件有新版本時，遊戲會通知你；點擊後，新版本從下次啟動時生效。",
           "Anvil 徽章現在也會顯示在遊戲中選單（Esc）裡；點擊即可開啟面板。",
           "更新後，「更新內容」通知會顯示一次變更；面板的「更新內容」分頁會保留它們。"
         ]
