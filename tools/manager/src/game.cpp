@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cwctype>
 
 namespace anvil::manager {
 namespace {
@@ -227,6 +228,26 @@ fs::path steam_starts_instead(const std::vector<fs::path>& steam_games, const fs
         if (same_file(game, game_dir)) return {};
     }
     return steam_games.front();  // the library that lists the game comes first
+}
+
+SteamRoute steam_route(bool wine, bool proton, std::wstring_view variable) {
+    if (!wine) return SteamRoute::Shell;
+    std::wstring value(variable);
+    for (wchar_t& c : value) c = static_cast<wchar_t>(std::towlower(c));
+    if (value == L"winebrowser") return SteamRoute::Winebrowser;
+    if (value == L"xdg-open") return SteamRoute::XdgOpen;
+    if (value == L"shell") return SteamRoute::Shell;
+    return proton ? SteamRoute::Winebrowser : SteamRoute::Shell;
+}
+
+std::wstring steam_command(SteamRoute route, const fs::path& system_dir) {
+    const std::wstring url = std::wstring(L" \"") + kSteamLaunchUrl + L"\"";
+    switch (route) {
+        case SteamRoute::Winebrowser: return L"\"" + (system_dir / L"winebrowser.exe").wstring() + L"\"" + url;
+        case SteamRoute::XdgOpen: return L"\"" + (system_dir / L"start.exe").wstring() + L"\" /unix /usr/bin/xdg-open" + url;
+        case SteamRoute::Shell: break;
+    }
+    return {};
 }
 
 fs::path steam_root_from_registry() {

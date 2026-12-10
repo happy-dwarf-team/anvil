@@ -2,6 +2,7 @@
 
 #include "core/crash_history.hpp"
 #include "core/log.hpp"
+#include "core/platform.hpp"
 #include "files.hpp"
 #include "game.hpp"
 #include "i18n/translate.hpp"
@@ -210,7 +211,40 @@ bool copy_to_clipboard(HWND owner, std::string_view text) {
     return ok;
 }
 
+namespace {
+
+// Starts `command` without a console window; true when the process started.
+bool start_command(std::wstring command) {
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+                        &process)) {
+        return false;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
+// "" when the variable is not set (or longer than any value it is read for).
+std::wstring environment_variable(const wchar_t* name) {
+    wchar_t value[64] = {};
+    const DWORD n = GetEnvironmentVariableW(name, value, static_cast<DWORD>(std::size(value)));
+    return n < std::size(value) ? std::wstring(value, n) : std::wstring();
+}
+
+}  // namespace
+
 bool launch_game(const fs::path& gog_program) {
+    // Never on Windows, where detect_wine() finds no Wine (#494, SteamRoute in game.hpp).
+    if (gog_program.empty() && detect_wine()) {
+        // Steam, umu and protontricks name the prefix in this variable for every Proton they start.
+        const bool proton = GetEnvironmentVariableW(L"STEAM_COMPAT_DATA_PATH", nullptr, 0) != 0;
+        wchar_t system[MAX_PATH] = {};
+        GetSystemDirectoryW(system, MAX_PATH);
+        const SteamRoute route = steam_route(true, proton, environment_variable(L"ANVIL_MANAGER_WINE_STEAM"));
+        if (const std::wstring command = steam_command(route, system); !command.empty()) return start_command(command);
+    }
     const HINSTANCE started = gog_program.empty()
                                   ? ShellExecuteW(nullptr, L"open", kSteamLaunchUrl, nullptr, nullptr, SW_SHOWNORMAL)
                                   : ShellExecuteW(nullptr, L"open", gog_program.c_str(), nullptr,
