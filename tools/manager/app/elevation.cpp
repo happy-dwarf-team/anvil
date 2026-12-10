@@ -14,9 +14,10 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// After an elevated uninstall that left <game>/AnvilManager.exe running: the
-// elevated copy may remove it, the Manager that runs it may not, so Windows
-// removes it at its next restart (MoveFileEx needs administrator rights for that).
+// After an elevated uninstall that left <game>/AnvilManager.exe running (as
+// AnvilManager.removed-<pid>-<n>.exe by now): the elevated copy may remove it,
+// the Manager that runs it may not, so Windows removes it at its next restart
+// (MoveFileEx needs administrator rights for that).
 bool remove_at_restart(const fs::path& exe) {
     return MoveFileExW(exe.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT) != FALSE;
 }

@@ -127,13 +127,21 @@ bool copy_verified(const fs::path& anvil_dir, const std::string& id, const fs::p
         error = message;
         return false;
     };
+    // The copy's folders are held while files go into them: none becomes a link.
+    std::map<fs::path, FolderPin> pins;
     for (const HashedFile& file : source.files) {
         const fs::path to = temporary / file.path.lexically_relative(folder);
-        fs::create_directories(to.parent_path(), ec);
-        if (!CopyFileW(file.path.c_str(), to.c_str(), TRUE)) {
-            return fail("cannot copy " + file.relative + " (error " + std::to_string(GetLastError()) + ")");
+        DWORD code = 0;
+        if (const auto [pin, fresh] = pins.try_emplace(to.parent_path()); fresh) {
+            code = pin->second.hold(target.parent_path(), to.parent_path());
+        }
+        if (code == 0 && !CopyFileW(file.path.c_str(), to.c_str(), TRUE)) code = GetLastError();
+        if (code != 0) {
+            pins.clear();
+            return fail("cannot copy " + file.relative + " (error " + std::to_string(code) + ")");
         }
     }
+    pins.clear();
     const FolderHash copied = hash_plugin_folder(temporary);
     if (copied.sha256 != hash) return fail("the plugin's files changed while they were copied; try again");
     if (!MoveFileExW(temporary.c_str(), target.c_str(), 0)) {

@@ -285,7 +285,9 @@ bool write_current(const fs::path& file, const CurrentFile& value, std::string& 
         // The data reaches the disk before the rename: WRITE_THROUGH covers only the rename,
         // and a current.toml left empty by a power loss would drop `previous`.
         const std::string text = format_current(value);
-        const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DeleteFileW(tmp.c_str());  // left by an earlier write; a link is removed, never written through
+        const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             error = "cannot write " + to_utf8(tmp) + " (error " + std::to_string(GetLastError()) + ")";
             return false;

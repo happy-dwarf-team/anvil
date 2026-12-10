@@ -6,6 +6,7 @@
 
 namespace anvil::manager {
 
+using anvil::FolderPin;
 using anvil::list_files;
 using anvil::remove_tree;
 using anvil::write_file_atomic;

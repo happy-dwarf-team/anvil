@@ -26,4 +26,25 @@ void list_files(const std::filesystem::path& folder, std::vector<std::filesystem
 // missing path is 0.
 DWORD remove_tree(const std::filesystem::path& path);
 
+// Holds a folder in place while files are written into it, so that nobody
+// puts a link where it was: an open file keeps Windows from renaming or
+// removing the folders above it, and a folder with a file in it cannot become
+// a link. The file (".pin<n>") goes with the FolderPin.
+class FolderPin {
+public:
+    FolderPin() = default;
+    FolderPin(FolderPin&& other) noexcept : file_(other.file_) { other.file_ = INVALID_HANDLE_VALUE; }
+    FolderPin& operator=(FolderPin&& other) noexcept;
+    ~FolderPin() { release(); }
+
+    // Holds `folder`, below `root` (which exists, and may be reached through a
+    // link); creates it when it is missing. 0, or the Windows error:
+    // ERROR_STOPPED_ON_SYMLINK when a link leads from `root` to another place.
+    DWORD hold(const std::filesystem::path& root, const std::filesystem::path& folder);
+    void release();
+
+private:
+    HANDLE file_ = INVALID_HANDLE_VALUE;
+};
+
 }  // namespace anvil

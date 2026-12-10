@@ -81,6 +81,7 @@ DWORD write_file(const fs::path& file, std::string_view bytes) {
 DWORD write_file_atomic(const fs::path& file, std::string_view bytes) {
     fs::path temporary = file;
     temporary += L".tmp";
+    DeleteFileW(temporary.c_str());  // left by an earlier write; a link is removed, never written through
     if (const DWORD code = write_file(temporary, bytes); code != 0) return code;
     if (!MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         const DWORD code = GetLastError();
