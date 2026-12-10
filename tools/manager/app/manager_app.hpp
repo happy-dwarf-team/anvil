@@ -162,6 +162,7 @@ private:
     // The catalog plugins with an update for this game folder (ADR 0006).
     std::vector<const CatalogPlugin*> catalog_updates_here() const;
     void refresh();
+    void drop_withdrawn_due();
     void poll();
     // What the folder write gate (write_gate.hpp) knows from the last poll.
     FolderActivity folder_activity(bool needs_anvil = false) const;
@@ -283,6 +284,7 @@ private:
     std::future<ManagerUpdateCheck> pin_pending_;
     std::optional<ManagerUpdateCheck> pin_;
     std::optional<LocalTime> pin_checked_at_;
+    bool withdrawn_due_ = false;  // the pin's withdrawn versions are still to be checked against this folder
     const update::Pin* pin_offer() const;  // the pin, when it is valid and pins a version
     // pin_offer(), or the screenshot mode's made-up pin (Screenshot::update "pin-...").
     std::optional<update::Pin> shown_pin() const;
