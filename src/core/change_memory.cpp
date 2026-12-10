@@ -75,7 +75,10 @@ bool page_executable(uintptr_t address) {
 // Between stopping the threads and letting them go the window only makes
 // system calls and writes memory it was given. It takes no lock and allocates
 // nothing: a stopped thread may hold the heap's lock, the loader's or any
-// other, and would never give it back.
+// other, and would never give it back. That counts for the code of others
+// too: security software and overlays hook VirtualProtect, and their hook may
+// take a lock, so the pages are made writable before the threads stop and get
+// their protection back after they run (Pages).
 
 // A run of bytes a window changes, and what happens to a thread that stands
 // inside it, past its first byte (WritePlan::Inside).
@@ -89,14 +92,90 @@ struct Range {
 using NtGetNextThreadFn = LONG(NTAPI*)(HANDLE process, HANDLE thread, ACCESS_MASK access, ULONG attributes,
                                        ULONG flags, PHANDLE next);
 
+constexpr DWORD kWritablePage = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+
+// The pages a request writes, writable until the end of the scope. Used with
+// the threads running, before a window and after it.
+class Pages {
+public:
+    Pages() = default;
+    Pages(const Pages&) = delete;
+    Pages& operator=(const Pages&) = delete;
+    // In reverse: a page unprotected twice ends as it was the first time.
+    ~Pages() {
+        for (size_t i = pages_.size(); i-- > 0;) {
+            DWORD ignored = 0;
+            VirtualProtect(reinterpret_cast<void*>(pages_[i].from), pages_[i].size, pages_[i].old, &ignored);
+        }
+    }
+
+    // Every range writable; false for the first that cannot be made so
+    // (`failed`).
+    bool unprotect(const Range* ranges, size_t count, size_t& failed) {
+        for (size_t i = 0; i < count; ++i) {
+            if (unprotect(ranges[i].address, ranges[i].size)) continue;
+            failed = i;
+            return false;
+        }
+        return true;
+    }
+
+private:
+    struct Page {
+        uintptr_t from;
+        size_t size;
+        DWORD old;
+    };
+
+    // Each page on its own, as write_memory does. A page that is writable
+    // already is left alone.
+    bool unprotect(uintptr_t address, size_t size) {
+        constexpr uintptr_t kPage = 0x1000;
+        constexpr DWORD kExecutable = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+        const uintptr_t end = address + size;
+        for (uintptr_t from = address; from < end;) {
+            const uintptr_t to = std::min(end, (from & ~(kPage - 1)) + kPage);
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (VirtualQuery(reinterpret_cast<const void*>(from), &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT ||
+                (mbi.Protect & PAGE_GUARD) != 0) {
+                return false;
+            }
+            if ((mbi.Protect & kWritablePage) == 0) {
+                DWORD old = 0;
+                const DWORD writable = (mbi.Protect & kExecutable) != 0 ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
+                if (!VirtualProtect(reinterpret_cast<void*>(from), to - from, writable, &old)) return false;
+                pages_.push_back({from, static_cast<size_t>(to - from), old});
+            }
+            from = to;
+        }
+        return true;
+    }
+
+    std::vector<Page> pages_;
+};
+
+// Whether every page of the range can be written now. Inside a window.
+bool writable(const Range& range) {
+    const uintptr_t end = range.address + range.size;
+    for (uintptr_t from = range.address; from < end;) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<const void*>(from), &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT ||
+            (mbi.Protect & PAGE_GUARD) != 0 || (mbi.Protect & kWritablePage) == 0) {
+            return false;
+        }
+        from = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
+    return true;
+}
+
 class ThreadWindow {
 public:
     enum class Outcome {
         Open,     // the threads stand still and every range is writable; close() ends it
-        NoRoom,   // more threads than room: prepare(..., true) makes more
+        NoRoom,   // more threads than room: prepare(true) makes more
         Threads,  // a thread could not be read or moved
         Blocked,  // a thread stands inside a range that blocks (`failed`)
-        Protect,  // a range cannot be made writable (`failed`)
+        Protect,  // a range is not writable any more (`failed`): other code gave its page another protection
     };
 
     ThreadWindow() {
@@ -113,10 +192,9 @@ public:
     // on a quiet system, a tenth of a second and more on a busy one.
     void walk_threads(bool system) { snapshot_ = !system || next_ == nullptr; }
 
-    // With every thread running: room for `pages` protection changes and, after
-    // NoRoom, for more threads; the snapshot where the system cannot walk.
-    void prepare(size_t pages, bool more_threads) {
-        if (pages_.size() < pages) pages_.resize(pages);
+    // With every thread running: room for more threads after NoRoom; the
+    // snapshot where the system cannot walk.
+    void prepare(bool more_threads) {
         if (more_threads) threads_.resize(threads_.size() * 2);
         if (!snapshot_) return;
         listed_.clear();
@@ -135,7 +213,7 @@ public:
     }
 
     Outcome open(const Range* ranges, size_t count, size_t& failed) {
-        stopped_ = protected_ = 0;
+        stopped_ = 0;
         if (const Outcome outcome = stop(); outcome != Outcome::Open) return outcome;
         for (size_t t = 0; t < stopped_; ++t) {
             Thread& thread = threads_[t];
@@ -151,9 +229,10 @@ public:
                 break;  // ranges do not overlap
             }
         }
-        // Every page writable, or none.
+        // The pages were made writable while the threads ran, so other code
+        // may have changed them since: a write would fault in here.
         for (size_t i = 0; i < count; ++i) {
-            if (unprotect(ranges[i].address, ranges[i].size)) continue;
+            if (writable(ranges[i])) continue;
             failed = i;
             close();
             return Outcome::Protect;
@@ -175,26 +254,14 @@ public:
         return Outcome::Open;
     }
 
-    // The pages get their protection back and the threads run.
-    void close() {
-        while (protected_ > 0) {
-            const Page& page = pages_[--protected_];
-            DWORD ignored = 0;
-            VirtualProtect(reinterpret_cast<void*>(page.from), page.size, page.old, &ignored);
-        }
-        release();
-    }
+    // The threads run.
+    void close() { release(); }
 
 private:
     struct Thread {
         HANDLE handle;
         uintptr_t rip;      // where it stands
         uintptr_t move_to;  // where it goes on instead, or 0
-    };
-    struct Page {
-        uintptr_t from;
-        size_t size;
-        DWORD old;
     };
     static constexpr ACCESS_MASK kAccess =
         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION;
@@ -289,38 +356,10 @@ private:
         }
     }
 
-    // Each page on its own, as write_memory does. A page that is writable
-    // already is left alone.
-    bool unprotect(uintptr_t address, size_t size) {
-        constexpr uintptr_t kPage = 0x1000;
-        constexpr DWORD kWritable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-        constexpr DWORD kExecutable = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-        const uintptr_t end = address + size;
-        for (uintptr_t from = address; from < end;) {
-            const uintptr_t to = std::min(end, (from & ~(kPage - 1)) + kPage);
-            MEMORY_BASIC_INFORMATION mbi{};
-            if (VirtualQuery(reinterpret_cast<const void*>(from), &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT ||
-                (mbi.Protect & PAGE_GUARD) != 0) {
-                return false;
-            }
-            if ((mbi.Protect & kWritable) == 0) {
-                if (protected_ == pages_.size()) return false;
-                DWORD old = 0;
-                const DWORD writable = (mbi.Protect & kExecutable) != 0 ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
-                if (!VirtualProtect(reinterpret_cast<void*>(from), to - from, writable, &old)) return false;
-                pages_[protected_++] = {from, static_cast<size_t>(to - from), old};
-            }
-            from = to;
-        }
-        return true;
-    }
-
     NtGetNextThreadFn next_ = nullptr;
     bool snapshot_ = false;
     std::vector<Thread> threads_;  // room made before the window
     size_t stopped_ = 0;
-    std::vector<Page> pages_;
-    size_t protected_ = 0;
     std::vector<DWORD> listed_;
     bool listed_ok_ = false;
 };
@@ -458,30 +497,32 @@ WriteResult ProcessMemory::apply(const WritePlan& plan, bool stop_threads) {
     }
     ranges_.clear();
     ranges_.reserve(n_code + n_slots);
-    size_t pages = 0;
     for (size_t i = 0; i < n_code; ++i) {
         ranges_.push_back({code[i].address, code[i].size, code[i].inside, code[i].moved_to});
-        pages += code[i].size / 0x1000 + 2;
     }
     for (size_t i = 0; i < n_slots; ++i) {
         ranges_.push_back({slots[i].address, sizeof(uintptr_t), WritePlan::Inside::Stays, 0});
-        ++pages;
     }
     const Range* const ranges = ranges_.data();
     const size_t n_ranges = ranges_.size();
+    Pages pages;  // writable until this request returns, after the window
+    size_t failed = 0;
+    if (!pages.unprotect(ranges, n_ranges, failed)) return {WriteFailure::Memory, failed};
     bool more_threads = false;
     for (int attempt = 0;;) {
-        window_.prepare(pages, more_threads);
+        window_.prepare(more_threads);
         more_threads = false;
-        size_t failed = 0;
         const ThreadWindow::Outcome outcome = window_.open(ranges, n_ranges, failed);
         if (outcome == ThreadWindow::Outcome::Open) break;
         if (outcome == ThreadWindow::Outcome::NoRoom) {
             more_threads = true;
             continue;
         }
-        if (outcome == ThreadWindow::Outcome::Protect) return {WriteFailure::Memory, failed};
+        if (outcome == ThreadWindow::Outcome::Protect && !pages.unprotect(ranges, n_ranges, failed)) {
+            return {WriteFailure::Memory, failed};
+        }
         if (++attempt == kWindowAttempts) {
+            if (outcome == ThreadWindow::Outcome::Protect) return {WriteFailure::Memory, failed};
             if (n_ranges == 0) {
                 // Only stores: each is whole by itself, so they are made with
                 // the threads running rather than not at all.

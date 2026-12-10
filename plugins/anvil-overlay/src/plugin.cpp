@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace overlay {
@@ -87,6 +88,8 @@ MethodHook<ResetFn> g_reset;
 MethodHook<ResetExFn> g_reset_ex;
 anvil::FunctionHook<KeyStateFn> g_async_key_state;
 anvil::FunctionHook<KeyStateFn> g_key_state;
+using RawInputDataFn = UINT WINAPI(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
+anvil::FunctionHook<RawInputDataFn> g_raw_input_data;
 
 std::mutex g_hook_mutex;  // the hooks placed at run time
 std::atomic<bool> g_device_seen{false};
@@ -401,6 +404,22 @@ bool blocked_key(int vk) {
 SHORT WINAPI on_async_key_state(int vk) noexcept { return blocked_key(vk) ? 0 : g_async_key_state.next(vk); }
 SHORT WINAPI on_key_state(int vk) noexcept { return blocked_key(vk) ? 0 : g_key_state.next(vk); }
 
+// A raw mouse packet that lifts a button goes on to the game also while the
+// panel has the mouse (window_proc): the game reads the release, and not the
+// movement or the wheel that came with it.
+UINT WINAPI on_raw_input_data(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UINT header) noexcept {
+    const UINT read = g_raw_input_data.next(input, command, data, size, header);
+    if (command == RID_INPUT && data != nullptr && read != static_cast<UINT>(-1) &&
+        read >= offsetof(RAWINPUT, data) + sizeof(RAWMOUSE) && shared().want_mouse.load(std::memory_order_relaxed)) {
+        auto* const raw = static_cast<RAWINPUT*>(data);
+        if (raw->header.dwType == RIM_TYPEMOUSE) {
+            RAWMOUSE& mouse = raw->data.mouse;
+            overlay::keep_raw_releases(mouse.usFlags, mouse.usButtonFlags, mouse.usButtonData, mouse.lLastX, mouse.lLastY);
+        }
+    }
+    return read;
+}
+
 // ---- the device -----------------------------------------------------------------
 
 HRESULT STDMETHODCALLTYPE on_end_scene(IDirect3DDevice9* device) noexcept {
@@ -609,9 +628,8 @@ constexpr AnvilPanelService kPanelService = {sizeof(AnvilPanelService), panel_cr
 
 // The player's language: ANVIL_LANGUAGE, else the `language` setting, else
 // the core's choice (EU4's settings.txt, or with Mei Steam's or Windows').
-void apply_language() {
-    overlay::Shared& s = shared();
-    anvil::i18n::Language language = s.control.language();
+anvil::i18n::Language wanted_language() {
+    anvil::i18n::Language language = shared().control.language();
     if (!anvil::i18n::forced_language()) {
         const auto option = static_cast<size_t>(cfg::language.get());
         if (option < std::size(anvil::i18n::kLanguageSettingOptions)) {
@@ -620,8 +638,31 @@ void apply_language() {
             }
         }
     }
+    return language;
+}
+
+// At load, before the first frame: the words are in the language at once, and
+// a thread has the core read the plugins' texts in it.
+void apply_language() {
+    const anvil::i18n::Language language = wanted_language();
     anvil::i18n::set_language(language);
-    s.mark_dirty();
+    shared().mark_dirty();
+    if (language != shared().control.language()) {
+        std::thread([language] { shared().control.read_texts(language); }).detach();
+    }
+}
+
+// The player chose another language: the overlay turns to it once the core has
+// read the plugins' texts in it, so no frame waits for those files. The last
+// choice counts, whichever thread ends first.
+void change_language() {
+    std::thread([language = wanted_language()] {
+        overlay::Shared& s = shared();
+        s.control.read_texts(language);
+        if (wanted_language() != language) return;
+        anvil::i18n::set_language(language);
+        s.mark_dirty();
+    }).detach();
 }
 
 struct AnvilOverlay : anvil::Plugin {
@@ -678,7 +719,7 @@ struct AnvilOverlay : anvil::Plugin {
             shared().notification_seconds.store(seconds);
             shared().mark_dirty();
         });
-        host.subscribe_setting(cfg::language, [](cfg::Types::language_value) { apply_language(); });
+        host.subscribe_setting(cfg::language, [](cfg::Types::language_value) { change_language(); });
         host.subscribe_setting(cfg::scale, [](double scale) {
             shared().scale.store(scale);
             shared().mark_dirty();
@@ -695,6 +736,7 @@ struct AnvilOverlay : anvil::Plugin {
         }
         host.replace_import(g_async_key_state, "USER32.dll", "GetAsyncKeyState", on_async_key_state);
         host.replace_import(g_key_state, "USER32.dll", "GetKeyState", on_key_state);
+        host.replace_import(g_raw_input_data, "USER32.dll", "GetRawInputData", on_raw_input_data);
 
         // Readiness, sessions and the main menu from anvil-game; without it the
         // notices start at the first frame, and there are no session notices

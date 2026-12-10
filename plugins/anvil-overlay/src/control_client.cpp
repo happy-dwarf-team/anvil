@@ -221,6 +221,11 @@ const char* ControlClient::mod_plugin_text(uint32_t index, const char* english) 
     return noted(english, service_->mod_plugin_text(index, english));
 }
 
+void ControlClient::read_texts(anvil::i18n::Language language) const {
+    // Any text of any plugin: the core reads every file of a language at the first one.
+    if (has_plugin_text_in(service_)) service_->plugin_text_in("anvil-overlay", "", anvil::i18n::language_code(language));
+}
+
 bool ControlClient::cjk_text() { return g_cjk_text.load(std::memory_order_acquire); }
 
 void ControlClient::forget_cjk_text() { g_cjk_text.store(false, std::memory_order_release); }

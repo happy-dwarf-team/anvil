@@ -474,6 +474,7 @@ struct ChangeRegistry::Site {
                                     // game's return address (at a `call rel32` site, also to the redirect chain)
     size_t copied_call = StolenBytes::kNoCall;  // a stolen call the trampoline's copy makes, until noticed
     bool installed = false;         // the game's bytes are changed
+    bool foreign_noticed = false;   // the log has said that other code wrote over the site's jump
     std::vector<Change*> links;     // not Removed, in chain order (owner, then request)
 
     // A code site that is one `call rel32`: a redirect of that call shares the
@@ -963,6 +964,23 @@ bool ChangeRegistry::relink(Site& site, Plan& plan) {
         // its way in skips the removed ones.
         plan.stub(site.entry, callbacks.empty() ? chain : reinterpret_cast<uintptr_t>(site.cpu->code));
         if (!memory || want == site.installed) return true;
+        if (!want && overwritten(plan, site)) {
+            // Another hooker's jump stands over Anvil's and leads on to it, as
+            // far as Anvil can tell. Bringing the shipped bytes back would
+            // take that hook out too, so the bytes stay and the site counts
+            // as installed: its entry leads past every link already.
+            if (!site.foreign_noticed) {
+                site.foreign_noticed = true;
+                for (auto it = changes_.rbegin(); it != changes_.rend(); ++it) {
+                    if ((*it)->site != &site) continue;
+                    notice((*it)->owner, std::string((*it)->label()) +
+                                             ": other code wrote over the hook's jump, so the jump stays and only "
+                                             "passes on");
+                    break;
+                }
+            }
+            return true;
+        }
         if (!plan_code_site(plan, site, want)) return false;
         plan.set_installed(site, want);
         // The bytes are a redirect's again, if one acts at this call: it
@@ -1040,7 +1058,8 @@ void ChangeRegistry::redirected_call(const Site& call, uint8_t* out) {
 //    address. Nobody moves. A thread in the trampoline finishes there, as a
 //    trampoline is never freed and its copy stays right; one that stands
 //    inside the bytes can only have returned there from a call among them,
-//    and they become again what it returned to.
+//    and they become again what it returned to. A jump other code wrote over
+//    stays (overwritten).
 bool ChangeRegistry::plan_code_site(Plan& plan, Site& site, bool installed) {
     const size_t size = site.footprint;
     if (size > kMaxStolenBytes) return false;
@@ -1077,6 +1096,22 @@ bool ChangeRegistry::plan_code_site(Plan& plan, Site& site, bool installed) {
         redirected_call(*call, back.own);
     }
     return true;
+}
+
+// Whether an installed code site holds neither Anvil's jump nor the shipped
+// bytes: other code has written there since the jump went in.
+bool ChangeRegistry::overwritten(const Plan& plan, const Site& site) const {
+    const size_t size = site.footprint;
+    if (size > kMaxStolenBytes || !memory_->readable(site.address, size)) return false;
+    uint8_t now[kMaxStolenBytes];
+    uint8_t jump[kMaxStolenBytes];
+    plan.read(site.address, now, size);
+    const Trampoline trampoline = memory_->trampoline(site.trampoline);
+    if (!code_site_jump(site.address, size, trampoline.code, trampoline.size, reinterpret_cast<uintptr_t>(site.entry),
+                        jump)) {
+        return false;
+    }
+    return std::memcmp(now, jump, size) != 0 && std::memcmp(now, site.original.data(), size) != 0;
 }
 
 namespace {

@@ -35,11 +35,16 @@ bool InputRouter::valid_code(std::int64_t code) {
 
 bool InputRouter::is_mouse(unsigned vk) { return vk == 0x01 || vk == 0x02 || vk == 0x04 || vk == 0x05 || vk == 0x06; }
 
-bool raw_mouse_releases(std::uint16_t button_flags) {
-    // RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_UP,
-    // RI_MOUSE_BUTTON_4_UP, RI_MOUSE_BUTTON_5_UP
-    constexpr std::uint16_t kUp = 0x0002 | 0x0008 | 0x0020 | 0x0080 | 0x0200;
-    return (button_flags & kUp) != 0;
+// RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_UP,
+// RI_MOUSE_BUTTON_4_UP, RI_MOUSE_BUTTON_5_UP
+constexpr std::uint16_t kRawButtonsUp = 0x0002 | 0x0008 | 0x0020 | 0x0080 | 0x0200;
+
+bool raw_mouse_releases(std::uint16_t button_flags) { return (button_flags & kRawButtonsUp) != 0; }
+
+void keep_raw_releases(std::uint16_t flags, std::uint16_t& button_flags, std::uint16_t& button_data, long& x, long& y) {
+    button_flags = static_cast<std::uint16_t>(button_flags & kRawButtonsUp);
+    button_data = 0;  // the wheel's distance
+    if ((flags & 0x0001) == 0) x = y = 0;  // not MOUSE_MOVE_ABSOLUTE
 }
 
 bool raw_key_releases(std::uint16_t key_flags) { return (key_flags & 0x0001) != 0; }  // RI_KEY_BREAK

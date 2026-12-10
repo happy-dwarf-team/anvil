@@ -6,6 +6,7 @@
 // item's rectangle and label as it is drawn. It also ends a frame an
 // exception left half drawn (src/ui/frame_recovery.hpp).
 #include "i18n/translate.hpp"
+#include "ui/fonts.hpp"
 #include "ui/forge_widgets.hpp"
 #include "ui/frame_recovery.hpp"
 #include "ui/origin_view.hpp"
@@ -24,7 +25,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <new>
 #include <string>
@@ -256,6 +260,25 @@ anvil_test::Sequence main_sequence() {
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;  // no renderer: the atlas is never uploaded
     io.Fonts->AddFontDefault();
     ImGui::GetCurrentContext()->TestEngineHookItems = true;
+
+    co_yield "fonts: without Segoe UI the text's font still has the player's language (#822)";
+    anvil_test::guarded([&] {
+        // The overlay's subset for Japanese, and a fonts' folder with none of Windows' fonts.
+        std::ifstream file(ANVIL_SOURCE_DIR "/src/i18n/fonts/anvil-cjk-jp.otf", std::ios::binary);
+        static const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        CHECK(bytes.size() > 1000);
+        const anvil::i18n::FontData japanese{bytes.data(), bytes.size()};
+        const std::filesystem::path nowhere = "no-such-folder";
+        float size = 19.0f;
+        ImFont* font = anvil::ui::add_text_font(*io.Fonts, nowhere, size, 1.0f, japanese);
+        CHECK((font != nullptr && size == 13.0f));
+        CHECK((font->IsGlyphInFont('A') && font->IsGlyphInFont(0x306E)));  // hiragana no
+        // A language without a subset: the letters alone.
+        size = 19.0f;
+        font = anvil::ui::add_text_font(*io.Fonts, nowhere, size, 1.0f, {});
+        CHECK((font != nullptr && font->IsGlyphInFont('A') && !font->IsGlyphInFont(0x306E)));
+        CHECK(anvil::ui::add_font(*io.Fonts, nowhere / "seguisb.ttf", 19.0f, 1.0f, japanese) == nullptr);
+    });
 
     co_yield "toggle: the refusal shows over the track and the word, also disabled";
     anvil_test::guarded([] {
@@ -1226,6 +1249,7 @@ anvil_test::Sequence main_sequence() {
 }
 
 ANVIL_SEQUENCE(main_steps, main_sequence(),
+    "fonts: without Segoe UI the text's font still has the player's language (#822)",
     "toggle: the refusal shows over the track and the word, also disabled",
     "toggle: without a word the tip shows over the track",
     "strong_wrapped: a notice's title wraps short of its close button",
@@ -1253,6 +1277,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(),
     "host: a shell is asked to approve with the question, and to revoke after a yes",
     "detail: a held local plugin's lines start under its buttons, whatever the host's local actions draw",
     "what's new: the lines wrap inside the pane in every language, and the tag moves under a title it does not fit beside");
+TEST_CASE("fonts: without Segoe UI the text's font still has the player's language (#822)", "[ui_widgets_tests]") { main_steps.step("fonts: without Segoe UI the text's font still has the player's language (#822)"); }
 TEST_CASE("toggle: the refusal shows over the track and the word, also disabled", "[ui_widgets_tests]") { main_steps.step("toggle: the refusal shows over the track and the word, also disabled"); }
 TEST_CASE("toggle: without a word the tip shows over the track", "[ui_widgets_tests]") { main_steps.step("toggle: without a word the tip shows over the track"); }
 TEST_CASE("strong_wrapped: a notice's title wraps short of its close button", "[ui_widgets_tests]") { main_steps.step("strong_wrapped: a notice's title wraps short of its close button"); }
