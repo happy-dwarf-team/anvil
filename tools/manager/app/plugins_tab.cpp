@@ -474,8 +474,7 @@ std::string ManagerApp::choices_locked() const {
 }
 
 // Why the team's list cannot approve into this folder ("" when it can). An
-// Anvil before 1.29 reads no `by = "list"` in trust.toml and refuses the
-// whole file then, so no plugin from a mod would load (ADR 0016).
+// Anvil before 1.29 does not know the list (ADR 0016).
 std::string ManagerApp::list_locked() const {
     if (!snapshot_ || !snapshot_->installation || !snapshot_->installation->installed()) return {};
     const std::optional<Version> version = Version::parse(snapshot_->installation->dll_version);

@@ -79,6 +79,12 @@ std::set<std::string> local_plugin_ids(const fs::path& game_dir) {
     return ids;
 }
 
+std::string why_to_overrule(std::string_view hash, const TrustFile& trust, const trusted::List& holding) {
+    if (const Hold* hold = trust.hold(hash)) return hold->why;
+    const auto mark = marks_of(holding).harmful(hash);
+    return mark ? trusted::why_name(mark->why) : "";
+}
+
 bool approve_shown_plugin(const fs::path& game_dir, const fs::path& user_dir, const cli::GameReport& report,
                           const cli::GameModPlugin& shown, std::string& error, bool* access_denied,
                           std::string_view overrule_why) {
@@ -97,7 +103,8 @@ bool approve_shown_plugin(const fs::path& game_dir, const fs::path& user_dir, co
             return false;
         }
         // The approved copy, the player's refusal of the list's approval (lifted) and trust.toml.
-        std::vector<fs::path> files = {approved_copy(anvil_dir, p.id, shown.hash) / "plugin.toml", anvil_dir / "trust.toml"};
+        std::vector<fs::path> files = {approved_copy(anvil_dir, p.id, shown.hash) / "plugin.toml", anvil_dir / "trust.toml",
+                                       list_approved_file(anvil_dir / "trust.toml")};
         if (read_list_declined(anvil_dir).holds(p.id, p.mod.descriptor)) files.push_back(list_declined_path(anvil_dir));
         if (!may_write(files, error, access_denied)) return false;
         if (!approve_mod_plugin(anvil_dir, p, shown.hash, "", error)) return false;
@@ -118,7 +125,7 @@ bool revoke_shown_plugin(const fs::path& game_dir, const cli::GameModPlugin& sho
         error = i18n::trf("no approval binds {0} to mod '{1}'", {shown.id, shown.mod});
         return false;
     }
-    std::vector<fs::path> files = {anvil_dir / "trust.toml"};
+    std::vector<fs::path> files = {anvil_dir / "trust.toml", list_approved_file(anvil_dir / "trust.toml")};
     if (declined && !read_list_declined(anvil_dir).holds(shown.id, shown.descriptor)) {
         files.push_back(list_declined_path(anvil_dir));
     }

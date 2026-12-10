@@ -1058,10 +1058,16 @@ anvil_test::Sequence main_sequence() {
         // A plugin that presents itself as a listed one from another Workshop item: a banner under the card.
         m.imitates = "bellows";
         c = anvil::ui::approve_confirm(m, "Hello", origin);
-        CHECK(c.lines == std::vector<std::string>{anvil::ui::imitation_text("bellows")});
+        CHECK(c.lines == std::vector<std::string>{anvil::ui::imitation_text("bellows", false)});
         CHECK((c.lines.size() == 1 && c.lines[0] == "It presents itself as bellows, but it is not the Workshop item the team's list names "
                                                    "for bellows. Its name, authors and repository are what the mod says: Anvil cannot "
                                                    "check them."));
+        // From a local mod (GOG, an author's own build) there is no Workshop item to speak of.
+        m.workshop_id.clear();
+        c = anvil::ui::approve_confirm(m, "Hello", origin);
+        CHECK((c.lines.size() == 1 && c.lines[0] == anvil::ui::imitation_text("bellows", true) &&
+               c.lines[0].find("Workshop") == std::string::npos && c.lines[0].starts_with("It has the name of bellows, ")));
+        m.workshop_id = "3290499798";
         m.imitates.clear();
         // The card offers the opt-in for a version the list would approve, with the opt-in off.
         CHECK((anvil::ui::offers_list(false, origin) && !anvil::ui::offers_list(true, origin)));

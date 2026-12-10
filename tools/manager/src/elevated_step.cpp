@@ -247,8 +247,8 @@ ElevatedResult run_plugin_step(const ElevatedStep& step, const Package& package)
     switch (step.kind) {
     case ElevatedStep::Kind::Approve:
     case ElevatedStep::Kind::Revoke:
-        // trust.toml, list-declined.toml and the plugin's approved copies.
-        written = {anvil_dir / "trust.toml", list_declined_path(anvil_dir), approved};
+        // trust.toml, list-approved.txt, list-declined.toml and the plugin's approved copies.
+        written = {anvil_dir / "trust.toml", list_approved_file(anvil_dir / "trust.toml"), list_declined_path(anvil_dir), approved};
         folders = {anvil_dir, data, approved};
         break;
     case ElevatedStep::Kind::KeepWithdrawn:

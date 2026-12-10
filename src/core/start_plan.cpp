@@ -191,7 +191,7 @@ const PluginCheck* check_of(const PluginInventory& inventory, const StartPlan& p
 }
 
 bool reads_list_approvals(const Version& anvil) {
-    // From 1.29.0 too: trust.toml's `by` and `[[held]]` came with the layers.
+    // From 1.29.0 too: trust.toml's `[[held]]` came with the layers.
     return reads_player_layers(anvil);
 }
 

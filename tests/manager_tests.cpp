@@ -1442,6 +1442,17 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK((report.mod_plugins[0].state == ModPluginState::Approved && std::string(cli::status_name(cli::planned(report, report.mod_plugins[0]))) == "loaded"));
         CHECK((report.plan.load.size() == 1 && report.plan.load[0].mod_name == "M"));
 
+        // What Load it anyway writes into trust.toml: a hold it has, or a mark of the copy that may hold.
+        {
+            TrustFile trust;
+            trusted::List marked;
+            marked.blocked.push_back({"eu4", "probe", shown.hash, "", "2026-12-05", "harmful", std::nullopt});
+            CHECK(why_to_overrule(shown.hash, trust, trusted::List{}).empty());  // only a copy that may not hold marks it
+            CHECK(why_to_overrule(shown.hash, trust, marked) == "blocked");
+            trust.holds.push_back({"probe", shown.hash, "2026-12-05T00:00:00Z", "withdrawn", ""});
+            CHECK(why_to_overrule(shown.hash, trust, trusted::List{}) == "withdrawn");
+        }
+
         // The mod is no longer enabled.
         write(user / "dlc_load.json", "{\"enabled_mods\":[]}");
         CHECK((!approve_shown_plugin(game, user, report, shown, error) && contains(error, "no longer has this plugin")));

@@ -1,5 +1,7 @@
 #include "core/holds.hpp"
 
+#include "core/plugin_id.hpp"
+
 #include <algorithm>
 #include <memory>
 #include <set>
@@ -76,7 +78,7 @@ HoldsPlan plan_holds(const std::vector<Hold>& holds, const std::vector<HoldableP
         plan.holds.push_back(h);
     }
     for (const HoldablePlugin& p : holding) {
-        if (p.hash.empty() || !marks.harmful) continue;
+        if (p.hash.empty() || !marks.harmful || !is_valid_plugin_id(p.id)) continue;
         const bool named_already = std::any_of(holds.begin(), holds.end(), [&](const Hold& h) { return h.hash == p.hash; }) ||
                                    std::any_of(plan.added.begin(), plan.added.end(),
                                                [&](const HoldChange& c) { return c.hold.hash == p.hash; });

@@ -70,8 +70,10 @@ std::optional<ApprovalLine> mod_approval_line(const ModEntry& mod, const PluginS
 // the chips and Details, and under the card the banner of a plugin that
 // presents itself as a listed one (ModEntry::imitates). The app adds its
 // action, and the banners only it can know of (Confirm::lines).
-// imitation_text is that banner's sentence.
-std::string imitation_text(const std::string& listed_id);
+// imitation_text is that banner's sentence; a mod that is not from the
+// Workshop (`local_mod`: GOG, a hand copy, an author's own build) gets one
+// that does not speak of a Workshop item.
+std::string imitation_text(const std::string& listed_id, bool local_mod);
 Confirm approve_confirm(const ModEntry& mod, const std::string& name, const OriginFacts& origin);
 // After an approval by hand: the plugin's card offers the opt-in when the
 // team's list would have approved this version and the opt-in is off.

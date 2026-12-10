@@ -56,7 +56,9 @@ struct HoldsPlan {
 // The holds after a copy that may hold had its say (A2, A5):
 //  - `holding` (the hashes trust.toml approves for an enabled mod, and the
 //    local plugins of anvil/plugins) gets a hold for each hash the copy marks
-//    harmful that no hold names yet, `since` = `now`;
+//    harmful that no hold names yet, `since` = `now`; not a folder whose name
+//    stands for an id and is none (its plugin.toml does not parse, so it never
+//    loads), which trust.toml cannot name;
 //  - a hold the copy clears goes, overruled or not;
 //  - a hold whose hash neither `kept` (every hash trust.toml approves, for any
 //    mod) nor `holding` has goes, unless a plugin of `holding` with its id

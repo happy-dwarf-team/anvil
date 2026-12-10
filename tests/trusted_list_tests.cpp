@@ -406,7 +406,7 @@ TEST_CASE("the copies of a run: the freshest one shows and warns, only an opt-in
     CHECK(missed == 0);
 }
 
-TEST_CASE("trust.toml: by = \"list\" is read and written back; the player's approvals have none", "[trusted_list_tests]") {
+TEST_CASE("trust.toml: by = \"list\" of an earlier build is read, and never written", "[trusted_list_tests]") {
     const std::string hash(64, 'a');
     const std::string entry = "[[plugin]]\nid = \"p\"\nversion = \"1.0.0\"\nmod = \"mod/p.mod\"\nmod_name = \"P\"\n"
                               "workshop_id = \"\"\nhash = \"" + hash + "\"\napproved = 2026-12-02T10:00:00Z\n";
@@ -414,7 +414,8 @@ TEST_CASE("trust.toml: by = \"list\" is read and written back; the player's appr
     CHECK((file.error.empty() && file.entries.size() == 1 && file.entries[0].by.empty()));
     file = parse_trust_text(entry + "by = \"list\"\n");
     CHECK((file.error.empty() && file.entries.size() == 1 && file.entries[0].by == "list"));
-    CHECK(parse_trust_text(trust_text(file.entries)).entries[0].by == "list");
+    // Written without it: Anvil 1.28 refuses a trust.toml with a key it does not know.
+    CHECK(trust_text(file.entries).find("\nby =") == std::string::npos);
     CHECK(trust_text(parse_trust_text(entry).entries).find("\nby =") == std::string::npos);
     file = parse_trust_text(entry + "by = \"player\"\n");
     CHECK((!file.error.empty() && file.error.find("by must be") != std::string::npos && file.entries.empty()));

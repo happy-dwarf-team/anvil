@@ -65,7 +65,12 @@ std::optional<ApprovalLine> mod_approval_line(const ModEntry& m, const PluginSna
                         plugin.approved_by_list};
 }
 
-std::string imitation_text(const std::string& listed_id) {
+std::string imitation_text(const std::string& listed_id, bool local_mod) {
+    if (local_mod) {
+        return trf("It has the name of {0}, which is on the Anvil team's list, but it isn't a version the team listed. "
+                   "Approve it only if it's your own build or a copy from a place you trust.",
+                   {listed_id});
+    }
     return trf("It presents itself as {0}, but it is not the Workshop item the team's list names for {0}. "
                "Its name, authors and repository are what the mod says: Anvil cannot check them.",
                {listed_id});
@@ -88,7 +93,7 @@ Confirm approve_confirm(const ModEntry& m, const std::string& name, const Origin
     c.title = update ? tr("Plugin update from a mod") : tr("New plugin from a mod");
     c.button = tr("Approve");
     c.prompt = std::move(prompt);
-    if (!m.imitates.empty()) c.lines.push_back(imitation_text(m.imitates));
+    if (!m.imitates.empty()) c.lines.push_back(imitation_text(m.imitates, m.workshop_id.empty()));
     return c;
 }
 

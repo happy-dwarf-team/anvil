@@ -657,7 +657,18 @@ anvil_test::Sequence main_sequence() {
         CHECK(contains(list_approval_line(run.approved[0]), "the team's list approved listed 1.0.0 from mod 'M'"));
         const TrustFile trust = read_trust(g.anvil / "trust.toml");
         CHECK((trust.find("listed") != nullptr && trust.find("listed")->by == "list" && trust.find("other") == nullptr));
-        CHECK(contains(read(g.anvil / "trust.toml"), "by = \"list\""));
+        // trust.toml is one that Anvil 1.28 reads; list-approved.txt says who approved.
+        CHECK(!contains(read(g.anvil / "trust.toml"), "by ="));
+        const fs::path by_list = list_approved_file(g.anvil / "trust.toml");
+        CHECK((by_list == g.anvil / "data" / "anvil" / "list-approved.txt"));
+        CHECK(read(by_list) == "listed " + hash + " " + trust.find("listed")->approved + "\n");
+        // Damaged or gone: the plugin stays approved, as the player's.
+        const std::string kept = read(by_list);
+        write(by_list, "listed\n");
+        CHECK(read_trust(g.anvil / "trust.toml").find("listed")->by.empty());
+        fs::remove(by_list);
+        CHECK(read_trust(g.anvil / "trust.toml").find("listed")->by.empty());
+        write(by_list, kept);
         CHECK(fs::exists(approved_copy(g.anvil, "listed", hash)));
         d = g.discover();
         CHECK(find(d, "listed", "M")->state == ModPluginState::Approved);
@@ -681,6 +692,7 @@ anvil_test::Sequence main_sequence() {
         // The player's approval of a later version records the player.
         Playground::plugin(mod, "p", "1.2.0", "MZ three");
         CHECK((approve(g, "p", "M") && read_trust(g.anvil / "trust.toml").find("p")->by.empty()));
+        CHECK(read(list_approved_file(g.anvil / "trust.toml")).empty());
     });
 
     co_yield "the team's list: never withdrawn, blocked, unlisted, shadowed, conflicting, invalid or rebound";
@@ -791,7 +803,9 @@ anvil_test::Sequence main_sequence() {
                                          Hold{"left", gone, since, "blocked", ""},
                                          Hold{"kept-elsewhere", other, since, "withdrawn", ""},
                                          Hold{"unhashed", std::string(64, '9'), since, "blocked", ""}};
-        const std::vector<HoldablePlugin> holding = {{"free-ducats", "1.0.2", bad, "Free Ducats"},
+        // A folder whose plugin.toml does not parse goes by its name, which is no id here: no hold for it.
+        const std::vector<HoldablePlugin> holding = {{"Free-Ducats", "", bad, ""},
+                                                     {"free-ducats", "1.0.2", bad, "Free Ducats"},
                                                      {"spy", "", worse, ""},
                                                      {"mistaken", "0.9.0", cleared, "M"},
                                                      {"hello", "1.0.0", fine, "Hello"},

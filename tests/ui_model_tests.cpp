@@ -1407,6 +1407,9 @@ anvil_test::Sequence team_list_tests_sequence() {
         CHECK((taken.replaced && !taken.approved_nothing && copies.approving() == nullptr));
         CHECK((contains(taken.log, "(release check) -> 200, ") && contains(taken.log, "it shows and warns, approves nothing")));
         CHECK((!requests.optin_error.empty() && requests.state.error.empty() && requests.state.fetched_at.has_value()));
+        // With the opt-in on, that request is the opt-in's too: one answer, which approves.
+        const TeamListTaken own = requests.take(good, TeamListConsent::OptIn, copies, later);
+        CHECK((own.replaced && !own.approved_nothing && copies.approving() != nullptr && requests.optin_error.empty()));
         CHECK((approves(TeamListConsent::OptIn) && approves(TeamListConsent::TurnOn)));
         CHECK((!approves(TeamListConsent::ReleaseCheck) && !approves(TeamListConsent::GetCurrentList)));
         CHECK(std::wstring(kTeamListHost) == trusted::kCatalogFetchHost);

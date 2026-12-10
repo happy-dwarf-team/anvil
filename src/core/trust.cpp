@@ -100,6 +100,15 @@ bool refuse_unparsed(const std::filesystem::path& file, const TrustFile& current
     return true;
 }
 
+std::string list_approved_line(const TrustEntry& e) { return e.id + " " + e.hash + " " + e.approved + "\n"; }
+
+std::string read_list_approved(const std::filesystem::path& trust_file) {
+    std::ifstream in(list_approved_file(trust_file), std::ios::binary);
+    std::stringstream buffer;
+    if (in) buffer << in.rdbuf();
+    return buffer.str();
+}
+
 bool write_whole(const std::filesystem::path& file, const std::vector<TrustEntry>& entries, const std::vector<Hold>& holds,
                  std::string& error) {
     for (const TrustEntry& e : entries) {
@@ -121,10 +130,20 @@ bool write_whole(const std::filesystem::path& file, const std::vector<TrustEntry
         error = "the new trust.toml would not read back (" + back.error + ")";
         return false;
     }
+    // First the list's approvals: without them an approval only shows as the player's.
+    std::string by_list;
+    for (const TrustEntry& e : entries) {
+        if (e.by == "list") by_list += list_approved_line(e);
+    }
+    if (by_list != read_list_approved(file) && !write_file_atomic(list_approved_file(file), by_list, error)) return false;
     return write_file_atomic(file, text, error);
 }
 
 }  // namespace
+
+std::filesystem::path list_approved_file(const std::filesystem::path& trust_file) {
+    return trust_file.parent_path() / "data" / "anvil" / "list-approved.txt";
+}
 
 const TrustEntry* TrustFile::find(std::string_view id) const {
     for (const TrustEntry& e : entries) {
@@ -208,7 +227,7 @@ TrustFile parse_trust_text(std::string_view text) {
                 } else {
                     throw Fail{"approved must be a date-time", line_of(approved->source())};
                 }
-                // by: only "list", when the team's list approved it (ADR 0016 point 20).
+                // by: as a build before 1.29.0 wrote it; only "list" (ADR 0016 point 20).
                 if (const toml::node* by = t.get("by")) {
                     if (!by->is_string() || by->value<std::string>() != "list") {
                         throw Fail{"by must be \"list\" (or left out when the player approved)", line_of(by->source())};
@@ -242,7 +261,13 @@ TrustFile read_trust(const std::filesystem::path& file) {
     buffer << in.rdbuf();
     std::string text = buffer.str();
     if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
-    return parse_trust_text(text);
+    TrustFile result = parse_trust_text(text);
+    if (result.entries.empty()) return result;
+    const std::string by_list = "\n" + read_list_approved(file);
+    for (TrustEntry& e : result.entries) {
+        if (by_list.find("\n" + list_approved_line(e)) != std::string::npos) e.by = "list";
+    }
+    return result;
 }
 
 std::string trust_text(std::vector<TrustEntry> entries, std::vector<Hold> holds) {
@@ -250,8 +275,8 @@ std::string trust_text(std::vector<TrustEntry> entries, std::vector<Hold> holds)
     std::sort(holds.begin(), holds.end(),
               [](const Hold& a, const Hold& b) { return a.id != b.id ? a.id < b.id : a.hash < b.hash; });
     std::string out =
-        "# Plugins from mods that the player approved, or the team's list (by = \"list\";\n"
-        "# design §14). Anvil writes this file when a plugin is approved or revoked in\n"
+        "# Plugins from mods that the player or the team's list approved (design §14).\n"
+        "# Anvil writes this file when a plugin is approved or revoked in\n"
         "# the overlay or AnvilManager.exe.\n"
         "# A plugin loads only while its folder hash matches, and only from its\n"
         "# approved copy in anvil/data/anvil/approved/<id>/<hash>/.\n";
@@ -264,7 +289,6 @@ std::string trust_text(std::vector<TrustEntry> entries, std::vector<Hold> holds)
         out += "workshop_id = " + toml_string(e.workshop_id) + "\n";
         out += "hash = " + toml_string(e.hash) + "\n";
         out += "approved = " + (e.approved.empty() ? toml_string("") : e.approved) + "\n";
-        if (!e.by.empty()) out += "by = " + toml_string(e.by) + "\n";
     }
     if (!holds.empty()) {
         out += "\n# [[held]]: a plugin version the team's list marks as harmful (ADR 0016 A2).\n"
