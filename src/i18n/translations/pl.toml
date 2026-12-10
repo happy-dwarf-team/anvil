@@ -584,6 +584,7 @@ status = "checked"
 "The Anvil team took back its mark on {0}: {1}" = { text = "Zespół Anvila cofnął swoje oznaczenie {0}: {1}", status = "draft" }
 "The Anvil team pulled this version on {0}. We don't recommend approving it." = { text = "Zespół Anvila wycofał tę wersję {0}. Nie zalecamy jej zatwierdzania.", status = "draft" }
 "The Anvil team pulled this version on {0}. We don't recommend installing it." = { text = "Zespół Anvila wycofał tę wersję {0}. Nie zalecamy jej instalowania.", status = "draft" }
+"The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts." = { text = "Zespół Anvil wycofał Anvil {0}, więc nadal uruchamia się Anvil {1}.", status = "draft" }
 "The Anvil team withdrew this version (breaks the game). A newer list probably has a fixed one." = { text = "Zespół Anvil wycofał tę wersję (psuje grę). Nowsza lista prawdopodobnie ma poprawioną.", status = "draft" }
 "The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one." = { text = "Zespół Anvil wycofał tę wersję (wywołuje awarię gry). Nowsza lista prawdopodobnie ma poprawioną.", status = "draft" }
 "The Anvil team withdrew this version (security problem). A newer list probably has a fixed one." = { text = "Zespół Anvil wycofał tę wersję (problem z bezpieczeństwem). Nowsza lista prawdopodobnie ma poprawioną.", status = "draft" }

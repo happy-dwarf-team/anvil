@@ -67,22 +67,25 @@ CheckResult check_pin(const Options& options, std::optional<Pin>& kept) {
     out.current = installed_of(options);
     UpdateState state = read_update_state(anvil_dir);
     state.last_check = utc_now();
+    // Also without a pin: a withdrawal may leave nothing to pin.
+    out.sequence = pin.sequence;
+    out.withdrawn = pin.withdrawn;
     if (pin.pin) {
         out.latest = pin.pin->version;
         out.notes = pin.pin->notes;
         out.package_size = pin.pin->package.size;
         out.pin_signed = pin.verified;
-        out.sequence = pin.sequence;
         out.min_loader_abi = pin.pin->min_loader_abi;
-        out.withdrawn = pin.withdrawn;
         if (!state.declined.empty() && versions::compare_versions(out.latest, state.declined) > 0) {
             state.declined.clear();
         }
         out.newer = pin_is_newer(*pin.pin, out.current, options.by_player ? std::string() : state.declined);
         // A version the loader rolled back from is not offered or staged again until a newer one is pinned
-        // (ADR 0026 point 7, spec §8), unless the player asks for it.
+        // (ADR 0026 point 7, spec §8), unless the player asks for it. One it left because the team withdrew it
+        // holds nothing else back.
         const auto current = versions::read_current(versions::current_file(anvil_dir));
         if (out.newer && !options.by_player && current && !current->rolled_back_from.empty() &&
+            !is_withdrawn(out.withdrawn, current->rolled_back_from) &&
             versions::compare_versions(out.latest, current->rolled_back_from) <= 0) {
             out.newer = false;
             out.log += std::string(out.log.empty() ? "" : "; ") + "Anvil rolled back from " +
@@ -192,6 +195,7 @@ InstallState read_state(const fs::path& game_dir) {
         out.current = current->current;
         out.previous = current->previous;
         out.rolled_back_from = current->rolled_back_from;
+        out.rolled_back_withdrawn = versions::read_withdrawn(anvil_dir).has(out.rolled_back_from);
         out.pending = current->pending;
         out.pending_starts = current->pending_starts;
     }
@@ -216,6 +220,7 @@ std::string retry_rolled_back(const fs::path& game_dir, std::string_view version
     if (!versions::valid_version_name(version)) return "'" + std::string(version) + "' is not a version";
     const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
     if (!lock.held()) return detail::kFolderBusy;
+    if (versions::read_withdrawn(anvil_dir).has(version)) return "the Anvil team withdrew " + std::string(version);
     const fs::path folder = versions::version_dir(anvil_dir, version);
     if (const std::string why = versions::check_at_start(folder, version); !why.empty()) {
         return "the folder of " + std::string(version) + " cannot start: " + why;
@@ -279,6 +284,14 @@ std::string unswitch(const fs::path& game_dir) {
     return switch_back(game_dir);
 }
 
+std::string note_withdrawn(const fs::path& game_dir, int64_t sequence, const std::vector<std::string>& withdrawn) {
+    const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
+    if (!lock.held()) return detail::kFolderBusy;
+    std::string error;
+    versions::record_withdrawn(game_dir / L"anvil", {sequence, withdrawn}, error);
+    return error;
+}
+
 std::string drop_withdrawn(const fs::path& game_dir, const std::vector<std::string>& withdrawn, std::string& dropped) {
     dropped.clear();
     const fs::path anvil_dir = game_dir / L"anvil";
@@ -286,7 +299,7 @@ std::string drop_withdrawn(const fs::path& game_dir, const std::vector<std::stri
     const UpdateState state = read_update_state(anvil_dir);
     if (state.staged.empty() || !is_withdrawn(withdrawn, state.staged)) return {};
     const std::optional<versions::CurrentFile> now = versions::read_current(versions::current_file(anvil_dir));
-    // Started already (or not switched to): it keeps running; a newer fixed pin is the way out (point 17).
+    // Started already (or not switched to): the loader's to leave at the next start (point 17).
     if (!now || now->current != state.staged || !now->pending || now->pending_starts > 0) return {};
     const detail::FolderLock lock(game_dir, detail::kFolderLockWaitMs);
     if (!lock.held()) return detail::kFolderBusy;
@@ -306,6 +319,7 @@ std::string go_back(const fs::path& game_dir) {
     const std::optional<versions::CurrentFile> now = versions::read_current(file);
     if (!now) return "current.toml cannot be read";
     if (now->previous.empty() || now->previous == now->current) return "current.toml names no previous version to go back to";
+    if (versions::read_withdrawn(anvil_dir).has(now->previous)) return "the Anvil team withdrew " + now->previous;
     const fs::path folder = versions::version_dir(anvil_dir, now->previous);
     if (const std::string why = versions::check_at_start(folder, now->previous); !why.empty()) {
         return "the folder of " + now->previous + " cannot start: " + why;

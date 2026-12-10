@@ -91,6 +91,7 @@ struct InstallState {
     std::string current;
     std::string previous;
     std::string rolled_back_from;
+    bool rolled_back_withdrawn = false;  // the team withdrew rolled_back_from (anvil-withdrawn.txt)
     bool pending = false;
     int pending_starts = 0;
     // update-state.toml (spec §8).
@@ -102,7 +103,7 @@ InstallState read_state(const std::filesystem::path& game_dir);
 // "Try <new> again" after a rollback: `version`'s folder passes the start's
 // check, current.toml names it again (pending, pending_starts 0, the version
 // it replaces as previous, rolled_back_from cleared), and update-state.toml's
-// `declined` is cleared. "" on success, else why not.
+// `declined` is cleared. Not a version the team withdrew. "" on success, else why not.
 std::string retry_rolled_back(const std::filesystem::path& game_dir, std::string_view version);
 
 // "Keep <old>" in `auto` before the switched version has started: when
@@ -115,10 +116,15 @@ std::string retry_rolled_back(const std::filesystem::path& game_dir, std::string
 // missing or fails the start's check).
 std::string unswitch(const std::filesystem::path& game_dir);
 
+// ADR 0026 point 17: keeps the `withdrawn` list of a verified pin with `sequence` in anvil-withdrawn.txt, where the
+// loader reads it at the next start (versions::record_withdrawn). "" on success, else why not.
+std::string note_withdrawn(const std::filesystem::path& game_dir, int64_t sequence,
+                           const std::vector<std::string>& withdrawn);
+
 // ADR 0026 point 17: when update-state.toml's `staged` is in `withdrawn` and has not started (current.toml names
 // it, pending, pending_starts 0), current goes back to its `previous` as unswitch() does, and the version is
 // recorded in `declined`. `dropped` is the version dropped, "" when nothing was. "" on success or when there
-// is nothing to drop, else why not. A version that started already keeps running: a newer pin is the way out.
+// is nothing to drop, else why not. A version that started already is the loader's, at the next start.
 std::string drop_withdrawn(const std::filesystem::path& game_dir, const std::vector<std::string>& withdrawn,
                            std::string& dropped);
 
@@ -129,8 +135,8 @@ std::string drop_withdrawn(const std::filesystem::path& game_dir, const std::vec
 // `rolled_back_from` is cleared. update-state.toml records the version left in
 // `declined` (it is not offered again until a newer one is pinned) and clears
 // `staged` and a loader waiting for it. "" on success, else why not (no
-// previous version, its folder is missing or fails the check, the folder is
-// busy).
+// previous version, the team withdrew it, its folder is missing or fails the
+// check, the folder is busy).
 std::string go_back(const std::filesystem::path& game_dir);
 
 }  // namespace anvil::update

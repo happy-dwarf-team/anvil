@@ -358,6 +358,9 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
         out.current_version = current->current;
         out.previous_version = current->previous;
         out.rolled_back_from = current->rolled_back_from;
+        const versions::Withdrawn withdrawn = versions::read_withdrawn(game_dir / "anvil");
+        out.previous_withdrawn = withdrawn.has(out.previous_version);
+        out.rolled_back_withdrawn = withdrawn.has(out.rolled_back_from);
         // anvil#865: the loader cannot count a pending version's starts where current.toml cannot be replaced.
         out.rollback_off = current->pending && !versions::current_replaceable(game_dir / "anvil");
         if (out.dll == Installation::Dll::Anvil) out.dll_version = current->current;
@@ -479,7 +482,10 @@ Plan plan_install(const Package& package, const Installation& installation, cons
         return std::find(list.begin(), list.end(), path) != list.end();
     };
     const bool held = installation.rolled_back_from == package.version && installation.current_version != package.version;
-    if (held) {
+    if (held && installation.rolled_back_withdrawn) {
+        plan.notes.push_back(i18n::trf("The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts.",
+                                       {package.version, installation.current_version}));
+    } else if (held) {
         plan.notes.push_back(i18n::trf("Anvil {0} failed to start in this game folder and Anvil went back to {1}, "
                                        "which stays the one that starts. Its files are repaired, but it is not "
                                        "switched to.",

@@ -64,6 +64,30 @@ std::string format_current(const CurrentFile& file);
 // Creates anvil/versions when missing. False with `error` on failure.
 bool write_current(const std::filesystem::path& file, const CurrentFile& value, std::string& error);
 
+// ---- anvil-withdrawn.txt (spec §8) ------------------------------------------
+
+// The Anvil versions the team withdrew, as the last verified pin said (ADR 0026
+// point 17): the updater and the Manager write it, the loader reads it at the
+// next start.
+struct Withdrawn {
+    int64_t sequence = 0;               // the signed envelope's
+    std::vector<std::string> versions;
+
+    bool has(std::string_view version) const;
+};
+
+// <anvil>/data/anvil/anvil-withdrawn.txt.
+std::filesystem::path withdrawn_file(const std::filesystem::path& anvil_dir);
+// nullopt for anything that is not exactly the format.
+std::optional<Withdrawn> parse_withdrawn_file(std::string_view text);
+std::string format_withdrawn_file(const Withdrawn& withdrawn);
+// No version when the file is missing or does not parse.
+Withdrawn read_withdrawn(const std::filesystem::path& anvil_dir);
+// Replaces the file, except by a list of a lower sequence than the file's, and
+// writes nothing for a file that says the same or an empty list without a file.
+// False with `error` on a failed write.
+bool record_withdrawn(const std::filesystem::path& anvil_dir, const Withdrawn& withdrawn, std::string& error);
+
 // ---- manifest.txt (spec §2) ------------------------------------------------
 
 struct ManifestFile {
@@ -107,18 +131,21 @@ struct Choice {
     bool write = false;              // current.toml changes: write `updated`
     CurrentFile updated;
     bool pending = false;            // this start is a pending version's
-    bool rolled_back = false;        // this start rolled back from `rolled_back_from`
+    bool rolled_back = false;        // this start went back from `rolled_back_from`
     std::string rolled_back_from;
     std::vector<std::string> log;    // what the loader decided, for anvil.log
 };
 
 // What the loader starts: `current` (counting a pending start), `previous`
-// after two failed starts of a pending `current`, or with no usable
-// current.toml the highest usable folder. `usable(version)` is the start's
+// after two failed starts of a pending `current` or when the team withdrew
+// `current`, or with no usable current.toml the highest usable folder.
+// `previous` starts only when it passes the start's check; a withdrawn
+// `current` without such a `previous`, or whose `previous` is withdrawn too,
+// stays. `usable(version)` is the start's
 // check of that folder ("" when it passes); `folders` lists the names of
 // anvil/versions' sub-folders. Pure, so the tests drive it.
 Choice choose_version(const std::optional<CurrentFile>& current, const std::vector<std::string>& folders,
-                      const std::function<std::string(const std::string&)>& usable);
+                      const std::function<std::string(const std::string&)>& usable, const Withdrawn& withdrawn = {});
 
 // The names of anvil/versions' sub-folders that are valid version names (no
 // staging folders).

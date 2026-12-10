@@ -173,6 +173,77 @@ TEST_CASE("versions: two failed starts of a new version go back to the previous 
     CHECK_FALSE(c.rolled_back);
 }
 
+TEST_CASE("versions: a withdrawn current version gives way to its previous one", "[versions]") {
+    const std::vector<std::string> folders{"1.28.0", "1.29.0"};
+    const CurrentFile current{"1.29.0", "1.28.0", false, 0, ""};
+    const Withdrawn withdrawn{7, {"1.29.0"}};
+    Choice c = choose_version(current, folders, always, withdrawn);
+    CHECK(c.version == "1.28.0");
+    CHECK(c.rolled_back);
+    CHECK(c.rolled_back_from == "1.29.0");
+    REQUIRE(c.write);
+    CHECK(c.updated.current == "1.28.0");
+    CHECK(c.updated.previous.empty());
+    CHECK_FALSE(c.updated.pending);
+    CHECK(c.updated.rolled_back_from == "1.29.0");
+    CHECK(c.log == std::vector<std::string>{"Anvil 1.29.0 was withdrawn by the Anvil team; back on 1.28.0"});
+    // The next start stays there.
+    CHECK_FALSE(choose_version(c.updated, folders, always, withdrawn).write);
+
+    // Another version on the list, or a pending one that is not: as without a list.
+    CHECK(choose_version(current, folders, always, {7, {"1.28.0"}}).version == "1.29.0");
+
+    // No previous, or one that is missing, fails the check or is withdrawn too: current stays.
+    c = choose_version(CurrentFile{"1.29.0", "", false, 0, ""}, folders, always, withdrawn);
+    CHECK((c.version == "1.29.0" && !c.rolled_back && !c.write && c.log.size() == 1));
+    c = choose_version(current, {"1.29.0"}, always, withdrawn);
+    CHECK((c.version == "1.29.0" && !c.rolled_back && !c.write));
+    CHECK(c.log == std::vector<std::string>{"the Anvil team withdrew Anvil 1.29.0, but it stays: Anvil 1.28.0 cannot "
+                                            "start: its folder is missing"});
+    const auto broken_128 = [](const std::string& v) { return v == "1.28.0" ? std::string("broken") : std::string(); };
+    c = choose_version(current, folders, broken_128, withdrawn);
+    CHECK((c.version == "1.29.0" && !c.rolled_back && !c.write));
+    c = choose_version(current, folders, always, {7, {"1.28.0", "1.29.0"}});
+    CHECK((c.version == "1.29.0" && !c.rolled_back && !c.write));
+    // A pending one that stays still counts its starts.
+    c = choose_version(CurrentFile{"1.29.0", "", true, 0, ""}, folders, always, withdrawn);
+    CHECK((c.version == "1.29.0" && c.pending && c.updated.pending_starts == 1));
+}
+
+TEST_CASE("versions: anvil-withdrawn.txt keeps the newest list", "[versions]") {
+    const auto parsed = parse_withdrawn_file("anvil-withdrawn 1\r\nsequence 7\r\nversion 1.29.0\r\nversion 1.29.1\r\n");
+    REQUIRE(parsed);
+    CHECK(parsed->sequence == 7);
+    CHECK(parsed->versions == std::vector<std::string>{"1.29.0", "1.29.1"});
+    CHECK(parse_withdrawn_file("anvil-withdrawn 1\nsequence 7\n"));
+    CHECK_FALSE(parse_withdrawn_file(""));
+    CHECK_FALSE(parse_withdrawn_file("anvil-withdrawn 2\nsequence 7\n"));
+    CHECK_FALSE(parse_withdrawn_file("anvil-withdrawn 1\nversion 1.29.0\n"));
+    CHECK_FALSE(parse_withdrawn_file("anvil-withdrawn 1\nsequence -7\n"));
+    CHECK_FALSE(parse_withdrawn_file("anvil-withdrawn 1\nsequence 7\nversion ../x\n"));
+
+    Temp t;
+    const fs::path anvil = t.dir / "anvil";
+    std::string error;
+    CHECK(record_withdrawn(anvil, {7, {}}, error));
+    CHECK_FALSE(fs::exists(withdrawn_file(anvil)));  // nothing withdrawn, nothing to keep
+    REQUIRE(record_withdrawn(anvil, {7, {"1.29.0"}}, error));
+    CHECK(read_withdrawn(anvil).has("1.29.0"));
+    CHECK_FALSE(read_withdrawn(anvil).has("1.28.0"));
+    // A list of an older sequence changes nothing.
+    CHECK(record_withdrawn(anvil, {6, {"1.28.0"}}, error));
+    CHECK(record_withdrawn(anvil, {6, {}}, error));
+    CHECK(read_withdrawn(anvil).versions == std::vector<std::string>{"1.29.0"});
+    // The same list of a newer one keeps its sequence; a newer one can be empty.
+    CHECK(record_withdrawn(anvil, {8, {"1.29.0"}}, error));
+    CHECK(read_withdrawn(anvil).sequence == 8);
+    CHECK(record_withdrawn(anvil, {9, {}}, error));
+    CHECK(read_withdrawn(anvil).sequence == 9);
+    CHECK(read_withdrawn(anvil).versions.empty());
+    write(withdrawn_file(anvil), "damaged");
+    CHECK(read_withdrawn(anvil).versions.empty());
+}
+
 TEST_CASE("versions: a broken current folder falls back", "[versions]") {
     const std::vector<std::string> folders{"1.27.0", "1.28.0", "1.29.0"};
     const auto broken_129 = [](const std::string& v) { return v == "1.29.0" ? std::string("broken") : std::string(); };

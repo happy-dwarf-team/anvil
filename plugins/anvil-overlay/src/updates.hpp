@@ -56,7 +56,8 @@ std::optional<float> update_progress(const AnvilUpdateStatus& status);
 // version that stopped twice (current.toml's rolled_back_from when the notice
 // first showed), with "Try <new> again"; `confirming` asks first whether to try
 // it at the next start; once tried again (`staged` is `from`; current.toml no
-// longer names the rollback then) it says so. nullopt when `from` is "".
+// longer names the rollback then) it says so. A version the team withdrew (status.rolled_back_withdrawn) has no
+// "Try again". nullopt when `from` is "".
 std::optional<Notice> rollback_notice(const AnvilUpdateStatus& status, std::string_view from, bool confirming);
 
 // A pending version in a folder only an administrator can write (anvil#865,

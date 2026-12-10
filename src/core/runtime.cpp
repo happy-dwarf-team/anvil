@@ -475,8 +475,8 @@ void log_version_folder() {
         log_warning("the version folder is named " + v.version + " but holds Anvil " + kAnvilVersion);
     }
     if (v.rolled_back) {
-        log_warning("Anvil " + v.rolled_back_from + " did not start here; back on " + v.version +
-                    " (the loader's lines above say why)");
+        log_warning("the loader went back from Anvil " + v.rolled_back_from + " to " + v.version +
+                    " (its lines above say why)");
     }
 }
 

@@ -214,9 +214,15 @@ How to read the evidence:
     not started yet (current.toml names it, pending, no start counted) is dropped: current goes back to its
     `previous`, as before the switch, and the version is recorded as declined. The Manager drops it when it reads the
     pin at its start, before the game can start it; the game's updater drops it at a later check in the same start
-    (the check that staged it ran once already). A listed version that has started keeps running: the way out is a
-    newer fixed pin. Option B, the loader leaving a withdrawn `current` for its `previous`, waits for after 1.29: it
-    changes the loader, and the list's main job, stopping a bad pin before `auto` spreads it, does not need it.
+    (the check that staged it ran once already).
+
+    Option B, for 1.29.0 too (decided 2026-12-10, #879): a listed version that has started gives way to its
+    `previous` at the next start. The updater and the Manager keep the verified list in
+    `anvil/data/anvil/anvil-withdrawn.txt` with its sequence, and the loader, which has no network, reads it there.
+    It goes back as after two failed starts, when `previous` passes the start's check and is not listed itself;
+    otherwise `current` keeps running, and the way out is a newer fixed pin. In a folder only an administrator can
+    write, it chooses `previous` for that start only. The notice and the Manager's card say that the team withdrew
+    the version, and nothing offers to try it again or to go back to it.
 18. **Benchmarks and the lab.** A start with `ANVIL_BENCHMARK` set never checks or stages. The lab's measurement
     copies set `updates = off`, and its series scripts refuse a game folder with `auto`, so a series never changes
     Anvil under its runs.

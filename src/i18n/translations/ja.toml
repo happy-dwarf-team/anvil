@@ -583,6 +583,7 @@ status = "draft"
 "The Anvil team took back its mark on {0}: {1}" = "Anvil チームは {0} に指定を取り消しました：{1}"
 "The Anvil team pulled this version on {0}. We don't recommend approving it." = "Anvil チームは {0} にこのバージョンを取り下げました。承認はおすすめしません。"
 "The Anvil team pulled this version on {0}. We don't recommend installing it." = "Anvil チームは {0} にこのバージョンを取り下げました。インストールはおすすめしません。"
+"The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts." = { text = "Anvil チームは Anvil {0} を取り下げました。起動するのは Anvil {1} のままです。", status = "draft" }
 "The Anvil team withdrew this version (breaks the game). A newer list probably has a fixed one." = "Anvil チームはこのバージョンを取り下げました（ゲームを壊す）。新しいリストには修正版があるはずです。"
 "The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one." = "Anvil チームはこのバージョンを取り下げました（ゲームがクラッシュする）。新しいリストには修正版があるはずです。"
 "The Anvil team withdrew this version (security problem). A newer list probably has a fixed one." = "Anvil チームはこのバージョンを取り下げました（セキュリティ上の問題）。新しいリストには修正版があるはずです。"

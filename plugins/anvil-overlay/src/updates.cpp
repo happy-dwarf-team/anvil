@@ -308,6 +308,14 @@ std::optional<Notice> rollback_notice(const AnvilUpdateStatus& s, std::string_vi
         n.lines.push_back(trf("If it stops twice again, Anvil goes back to {0}.", {s.previous[0] != '\0' ? s.previous : s.running}));
         return n;
     }
+    if (s.rolled_back_withdrawn != 0 && from == s.rolled_back_from) {
+        // The team withdrew it (ADR 0026 point 17): not to be tried again.
+        n.kind = NoticeKind::Warning;
+        n.title = trf("Anvil went back to {0}", {s.installed});
+        n.lines.push_back(trf("The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts.", {from, s.installed}));
+        n.weak_lines.push_back(trf("{0} isn't offered again until a newer version is out.", {from}));
+        return n;
+    }
     if (confirming) {
         n.kind = NoticeKind::Info;
         n.title = trf("Try {0} at the next start?", {from});
