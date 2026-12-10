@@ -345,6 +345,7 @@ private:
     static const char* failure_text(Failure failure, bool restoring);
     bool relink(Site& site, Plan& plan);
     bool plan_code_site(Plan& plan, Site& site, bool installed);
+    bool overwritten(const Plan& plan, const Site& site) const;
     Site* apply(Plan& plan, Failure& failure, bool stop_threads = true);
     void undo(Plan& plan);
     void relink_all(const std::vector<Site*>& sites);

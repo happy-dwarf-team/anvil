@@ -13,6 +13,7 @@
 #include "plugins_model.hpp"
 #include "release.hpp"
 #include "updates.hpp"
+#include "ui/fonts.hpp"
 #include "ui/forge_widgets.hpp"
 #include "ui/frame_recovery.hpp"
 #include "ui/imgui_colors.hpp"
@@ -1338,48 +1339,19 @@ void build_fonts(double font_scale, anvil::i18n::Language language) {
     anvil::ui::g_title_font = nullptr;
     const auto started = std::chrono::steady_clock::now();
     wchar_t windows[MAX_PATH] = {};
-    const bool have_windows = GetWindowsDirectoryW(windows, MAX_PATH) != 0;
+    GetWindowsDirectoryW(windows, MAX_PATH);
+    const std::filesystem::path folder = std::filesystem::path(windows) / L"Fonts";
     // Chinese, Japanese and Korean: the language's font, merged into each Latin
     // one (i18n/cjk_font.hpp). ImGui rasterizes a glyph when a text first needs it.
     const anvil::i18n::FontData cjk = anvil::i18n::cjk_font(language);
-    // A Latin font of Windows at `size`, the CJK one merged into it; null when the file is missing.
-    const auto add = [&](const wchar_t* name, float size) -> ImFont* {
-        if (!have_windows) return nullptr;
-        char path[MAX_PATH * 3] = {};
-        const std::wstring file = std::wstring(windows) + L"\\Fonts\\" + name;
-        if (WideCharToMultiByte(CP_UTF8, 0, file.c_str(), -1, path, sizeof(path), nullptr, nullptr) <= 0 ||
-            GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
-            return nullptr;
-        }
-        ImFontConfig config;
-        config.OversampleH = 2;
-        ImFont* font = io.Fonts->AddFontFromFileTTF(path, size, &config);
-        if (font == nullptr || cjk.size == 0) return font;
-        ImFontConfig merge;
-        merge.MergeMode = true;
-        merge.DstFont = font;
-        merge.FontDataOwnedByAtlas = false;  // the binary's resource
-        merge.OversampleH = 1;               // ImGui's advice for CJK: a quarter of the atlas
-        merge.PixelSnapH = true;
-        // Source Han Sans fills more of its height with its ascent and
-        // descent than Segoe UI, so the same size draws smaller ideographs.
-        merge.GlyphOffset.y = static_cast<float>(1.0 * font_scale);
-        io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(cjk.data), static_cast<int>(cjk.size), size * 1.12f, &merge);
-        return font;
-    };
+    const float scale = static_cast<float>(font_scale);
     // The type scale (docs/ui-forge-2.md §4): body 19 px, as in the Manager.
-    const float size = static_cast<float>(anvil::ui::kBodyPx * font_scale);
+    float size = static_cast<float>(anvil::ui::kBodyPx * font_scale);
+    anvil::ui::add_text_font(*io.Fonts, folder, size, scale, cjk);
     anvil::ui::g_body_size = size;
-    if (add(L"segoeui.ttf", size) == nullptr) {
-        ImFontConfig config;
-        config.SizePixels = static_cast<float>(13.0 * font_scale);
-        io.Fonts->AddFontDefault(&config);
-        anvil::ui::g_body_size = config.SizePixels;
-    } else {
-        // Titles, headings and names: Segoe UI Semibold at the body's size, drawn at
-        // each size of the scale (forge_widgets.hpp), as in the Manager.
-        anvil::ui::g_title_font = add(L"seguisb.ttf", size);
-    }
+    // Titles, headings and names: Segoe UI Semibold at the body's size, drawn at
+    // each size of the scale (forge_widgets.hpp), as in the Manager.
+    anvil::ui::g_title_font = anvil::ui::add_font(*io.Fonts, folder / L"seguisb.ttf", size, scale, cjk);
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     char line[160];
     std::snprintf(line, sizeof(line), "fonts for %s at scale %.2f loaded in %.1f ms", anvil::i18n::language_code(language),

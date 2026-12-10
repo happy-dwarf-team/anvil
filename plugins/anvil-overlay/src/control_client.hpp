@@ -191,6 +191,9 @@ public:
     const char* plugin_text(const std::string& plugin, const char* english) const;
     // The same for the plugin in a mod by its mod_plugin index.
     const char* mod_plugin_text(uint32_t index, const char* english) const;
+    // Has the core read the plugins' texts in `language` now, on this thread,
+    // rather than when a frame first asks for one.
+    void read_texts(anvil::i18n::Language language) const;
     // Some text from anvil.control (a translation, a mod's or plugin's name, a
     // warning, a crash summary, a log line) holds Chinese, Japanese or Korean,
     // which Anvil's own font subsets do not cover: the overlay merges the

@@ -1555,6 +1555,24 @@ TEST_CASE("input: raw input that lifts a button or a key reaches the game", "[ov
     CHECK((!raw_key_releases(RI_KEY_MAKE) && !raw_key_releases(RI_KEY_E0) && !raw_key_releases(RI_KEY_E1)));
 }
 
+TEST_CASE("input: a raw packet that lifts a button reaches the game without its movement and wheel (#822)", "[overlay_tests]") {
+    RAWMOUSE mouse{};
+    const auto keep = [&] { keep_raw_releases(mouse.usFlags, mouse.usButtonFlags, mouse.usButtonData, mouse.lLastX, mouse.lLastY); };
+    mouse.usButtonFlags = RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_WHEEL;
+    mouse.usButtonData = WHEEL_DELTA;
+    mouse.lLastX = 12;
+    mouse.lLastY = -7;
+    keep();
+    CHECK((mouse.usButtonFlags == RI_MOUSE_LEFT_BUTTON_UP && mouse.usButtonData == 0));
+    CHECK((mouse.lLastX == 0 && mouse.lLastY == 0));
+    // An absolute position (a tablet, a remote desktop) is where the pointer is.
+    mouse.usFlags = MOUSE_MOVE_ABSOLUTE;
+    mouse.lLastX = 30000;
+    mouse.lLastY = 20000;
+    keep();
+    CHECK((mouse.usButtonFlags == RI_MOUSE_LEFT_BUTTON_UP && mouse.lLastX == 30000 && mouse.lLastY == 20000));
+}
+
 TEST_CASE("control client: the core's service through the overlay's client", "[overlay_tests]") {
     const fs::path dir = fs::temp_directory_path() / ("anvil-overlay-client-" + std::to_string(GetCurrentProcessId()));
     std::error_code ignored;

@@ -270,6 +270,71 @@ struct Parked {
     }
 };
 
+// A hook on this module's import of VirtualProtect that takes a lock, as
+// security software's hook may. A thread holds that lock nearly all the time;
+// a call that cannot get it within two seconds counts as stuck and goes on.
+struct ProtectHook {
+    using Fn = decltype(&VirtualProtect);
+    static inline std::atomic<bool> held{false};
+    static inline std::atomic<int> calls{0}, stuck{0};
+    static inline Fn next = nullptr;
+    void** cell = nullptr;
+    std::atomic<bool> stop{false};
+    std::thread holder;
+
+    static BOOL WINAPI hooked(LPVOID address, SIZE_T size, DWORD protect, PDWORD old) {
+        ++calls;
+        const ULONGLONG deadline = GetTickCount64() + 2000;
+        while (held.exchange(true)) {
+            if (GetTickCount64() > deadline) {
+                ++stuck;
+                return next(address, size, protect, old);
+            }
+            _mm_pause();
+        }
+        const BOOL done = next(address, size, protect, old);
+        held.store(false);
+        return done;
+    }
+    ProtectHook() {
+        auto* const base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+        const IMAGE_DATA_DIRECTORY& imports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT];
+        const void* const wanted = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "VirtualProtect"));
+        auto** const table = reinterpret_cast<void**>(base + imports.VirtualAddress);
+        for (size_t i = 0; i < imports.Size / sizeof(void*); ++i) {
+            if (table[i] == wanted) cell = &table[i];
+        }
+        if (cell == nullptr) return;
+        calls = stuck = 0;
+        next = reinterpret_cast<Fn>(*cell);
+        holder = std::thread([this] {
+            while (!stop.load(std::memory_order_relaxed)) {
+                if (held.exchange(true)) continue;
+                for (int i = 0; i < 4000; ++i) _mm_pause();
+                held.store(false);
+                for (int i = 0; i < 50; ++i) _mm_pause();
+            }
+        });
+        put(reinterpret_cast<void*>(&hooked));
+    }
+    bool placed() const { return cell != nullptr; }
+    void put(void* value) {
+        DWORD old = 0;
+        next(cell, sizeof(value), PAGE_READWRITE, &old);
+        InterlockedExchangePointer(cell, value);
+        next(cell, sizeof(value), old, &old);
+    }
+    void take_out() {
+        if (cell == nullptr || !holder.joinable()) return;
+        put(reinterpret_cast<void*>(next));
+        stop.store(true);
+        holder.join();
+    }
+    ~ProtectHook() { take_out(); }
+};
+
 // The callee of a call site: records where it returns to and the frames a walk
 // by unwind data finds from it, and can throw through its caller.
 struct CallSeen {
@@ -1853,6 +1918,52 @@ TEST_CASE("suspend: a hook stays out when its bytes changed while it was out", "
     CHECK((reg.rollback(b) == 1 && reg.rollback(a) == 2 && traced(f, 1) == 2 && traced(g, 1) == 2));
 }
 
+TEST_CASE("suspend: a jump other code wrote over stays, and leads past the links (#822)", "[change_tests]") {
+    Scratch s(0x1000);
+    s.put(0x40, kAddOne);
+    const auto f = reinterpret_cast<Fn>(s.base + 0x40);
+    ChangeRegistry reg(s.at(0), 0x1000);
+    std::vector<std::string> notices;
+    reg.set_notice_sink([&](OwnerId, const std::string& m) { notices.push_back(m); });
+    const OwnerId a = reg.add_owner("a");
+    ChangeId h = 0;
+    CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a), &h) ==
+          ChangeStatus::Ok);
+    CHECK((traced(f, 1) == 102 && g_trace == "a"));
+    // Another hooker over Anvil's jump (E9 rel32): its code at 0x200 is the
+    // copy of that jump it took, as a trampoline of its own has it.
+    uint8_t ours[5];
+    std::memcpy(ours, s.base + 0x40, sizeof(ours));
+    CHECK(ours[0] == 0xE9);
+    int32_t rel = 0;
+    std::memcpy(&rel, ours + 1, sizeof(rel));
+    rel -= 0x200 - 0x40;
+    std::vector<uint8_t> copy = {0xE9, 0, 0, 0, 0};
+    std::memcpy(copy.data() + 1, &rel, sizeof(rel));
+    s.put(0x200, copy);
+    const std::vector<uint8_t> theirs = {0xE9, 0xBB, 0x01, 0x00, 0x00};  // jmp 0x200
+    s.put(0x40, theirs);
+    const auto holds = [&](const void* bytes) { return std::memcmp(s.base + 0x40, bytes, 5) == 0; };
+    CHECK((traced(f, 1) == 102 && g_trace == "a"));
+    // Out of the game without touching the other hook; on again the same way.
+    CHECK(reg.suspend(a) == ChangeStatus::Ok);
+    CHECK((holds(theirs.data()) && traced(f, 1) == 2 && g_trace.empty()));
+    CHECK((notices.size() == 1 && notices[0].find("other code wrote over the hook's jump") != std::string::npos));
+    CHECK(reg.resume(a) == ChangeStatus::Ok);
+    CHECK((holds(theirs.data()) && traced(f, 1) == 102 && g_trace == "a"));
+    CHECK((reg.remove(a, h) == ChangeStatus::Ok && reg.count(a) == 0));
+    CHECK((holds(theirs.data()) && traced(f, 1) == 2 && g_trace.empty() && notices.size() == 1));
+    // The other hook leaves and puts back what it found: Anvil's jump, which
+    // the next request takes out.
+    s.put(0x40, std::vector<uint8_t>(ours, ours + sizeof(ours)));
+    CHECK((traced(f, 1) == 2 && g_trace.empty()));
+    CHECK(reg.hook_function(a, in_image(s.at(0x40)), reinterpret_cast<void*>(&detour_a), slot(g_next_a), &h) ==
+          ChangeStatus::Ok);
+    CHECK((holds(ours) && traced(f, 1) == 102));
+    CHECK((reg.rollback(a) == 1 && holds(kAddOne.data()) && traced(f, 1) == 2));
+    g_next_a = nullptr;
+}
+
 TEST_CASE("pointer swap: a previous cell the plugin freed is left alone by later requests", "[change_tests]") {
     Scratch s(0x2000);
     uint64_t* const slot_ptr = reinterpret_cast<uint64_t*>(s.base + 0x1000);
@@ -2228,6 +2339,33 @@ TEST_CASE("transaction: a request's window takes no lock of the heap", "[change_
     stop.store(true);
     locker.join();
     CHECK(reg.rollback(a) == 3);
+    g_next_f = nullptr;
+}
+
+TEST_CASE("transaction: no page changes its protection while the threads stand still (#822)", "[change_tests]") {
+    // Security software hooks VirtualProtect, and its hook may take a lock a
+    // stopped thread holds. Here the test's own import stands for that hook: a
+    // thread holds the lock nearly all the time, so a call made inside the
+    // window would nearly always find it stopped with it.
+    Scratch s(0x1000);
+    s.put(0x40, kNopsAddOne);
+    DWORD old = 0;
+    CHECK(VirtualProtect(s.base, 0x1000, PAGE_EXECUTE_READ, &old) != 0);
+    ChangeRegistry reg(s.at(0), 0x1000);
+    const OwnerId a = reg.add_owner("a");
+    CHECK(reg.hook_function(a, in_image(s.at(0x40), kNopsAddOne), reinterpret_cast<void*>(&detour_f), slot(g_next_f)) ==
+          ChangeStatus::Ok);
+    CHECK(protection(s.base) == PAGE_EXECUTE_READ);
+    ProtectHook hook;
+    CHECK(hook.placed());
+    for (int i = 0; i < 100; ++i) {
+        CHECK((reg.suspend(a) == ChangeStatus::Ok && reg.resume(a) == ChangeStatus::Ok));
+    }
+    hook.take_out();
+    CHECK((ProtectHook::calls.load() > 0 && ProtectHook::stuck.load() == 0));
+    CHECK(protection(s.base) == PAGE_EXECUTE_READ);
+    CHECK(reg.rollback(a) == 1);
+    CHECK((protection(s.base) == PAGE_EXECUTE_READ && std::memcmp(s.base + 0x40, kNopsAddOne.data(), 5) == 0));
     g_next_f = nullptr;
 }
 

@@ -34,6 +34,7 @@
 #include "net/https.hpp"
 #include "platform.hpp"
 #include "ui.hpp"
+#include "ui/fonts.hpp"
 #include "ui/imgui_colors.hpp"
 #include "window_chrome.hpp"
 
@@ -174,43 +175,28 @@ void load_fonts(float scale) {
     default: break;
     }
     const MappedFont mapped = cjk.size > 0 && system != nullptr ? map_system_font(fonts / system) : MappedFont{};
-    // A Latin font of Windows at `size`, the CJK ones merged into it; null when the file is missing.
-    const auto add = [&](const wchar_t* file, float size) -> ImFont* {
-        const fs::path path = fonts / file;
-        std::error_code ec;
-        if (!fs::is_regular_file(path, ec)) return nullptr;
-        ImFontConfig config;
-        config.OversampleH = 2;
-        const auto name = path.u8string();  // ImGui opens it as UTF-8
-        ImFont* font = io.Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(name.c_str()), size, &config);
-        if (font == nullptr || cjk.size == 0) return font;
-        ImFontConfig merge;
-        merge.MergeMode = true;
-        merge.FontDataOwnedByAtlas = false;  // the exe's resource
-        merge.OversampleH = 1;
-        merge.PixelSnapH = true;
-        // Source Han Sans fills more of its height with its ascent and
-        // descent than Segoe UI, so the same size draws smaller ideographs.
-        merge.GlyphOffset.y = 1.0f * scale;
-        io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(cjk.data), static_cast<int>(cjk.size), size * 1.12f, &merge);
-        if (mapped.view != nullptr) {
-            ImFontConfig windows_font = merge;
-            windows_font.GlyphOffset.y = 0.0f;
-            io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(mapped.view), mapped.size, size, &windows_font);
-        }
+    // The language's font of Windows, into a Latin font that has Anvil's own.
+    const auto merge_windows = [&](ImFont* font, float size) {
+        if (font == nullptr || mapped.view == nullptr) return;
+        ImFontConfig windows_font;
+        windows_font.MergeMode = true;
+        windows_font.DstFont = font;
+        windows_font.FontDataOwnedByAtlas = false;  // the mapped view
+        windows_font.OversampleH = 1;
+        windows_font.PixelSnapH = true;
+        io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(mapped.view), mapped.size, size, &windows_font);
+    };
+    const auto add = [&](const wchar_t* file, float size) {
+        ImFont* font = anvil::ui::add_font(*io.Fonts, fonts / file, size, scale, cjk);
+        merge_windows(font, size);
         return font;
     };
     // The type scale (docs/ui-forge-2.md §4): body 19 px. Since ImGui 1.92 a font
     // draws at any size, so the semibold one is loaded once at the body's size and
     // drawn at the title's, the heading's and the names' sizes (forge_widgets.hpp).
-    const float body = anvil::ui::kBodyPx * scale;
+    float body = anvil::ui::kBodyPx * scale;
+    merge_windows(anvil::ui::add_text_font(*io.Fonts, fonts, body, scale, cjk), body);
     anvil::ui::g_body_size = body;
-    if (add(L"segoeui.ttf", body) == nullptr) {
-        ImFontConfig fallback;
-        fallback.SizePixels = 13.0f * scale;
-        io.Fonts->AddFontDefault(&fallback);
-        anvil::ui::g_body_size = 13.0f * scale;
-    }
     // Titles, headings and names: Segoe UI Semibold, or the text's font.
     anvil::ui::g_title_font = add(L"seguisb.ttf", body);
     // Logs and crash reports: Consolas at 16 px, or the text's font.

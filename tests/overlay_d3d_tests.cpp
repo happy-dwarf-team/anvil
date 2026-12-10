@@ -1,6 +1,6 @@
 // anvil-overlay end to end on a real Direct3D 9 device: the plugin loads
 // through the host table with this executable as the "game" image (it imports
-// Direct3DCreate9(Ex), GetAsyncKeyState and GetKeyState like eu4.exe), the
+// Direct3DCreate9(Ex), GetAsyncKeyState, GetKeyState and GetRawInputData like eu4.exe), the
 // core's anvil.control reports a skipped plugin, and the test renders frames
 // on a window of its own. It checks the hooks, that a notice and the panel are
 // drawn on the back buffer, the panel key through the window procedure, a
@@ -231,6 +231,8 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
     fs::create_directories(root / "anvil");
     // The polling imports the overlay replaces, so this image has them.
     std::printf("keys %d %d\n", GetAsyncKeyState(VK_F24), GetKeyState(VK_F24));
+    UINT raw_size = 0;
+    std::printf("raw input %u\n", GetRawInputData(nullptr, RID_INPUT, nullptr, &raw_size, sizeof(RAWINPUTHEADER)));
 
     // As in the game, everything outlives the plugin.
     HMODULE self = GetModuleHandleW(nullptr);
@@ -267,7 +269,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
     co_yield "overlay: loads early and hooks Direct3DCreate9(Ex)";
     anvil_test::guarded([&] {
         start.set().load(anvil::Phase::Early);
-        CHECK((start.loaded("anvil-overlay") && changes.count(overlay.owner) == 4));
+        CHECK((start.loaded("anvil-overlay") && changes.count(overlay.owner) == 5));
         CHECK(contains(log, "Direct3DCreate9(Ex) hooked; panel key Ctrl+Shift+F12"));
         control.loading_done();
         bus.publish(ANVIL_GAME_EVENT_READY, nullptr);
@@ -314,7 +316,7 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
     anvil_test::guarded([&] {
         CHECK(contains(log, "Direct3D 9 device found"));
         // + CreateDevice and CreateDeviceEx (Direct3DCreate9Ex came first), EndScene, Reset.
-        CHECK(changes.count(overlay.owner) == 8);
+        CHECK(changes.count(overlay.owner) == 9);
         size_t drawn = 0;
         for (int i = 0; i < 3; ++i) drawn = frame(device, top_right);
         CHECK((contains(log, "ImGui 1.93.1 started") && contains(log, "1 notice(s) at the start")));

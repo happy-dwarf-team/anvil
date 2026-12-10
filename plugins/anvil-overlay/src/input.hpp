@@ -84,5 +84,8 @@ private:
 // `key_flags` RAWKEYBOARD::Flags.
 bool raw_mouse_releases(std::uint16_t button_flags);
 bool raw_key_releases(std::uint16_t key_flags);
+// Leaves the fields of a RAWMOUSE only the buttons it lifts. An absolute
+// position stays: zeros would be a place on the screen, not "no movement".
+void keep_raw_releases(std::uint16_t flags, std::uint16_t& button_flags, std::uint16_t& button_data, long& x, long& y);
 
 }  // namespace overlay
