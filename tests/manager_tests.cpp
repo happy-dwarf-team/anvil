@@ -363,6 +363,22 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(steam_starts_instead({}, temp.dir / "Copy").empty());  // no Steam: nothing to say
         make_game(temp.dir / "Copy");
         if (!games.empty()) CHECK(same_file(steam_starts_instead(games, temp.dir / "Copy"), games[0]));
+        // Play's steam:// link (#494): Windows' way on Windows whatever the environment says, Linux's under Proton.
+        for (const wchar_t* variable : {L"", L"winebrowser", L"xdg-open", L"shell", L"unknown"}) {
+            for (const bool proton : {false, true}) {
+                CHECK(steam_command(steam_route(false, proton, variable), L"C:\\windows\\system32").empty());
+            }
+        }
+        CHECK(steam_route(true, true, L"") == SteamRoute::Winebrowser);
+        CHECK(steam_route(true, true, L"unknown") == SteamRoute::Winebrowser);
+        CHECK(steam_route(true, true, L"shell") == SteamRoute::Shell);
+        CHECK(steam_route(true, false, L"") == SteamRoute::Shell);  // a Wine prefix with Windows' Steam in it
+        CHECK(steam_route(true, false, L"WineBrowser") == SteamRoute::Winebrowser);
+        CHECK(steam_route(true, false, L"XDG-Open") == SteamRoute::XdgOpen);
+        CHECK(steam_command(SteamRoute::Winebrowser, L"C:\\windows\\system32") ==
+              L"\"C:\\windows\\system32\\winebrowser.exe\" \"steam://rungameid/236850\"");
+        CHECK(steam_command(SteamRoute::XdgOpen, L"C:\\windows\\system32") ==
+              L"\"C:\\windows\\system32\\start.exe\" /unix /usr/bin/xdg-open \"steam://rungameid/236850\"");
         // An installdir that would leave steamapps/common is not followed.
         write(library / "steamapps" / "appmanifest_236850.acf", "\"AppState\" { \"installdir\" \"..\\\\..\" }");
         CHECK(find_steam_games(steam).size() == 1);

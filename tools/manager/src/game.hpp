@@ -14,6 +14,25 @@ namespace anvil::manager {
 inline constexpr const char* kSteamAppId = "236850";  // Europa Universalis IV
 inline constexpr const wchar_t* kSteamLaunchUrl = L"steam://rungameid/236850";
 
+// How "Play EU4" opens kSteamLaunchUrl. Under Proton ShellExecute of it
+// flashes a console and starts nothing (#494); the likely cause, not
+// confirmed on Linux yet, is that the prefix's steam:// handler is Proton's
+// steam.exe stand-in, not the Linux Steam.
+enum class SteamRoute {
+    Shell,        // ShellExecute: Windows, and a Wine prefix with a Steam of its own
+    Winebrowser,  // winebrowser.exe: Wine's way to the Linux side (xdg-open), as Proton opens a game's https links
+    XdgOpen,      // start.exe /unix /usr/bin/xdg-open: the Linux program, by its path
+};
+
+// Always Shell on Windows (`wine` false). Under Wine, `variable`
+// (ANVIL_MANAGER_WINE_STEAM: "winebrowser", "xdg-open" or "shell", any case)
+// names the route; empty or unknown: Winebrowser under Proton, else Shell.
+SteamRoute steam_route(bool wine, bool proton, std::wstring_view variable);
+
+// The command line that opens kSteamLaunchUrl on `route`, with the program
+// from `system_dir` (empty for Shell).
+std::wstring steam_command(SteamRoute route, const std::filesystem::path& system_dir);
+
 // Valve's KeyValues text (libraryfolders.vdf, appmanifest_*.acf): a key with
 // a quoted string value or a { } block of further keys. Keys keep their
 // order; lookups ignore case, as Steam does.
