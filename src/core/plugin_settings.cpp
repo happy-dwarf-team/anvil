@@ -354,7 +354,7 @@ PluginSettings::Change PluginSettings::edit(const PlayerEdit& edit, const EditOp
         std::optional<SettingValue> session;
         if (!state_.usable) {
             // Nothing of the player's own applies, so what is underneath is the next start's value.
-            change.error = "the plugin's settings.toml in anvil/data was not read, so the change is not saved";
+            change.error = unread_refusal(state_, "the plugin's settings.toml in anvil/data", "the change is not saved");
             if (named != nullptr && !named->profile_selector) session = sets ? edit.value : next_.values[named->id];
         } else {
             PlayerState state = state_;

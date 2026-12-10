@@ -312,6 +312,7 @@ PlayerState read_player_state(const SettingsFile& schema, const Manifest& manife
     const size_t modules = manifest.modules.size();
     s.has_selector = selector != nullptr;
     s.usable = file.usable();
+    s.newer = file.read == PlayerFile::Read::Newer;
     s.on_disk = file.read != PlayerFile::Read::Missing;
     s.warnings = file.warnings;
     s.own = empty_layer(schema, manifest);
@@ -624,10 +625,15 @@ void choose_profile(const SettingsFile& schema, const Manifest& manifest, Player
 
 }  // namespace
 
+std::string unread_refusal(const PlayerState& state, std::string_view file, std::string_view consequence) {
+    return std::string(file) + (state.newer ? " is from a newer Anvil, so " : " was not read, so ") + std::string(consequence) +
+           (state.newer ? ": update Anvil" : "");
+}
+
 bool apply_player_edit(const SettingsFile& schema, const Manifest& manifest, PlayerState& state, const PlayerEdit& edit,
                        std::string& error) {
     if (!state.usable) {
-        error = "the plugin's settings.toml in anvil/data was not read, so its choices cannot be changed";
+        error = unread_refusal(state, "the plugin's settings.toml in anvil/data", "its choices cannot be changed");
         return false;
     }
     const Setting* selector = schema.selector();
