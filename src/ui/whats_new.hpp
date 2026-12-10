@@ -101,4 +101,10 @@ SeenVersions seen_now(const std::optional<SeenVersions>& before, std::string_vie
 // before this one: more than one start in it.
 bool journal_has_earlier_start(std::string_view journal_text);
 
+// Whether Anvil ran in this folder before this start: the journal, or
+// anvil/data/anvil/last-start.txt of the start before (`last_start_left`).
+// An Anvil before 1.29 left only that file; this start writes it again once
+// its plugins have loaded, so it counts only as it was when they did.
+bool has_earlier_start(std::string_view journal_text, bool last_start_left);
+
 }  // namespace anvil::ui

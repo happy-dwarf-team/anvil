@@ -135,7 +135,7 @@ struct Ui {
     // id: the lines a font lacks fall back to English at the first frame drawn,
     // when ImGui and its fonts exist (check_notes_fonts).
     std::optional<anvil::ui::SeenVersions> whats_new_seen;
-    bool whats_new_earlier_start = false;
+    bool whats_new_earlier_start = false;  // read at load (whats_new_at_load)
     std::map<std::string, std::string, std::less<>> notes_texts;
     bool notes_fonts_checked = false;
 
@@ -825,11 +825,8 @@ void build_whats_new() {
     const std::string seen_text = read_small_file(seen_file());
     const std::optional<anvil::ui::SeenVersions> seen =
         seen_text.empty() ? std::nullopt : anvil::ui::parse_seen(seen_text);
-    const bool earlier_start =
-        !seen && anvil::ui::journal_has_earlier_start(read_small_file(anvil_dir / "data" / "anvil" / "start-journal.txt"));
     u.whats_new_seen = seen;
-    u.whats_new_earlier_start = earlier_start;
-    u.whats_new = anvil::ui::whats_new(seen, earlier_start, running, u.anvil_notes, u.installed);
+    u.whats_new = anvil::ui::whats_new(seen, u.whats_new_earlier_start, running, u.anvil_notes, u.installed);
     const anvil::ui::SeenVersions now = anvil::ui::seen_now(seen, running, u.installed);
     if (u.whats_new.empty()) {
         if (!seen || !(*seen == now)) write_seen(now);
@@ -855,10 +852,13 @@ void whats_new_at_load() {
     Shared& s = shared();
     if (s.data_dir.empty() || benchmark_start()) return;
     std::error_code ec;
+    const std::filesystem::path records = s.data_dir.parent_path() / "anvil";
+    const bool earlier_start =
+        anvil::ui::has_earlier_start(read_small_file(records / "start-journal.txt"),
+                                     std::filesystem::exists(records / "last-start.txt", ec));
+    ui().whats_new_earlier_start = earlier_start;
     const std::filesystem::path file = seen_file();
-    if (file.empty() || std::filesystem::exists(file, ec) || ec) return;
-    const std::filesystem::path anvil_dir = s.data_dir.parent_path().parent_path();
-    if (anvil::ui::journal_has_earlier_start(read_small_file(anvil_dir / "data" / "anvil" / "start-journal.txt"))) return;
+    if (earlier_start || file.empty() || std::filesystem::exists(file, ec) || ec) return;
     const std::string running = running_version();
     if (!running.empty()) write_seen(anvil::ui::seen_now(std::nullopt, running, {}));
 }
