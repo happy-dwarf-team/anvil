@@ -40,6 +40,7 @@
 #include "symbols.gen.hpp"
 
 #include "anvil_control.h"
+#include "anvil_lobby.h"
 #include "camera.hpp"
 #include "capabilities.hpp"
 #include "commands.hpp"
@@ -68,6 +69,7 @@ using anvil_game::DateEvents;
 using anvil_game::DateTracker;
 using anvil_game::SessionChanges;
 using anvil_game::SessionTracker;
+using anvil_game::LobbyTracker;
 using anvil_game::OosTracker;
 using anvil_game::PendingKey;
 using anvil_game::PendingTracker;
@@ -90,7 +92,10 @@ struct Layout {
     std::uint32_t speed = 0;               // session+: the game-speed object
     std::uint32_t ironman = 0;             // root+: byte, ironman
     std::uintptr_t session_vtable = 0;     // the game session's class
-    sym::Types::is_multiplayer::Pointer is_multiplayer = nullptr;
+    // The session class's own mode: the vtable slot the console's check calls
+    // first. That check goes on to ask whether another player is there, which
+    // a host whose players have not come, or left, answers with no.
+    sym::Types::is_multiplayer::Pointer multiplayer_mode = nullptr;
     std::uintptr_t frontend_vtable = 0;  // the front end's class (the root's session outside a game)
     std::uint32_t frontend_state = 0;    // frontend+: uint32 state, 0 = the main menu
     bool oos = false;                    // false when these symbols are absent on this build
@@ -121,6 +126,13 @@ struct Layout {
     const std::uintptr_t* settings = nullptr;  // the game's settings object, a global pointer
     std::uint32_t scroll_speed = 0;       // settings+: float, the player's scroll speed
     anvil_game::CameraSpeed camera_speed;
+    // The multiplayer lobby (anvil#466): the application's session, the one the
+    // buttons post to; off when its symbols are absent or the check in a
+    // session found another path.
+    bool lobby = false;
+    std::uint32_t idler_app = 0;     // idler+: the application (Steam +0x330, GOG +0x328)
+    std::uint32_t app_session = 0;   // app+: its game session (+0x370)
+    std::uint32_t session_dummy = 0; // that session+: byte, single player's dummy (+0x55)
 };
 
 Layout g_layout;
@@ -157,6 +169,8 @@ WarTracker g_wars;         // main thread only
 anvil_game::OwnerTracker g_owners;  // main thread only
 PendingTracker g_pending;  // main thread only
 OosTracker g_oos;          // main thread only
+LobbyTracker g_lobby;      // main thread only
+bool g_lobby_checked = false;  // the idler's application compared once, in the first running session
 // The flags as the service reports them to any thread.
 std::atomic<std::uint32_t> g_oos_flags{0};
 anvil_game::RestartRequests g_restart;
@@ -207,7 +221,7 @@ void read_session_unguarded(SessionView& view) {
     view.session = session;
     view.date = date;
     view.ironman = *reinterpret_cast<const std::uint8_t*>(root + g_layout.ironman) != 0;
-    view.multiplayer = g_layout.is_multiplayer(reinterpret_cast<void*>(session));
+    view.multiplayer = g_layout.multiplayer_mode(reinterpret_cast<void*>(session));
     if (g_layout.oos) {
         const std::uintptr_t handler = *reinterpret_cast<const std::uintptr_t*>(session + g_layout.oos_handler);
         if (handler != 0 && *reinterpret_cast<const std::uint8_t*>(handler + g_layout.oos_flag) != 0) {
@@ -268,6 +282,36 @@ bool read_in_game_menu() {
 std::int64_t read_front_end() {
     __try {
         return read_front_end_unguarded();
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                  : EXCEPTION_CONTINUE_SEARCH) {
+        return -1;
+    }
+}
+
+// The application's session (anvil#466), the one the front end and a running
+// game both use: none or single player's dummy, or a real one (a multiplayer
+// lobby, a client joining, a host alone).
+anvil_game::AppSession read_app_session(const std::uint8_t* app) {
+    if (!g_layout.lobby) return anvil_game::AppSession::unread;
+    __try {
+        const std::uintptr_t session = *reinterpret_cast<const volatile std::uintptr_t*>(app + g_layout.app_session);
+        if (session == 0) return anvil_game::AppSession::none_or_dummy;
+        return *reinterpret_cast<const volatile std::uint8_t*>(session + g_layout.session_dummy) != 0
+                   ? anvil_game::AppSession::none_or_dummy
+                   : anvil_game::AppSession::real;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                  : EXCEPTION_CONTINUE_SEARCH) {
+        return anvil_game::AppSession::unread;
+    }
+}
+
+// Whether the running session's idler names this application, as the lobby
+// read assumes (1 yes, 0 another object, -1 null or unreadable).
+int idler_names_app(std::uintptr_t idler, const std::uint8_t* app) {
+    __try {
+        const std::uintptr_t named = *reinterpret_cast<const volatile std::uintptr_t*>(idler + g_layout.idler_app);
+        if (named == 0) return -1;
+        return named == reinterpret_cast<std::uintptr_t>(app) ? 1 : 0;
     } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
                                                                   : EXCEPTION_CONTINUE_SEARCH) {
         return -1;
@@ -515,6 +559,30 @@ void after_frame_body(std::uint8_t* app, std::uint64_t number) {
     if (in_game_menu != g_in_game_menu.load(std::memory_order_relaxed)) {
         g_in_game_menu.store(in_game_menu, std::memory_order_release);
         publish(ANVIL_GAME_EVENT_IN_GAME_MENU, nullptr);
+    }
+    // The lobby (anvil#466): decided only on frames that show the front end.
+    if (g_layout.lobby && !g_lobby_checked && view.running && view.session != 0) {
+        const int names = idler_names_app(view.session, app);
+        if (names >= 0) g_lobby_checked = true;
+        if (names == 1) host.info("the session's idler names the frame's application: the lobby read holds");
+        if (names == 0) {
+            g_layout.lobby = false;
+            host.warn("the session's idler names another application than the frame's: no {} from now on",
+                      ANVIL_LOBBY_EVENT);
+            // A lobby entered on that read is left, so the policy does not keep it.
+            const LobbyTracker::Change left = g_lobby.update(true, anvil_game::AppSession::none_or_dummy);
+            if (left.changed) publish(ANVIL_LOBBY_EVENT, &left.event);
+        }
+    }
+    const LobbyTracker::Change lobby =
+        g_lobby.update(front_end >= 0, front_end >= 0 ? read_app_session(app) : anvil_game::AppSession::unread);
+    if (lobby.changed) {
+        if (lobby.event.change == ANVIL_LOBBY_ENTERED) {
+            host.info("multiplayer lobby entered (the application's session is not single player's)");
+        } else {
+            host.info("multiplayer lobby left");
+        }
+        publish(ANVIL_LOBBY_EVENT, &lobby.event);
     }
     std::size_t failed = 0;
     g_work.run(&failed);
@@ -3208,7 +3276,8 @@ struct AnvilGame : anvil::Plugin {
         // command calls; the class's vtable starts that far before it.
         g_layout.session_vtable =
             reinterpret_cast<std::uintptr_t>(host.address(sym::session_speed_slot)) - sym::session_of_root.speed_slot;
-        g_layout.is_multiplayer = host.function(sym::is_multiplayer);
+        g_layout.multiplayer_mode = *reinterpret_cast<const sym::Types::is_multiplayer::Pointer*>(
+            g_layout.session_vtable + static_cast<std::uintptr_t>(sym::is_multiplayer.slot));
         g_layout.frontend_vtable = reinterpret_cast<std::uintptr_t>(host.address(sym::frontend_vtable));
         // The front end is 0x10 bytes shorter before its state in the GOG build.
         g_layout.frontend_state = static_cast<std::uint32_t>(host.value(sym::frontend_state, "state"));
@@ -3264,6 +3333,17 @@ struct AnvilGame : anvil::Plugin {
             g_layout.in_game_menu_shown = static_cast<std::uint32_t>(host.value(sym::speed_button, "menu_shown"));
         } else {
             host.info("the in-game menu's symbol is absent on this build: in_game_menu() answers 0");
+        }
+        // And for the lobby: the path of the commands' buttons and the post
+        // function's dummy check. Without them no lobby event comes, and the
+        // policy suspends from the session's start only.
+        if (host.present(sym::drill_button) && host.present(sym::command_post)) {
+            g_layout.idler_app = static_cast<std::uint32_t>(host.value(sym::drill_button, "game"));
+            g_layout.app_session = static_cast<std::uint32_t>(host.value(sym::drill_button, "session"));
+            g_layout.session_dummy = static_cast<std::uint32_t>(host.value(sym::command_post, "dummy"));
+            g_layout.lobby = true;
+        } else {
+            host.info("the lobby's symbols are absent on this build: no {}", ANVIL_LOBBY_EVENT);
         }
 
         host.register_service(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION, kService);

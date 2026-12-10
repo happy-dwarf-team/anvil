@@ -193,11 +193,14 @@ anvil_test::Sequence core_sequence(int argc, char** argv) {
                             "0 allowed by the player"));
         CHECK((service->date(&d) == 1 && d.year == 1719 && d.day == 17 && d.session == 2));
 
-        // Multiplayer as well (the game's own check through vtable slot 0x318).
+        // Multiplayer as well, by the session's own mode (vtable slot 0x318): a host whose player
+        // left, or has not come yet, is in a multiplayer game too.
         g_multiplayer = true;
+        g_other_player = false;
         heard.events.clear();
         frame(game.app, 1);
         CHECK((heard.events[1] == "session started 3 im=1 mp=1" && changes.suspended(gp)));
+        g_other_player = true;
 
         // Back to the menu: the session ends and gp comes back.
         game.set_session(menu_session);
@@ -485,6 +488,91 @@ anvil_test::Sequence core_sequence(int argc, char** argv) {
         frame(game.app, 1);
         CHECK((heard.events.size() == 3 && heard.events[0].starts_with("session started") && heard.events[1] == "main menu 0"));
         CHECK(service->main_menu() == 0);
+    });
+
+    co_yield "anvil-game: a multiplayer lobby from the application's session; the policy suspends in it (anvil#466)";
+    anvil_test::guarded([&] {
+        static std::vector<std::string> lobby;
+        bus.subscribe(
+            "listener", ANVIL_LOBBY_EVENT,
+            [](const char*, const void* payload, void*) {
+                const auto* l = static_cast<const AnvilLobby*>(payload);
+                lobby.push_back(l->size == sizeof(AnvilLobby) && l->change == ANVIL_LOBBY_ENTERED ? "entered"
+                                : l->size == sizeof(AnvilLobby) && l->change == ANVIL_LOBBY_LEFT  ? "left"
+                                                                                                           : "bad");
+            },
+            nullptr);
+        // The session the commands post to, and single player's dummy flag (Steam's offsets).
+        alignas(16) static uint8_t app_session[0x880] = {};
+        const auto set_app_session = [&](const void* p) { FakeWorld::set(game.app, 0x370, reinterpret_cast<uintptr_t>(p)); };
+        app_session[0x55] = 1;
+        set_app_session(app_session);
+
+        // In a session, once: the idler's application (+0x330) is the frame's.
+        FakeWorld::set(game.session, 0x330, reinterpret_cast<uintptr_t>(game.app));
+        game.set_session(game.session);
+        frame(game.app, 1);
+        CHECK(contains(log, "anvil-game: the session's idler names the frame's application: the lobby read holds"));
+        FakeWorld::set(game.session, 0x330, uintptr_t{0});
+        // The front end with single player's dummy, then with no session: no lobby.
+        game.set_session(game.frontend);
+        frame(game.app, 1);
+        set_app_session(nullptr);
+        frame(game.app, 1);
+        CHECK((lobby.empty() && !policy.lobby() && !changes.suspended(gp)));
+
+        // Hosting or joining: a real session on the front end. gp goes before any session.
+        app_session[0x55] = 0;
+        set_app_session(app_session);
+        heard.events.clear();
+        frame(game.app, 1);
+        CHECK((lobby == std::vector<std::string>{"entered"}) && heard.events.size() == 1);  // no session event
+        CHECK(contains(log, "anvil-game: multiplayer lobby entered (the application's session is not single player's)"));
+        CHECK((policy.lobby() && !policy.session() && changes.suspended(gp) && image.base[0x205000] != 0x90));
+        CHECK(contains(log, "anvil: multiplayer lobby entered: 1 gameplay plugin(s) or module(s) suspended, "
+                            "0 allowed by the player"));
+        CHECK((service->session(nullptr) == 0 && service->main_menu() == 1));  // the session's meaning is kept
+        frame(game.app, 1);
+        CHECK((lobby.size() == 1));
+        // A root between sessions (the game loading) and an unreadable application session change nothing.
+        game.set_session(nullptr);
+        frame(game.app, 1);
+        game.set_session(game.frontend);
+        set_app_session(reinterpret_cast<const void*>(uintptr_t{0x10}));
+        frame(game.app, 1);
+        set_app_session(app_session);
+        CHECK((lobby.size() == 1 && changes.suspended(gp)));
+
+        // Start: a multiplayer session; gp stays out, and the dummy flag is not read in it.
+        g_multiplayer = true;
+        game.set_session(game.session);
+        heard.events.clear();
+        frame(game.app, 1);
+        CHECK((heard.events[0].starts_with("session started") && heard.events[0].ends_with("mp=1")));
+        CHECK((changes.suspended(gp) && lobby.size() == 1));
+        app_session[0x55] = 1;
+        frame(game.app, 1);
+        CHECK((lobby.size() == 1));
+        app_session[0x55] = 0;
+        // Its end, back in the lobby: still out.
+        game.set_session(game.frontend);
+        frame(game.app, 1);
+        CHECK((!policy.session() && policy.lobby() && changes.suspended(gp) && lobby.size() == 1));
+        CHECK(contains(log, "anvil: game session ended, the multiplayer lobby is still entered: 1 gameplay plugin(s) or "
+                            "module(s) suspended, 0 allowed by the player"));
+        // The lobby left: gp back.
+        app_session[0x55] = 1;
+        frame(game.app, 1);
+        CHECK((lobby == std::vector<std::string>{"entered", "left"}));
+        CHECK((!policy.lobby() && !changes.suspended(gp) && image.base[0x205000] == 0x90));
+        CHECK(contains(log, "anvil-game: multiplayer lobby left"));
+
+        // As the test before left it: a single-player game.
+        g_multiplayer = false;
+        set_app_session(nullptr);
+        game.set_session(game.session);
+        frame(game.app, 1);
+        CHECK((service->session(nullptr) == 1 && !changes.suspended(gp)));
     });
 
     co_yield "anvil-game: the in-game menu from its window, only in a session and not over a loading screen";
@@ -1110,6 +1198,7 @@ ANVIL_SEQUENCE(core_steps, core_sequence(anvil_test::argc(), anvil_test::argv())
     "anvil-game: a save loaded from the game menu ends the session and starts the next",
     "anvil-game.save and .load: the game's own save and load, told after the outer frame",
     "anvil-game: the main menu from the front end's state, not over a loading screen",
+    "anvil-game: a multiplayer lobby from the application's session; the policy suspends in it (anvil#466)",
     "anvil-game: the in-game menu from its window, only in a session and not over a loading screen",
     "anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)",
     "anvil-game: out of sync from the handler and the game-speed object",
@@ -1129,6 +1218,7 @@ TEST_CASE("anvil-game: a fault while reading the session changes nothing", "[anv
 TEST_CASE("anvil-game: a save loaded from the game menu ends the session and starts the next", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: a save loaded from the game menu ends the session and starts the next"); }
 TEST_CASE("anvil-game.save and .load: the game's own save and load, told after the outer frame", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game.save and .load: the game's own save and load, told after the outer frame"); }
 TEST_CASE("anvil-game: the main menu from the front end's state, not over a loading screen", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: the main menu from the front end's state, not over a loading screen"); }
+TEST_CASE("anvil-game: a multiplayer lobby from the application's session; the policy suspends in it (anvil#466)", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: a multiplayer lobby from the application's session; the policy suspends in it (anvil#466)"); }
 TEST_CASE("anvil-game: the in-game menu from its window, only in a session and not over a loading screen", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: the in-game menu from its window, only in a session and not over a loading screen"); }
 TEST_CASE("anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: restart() writes the game's own flags after the next frame (ADR 0012)"); }
 TEST_CASE("anvil-game: out of sync from the handler and the game-speed object", "[anvil_game_plugin_tests]") { core_steps.step("anvil-game: out of sync from the handler and the game-speed object"); }

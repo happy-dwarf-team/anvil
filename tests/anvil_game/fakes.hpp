@@ -276,10 +276,12 @@ inline bool fake_load_game(void*, void*) {
     if (g_fake_load_body) g_fake_load_body();
     return g_fake_load_answer;
 }
-// is_multiplayer (0x6EAA10): the answer of the session's vtable slot 0x318.
+// is_multiplayer (0x6EAA10): the answer of the session's vtable slot 0x318, and
+// whether another player is in the game: a host alone answers false.
+inline bool g_other_player = true;
 inline bool fake_is_multiplayer(void* session) {
     const auto* vtable = at_offset<const uintptr_t*>(session, 0);
-    return reinterpret_cast<bool (*)(void*)>(vtable[0x318 / 8])(session);
+    return reinterpret_cast<bool (*)(void*)>(vtable[0x318 / 8])(session) && g_other_player;
 }
 // is_paused (0x7E01B0), on the speed object: paused by its flag at +0x48, or,
 // outside multiplayer (is_multiplayer on the session at +0x50, called through

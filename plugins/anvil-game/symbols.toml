@@ -217,7 +217,8 @@ sha256 = "C7B6653233A823706A6988DF52E533F15E6A3ADA1A393EF54655DDB8E303A911"
 size = 22
 memory = "code"
 signature = "bool (void* session)"
-note = "multiplayer check through session vtable slot 0x318, as the console registration calls it"
+values.slot = { at = 18, size = 4, is = 0x318 }
+note = "the console registration's multiplayer check: it first asks the session through vtable slot 0x318, its own mode, which is what anvil-game reads, then whether another player is in the game, which it does not ask"
 build."eu4-1.37.5-steam-win64" = { rva = 0x6EAA10 }
 build."eu4-1.37.5.2-gog-win64" = { rva = 0x6EA3D0 }
 build."eu4-1.37.5.0-gog-win64" = { rva = 0x6EA3D0 }
