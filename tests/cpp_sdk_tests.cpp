@@ -3,6 +3,7 @@
 // request at a time holds an object. Also anvil::Table, and whom
 // anvil::Host{} acts for inside a module's callbacks.
 #include <anvil/anvil.hpp>
+#include <anvil/anvil_game.h>
 
 #include "test_support.hpp"
 
@@ -587,6 +588,54 @@ anvil_test::Sequence main_sequence() {
         CHECK((!anvil::Table<CapableService>(&hole).supports(1) && !anvil::Table<CapableService>().supports(1)));
     });
 
+    co_yield "Table: supports answers for an anvil-game older than its `supports` (#821)";
+    anvil_test::guarded([&] {
+        // Any function: it is never called.
+        const auto some = [](auto& field) {
+            field = reinterpret_cast<std::remove_reference_t<decltype(field)>>(&service_first);
+        };
+        AnvilGameService game{};
+        some(game.main_menu);
+        some(game.out_of_sync);
+        some(game.restart);
+        const auto supports = [&](uint32_t size, uint32_t capability) {
+            game.size = size;
+            return anvil::Table<AnvilGameService>(&game).supports(capability);
+        };
+        const uint32_t first = offsetof(AnvilGameService, main_menu);
+        CHECK((supports(first, ANVIL_GAME_CAN_EVENT_READY) && supports(first, ANVIL_GAME_CAN_EVENT_FRAME) &&
+              supports(first, ANVIL_GAME_CAN_EVENT_SESSION) && !supports(first, ANVIL_GAME_CAN_EVENT_MAIN_MENU)));
+        const uint32_t v1_28 = offsetof(AnvilGameService, supports);
+        for (const uint32_t event : {ANVIL_GAME_CAN_EVENT_MAIN_MENU, ANVIL_GAME_CAN_EVENT_OOS, ANVIL_GAME_CAN_EVENT_DAY,
+                                     ANVIL_GAME_CAN_EVENT_MONTH, ANVIL_GAME_CAN_EVENT_YEAR, ANVIL_GAME_CAN_EVENT_PLAYER,
+                                     ANVIL_GAME_CAN_EVENT_WAR, ANVIL_GAME_CAN_EVENT_PENDING}) {
+            CHECK((supports(v1_28, event) && !supports(first, event)));
+        }
+        CHECK((!supports(v1_28, 0) && !supports(v1_28, ANVIL_GAME_CAN_EVENT_PROVINCE_OWNER)));
+        CHECK(!anvil::Table<AnvilGameService>().supports(ANVIL_GAME_CAN_EVENT_READY));  // no table
+        // A table with `supports` answers for itself.
+        game.supports = [](uint32_t capability) { return capability == ANVIL_GAME_CAN_EVENT_SAVE ? 1 : 0; };
+        CHECK((supports(sizeof(game), ANVIL_GAME_CAN_EVENT_SAVE) && !supports(sizeof(game), ANVIL_GAME_CAN_EVENT_READY)));
+
+        AnvilGameWorldService world{};
+        some(world.province_key);
+        world.size = static_cast<uint32_t>(offsetof(AnvilGameWorldService, supports));
+        const anvil::Table<AnvilGameWorldService> w(&world);
+        CHECK((w.supports(ANVIL_GAME_WORLD_CAN_PROVINCE_HRE) && w.supports(ANVIL_GAME_WORLD_CAN_PROVINCE_CITY) &&
+              w.supports(ANVIL_GAME_WORLD_CAN_PROVINCE_COASTAL) && !w.supports(ANVIL_GAME_WORLD_CAN_PROVINCE_STATE)));
+        world.size = static_cast<uint32_t>(offsetof(AnvilGameWorldService, province_key));
+        CHECK(!anvil::Table<AnvilGameWorldService>(&world).supports(ANVIL_GAME_WORLD_CAN_PROVINCE_HRE));
+
+        AnvilGameCommandsService commands{};
+        commands.size = static_cast<uint32_t>(offsetof(AnvilGameCommandsService, supports));
+        const auto posts = [&](uint32_t version, uint32_t capability) {
+            return anvil::Table<AnvilGameCommandsService>(&commands, {}, version).supports(capability);
+        };
+        CHECK((posts(1, ANVIL_GAME_COMMANDS_CAN_SPLIT) && !posts(1, ANVIL_GAME_COMMANDS_CAN_EVENT_OPTION)));
+        CHECK((posts(2, ANVIL_GAME_COMMANDS_CAN_EVENT_OPTION) && !posts(2, ANVIL_GAME_COMMANDS_CAN_SPEED)));
+        CHECK((posts(3, ANVIL_GAME_COMMANDS_CAN_SUPPRESS_AREA) && !posts(3, ANVIL_GAME_COMMANDS_CAN_EXPLORE_SEA) && !posts(3, 0)));
+    });
+
     co_yield "Host{}: inside a callback a module's host registered it acts for the module";
     anvil_test::guarded([&] {
         g_fake = {};
@@ -644,6 +693,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(),
     "subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it",
     "Table: reads and calls only what the provider's table has",
     "Table: supports asks the provider's supports, and says no for a provider without it",
+    "Table: supports answers for an anvil-game older than its `supports` (#821)",
     "Host{}: inside a callback a module's host registered it acts for the module");
 TEST_CASE("hook: a failed request on a reused hook leaves next as the removed change had it", "[cpp_sdk_tests]") { main_steps.step("hook: a failed request on a reused hook leaves next as the removed change had it"); }
 TEST_CASE("hook: a reused hook has its new next as soon as the change is enabled (Anvil after 1.25.0)", "[cpp_sdk_tests]") { main_steps.step("hook: a reused hook has its new next as soon as the change is enabled (Anvil after 1.25.0)"); }
@@ -661,5 +711,6 @@ TEST_CASE("group: a module's group inside the plugin's keeps the plugin's record
 TEST_CASE("subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it", "[cpp_sdk_tests]") { main_steps.step("subscribe: the Subscription ends what it subscribed; an Anvil before 1.29.0 keeps it"); }
 TEST_CASE("Table: reads and calls only what the provider's table has", "[cpp_sdk_tests]") { main_steps.step("Table: reads and calls only what the provider's table has"); }
 TEST_CASE("Table: supports asks the provider's supports, and says no for a provider without it", "[cpp_sdk_tests]") { main_steps.step("Table: supports asks the provider's supports, and says no for a provider without it"); }
+TEST_CASE("Table: supports answers for an anvil-game older than its `supports` (#821)", "[cpp_sdk_tests]") { main_steps.step("Table: supports answers for an anvil-game older than its `supports` (#821)"); }
 TEST_CASE("Host{}: inside a callback a module's host registered it acts for the module", "[cpp_sdk_tests]") { main_steps.step("Host{}: inside a callback a module's host registered it acts for the module"); }
 

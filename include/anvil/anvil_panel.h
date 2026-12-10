@@ -62,11 +62,12 @@ typedef enum AnvilPanelRowKind {
     ANVIL_PANEL_TEXT = 1,     /* `label`, and `value` beside it when not NULL */
     ANVIL_PANEL_BUTTON = 2,   /* a button with `label`; a click gives back `id` */
     ANVIL_PANEL_SEPARATOR = 3, /* a line */
-    /* Since anvil-overlay 1.26.0: a square of `color` before `label`, and
-     * `value` beside it when not NULL. An older overlay refuses the kind with
+    /* Since anvil-overlay 1.26.0 (ANVIL_PANEL_CAN_SWATCH): a square of `color`
+     * before `label`, and `value` beside it when not NULL. An older overlay refuses the kind with
      * ANVIL_ERROR_INVALID_ARGUMENT. Needs row_size >= sizeof(AnvilPanelRow). */
     ANVIL_PANEL_SWATCH = 4,
-    /* Since anvil-overlay 1.29.0; check ANVIL_PANEL_HAS(service, set_refresh).
+    /* Since anvil-overlay 1.29.0 (ANVIL_PANEL_CAN_HEADING, _CHECKBOX and
+     * _COLUMNS); ANVIL_PANEL_HAS(service, set_refresh) says it too.
      * An older overlay refuses these kinds with ANVIL_ERROR_INVALID_ARGUMENT,
      * and so does this one in rows shorter than ANVIL_PANEL_ROW_SIZE_2.
      *
@@ -99,7 +100,8 @@ typedef struct AnvilPanelRow {
     uint32_t color;    /* 0x00RRGGBB */
     uint32_t reserved2;
     /* Since anvil-overlay 1.29.0; an older overlay ignores them. */
-    uint32_t indent;   /* steps of indentation before the row, 0 to ANVIL_PANEL_MAX_INDENT; any kind */
+    uint32_t indent;   /* steps of indentation before the row, 0 to ANVIL_PANEL_MAX_INDENT; any kind
+                        * (ANVIL_PANEL_CAN_INDENT) */
     uint32_t state;    /* nonzero: a HEADING open, a CHECKBOX ticked, a COLUMNS header row */
     const char *const *cells; /* COLUMNS: cell_count texts (UTF-8) after `label` */
     uint32_t cell_count;      /* COLUMNS: 0 to ANVIL_PANEL_MAX_CELLS - 1 */
@@ -173,11 +175,33 @@ typedef struct AnvilPanelService {
      * and drawn: 0 (the default) for none, else 100 to 3600000, else
      * ANVIL_ERROR_INVALID_ARGUMENT. */
     AnvilResult (*set_refresh)(AnvilPanel *panel, uint32_t interval_ms);
+    /* Nonzero when this overlay has `capability` (ANVIL_PANEL_CAN_*); 0 for a
+     * number it does not know. The answer does not change while the process
+     * runs; any thread may ask. */
+    int (*supports)(uint32_t capability);
 } AnvilPanelService;
 
 /* Nonzero when `service` provides `field`. */
 #define ANVIL_PANEL_HAS(service, field) \
     ((service)->size >= offsetof(AnvilPanelService, field) + sizeof((service)->field))
+
+/* The capabilities of anvil-overlay.panel (docs/adr/0024-how-a-service-grows.md):
+ * the values that came after the function they are passed to. Numbers are
+ * appended and never reused; 0 is none. */
+#define ANVIL_PANEL_CAN_SWATCH 1u   /* ANVIL_PANEL_SWATCH (1.26.0) */
+#define ANVIL_PANEL_CAN_HEADING 2u  /* ANVIL_PANEL_HEADING (1.29.0) */
+#define ANVIL_PANEL_CAN_CHECKBOX 3u /* ANVIL_PANEL_CHECKBOX (1.29.0) */
+#define ANVIL_PANEL_CAN_COLUMNS 4u  /* ANVIL_PANEL_COLUMNS (1.29.0) */
+#define ANVIL_PANEL_CAN_INDENT 5u   /* AnvilPanelRow.indent (1.29.0) */
+
+/* Nonzero when `service` has `supports` and it answers yes for `capability`.
+ * An overlay without `supports` (1.28.0 and older) is older than the rule: it
+ * has none of these but SWATCH from 1.26.0 on, which its table does not tell
+ * (an older one refuses the rows with ANVIL_ERROR_INVALID_ARGUMENT). This
+ * macro and the SDKs' wrappers answer 0 for such an overlay. */
+#define ANVIL_PANEL_SUPPORTS(service, capability)                                  \
+    (ANVIL_PANEL_HAS(service, supports) && (service)->supports != NULL &&          \
+     (service)->supports(capability) != 0)
 
 #ifdef __cplusplus
 }

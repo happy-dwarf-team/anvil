@@ -257,6 +257,7 @@ AnvilPanelService panel_service() {
     s.language = panel_language;
     s.on_event = panel_on_event;
     s.set_refresh = panel_set_refresh;
+    s.supports = [](uint32_t) { return 1; };
     return s;
 }
 AnvilGameService game_service() {

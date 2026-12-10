@@ -138,7 +138,7 @@ pub use cpu::Cpu;
 pub use error::{Error, ErrorCode, Result};
 pub use event::{Event, Payload, PLUGINS_LOADED, RESUMED, SUSPENDED};
 pub use fnptr::{FnPtr, FnSymbol};
-pub use host::{GameInfo, Host, Key, LogLevel};
+pub use host::{GameInfo, Host, Key, LogLevel, Subscription};
 pub use id::{
     CodeId, DataSymbol, FunctionId, PatchId, RawFnSymbol, Setting, SettingId, SettingValue, SiteId,
     SiteSymbol, SlotId, SlotSymbol, SymbolId,

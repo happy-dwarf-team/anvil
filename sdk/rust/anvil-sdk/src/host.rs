@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::fmt::{self, Display, Write as _};
 use std::mem::{offset_of, size_of};
 use std::path::PathBuf;
@@ -226,6 +226,56 @@ unsafe extern "C" fn event_adapter<P: Payload, F: Fn(&P) + Send + Sync + 'static
             (adapter.handler)(&payload);
         }
     });
+}
+
+/// An event callback as the host calls it.
+type EventCallback = unsafe extern "C" fn(*const c_char, *const c_void, *mut c_void);
+
+/// A subscription of [`Host::subscription`] or [`Host::subscription_raw`],
+/// which [`end`](Subscription::end) ends. Dropping it does not: the handler
+/// stays for the process, as with [`Host::subscribe`].
+pub struct Subscription {
+    host: Host,
+    event: CString,
+    callback: EventCallback,
+    context: *mut c_void,
+}
+
+// SAFETY: the host and the name are; the context points to an adapter that
+// lives for the process and whose handler is Send and Sync.
+unsafe impl Send for Subscription {}
+// SAFETY: as above; the host's functions may be called from any thread.
+unsafe impl Sync for Subscription {}
+
+impl fmt::Debug for Subscription {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Subscription")
+            .field("event", &self.event)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Subscription {
+    /// Stops the calls of the handler: none starts on this thread once this
+    /// returns, also inside the event's own publish; a publish under way on
+    /// another thread may still call it once. The handler itself is never
+    /// freed. `Unsupported` with an Anvil before 1.29.0, which keeps the
+    /// subscription; `NotFound` when it ended before.
+    pub fn end(&self) -> Result<()> {
+        let call = function!(self.host.table, AnvilHost, unsubscribe)?;
+        // SAFETY: the name, callback and context this was subscribed with.
+        let result = unsafe {
+            call(
+                self.host.plugin,
+                self.event.as_ptr(),
+                Some(self.callback),
+                self.context,
+            )
+        };
+        check(result, || {
+            format!("unsubscribe {}", self.event.to_string_lossy())
+        })
+    }
 }
 
 struct RawEventAdapter<F> {
@@ -1018,12 +1068,21 @@ impl Host {
 
     /// `handler(&payload)` runs for each `event`, synchronously on the
     /// publishing thread; kept for the process.
+    /// [`subscription`](Host::subscription) is the one that can end.
     pub fn subscribe<P, F>(&self, event: Event<P>, handler: F) -> Result<()>
     where
         P: Payload,
         F: Fn(&P) + Send + Sync + 'static,
     {
-        let call = function!(self.table, AnvilHost, subscribe)?;
+        self.subscription(event, handler).map(drop)
+    }
+
+    /// [`subscribe`](Host::subscribe), with the handle that ends it.
+    pub fn subscription<P, F>(&self, event: Event<P>, handler: F) -> Result<Subscription>
+    where
+        P: Payload,
+        F: Fn(&P) + Send + Sync + 'static,
+    {
         let name = event.name();
         let what = format!("{} handler", name.to_string_lossy());
         let adapter: &'static EventAdapter<P, F> = Box::leak(Box::new(EventAdapter {
@@ -1033,26 +1092,31 @@ impl Host {
             panicked: AtomicBool::new(false),
             _payload: std::marker::PhantomData,
         }));
-        // SAFETY: a NUL-terminated name; the adapter is never freed and never unwinds.
-        let result = unsafe {
-            call(
-                self.plugin,
-                name.as_ptr(),
-                Some(event_adapter::<P, F>),
+        // SAFETY: the adapter is never freed and never unwinds.
+        unsafe {
+            self.subscribe_adapter(
+                name.to_owned(),
+                event_adapter::<P, F>,
                 ptr::from_ref(adapter).cast_mut().cast(),
             )
-        };
-        check(result, || format!("subscribe {}", name.to_string_lossy()))
+        }
     }
 
     /// `handler(name, payload)` for any event name, with the publisher's raw
     /// payload pointer (valid during the handler).
+    /// [`subscription_raw`](Host::subscription_raw) is the one that can end.
     pub fn subscribe_raw<F>(&self, event: &str, handler: F) -> Result<()>
     where
         F: Fn(&str, *const c_void) + Send + Sync + 'static,
     {
-        let call = function!(self.table, AnvilHost, subscribe)?;
-        let name = c_string(event);
+        self.subscription_raw(event, handler).map(drop)
+    }
+
+    /// [`subscribe_raw`](Host::subscribe_raw), with the handle that ends it.
+    pub fn subscription_raw<F>(&self, event: &str, handler: F) -> Result<Subscription>
+    where
+        F: Fn(&str, *const c_void) + Send + Sync + 'static,
+    {
         let what = format!("{event} handler");
         let adapter: &'static RawEventAdapter<F> = Box::leak(Box::new(RawEventAdapter {
             handler,
@@ -1060,16 +1124,35 @@ impl Host {
             owner: self.callback_owner(),
             panicked: AtomicBool::new(false),
         }));
-        // SAFETY: as in subscribe.
-        let result = unsafe {
-            call(
-                self.plugin,
-                name.as_ptr(),
-                Some(raw_event_adapter::<F>),
+        // SAFETY: as in subscription.
+        unsafe {
+            self.subscribe_adapter(
+                c_string(event),
+                raw_event_adapter::<F>,
                 ptr::from_ref(adapter).cast_mut().cast(),
             )
-        };
-        check(result, || format!("subscribe {event}"))
+        }
+    }
+
+    /// # Safety
+    /// `context` is what `callback` reads for the rest of the process, from
+    /// any thread, and `callback` never unwinds.
+    unsafe fn subscribe_adapter(
+        &self,
+        event: CString,
+        callback: EventCallback,
+        context: *mut c_void,
+    ) -> Result<Subscription> {
+        let call = function!(self.table, AnvilHost, subscribe)?;
+        // SAFETY: a NUL-terminated name; the caller's promise.
+        let result = unsafe { call(self.plugin, event.as_ptr(), Some(callback), context) };
+        check(result, || format!("subscribe {}", event.to_string_lossy()))?;
+        Ok(Subscription {
+            host: *self,
+            event,
+            callback,
+            context,
+        })
     }
 
     /// Publishes `<plugin-id>.<name>` with no payload (NULL), which every

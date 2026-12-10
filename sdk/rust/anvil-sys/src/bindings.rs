@@ -176,6 +176,11 @@ pub const ANVIL_PANEL_SERVICE: &[u8; 20] = b"anvil-overlay.panel\0";
 pub const ANVIL_PANEL_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_PANEL_MAX_INDENT: u32 = 8;
 pub const ANVIL_PANEL_MAX_CELLS: u32 = 8;
+pub const ANVIL_PANEL_CAN_SWATCH: u32 = 1;
+pub const ANVIL_PANEL_CAN_HEADING: u32 = 2;
+pub const ANVIL_PANEL_CAN_CHECKBOX: u32 = 3;
+pub const ANVIL_PANEL_CAN_COLUMNS: u32 = 4;
+pub const ANVIL_PANEL_CAN_INDENT: u32 = 5;
 pub const ANVIL_INPUT_SERVICE: &[u8; 20] = b"anvil-overlay.input\0";
 pub const ANVIL_INPUT_SERVICE_VERSION: u32 = 1;
 pub const ANVIL_INPUT_SHIFT: u32 = 256;
@@ -2828,10 +2833,13 @@ pub struct AnvilPanelService {
     pub set_refresh: ::core::option::Option<
         unsafe extern "C" fn(panel: *mut AnvilPanel, interval_ms: u32) -> AnvilResult,
     >,
+    pub supports: ::core::option::Option<
+        unsafe extern "C" fn(capability: u32) -> core::ffi::c_int,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of AnvilPanelService"][::core::mem::size_of::<AnvilPanelService>() - 72usize];
+    ["Size of AnvilPanelService"][::core::mem::size_of::<AnvilPanelService>() - 80usize];
     [
         "Alignment of AnvilPanelService",
     ][::core::mem::align_of::<AnvilPanelService>() - 8usize];
@@ -2862,6 +2870,9 @@ const _: () = {
     [
         "Offset of field: AnvilPanelService::set_refresh",
     ][::core::mem::offset_of!(AnvilPanelService, set_refresh) - 64usize];
+    [
+        "Offset of field: AnvilPanelService::supports",
+    ][::core::mem::offset_of!(AnvilPanelService, supports) - 72usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

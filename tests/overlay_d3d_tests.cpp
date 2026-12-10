@@ -495,6 +495,9 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK((panels != nullptr && panels->size == sizeof(AnvilPanelService) && ANVIL_PANEL_HAS(panels, language)));
         if (panels == nullptr) return;
         CHECK(std::string(panels->language()) == "en");
+        CHECK((ANVIL_PANEL_SUPPORTS(panels, ANVIL_PANEL_CAN_SWATCH) && ANVIL_PANEL_SUPPORTS(panels, ANVIL_PANEL_CAN_COLUMNS) &&
+              ANVIL_PANEL_SUPPORTS(panels, ANVIL_PANEL_CAN_INDENT)));
+        CHECK((!ANVIL_PANEL_SUPPORTS(panels, 0) && !ANVIL_PANEL_SUPPORTS(panels, ANVIL_PANEL_CAN_INDENT + 1)));
         AnvilPanel* panel = nullptr;
         CHECK(panels->create("Test panel", &panel) == ANVIL_OK);
         const RECT area{0, 100, 500, 500};

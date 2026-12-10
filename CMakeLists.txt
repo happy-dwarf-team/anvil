@@ -277,7 +277,7 @@ set_target_properties(anvil_crash PROPERTIES OUTPUT_NAME anvil-crash)
 
 # anvil.exe = the command-line tool for plugin authors (design §16). Its
 # commands live in anvil_tool so the tests can run them in-process.
-add_library(anvil_tool STATIC src/cli/check.cpp src/cli/fill.cpp src/cli/game.cpp src/cli/gen.cpp src/cli/port.cpp src/cli/port_match.cpp)
+add_library(anvil_tool STATIC src/cli/check.cpp src/cli/fill.cpp src/cli/game.cpp src/cli/gen.cpp src/cli/port.cpp src/cli/port_match.cpp src/cli/toml_1_0.cpp)
 target_link_libraries(anvil_tool PUBLIC anvil_core)
 # `anvil load-test`: the loader's start (plan, symbols, plugin set, host
 # table) in anvil.exe, against an image it maps itself.

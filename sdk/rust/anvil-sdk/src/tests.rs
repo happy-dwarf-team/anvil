@@ -148,6 +148,28 @@ unsafe extern "C" fn fake_subscribe(
     ANVIL_OK
 }
 
+unsafe extern "C" fn fake_unsubscribe(
+    _: *mut AnvilPlugin,
+    event: *const c_char,
+    callback: AnvilEventCallback,
+    context: *mut c_void,
+) -> AnvilResult {
+    let wanted = (
+        text(event),
+        callback.map_or(0, |f| f as usize),
+        context as usize,
+    );
+    with(
+        |r| match r.subscriptions.iter().position(|s| *s == wanted) {
+            Some(i) => {
+                r.subscriptions.remove(i);
+                ANVIL_OK
+            }
+            None => ANVIL_ERROR_NOT_FOUND,
+        },
+    )
+}
+
 unsafe extern "C" fn fake_publish(
     _: *mut AnvilPlugin,
     _: *const c_char,
@@ -742,6 +764,10 @@ unsafe extern "C" fn panel_set_refresh(_: *mut AnvilPanel, interval_ms: u32) -> 
     ANVIL_OK
 }
 
+unsafe extern "C" fn panel_supports(capability: u32) -> core::ffi::c_int {
+    core::ffi::c_int::from(capability != panel::CAN_INDENT)
+}
+
 struct Shared<T>(T);
 // SAFETY: test tables of function pointers, never written.
 unsafe impl<T> Sync for Shared<T> {}
@@ -762,6 +788,7 @@ static FAKE_PANEL: Shared<AnvilPanelService> = Shared(AnvilPanelService {
     language: None,
     on_event: Some(panel_on_event),
     set_refresh: Some(panel_set_refresh),
+    supports: Some(panel_supports),
 });
 
 // --- a fake map modes service: one mode, 0x88 --------------------------------------
@@ -1758,6 +1785,7 @@ fn fake_host() -> (MutexGuard<'static, ()>, &'static AnvilHost) {
     table.mid_hook = Some(fake_mid_hook);
     table.remove = Some(fake_remove);
     table.subscribe = Some(fake_subscribe);
+    table.unsubscribe = Some(fake_unsubscribe);
     table.publish = Some(fake_publish);
     table.get_service = Some(fake_get_service);
     (guard, Box::leak(Box::new(table)))
@@ -2290,6 +2318,45 @@ fn a_modules_group_inside_the_plugins_keeps_the_plugins_record() {
 }
 
 #[test]
+fn a_subscription_ends_once_and_only_itself() {
+    let (_guard, table) = fake_host();
+    assert_eq!(load::<Quiet>(table), ANVIL_OK);
+    let host = Host::current().unwrap();
+    let names = || {
+        with(|r| {
+            r.subscriptions
+                .iter()
+                .map(|s| s.0.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    host.subscribe(game::DAY, |_| {}).unwrap();
+    let day = host.subscription(game::DAY, |_| {}).unwrap();
+    let raw = host.subscription_raw("x.y", |_, _| {}).unwrap();
+    assert_eq!(names(), ["anvil-game.day", "anvil-game.day", "x.y"]);
+    let kept = with(|r| r.subscriptions[0].clone());
+    day.end().unwrap();
+    assert_eq!(with(|r| r.subscriptions[0].clone()), kept);
+    assert_eq!(names(), ["anvil-game.day", "x.y"]);
+    assert_eq!(day.end().unwrap_err().code(), ErrorCode::NotFound);
+    raw.end().unwrap();
+    assert_eq!(names(), ["anvil-game.day"]);
+    // Dropping the handle ends nothing.
+    drop(host.subscription(game::DAY, |_| {}).unwrap());
+    assert_eq!(names(), ["anvil-game.day", "anvil-game.day"]);
+
+    // An Anvil before 1.29.0: subscribing works, ending does not.
+    let mut older = *table;
+    older.size = std::mem::offset_of!(AnvilHost, unsubscribe) as u32;
+    let older: &'static AnvilHost = Box::leak(Box::new(older));
+    assert_eq!(load::<Quiet>(older), ANVIL_OK);
+    let host = Host::current().unwrap();
+    let day = host.subscription(game::DAY, |_| {}).unwrap();
+    assert_eq!(day.end().unwrap_err().code(), ErrorCode::Unsupported);
+    assert_eq!(names().len(), 3);
+}
+
+#[test]
 fn an_event_reads_only_the_size_its_publisher_knows() {
     let (_guard, table) = fake_host();
     assert_eq!(load::<Quiet>(table), ANVIL_OK);
@@ -2399,6 +2466,7 @@ fn panel_events_and_the_1_29_rows_reach_the_overlay() {
     let host = Host::current().unwrap();
     let panels = panel::Panels::get(&host).unwrap();
     assert!(panels.has_events());
+    assert!(panels.supports(panel::CAN_HEADING) && !panels.supports(panel::CAN_INDENT));
     let p = panels.create("Test").unwrap();
     p.set_rows(&[
         panel::Row::heading("Flags", true, 7),

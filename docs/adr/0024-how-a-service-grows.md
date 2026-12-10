@@ -77,7 +77,7 @@ registered stays registered for as long as a plugin may ask for it. This ADR pic
    that grows at its end, read only as far as its `size`.
 7. **The SDKs ask one way.** C: `ANVIL_<SERVICE>_SUPPORTS(service, capability)`, which checks `supports` with
    `*_HAS` first. C++: `anvil::Table<T>::supports(capability)` for any table type with a `supports` member, false for
-   a provider without it. Rust: `Table::<T>::supports(capability)` for the same tables. The typed wrappers (the Rust
+   a provider without it, but for `anvil-game`'s tables, where it does point 3's fallback (anvil#821). Rust: `Table::<T>::supports(capability)` for the same tables. The typed wrappers (the Rust
    `Commands`, `World` and `Game`) answer through it and do the fallback of point 3.
 8. **Private services are outside it.** `anvil.control` and `anvil-game.world_window` stay outside the contract
    (ADR 0001) and need not follow it.
@@ -118,7 +118,8 @@ point 3 in the header and the SDKs. The others change with their next new value;
 - **`anvil-overlay.panel`**: the swatch kind (1.26) is a capability. [ADR 0019](0019-panel-events-and-rows.md),
   decided before this rule, detects its new kinds and row fields through `ANVIL_PANEL_HAS(service, set_refresh)`, a
   function that comes in the same release; its build may keep that, and the panel's next value comes as a capability
-  (or the build of ADR 0019 adds `supports` now, listing the swatch and the new kinds).
+  (or the build of ADR 0019 adds `supports` now, listing the swatch and the new kinds). Done in 1.29 (anvil#821):
+  `supports` lists the swatch, the new kinds and the indent; `set_refresh` still says the 1.29.0 ones.
 - **`anvil-script.effects`**: version 2 stays, rightly a version (version 1 promised to refuse every flag).
   `ANVIL_SCRIPT_EFFECT_BLOCK` is a capability, whose `supports` answers false on a build whose block reader is
   unknown, where version 2 answers `UNSUPPORTED` today. `anvil_script.h` has no `*_HAS` macro yet; it needs one per
