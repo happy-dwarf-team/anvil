@@ -355,6 +355,7 @@ status = "checked"
 "It covers the plugin's own folder, not the rest of its mod." = { text = "Obejmuje własny folder wtyczki, a nie resztę jej moda.", status = "draft" }
 "It is installed only if its SHA-256 is {0}, the one in the list. Before that you see what it holds and what anvil check finds." = "Zostanie zainstalowana tylko wtedy, gdy jej SHA-256 to {0}, ten z listy. Wcześniej zobaczysz, co zawiera i co znajdzie anvil check."
 "It needs Anvil {0}: run the Manager of a newer Anvil first." = "Wymaga Anvila {0}: najpierw uruchom Managera nowszego Anvila."
+"It has the name of {0}, which is on the Anvil team's list, but it isn't a version the team listed. Approve it only if it's your own build or a copy from a place you trust." = { text = "Nosi nazwę {0} z listy zespołu Anvil, ale nie jest wersją z tej listy. Zatwierdź ją tylko wtedy, gdy to twoja własna kompilacja albo kopia z miejsca, któremu ufasz.", status = "draft" }
 "It presents itself as {0}, but it is not the Workshop item the catalog lists for {0}. Its name, authors and repository are what the mod says: Anvil cannot check them." = "Przedstawia się jako {0}, ale nie jest elementem Warsztatu, który katalog podaje dla {0}. Jej nazwa, autorzy i repozytorium to to, co twierdzi mod: Anvil nie może tego sprawdzić."
 "It presents itself as {0}, but it is not the Workshop item the team's list names for {0}. Its name, authors and repository are what the mod says: Anvil cannot check them." = { text = "Przedstawia się jako {0}, ale nie jest elementem Warsztatu, który lista zespołu podaje dla {0}. Jej nazwa, autorzy i repozytorium to to, co twierdzi mod: Anvil nie może tego sprawdzić.", status = "draft" }
 "It runs only on a game build Anvil knows." = "Działa tylko na wersji gry, którą zna Anvil."
@@ -475,7 +476,7 @@ status = "checked"
 "Plugin" = "Wtyczka"
 "Plugin state in each start" = "Stan wtyczki w każdym uruchomieniu"
 "Plugin update from a mod" = { text = "Aktualizacja wtyczki z moda", status = "draft" }
-"Plugin versions on the Anvil team's list load without asking you. The team reads each one's code first." = { text = "Wersje wtyczek z listy zespołu Anvila wczytują się bez pytania. Zespół najpierw czyta kod każdej z nich.", status = "draft" }
+"Plugin versions on the Anvil team's list load without asking you. The team reads each version's code before adding it, except its own plugins' versions from when the list began." = { text = "Wersje wtyczek z listy zespołu Anvila wczytują się bez pytania. Zespół czyta kod każdej wersji, zanim ją doda, oprócz wersji własnych wtyczek z początku listy.", status = "draft" }
 "Plugin zip (*.zip)" = "Zip wtyczki (*.zip)"
 "Plugin {0} was on the stack when the game crashed (also {1})." = "W chwili awarii wtyczka {0} była na stosie (także {1})."
 "Plugin {0} was on the stack when the game crashed." = "W chwili awarii wtyczka {0} była na stosie."

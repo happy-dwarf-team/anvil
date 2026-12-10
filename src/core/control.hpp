@@ -164,7 +164,7 @@ public:
     uint32_t mod_plugin_count() const;
     bool mod_plugin(uint32_t index, AnvilControlModPlugin& out) const;
     // `by` List (the team's list, ADR 0016) needs the opt-in on and the
-    // plugin's list_may_approve; trust.toml records `by = "list"`. The
+    // plugin's list_may_approve; list-approved.txt records it. The
     // player's approval removes the id and mod from list-declined.toml.
     AnvilResult approve_mod_plugin(uint32_t index, std::string_view hash, std::string_view by, std::string& error,
                                    ApprovedBy approver = ApprovedBy::Player);
@@ -284,7 +284,7 @@ private:
     struct Binding {
         std::string mod;
         std::string hash;
-        bool by_list = false;  // trust.toml's `by = "list"`
+        bool by_list = false;  // TrustEntry::by
     };
     std::vector<ModView> mod_views_;
     std::map<std::string, Binding, std::less<>> bindings_;  // under mutex_

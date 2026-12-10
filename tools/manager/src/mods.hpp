@@ -25,6 +25,12 @@ bool can_approve_shown(const cli::GameModPlugin& shown);
 // refuses, with the file or folder in `refused`.
 DWORD refused_write(const std::vector<std::filesystem::path>& files, std::filesystem::path& refused);
 
+// The `overrule_why` of approve_shown_plugin for a hash shown as harmful: the
+// `why` of the hold `trust` has for it, or of the mark of `holding`, the copy
+// of the team's list that may hold (trusted::Copies::holding). "" when neither
+// does: a copy whose signature did not verify warns and sets no hold (ADR 0016 A2).
+std::string why_to_overrule(std::string_view hash, const TrustFile& trust, const trusted::List& holding);
+
 // Approves the plugin from a mod that the Manager showed (an entry of
 // `report`, which check_game made for `game_dir` and `user_dir`): the
 // playset is read again, and the approval goes through only when the same

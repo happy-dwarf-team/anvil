@@ -69,10 +69,10 @@ PlayerState player_state_of(const SettingsFile& schema, const Manifest& manifest
 // such a file holds (point 15), so the Manager changes a plugin's choices only
 // where this is true (point 17).
 bool reads_player_layers(const Version& anvil);
-// An Anvil of this version reads approvals by the team's list (`by = "list"`)
-// and holds (`[[held]]`) in trust.toml: from 1.29, as above. An earlier one
-// refuses the whole file, so no plugin from a mod loads (ADR 0016); the
-// Manager approves from the list and writes holds only where this is true.
+// An Anvil of this version knows the team's list and reads holds (`[[held]]`)
+// in trust.toml: from 1.29, as above. An earlier one refuses a trust.toml with
+// a hold, so no plugin from a mod loads (ADR 0016); the Manager approves from
+// the list and writes holds only where this is true.
 bool reads_list_approvals(const Version& anvil);
 
 // The conditions of a start that are not the player's choices.

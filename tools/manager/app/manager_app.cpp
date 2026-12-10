@@ -403,7 +403,9 @@ void ManagerApp::poll() {
         if (pin_->ok() && pin_->sequence > 0) record_seen(trusted::CatalogFile::Anvil, pin_->sequence);
         withdrawn_due_ = true;
     }
-    if (catalog_pending_.valid() && catalog_pending_.wait_for(0s) == std::future_status::ready) {
+    // The folder read first: it says whether the opt-in is on.
+    if (catalog_pending_.valid() && (snapshot_ || !pending_.valid()) &&
+        catalog_pending_.wait_for(0s) == std::future_status::ready) {
         CatalogFetch fetch = catalog_pending_.get();
         catalog_error_ = fetch.error;
         catalog_signature_refused_ = fetch.signature_refused;
@@ -418,7 +420,12 @@ void ManagerApp::poll() {
             trusted::note_accepted(trusted::CatalogFile::Plugins, fetch.sequence);
             record_seen(trusted::CatalogFile::Plugins, fetch.sequence);
         }
-        take_list(list_requests_.take(fetch.list, catalog_by_check_ ? TeamListConsent::ReleaseCheck : TeamListConsent::GetCurrentList,
+        // With the opt-in on, this request's list is the one that approves: no second request of it.
+        const bool opt_in = snapshot_ && snapshot_->report && snapshot_->report->choices.anvil_toml.trusted_list;
+        if (opt_in) optin_requested_ = list_due_ = true;
+        take_list(list_requests_.take(fetch.list, opt_in              ? TeamListConsent::OptIn
+                                                  : catalog_by_check_ ? TeamListConsent::ReleaseCheck
+                                                                      : TeamListConsent::GetCurrentList,
                                       trusted::run_copies(), local_time_now(), seen_floor(trusted::CatalogFile::Trusted)));
     }
     // A download that arrives while the folder is read again or a step runs as
@@ -484,11 +491,6 @@ void ManagerApp::list_step() {
         const TeamListTaken taken = list_requests_.finish(optin_fetch_.get(), trusted::run_copies(), local_time_now(),
                                                           seen_floor(trusted::CatalogFile::Trusted));
         take_list(taken);
-        if (taken.approved_nothing) {
-            // Offline, or a list that does not validate: plugins wait for the player (ADR 0016 point 18).
-            list_due_ = false;
-            log_to_folder(ANVIL_LOG_INFO, mui::kTeamListApprovedNothing);
-        }
     }
     if (list_approving_.valid() && list_approving_.wait_for(0s) == std::future_status::ready) {
         const ListApprovalRun run = list_approving_.get();
@@ -513,7 +515,7 @@ void ManagerApp::list_step() {
         list_due_ = false;
         return;
     }
-    // An Anvil before 1.29 refuses a trust.toml with the list's approvals, and with it every plugin from a mod.
+    // An Anvil before 1.29 does not know the list: what it approved would show as the player's.
     if (const std::string locked = list_locked(); !locked.empty()) {
         list_due_ = false;
         log_to_folder(ANVIL_LOG_INFO, "team's list: nothing approved: " + locked);
@@ -525,6 +527,7 @@ void ManagerApp::list_step() {
             list_due_ = false;  // the request of this start brought nothing: no retry
             return;
         }
+        if (catalog_pending_.valid()) return;  // it brings the list too
         optin_requested_ = true;
         if (list_requests_.begin(TeamListConsent::OptIn)) optin_fetch_ = std::async(std::launch::async, fetch_team_list);
         return;
@@ -613,6 +616,11 @@ void ManagerApp::list_opt_in_written(bool on) {
 
 void ManagerApp::take_list(const TeamListTaken& taken) {
     log_to_folder(taken.level, taken.log);
+    if (taken.approved_nothing) {
+        // Offline, or a list that does not validate: plugins wait for the player (ADR 0016 point 18).
+        list_due_ = false;
+        log_to_folder(ANVIL_LOG_INFO, mui::kTeamListApprovedNothing);
+    }
     if (!taken.replaced) return;
     record_seen(trusted::CatalogFile::Trusted, taken.sequence);
     refresh();  // the source levels and warnings of the Plugins page come from the freshest copy
@@ -1792,12 +1800,12 @@ void ManagerApp::draw_approve_modal() {
         question = mui::approve_confirm(mod_entry_of(*snapshot_->report, *approve_), offered.name.empty() ? offered.id : offered.name,
                                         shown_origin(approve_->list, approve_->hash));
     }
-    // A hash the team marks harmful: approving it is loading it anyway, and writes its hold overruled
-    // (ADR 0016 A4), so the next write of holds does not keep it out.
+    // A hash the team marks harmful: approving it is loading it anyway. A hold of it, or one the copy that may
+    // hold would set, is written overruled (ADR 0016 A4), so the next write of holds does not keep it out.
+    const bool load_anyway = question && mui::known_harmful(question->prompt->origin);
     std::string overrule_why;
-    if (question && mui::known_harmful(question->prompt->origin)) {
-        const mui::OriginFacts& origin = question->prompt->origin;
-        overrule_why = origin.blocked ? "blocked" : "withdrawn";
+    if (load_anyway) {
+        overrule_why = why_to_overrule(approve_->hash, snapshot_->report->choices.trust, *trusted::run_copies().holding());
         question->title = trf("Load {0} {1} anyway?", {question->prompt->name, question->prompt->version});
         question->prompt->place = mui::OriginPlace::Overrule;
         question->prompt->footer = load_anyway_footer();
@@ -1875,7 +1883,7 @@ void ManagerApp::draw_approve_modal() {
             return;
         }
         approved();
-        if (!overrule_why.empty()) {
+        if (load_anyway) {
             log_to_folder(ANVIL_LOG_WARNING, "the player approved " + p.id + " " + p.version + " from mod '" + p.mod +
                                                  "' and loads it anyway, although the Anvil team's list marks it as harmful");
         }

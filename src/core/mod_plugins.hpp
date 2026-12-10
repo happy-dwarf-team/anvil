@@ -117,7 +117,7 @@ bool copy_approved(const std::filesystem::path& anvil_dir, const std::string& id
 // be. False with `error`; trust.toml is then unchanged.
 //
 // `by` says who approves (ADR 0016 point 20): the team's list writes
-// `by = "list"`; the player's approval also removes a record of the id and its
+// TrustEntry::by "list"; the player's approval also removes a record of the id and its
 // mod from list-declined.toml (design §14.1), so the list may approve it again.
 enum class ApprovedBy { Player, List };
 bool approve_mod_plugin(const std::filesystem::path& anvil_dir, const ModPlugin& plugin, const std::string& hash,
