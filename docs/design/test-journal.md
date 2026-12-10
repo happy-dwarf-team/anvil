@@ -71,6 +71,14 @@ Specification: [08-changes.md](08-changes.md#tried-pages-and-threads).
   jump, raw mouse packets and a Windows without Segoe UI (the tests stand in for them), a change of the overlay's
   language in the session, GOG, multiplayer.
 
+## 13. Gameplay-affecting plugins
+
+### The multiplayer lobby
+
+Specification: [13-gameplay-plugins.md](13-gameplay-plugins.md#tried-the-multiplayer-lobby).
+
+- **Tried in the game** (lab run, 2026-12-10, one player, with Smithy's modules and Tongs as the gameplay plugins, two of them allowed in multiplayer): on GOG 1.37.5.0 a host in the lobby had 7 modules suspended and the 2 allowed ones active; the game it started alone, new or from a multiplayer autosave, was a multiplayer session (`session 1 started (multiplayer)`) with the same 7 suspended and no resume in between, for three to four months. **Back** in the lobby restarts the game, which came up in the main menu with no lobby. On Steam 1.37.5 a single-player save loaded with nothing suspended and no lobby event. Not tried: two players, a client that joins, leaving a lobby without the restart (a kick, a failed join), the lobby on GOG 1.37.5.2 and on Steam.
+
 ## 13.1 `anvil-game`
 
 ### Commands: game speed
