@@ -1,6 +1,6 @@
 # The catalog files are signed with an offline key, and the download mirror is checked against GitHub
 
-Status: **accepted** (2026-12-03) by the maintainer (anvil#731), who chose to sign `plugins.json` too, to keep the sequence floor per game folder and to keep the primary key on a hardware token. Built, and dormant while `catalog/keys.json` lists no key: the envelopes, `update.py --add-key`, `--sign` and `--check` and the core's check (anvil#752), the weekly mirror check (anvil#755), and the readers in the Manager and the overlay with `catalog-seen.toml` (anvil#757). `release.yml`'s refusal of a release without verifying envelopes waits for the maintainer's keys. Generating the keys and changing hosting, DNS or repository secrets are the maintainer's own steps, listed in "The maintainer's steps"; none of them was done.
+Status: **accepted** (2026-12-03) by the maintainer (anvil#731), who chose to sign `plugins.json` too, to keep the sequence floor per game folder and to keep the primary key on a hardware token. Built: the envelopes, `update.py --add-key`, `--sign` and `--check` and the core's check (anvil#752), the weekly mirror check (anvil#755), and the readers in the Manager and the overlay with `catalog-seen.toml` (anvil#757). Amended (2026-12-10) by the maintainer: the recovery key is on a second hardware token (point 3). Both keys were made that day and `catalog/keys.json` lists them. `release.yml`'s refusal of a release without verifying envelopes (anvil#759) follows. The steps left are in "The maintainer's steps".
 
 The team's list (`catalog/trusted.json`, [ADR 0016](0016-team-reviewed-plugin-list.md)) decides what Anvil approves for every player who turned on **Approve from the team's list**, and the catalog (`catalog/plugins.json`, [ADR 0002](0002-manager-plugin-catalog.md)) decides which zip the Manager installs into `anvil/plugins`, where a plugin loads without an approval. Both are read from `main` over HTTPS, and nothing but the repository's own rules stands between a commit on `main` and what players run. The download mirror `dl.happydwarf.dev` serves `AnvilManager.exe` to players who reach GitHub badly, and after the upload nothing checks it. This ADR decides a signature on the two catalog files that a merge alone cannot produce, and checks of the mirror that do not trust the mirror.
 
@@ -38,7 +38,7 @@ How to read the evidence. **[code]**: read in this repository on `main` at e6692
 
 3. **Two keys, both offline, both public keys in every release.**
    - **Primary:** generated on a hardware token (a PIV slot), so it never exists as a file; the token asks for its PIN and a touch at every signature.
-   - **Recovery:** generated on a computer without a network, kept encrypted in two places, used only when the primary is lost or compromised.
+   - **Recovery:** generated the same way on a second hardware token, kept in another place than the first and used only when the primary is lost or compromised (amended 2026-12-10; it was an encrypted file made on a computer without a network). It never exists as a file either, so it has no copy.
    - `catalog/keys.json` lists the public keys: `{"keys": [{"id": "…16 hex…", "p256": "04…130 hex…", "role": "primary" | "recovery", "added": "YYYY-MM-DD"}]}`. A key's `id` is the first 16 hex digits of the SHA-256 of its 65-byte uncompressed point. The build compiles the list into `anvil_trusted`, as it compiles the built-in copy of the list.
    - No private key ever goes into a repository secret, a CI runner, a file in a repository, or the environment of an agent or a workflow. CI only verifies.
 
@@ -50,7 +50,7 @@ How to read the evidence. **[code]**: read in this repository on `main` at e6692
 
 7. **How `catalog/update.py` signs.** The maintainer runs `python -X utf8 -I catalog/update.py --sign` as the last commit of a `chore(catalog)` pull request, before merging it:
    - it takes the next `sequence` (the higher of the two envelopes on `origin/main`, plus one) and builds both envelopes from the files as they are, so the two always carry the same number;
-   - it runs the command named by the maintainer's own environment variable `ANVIL_CATALOG_SIGNER` once per envelope, with the message on standard input, and reads a DER ECDSA signature from standard output (for the token, its PIV tool's sign action on the primary's slot; for the recovery key, `openssl dgst -sha256 -sign <key file>`). `update.py` never reads a key, a PIN or a passphrase;
+   - it runs the command named by the maintainer's own environment variable `ANVIL_CATALOG_SIGNER` once per envelope, with the message on standard input, and reads a DER ECDSA signature from standard output (`catalog/yubikey_signer.py` for a YubiKey, the primary's or the recovery one). `update.py` never reads a key, a PIN or a passphrase;
    - it converts each signature to `r || s`, verifies it against `keys.json` before writing anything, and writes the envelopes. `--sign --key <id>` picks the key when the signer holds several.
    - Two list pull requests in flight: the second is rebased after the first merges and signed again, which `--sign` does.
 
@@ -71,12 +71,12 @@ How to read the evidence. **[code]**: read in this repository on `main` at e6692
 
 ## The maintainer's steps
 
-None of these was done; each needs the maintainer's own accounts and devices.
+Each needs the maintainer's own accounts and devices. Steps 1 and 2 were done on 2026-12-10, and 3 and 4 are the pull request that records it; 5 and 6 are left.
 
-1. **The primary key.** On a PIV hardware token that supports ECC P-256, change the default PIN, PUK and management key, then generate the key on the device, for example `ykman piv keys generate --algorithm ECCP256 --pin-policy ALWAYS --touch-policy ALWAYS 9c primary.pub.pem` (and a self-signed certificate in that slot if the signing tool needs one).
-2. **The recovery key.** On a computer without a network: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes-256-cbc -out recovery.pem`, then `openssl pkey -in recovery.pem -pubout -out recovery.pub.pem`. Keep two copies of `recovery.pem` offline in separate places, and its passphrase apart from them.
+1. **The primary key.** On a PIV hardware token that supports ECC P-256, change the default PIN, PUK and management key, then generate the key on the device, for example `ykman piv keys generate --algorithm ECCP256 --pin-policy ALWAYS --touch-policy ALWAYS 9c primary.pub.pem`. The signing tool needs no certificate in the slot.
+2. **The recovery key.** The same on a second token (`recovery.pub.pem`), kept in another place than the first.
 3. **The public keys** (`primary.pub.pem`, `recovery.pub.pem`; public, safe to share) go to a pull request that adds them to `catalog/keys.json` (`update.py --add-key <pem>`), which the maintainer merges.
-4. **The signer.** Install the token's tool, set `ANVIL_CATALOG_SIGNER` in their own shell, run `update.py --sign` once and merge the first envelopes.
+4. **The signer.** Install `yubico-piv-tool`, set `ANVIL_CATALOG_SIGNER` to `python -X utf8 -I catalog/yubikey_signer.py` in their own shell, run `update.py --sign` and merge the first envelopes together with the keys: once `keys.json` lists a key, CI requires the envelopes.
 5. **Cloudflare.** In the dashboard or with their own `wrangler` login: bucket lock rules on `happydwarf-dl` for the prefixes `anvil/0` … `anvil/9` with indefinite retention; check that the R2 token in the repository's secrets still has Object Read & Write on that bucket only. No DNS record changes, and no repository secret is added or changed.
 6. **The release** whose Manager and overlay require the envelopes is approved like any other bundled release.
 
@@ -111,7 +111,7 @@ Until `catalog/keys.json` holds the maintainer's keys, step 1's CI check does no
 
 - Every catalog change needs the maintainer with the token, which point 8 of ADR 0016 already asks for by rule; agents prepare the pull request and cannot finish it.
 - A reader that sees a forged or tampered list approves nothing and installs nothing new, and says why.
-- A lost token without the recovery key stops all catalog changes for readers until a release with a new key.
+- Losing both tokens stops all catalog changes for readers until a release with a new key. Neither key can be copied, so when one token is lost the next release adds a key on a new one.
 
 ## Limits
 

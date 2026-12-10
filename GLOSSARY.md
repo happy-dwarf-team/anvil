@@ -189,7 +189,7 @@ _Avoid_: audit, certification, policy (for the file)
 _Avoid_: signature file, detached signature, signed list (for the plain file)
 
 **Signing key**:
-One of the maintainer's offline ECDSA P-256 keys, a primary on a hardware token and a recovery key, whose public halves `catalog/keys.json` lists and every release builds in. CI and agents only verify.
+One of the maintainer's offline ECDSA P-256 keys, a primary and a recovery key, each on a hardware token of its own, whose public halves `catalog/keys.json` lists and every release builds in. CI and agents only verify.
 _Avoid_: CI key, release key, certificate
 
 **Sequence floor**:

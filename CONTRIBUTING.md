@@ -365,15 +365,13 @@ private key is in a repository, a secret, a runner or an agent's environment:
 an agent prepares a catalog pull request, and the maintainer signs it as its
 last commit before merging it.
 
-Until `keys.json` lists a key, as in 1.29.0, no envelope exists and CI
-asks for none. The Manager and the overlay then read `trusted.json` and
-`plugins.json` as 1.28 did, without a signature check, and say so in
-`anvil.log`: release notes and site text say that the check is built, not that
-it runs. The maintainer's steps in ADR 0021 (the keys and the first signing)
-turn it on, from the first release whose `keys.json` holds the keys.
+Both keys have been listed since 2026-12-10, so the Manager and the overlay
+check the signatures from 1.29.0 on; 1.28 and older read the plain files. A
+build whose `keys.json` lists no key also reads the plain files and says so in
+`anvil.log`.
 
 ```powershell
-$env:ANVIL_CATALOG_SIGNER = '<a command that signs standard input>'
+$env:ANVIL_CATALOG_SIGNER = 'python -X utf8 -I catalog/yubikey_signer.py'   # slot 9c of the plugged-in YubiKey
 python -X utf8 -I catalog/update.py --sign                  # every envelope, the next sequence
 python -X utf8 -I catalog/update.py --add-key <pem> --role primary   # a public key, for keys.json
 ```
@@ -381,8 +379,8 @@ python -X utf8 -I catalog/update.py --add-key <pem> --role primary   # a public 
 `--sign` fetches `origin/main` and takes the highest sequence of its
 envelopes plus one, so all three envelopes carry one number. It runs the signer once
 per file with the message of ADR 0021 point 1 on standard input, reads a DER
-ECDSA signature from its standard output (`openssl dgst -sha256 -sign <key
-file>` for the recovery key; the token's tool for the primary), and verifies it
+ECDSA signature from its standard output (`catalog/yubikey_signer.py` for
+either YubiKey: a PIN and a touch per file), and verifies it
 against `keys.json` before it writes anything; it never reads a key, a PIN or a
 passphrase. A signature by another key over the same message stays, so a key
 rotation signs with both keys in two runs. `--key <id>` names the key the
