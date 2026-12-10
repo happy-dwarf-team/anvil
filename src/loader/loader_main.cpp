@@ -7,7 +7,7 @@
 // main thread reaches the entry point and jumps here, outside the loader lock
 // and before the game's C runtime starts. LoaderEntry restores the original
 // entry bytes, chooses the version folder that starts (current.toml, with a
-// rollback after two failed starts of a new version), loads its
+// rollback after two failed starts of a new version, or from one the team withdrew), loads its
 // anvil_core.dll by full path, hands it the start, and continues into the
 // game. In any other process, or when anything fails, the DLL is a pure proxy
 // and the game starts without Anvil.
@@ -146,7 +146,8 @@ void start_anvil(const fs::path& game_dir) {
     const fs::path current = versions::current_file(anvil_dir);
     const std::optional<versions::CurrentFile> file = versions::read_current(current);
     versions::Choice choice = versions::choose_version(file, versions::version_folders(anvil_dir),
-        [&](const std::string& v) { return versions::check_at_start(versions::version_dir(anvil_dir, v), v); });
+        [&](const std::string& v) { return versions::check_at_start(versions::version_dir(anvil_dir, v), v); },
+        versions::read_withdrawn(anvil_dir));
     if (choice.write) {
         // Without waiting: an updater that holds the folder writes current.toml itself; this start
         // then goes uncounted, and the next one decides again.

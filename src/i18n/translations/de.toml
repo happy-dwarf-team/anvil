@@ -583,6 +583,7 @@ status = "draft"
 "The Anvil team took back its mark on {0}: {1}" = "Das Anvil-Team hat seine Markierung am {0} zurückgenommen: {1}"
 "The Anvil team pulled this version on {0}. We don't recommend approving it." = "Das Anvil-Team hat diese Version am {0} zurückgezogen. Wir raten davon ab, sie freizugeben."
 "The Anvil team pulled this version on {0}. We don't recommend installing it." = "Das Anvil-Team hat diese Version am {0} zurückgezogen. Wir raten davon ab, sie zu installieren."
+"The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts." = { text = "Das Anvil-Team hat Anvil {0} zurückgezogen, daher startet weiterhin Anvil {1}.", status = "draft" }
 "The Anvil team withdrew this version (breaks the game). A newer list probably has a fixed one." = "Das Anvil-Team hat diese Version zurückgezogen (beeinträchtigt das Spiel). Eine neuere Liste hat wahrscheinlich eine behobene."
 "The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one." = "Das Anvil-Team hat diese Version zurückgezogen (lässt das Spiel abstürzen). Eine neuere Liste hat wahrscheinlich eine behobene."
 "The Anvil team withdrew this version (security problem). A newer list probably has a fixed one." = "Das Anvil-Team hat diese Version zurückgezogen (Sicherheitsproblem). Eine neuere Liste hat wahrscheinlich eine behobene."

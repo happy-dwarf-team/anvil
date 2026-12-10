@@ -148,6 +148,57 @@ TEST_CASE("loader: counts a new version's starts, and goes back after two that f
     CHECK(contains(g.log(), "did not reach the main menu in two starts; back on 1.28.0"));
 }
 
+TEST_CASE("loader: leaves a version the team withdrew for the previous one", "[loader]") {
+    Game g;
+    g.version("1.28.0");
+    g.version("1.29.0");
+    g.current(CurrentFile{"1.29.0", "1.28.0", false, 0, ""});
+    std::string error;
+    REQUIRE(record_withdrawn(g.anvil, {7, {"1.29.0"}}, error));
+
+    SECTION("a good previous version") {
+        const std::string out = g.run();
+        INFO(out << g.log());
+        CHECK(contains(out, "versions\\1.28.0\\anvil_core.dll"));
+        CHECK(contains(g.log(), "Anvil 1.29.0 was withdrawn by the Anvil team; back on 1.28.0"));
+        const auto current = read_current(current_file(g.anvil));
+        REQUIRE(current);
+        CHECK(current->current == "1.28.0");
+        CHECK(current->rolled_back_from == "1.29.0");
+        CHECK_FALSE(current->pending);
+        CHECK(contains(g.run(), "versions\\1.28.0\\anvil_core.dll"));
+    }
+    SECTION("a previous version that fails the check: current stays") {
+        {
+            std::ofstream out(version_dir(g.anvil, "1.28.0") / "anvil_core.dll", std::ios::binary | std::ios::app);
+            out << "x";
+        }
+        const std::string out = g.run();
+        INFO(out << g.log());
+        CHECK(contains(out, "versions\\1.29.0\\anvil_core.dll"));
+        CHECK(contains(g.log(), "the Anvil team withdrew Anvil 1.29.0, but it stays: Anvil 1.28.0 cannot start"));
+        CHECK(read_current(current_file(g.anvil))->current == "1.29.0");
+    }
+    SECTION("no previous version: current stays") {
+        g.current(CurrentFile{"1.29.0", "", false, 0, ""});
+        const std::string out = g.run();
+        INFO(out << g.log());
+        CHECK(contains(out, "versions\\1.29.0\\anvil_core.dll"));
+        CHECK(read_current(current_file(g.anvil))->current == "1.29.0");
+    }
+    SECTION("a current.toml it cannot replace: the previous version, for each start anew") {
+        const fs::path file = current_file(g.anvil);
+        REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
+        const std::string first = g.run(), second = g.run();
+        INFO(first << g.log());
+        CHECK(contains(first, "versions\\1.28.0\\anvil_core.dll"));
+        CHECK(contains(second, "versions\\1.28.0\\anvil_core.dll"));
+        CHECK(contains(g.log(), "cannot write anvil/versions/current.toml"));
+        CHECK(read_current(file)->current == "1.29.0");
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+    }
+}
+
 TEST_CASE("loader: a version whose core differs from its manifest does not start", "[loader]") {
     Game g;
     g.version("1.29.0");

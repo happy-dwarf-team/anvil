@@ -98,6 +98,8 @@ struct Installation {
     std::string current_version;   // anvil/versions/current.toml's `current`; "" without one
     std::string previous_version;  // ... and its `previous`
     std::string rolled_back_from;  // ... and its `rolled_back_from`: a version that failed to start here
+    bool previous_withdrawn = false;     // the Anvil team withdrew previous_version (ADR 0026 point 17) ...
+    bool rolled_back_withdrawn = false;  // ... or rolled_back_from: not offered to go back to or to try again
     // `current` is pending and this process may not replace current.toml (a folder only an
     // administrator can write): Anvil does not go back on its own there (anvil#865).
     bool rollback_off = false;

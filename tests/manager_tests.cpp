@@ -613,6 +613,14 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK(!has_step(plan, Step::Kind::Switch, ANVIL_VERSION));
         CHECK(std::any_of(plan.notes.begin(), plan.notes.end(),
                           [](const std::string& n) { return contains(n, "failed to start in this game folder"); }));
+        // The team withdrew it (ADR 0026 point 17): the plan says that instead.
+        CHECK(versions::record_withdrawn(game / "anvil", {7, {ANVIL_VERSION}}, error));
+        const Installation withdrawn = inspect_installation(*package, game);
+        CHECK((withdrawn.rolled_back_withdrawn && !withdrawn.previous_withdrawn && !withdrawn.switch_needed));
+        const Plan kept = plan_install(*package, withdrawn, game, {}, false);
+        CHECK(!has_step(kept, Step::Kind::Switch, ANVIL_VERSION));
+        CHECK(std::any_of(kept.notes.begin(), kept.notes.end(),
+                          [](const std::string& n) { return contains(n, "The Anvil team withdrew Anvil"); }));
     });
 
     co_yield "repair: what differs is written again, extra files go, anvil.toml stays";

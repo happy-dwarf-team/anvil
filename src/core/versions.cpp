@@ -272,11 +272,10 @@ std::string format_current(const CurrentFile& f) {
     return out;
 }
 
-bool write_current(const fs::path& file, const CurrentFile& value, std::string& error) {
-    if (!valid_version_name(value.current) || (!value.previous.empty() && !valid_version_name(value.previous))) {
-        error = "not a version name";
-        return false;
-    }
+namespace {
+
+// <file>.tmp, flushed, then renamed over `file`; creates its folder.
+bool replace_file(const fs::path& file, const std::string& text, std::string& error) {
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
     fs::path tmp = file;
@@ -284,7 +283,6 @@ bool write_current(const fs::path& file, const CurrentFile& value, std::string& 
     {
         // The data reaches the disk before the rename: WRITE_THROUGH covers only the rename,
         // and a current.toml left empty by a power loss would drop `previous`.
-        const std::string text = format_current(value);
         DeleteFileW(tmp.c_str());  // left by an earlier write; a link is removed, never written through
         const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -309,6 +307,60 @@ bool write_current(const fs::path& file, const CurrentFile& value, std::string& 
         return false;
     }
     return true;
+}
+
+}  // namespace
+
+bool write_current(const fs::path& file, const CurrentFile& value, std::string& error) {
+    if (!valid_version_name(value.current) || (!value.previous.empty() && !valid_version_name(value.previous))) {
+        error = "not a version name";
+        return false;
+    }
+    return replace_file(file, format_current(value), error);
+}
+
+// ---- anvil-withdrawn.txt ----------------------------------------------------
+
+bool Withdrawn::has(std::string_view version) const {
+    return std::find(versions.begin(), versions.end(), version) != versions.end();
+}
+
+fs::path withdrawn_file(const fs::path& anvil_dir) { return anvil_dir / "data" / "anvil" / "anvil-withdrawn.txt"; }
+
+std::optional<Withdrawn> parse_withdrawn_file(std::string_view text) {
+    Withdrawn out;
+    std::vector<std::string_view> lines = lines_of(text);
+    while (!lines.empty() && lines.back().empty()) lines.pop_back();
+    constexpr std::string_view kSequence = "sequence ", kVersion = "version ";
+    if (lines.size() < 2 || lines[0] != "anvil-withdrawn 1" || !lines[1].starts_with(kSequence) ||
+        !parse_unsigned(lines[1].substr(kSequence.size()), out.sequence)) {
+        return std::nullopt;
+    }
+    for (size_t i = 2; i < lines.size(); ++i) {
+        if (!lines[i].starts_with(kVersion)) return std::nullopt;
+        const std::string_view version = lines[i].substr(kVersion.size());
+        if (!valid_version_name(version)) return std::nullopt;
+        out.versions.emplace_back(version);
+    }
+    return out;
+}
+
+std::string format_withdrawn_file(const Withdrawn& w) {
+    std::string out = "anvil-withdrawn 1\nsequence " + std::to_string(w.sequence) + "\n";
+    for (const std::string& version : w.versions) out += "version " + version + "\n";
+    return out;
+}
+
+Withdrawn read_withdrawn(const fs::path& anvil_dir) {
+    const std::optional<std::string> text = read_text(withdrawn_file(anvil_dir), 64 * 1024);
+    return text ? parse_withdrawn_file(*text).value_or(Withdrawn{}) : Withdrawn{};
+}
+
+bool record_withdrawn(const fs::path& anvil_dir, const Withdrawn& withdrawn, std::string& error) {
+    const Withdrawn old = read_withdrawn(anvil_dir);
+    if (withdrawn.sequence < old.sequence) return true;
+    if (withdrawn.versions == old.versions && (withdrawn.sequence == old.sequence || old.sequence == 0)) return true;
+    return replace_file(withdrawn_file(anvil_dir), format_withdrawn_file(withdrawn), error);
 }
 
 // ---- manifest.txt ----------------------------------------------------------
@@ -536,7 +588,7 @@ std::string check_full(const fs::path& folder, std::string_view version) {
 // ---- the loader's choice ---------------------------------------------------
 
 Choice choose_version(const std::optional<CurrentFile>& current, const std::vector<std::string>& folders,
-                      const std::function<std::string(const std::string&)>& usable) {
+                      const std::function<std::string(const std::string&)>& usable, const Withdrawn& withdrawn) {
     Choice c;
     const auto exists = [&](const std::string& v) {
         return !v.empty() && std::find(folders.begin(), folders.end(), v) != folders.end();
@@ -555,6 +607,19 @@ Choice choose_version(const std::optional<CurrentFile>& current, const std::vect
     };
     if (current) {
         const CurrentFile& cur = *current;
+        if (withdrawn.has(cur.current)) {
+            const std::string why_not = cur.previous.empty()          ? "there is no earlier version to go back to"
+                                        : withdrawn.has(cur.previous) ? "the team withdrew " + cur.previous + " too"
+                                                                      : check(cur.previous);
+            if (why_not.empty()) {
+                roll_back(cur, "was withdrawn by the Anvil team");
+                return c;
+            }
+            c.log.push_back("the Anvil team withdrew Anvil " + cur.current + ", but it stays: " +
+                            (cur.previous.empty() || withdrawn.has(cur.previous)
+                                 ? why_not
+                                 : "Anvil " + cur.previous + " cannot start: " + why_not));
+        }
         if (cur.pending && cur.pending_starts + 1 > 2) {
             if (!cur.previous.empty() && check(cur.previous).empty()) {
                 roll_back(cur, "did not reach the main menu in two starts");

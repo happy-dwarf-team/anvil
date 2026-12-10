@@ -65,10 +65,16 @@ rolled_back_from = ""    # optional: set by a rollback, kept until a newer versi
   2. when the result would exceed 2 (two starts began and neither reached the menu) and `previous` is a usable
      version, writes `current = <previous>`, removes `previous`, `pending = false`, `pending_starts = 0`,
      `rolled_back_from = <the failed version>`, and loads `previous`.
+- **The loader, when the team withdrew `current`** (§8, `anvil-withdrawn.txt`): when `previous` is not withdrawn and
+  passes the start's check, it goes back to it as after two failed starts (step 2 above), pending or not, and logs
+  why. Otherwise `current` stays and the log says why. Where it cannot write `current.toml` (a folder only an
+  administrator can write), `previous` starts for that start only, and the next start chooses it again.
 - **A failed start, here,** is a start that began and did not reach the main menu, whatever the reason: a crash, a
   hang ended from outside, or the player closing the game before the menu. This rule is coarser than the start
   journal's (design §10), because the loader decides before the core and its journal are loaded.
 - **The core** writes `pending = false` and `pending_starts = 0` when the start reaches `menu` (`anvil-game.ready`).
+- **A withdrawn version** is not tried again ("Try again") and not gone back to by hand: `anvil_update` refuses both
+  while `anvil-withdrawn.txt` lists it, and the overlay and the Manager do not offer them.
 - **`rolled_back_from`** stays until a switch installs a newer version than it (§6), or until "Try again"
   (`anvil-update`'s `retry_rolled_back`) names it as `current` again, which writes the file without it. Until
   then retention keeps that folder and "Try again" stays possible. The overlay's notice of the rollback reads
@@ -156,7 +162,7 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
 - **`withdrawn`** (optional, top level, beside `anvil`): released versions the team withdrew (ADR 0026 point 17), at
   most 32 stable versions, each once, never the pinned version. Readers honour it only from a verified envelope: a
   listed version is never offered or staged, and a staged one that has not started is dropped (§8). A started one
-  keeps running until a newer pin replaces it. `catalog/update.py --anvil-withdraw <version>` adds one, and
+  gives way to `previous` at the next start (§3). `catalog/update.py --anvil-withdraw <version>` adds one, and
   `--anvil-pin` carries the list over.
 - **Unknown keys** are ignored by readers; the catalog's CI refuses them, so the file stays as this section says.
 - **The signed envelope** is `catalog/anvil.signed.json`, as for the other catalog files (ADR 0021 point 1), with
@@ -270,6 +276,10 @@ previous_before_switch = ""  # `previous` as it was before the last switch, for 
   does: current.toml goes back to its `previous`, `staged` is cleared and the version goes into `declined`. The
   Manager does it when it reads the pin at its start (not while EU4 runs from the folder), and the game's updater at
   its next check.
+- **The withdrawn versions** stay in `anvil/data/anvil/anvil-withdrawn.txt`, where the loader reads them at the next
+  start: the line `anvil-withdrawn 1`, then `sequence <n>` (the verified envelope's), then `version <v>` per listed
+  version. The game's updater writes it at each check with a verified envelope, the Manager when it drops a withdrawn
+  version. A list of a lower sequence than the file's changes nothing, and a file that does not parse lists nothing.
 - **"What's new" seen** is not here: the overlay keeps it in `anvil/data/anvil-overlay/whats-new-seen.json`, which only
   the overlay writes.
 - **Writes** go through a flushed temporary file and `MoveFileExW` with `REPLACE_EXISTING | WRITE_THROUGH`, as

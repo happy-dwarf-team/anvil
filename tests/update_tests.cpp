@@ -1982,6 +1982,32 @@ TEST_CASE("update: drop_withdrawn drops a staged version only before its first s
     }
 }
 
+TEST_CASE("update: a withdrawn version is neither tried again nor gone back to", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    install_version(temp.anvil(), "1.29.0");
+    versions::CurrentFile rolled;
+    rolled.current = "1.28.0";
+    rolled.rolled_back_from = "1.29.0";
+    std::string error;
+    REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+    CHECK_FALSE(read_state(temp.dir).rolled_back_withdrawn);
+    CHECK(note_withdrawn(temp.dir, 7, {"1.29.0"}).empty());
+    CHECK(read_state(temp.dir).rolled_back_withdrawn);
+    CHECK(retry_rolled_back(temp.dir, "1.29.0") == "the Anvil team withdrew 1.29.0");
+    CHECK(current_of(temp.anvil()).current == "1.28.0");
+    // A list of an older pin does not lift it; one of a newer pin does.
+    CHECK(note_withdrawn(temp.dir, 6, {}).empty());
+    CHECK_FALSE(retry_rolled_back(temp.dir, "1.29.0").empty());
+
+    set_current(temp.anvil(), "1.28.0", "1.29.0");
+    CHECK(go_back(temp.dir) == "the Anvil team withdrew 1.29.0");
+    CHECK(current_of(temp.anvil()).current == "1.28.0");
+    CHECK(note_withdrawn(temp.dir, 8, {}).empty());
+    CHECK(go_back(temp.dir).empty());
+    CHECK(current_of(temp.anvil()).current == "1.29.0");
+}
+
 TEST_CASE("update: unswitch keeps the old version before the new one starts", "[update][facade]") {
     Temp temp;
     install_version(temp.anvil(), "1.27.0");
@@ -2763,6 +2789,30 @@ TEST_CASE("anvil-update: a withdrawn version is never staged, and dropped while 
         CHECK(current_of(temp.anvil()).current == "1.28.0");
         CHECK(rig.logged("update: the Anvil team withdrew Anvil 1.29.0; it was staged and not started"));
         CHECK(net.count(artifact.url) == 1);
+        // ... and the list waits for the loader.
+        CHECK(versions::read_withdrawn(temp.anvil()).sequence == 8);
+        CHECK(versions::read_withdrawn(temp.anvil()).has("1.29.0"));
+    }
+    SECTION("a signed file that pins nothing still withdraws") {
+        net.bodies[signed_url] = envelope("anvil.json", 9, R"({"schema": 1, "anvil": null, "withdrawn": ["1.28.0"]})", key);
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(versions::read_withdrawn(temp.anvil()).has("1.28.0"));
+    }
+    SECTION("a plain file withdraws nothing") {
+        config.keys = std::vector<trusted::PublicKey>{};
+        config.auto_available = false;
+        std::string json = pin_json("1.29.0", package);
+        json.insert(json.rfind('}'), ", \"withdrawn\": [\"1.28.0\"]");
+        net.bodies[std::string(kCatalog) + "anvil.json"] = json;
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK_FALSE(fs::exists(versions::withdrawn_file(temp.anvil())));
     }
 }
 

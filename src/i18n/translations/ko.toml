@@ -583,6 +583,7 @@ status = "draft"
 "The Anvil team took back its mark on {0}: {1}" = "Anvil 팀이 {0}에 표시를 철회했습니다: {1}"
 "The Anvil team pulled this version on {0}. We don't recommend approving it." = "Anvil 팀이 {0}에 이 버전을 철회했습니다. 승인하지 않는 것을 권장합니다."
 "The Anvil team pulled this version on {0}. We don't recommend installing it." = "Anvil 팀이 {0}에 이 버전을 철회했습니다. 설치하지 않는 것을 권장합니다."
+"The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts." = { text = "Anvil 팀이 Anvil {0}을(를) 철회했습니다. 계속 Anvil {1}이(가) 시작됩니다.", status = "draft" }
 "The Anvil team withdrew this version (breaks the game). A newer list probably has a fixed one." = "Anvil 팀이 이 버전을 철회했습니다 (게임을 망가뜨림). 더 새로운 목록에 수정된 버전이 있을 것입니다."
 "The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one." = "Anvil 팀이 이 버전을 철회했습니다 (게임이 충돌함). 더 새로운 목록에 수정된 버전이 있을 것입니다."
 "The Anvil team withdrew this version (security problem). A newer list probably has a fixed one." = "Anvil 팀이 이 버전을 철회했습니다 (보안 문제). 더 새로운 목록에 수정된 버전이 있을 것입니다."

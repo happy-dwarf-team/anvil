@@ -459,17 +459,21 @@ void ManagerApp::draw_rollback_card(const std::string& installed, const std::str
     ImGui::Spacing();
     begin_banner("rollback", Tone::Bad);
     title_with_tag(trf("Anvil went back to {0}", {installed}), from + " → " + installed, true);
-    wrapped(trf("{0} stopped twice before the main menu.", {from}));
+    const bool withdrawn = snapshot_ && snapshot_->installation && snapshot_->installation->rolled_back_withdrawn;
+    wrapped(withdrawn ? trf("The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts.", {from, installed})
+                      : trf("{0} stopped twice before the main menu.", {from}));
     weak_wrapped(trf("{0} isn't offered again until a newer version is out.", {from}));
-    ImGui::Spacing();
-    if (::anvil::ui::tonal_button(tr("Open the crash report"))) {
-        page_ = "Crashes";
-        crash_selected_.clear();  // the newest report
+    if (!withdrawn) {
+        ImGui::Spacing();
+        if (::anvil::ui::tonal_button(tr("Open the crash report"))) {
+            page_ = "Crashes";
+            crash_selected_.clear();  // the newest report
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(read_only());
+        if (ImGui::Button((trf("Try {0} again", {from}) + "###retry").c_str())) ask_switch({from, installed, true});
+        ImGui::EndDisabled();
     }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(read_only());
-    if (ImGui::Button((trf("Try {0} again", {from}) + "###retry").c_str())) ask_switch({from, installed, true});
-    ImGui::EndDisabled();
     end_banner(Tone::Bad);
     ImGui::Spacing();
 }

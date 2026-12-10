@@ -1352,6 +1352,12 @@ TEST_CASE("updates: the rollback, its question, and the version tried again", "[
           told->title == "Anvil went back to 1.28.0" && told->lines[0] == "1.29.0 stopped twice before the main menu."));
     CHECK((told->actions.size() == 2 && told->actions[0].type == NoticeAction::Type::RollbackAsk &&
           told->actions[0].label == "Try 1.29.0 again"));
+    // The team withdrew it: said so, and nothing to try again.
+    s.rolled_back_withdrawn = 1;
+    const auto withdrawn = rollback_notice(s, "1.29.0", false);
+    CHECK((withdrawn && withdrawn->title == "Anvil went back to 1.28.0" && withdrawn->actions.empty() &&
+          withdrawn->lines[0] == "The Anvil team withdrew Anvil 1.29.0, so Anvil 1.28.0 stays the one that starts."));
+    s.rolled_back_withdrawn = 0;
     const auto asking = rollback_notice(s, "1.29.0", true);
     CHECK((asking && asking->title == "Try 1.29.0 at the next start?" &&
           asking->actions[0].type == NoticeAction::Type::RollbackRetry && asking->actions[1].type == NoticeAction::Type::RollbackBack));

@@ -583,6 +583,7 @@ status = "draft"
 "The Anvil team took back its mark on {0}: {1}" = "Anvil 團隊於 {0} 撤回了其標記：{1}"
 "The Anvil team pulled this version on {0}. We don't recommend approving it." = "Anvil 團隊於 {0} 撤下了這個版本。我們不建議核准它。"
 "The Anvil team pulled this version on {0}. We don't recommend installing it." = "Anvil 團隊於 {0} 撤下了這個版本。我們不建議安裝它。"
+"The Anvil team withdrew Anvil {0}, so Anvil {1} stays the one that starts." = { text = "Anvil 團隊已撤下 Anvil {0}，因此仍會啟動 Anvil {1}。", status = "draft" }
 "The Anvil team withdrew this version (breaks the game). A newer list probably has a fixed one." = "Anvil 團隊已撤下此版本（破壞遊戲）。較新的清單可能有修正後的版本。"
 "The Anvil team withdrew this version (crashes the game). A newer list probably has a fixed one." = "Anvil 團隊已撤下此版本（導致遊戲當機）。較新的清單可能有修正後的版本。"
 "The Anvil team withdrew this version (security problem). A newer list probably has a fixed one." = "Anvil 團隊已撤下此版本（安全問題）。較新的清單可能有修正後的版本。"

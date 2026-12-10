@@ -123,6 +123,9 @@ typedef struct AnvilUpdateStatus {
      * administrator can write): the loader cannot count the starts, so Anvil does
      * not go back on its own if `installed` fails to start (anvil#865). */
     uint32_t rollback_off;
+    /* The team withdrew `rolled_back_from` (ADR 0026 point 17): the loader left it
+     * for that reason, and it is not to be tried again. */
+    uint32_t rolled_back_withdrawn;
 } AnvilUpdateStatus;
 
 typedef void (*AnvilUpdateNoteLine)(const char *line, void *context);

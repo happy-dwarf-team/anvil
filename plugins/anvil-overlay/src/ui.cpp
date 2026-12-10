@@ -495,13 +495,14 @@ std::filesystem::path rollback_seen_file() {
 }
 
 // current.toml's `previous`, the version the Manager's "Go back to" returns to
-// (ADR 0026 point 8); "" without one, or in the layout before ADR 0026.
+// (ADR 0026 point 8); "" without one, for one the team withdrew, or in the layout before ADR 0026.
 std::string kept_version() {
     const std::filesystem::path& dir = shared().data_dir;
     if (dir.empty()) return {};
     const std::filesystem::path anvil_dir = dir.parent_path().parent_path();
     const auto current = anvil::versions::read_current(anvil::versions::current_file(anvil_dir));
     if (!current || current->previous.empty() || current->previous == current->current) return {};
+    if (anvil::versions::read_withdrawn(anvil_dir).has(current->previous)) return {};
     std::error_code ec;
     if (!std::filesystem::is_directory(anvil::versions::version_dir(anvil_dir, current->previous), ec)) return {};
     return current->previous;

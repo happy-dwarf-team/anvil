@@ -367,6 +367,11 @@ void ManagerApp::drop_withdrawn_due() {
     if (!withdrawn_due_ || screenshot_ || game_.empty() || !pin_ || !pin_->ok()) return;
     if (running_checked_ == std::chrono::steady_clock::time_point{} || running_ || read_only()) return;
     withdrawn_due_ = false;
+    // The list of a verified pin stays in the folder, where the loader reads it at the next start.
+    if (pin_->sequence > 0) {
+        const std::string unkept = update::note_withdrawn(game_, pin_->sequence, pin_->withdrawn);
+        if (!unkept.empty()) log_to_folder(ANVIL_LOG_WARNING, "Manager: cannot keep the list of withdrawn Anvil versions: " + unkept);
+    }
     if (pin_->withdrawn.empty()) return;
     std::string dropped;
     const std::string why = update::drop_withdrawn(game_, pin_->withdrawn, dropped);
@@ -1477,7 +1482,7 @@ void ManagerApp::draw_overview_tab() {
                                                     : inst.dll_version);
         // The version current.toml keeps, and the way back to it (ADR 0026 point 7).
         const bool kept_shot = screenshot_ && screenshot_->update == "kept";
-        const std::string kept = kept_shot ? update.from : installed ? inst.previous_version : std::string();
+        const std::string kept = kept_shot ? update.from : installed && !inst.previous_withdrawn ? inst.previous_version : std::string();
         if (!kept.empty()) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

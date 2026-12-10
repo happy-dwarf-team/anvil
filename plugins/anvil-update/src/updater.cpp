@@ -104,6 +104,7 @@ void Updater::status(AnvilUpdateStatus* out) const {
         copy_text(s.declined, install_.update.declined);
         copy_message(s.message, failure_.message);
         s.rollback_off = rollback_off_ ? 1 : 0;
+        s.rolled_back_withdrawn = install_.rolled_back_withdrawn ? 1 : 0;
     }
     const uint32_t size = std::min<uint32_t>(out->size, sizeof(s));
     s.size = size;
@@ -404,6 +405,11 @@ void Updater::do_check(uint32_t mode, bool by_player) {
     log(false, std::string("update check (") + mode_name(mode) + (by_player ? ", asked by the player" : "") +
                    "): reading the Anvil pin");
     const anvil::update::CheckResult r = anvil::update::check(o);
+    // The list of a verified pin stays here for the loader (ADR 0026 point 17).
+    if (r.ok() && r.sequence > 0) {
+        const std::string why = anvil::update::note_withdrawn(config_.game_dir, r.sequence, r.withdrawn);
+        if (!why.empty()) log(true, "update: cannot keep the list of withdrawn versions: " + why);
+    }
     if (r.ok() && !r.withdrawn.empty()) {
         // ADR 0026 point 17: a withdrawn version staged here and not started yet is dropped.
         std::string dropped;
