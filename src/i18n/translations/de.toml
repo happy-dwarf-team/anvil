@@ -609,14 +609,14 @@ status = "draft"
 "The game ran, but Anvil did not load." = "Das Spiel lief, aber Anvil wurde nicht geladen."
 "The game restarts." = "Das Spiel startet neu."
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "Das installierte Anvil ist neuer: Mit der Installation dieses würdest du auf {0} zurückgehen. Verwende stattdessen den Manager der neueren Version."
-"The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "Die letzten {0} Starts sind fehlgeschlagen, daher lädt dieser Start nur die Standard-Plugins von Anvil. Der nächste Start lädt wieder alle Plugins."
+"The last {0} starts crashed or were ended before the main menu, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "Die letzten {0} Starts sind abgestürzt oder wurden vor dem Hauptmenü beendet, daher lädt dieser Start nur die Standard-Plugins von Anvil. Der nächste Start lädt wieder alle Plugins.", status = "draft" }
 "{0} isn't offered again until a newer version is out." = "{0} wird erst wieder angeboten, wenn eine neuere Version erscheint."
 "{0} more change in the panel|{0} more changes in the panel" = { text = "{0} weitere Änderung im Panel|{0} weitere Änderungen im Panel", status = "draft" }
 "{0} more in the Anvil panel|{0} more in the Anvil panel" = "{0} weiterer im Anvil-Panel|{0} weitere im Anvil-Panel"
 "{0} more plugin was updated|{0} more plugins were updated" = { text = "{0} weiteres Plugin wurde aktualisiert|{0} weitere Plugins wurden aktualisiert", status = "draft" }
 "{0} of {1} MB" = "{0} von {1} MB"
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "{0} Plugin nach fehlgeschlagenen Starts ausgelassen|{0} Plugins nach fehlgeschlagenen Starts ausgelassen"
-"The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "Die letzten {0} Starts sind fehlgeschlagen und ein Absturz lag in diesen Plugins, daher lässt dieser Start nur sie aus. Die anderen Plugins werden geladen, und der nächste Start lädt wieder alle Plugins."
+"The last {0} starts crashed or were ended before the main menu, and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "Die letzten {0} Starts sind abgestürzt oder wurden vor dem Hauptmenü beendet, und ein Absturz lag in diesen Plugins, daher lässt dieser Start nur sie aus. Die anderen Plugins werden geladen, und der nächste Start lädt wieder alle Plugins.", status = "draft" }
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "Die Liste von GitHub hat Anvils Signaturprüfung nicht bestanden und wurde daher nicht verwendet."
 "The list from GitHub, read with the release check." = "Die Liste von GitHub, mit der Versionsprüfung gelesen."
 "The list from GitHub." = "Die Liste von GitHub."
@@ -1113,4 +1113,5 @@ status = "draft"
 "Anvil can't go back on its own here" = "Anvil kann hier nicht von selbst zurückgehen"
 "Only an administrator can change this game folder, so if Anvil {0} fails to start twice, Anvil doesn't go back to {1} by itself." = "Nur ein Administrator kann diesen Spielordner ändern. Wenn Anvil {0} zweimal nicht startet, geht Anvil deshalb nicht von selbst auf {1} zurück."
 "To go back, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\"), with administrator rights." = "Zum Zurückgehen beende das Spiel: Dann kann Anvil Manager auf {0} zurückgehen (Übersicht, Installation, „Zurück auf {0}“), mit Administratorrechten."
+"Only an administrator can change this folder, so while EU4 runs, Anvil can't write its log or crash reports and can't start without plugins after failed starts." = { text = "Nur ein Administrator kann diesen Ordner ändern. Solange EU4 läuft, kann Anvil deshalb weder sein Protokoll noch Absturzberichte schreiben und nach fehlgeschlagenen Starts nicht ohne Plugins starten.", status = "draft" }
 "Only an administrator can change this game folder, so Anvil doesn't go back to {0} by itself if {1} fails to start. Go back asks for administrator rights." = "Nur ein Administrator kann diesen Spielordner ändern. Anvil geht deshalb nicht von selbst auf {0} zurück, wenn {1} nicht startet. Zurückgehen fragt nach Administratorrechten."

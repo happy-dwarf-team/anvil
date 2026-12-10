@@ -185,6 +185,9 @@ public:
     bool active() const { return active_.load(); }
     // The stage in effect: what stage() last took.
     StartStage current() const { return current_.load(); }
+    // The Win32 error of the last write of the journal, 0 when it was written:
+    // with ERROR_ACCESS_DENIED the game cannot write in its own folder.
+    unsigned long write_error() const { return write_error_.load(); }
     // The furthest stage this start reached, as the journal has it.
     StartStage furthest() const { return furthest_.load(); }
 
@@ -208,6 +211,7 @@ private:
     JournalEntry entry_;
     SRWLOCK lock_ = SRWLOCK_INIT;
     std::atomic<bool> active_{false};  // added, not yet ended
+    std::atomic<unsigned long> write_error_{0};
     std::atomic<StartStage> current_{StartStage::loader};
     std::atomic<StartStage> furthest_{StartStage::loader};
 };

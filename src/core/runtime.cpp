@@ -603,6 +603,12 @@ JournalStart begin_journal() {
         log_warning(std::to_string(record.unfinished) + " previous start(s) failed; a safe start after " +
                     std::to_string(kSafeModeAfter) + " (data/anvil/start-journal.txt)");
     }
+    if (const unsigned long code = g_runtime->journal.write_error()) {
+        // Windows may let the game write this log and not that file (anvil#817).
+        log_warning("cannot write data/anvil/start-journal.txt (error " + std::to_string(code) +
+                    (code == ERROR_ACCESS_DENIED ? ", access denied: the game may not change its own folder" : "") +
+                    "): failed starts are not counted, so no safe start follows them");
+    }
     return start;
 }
 

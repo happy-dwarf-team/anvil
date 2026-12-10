@@ -489,7 +489,10 @@ void StartJournal::write(bool reread) {
     const bool newline = at == others.size() && !others.empty() && others.back() != '\n';
     const HANDLE out =
         CreateFileW(temporary_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (out == INVALID_HANDLE_VALUE) return;
+    if (out == INVALID_HANDLE_VALUE) {
+        write_error_ = GetLastError();
+        return;
+    }
     const auto put = [out](const char* data, size_t size) {
         DWORD written = 0;
         return size < MAXDWORD && (size == 0 || (WriteFile(out, data, static_cast<DWORD>(size), &written, nullptr) &&
@@ -498,8 +501,10 @@ void StartJournal::write(bool reread) {
     bool ok = put(others.data(), at) && put("\n", newline ? 1 : 0) && put(line, n) &&
               put(others.data() + after, others.size() - after);
     ok = ok && FlushFileBuffers(out);
+    const DWORD failed = ok ? 0 : GetLastError();
     CloseHandle(out);
     if (!ok) {
+        write_error_ = failed;
         DeleteFileW(temporary_.c_str());
         return;
     }
@@ -514,9 +519,11 @@ void StartJournal::write(bool reread) {
             Sleep(1);
             continue;
         }
+        write_error_ = code;
         DeleteFileW(temporary_.c_str());
         return;
     }
+    write_error_ = 0;
 }
 
 }  // namespace anvil

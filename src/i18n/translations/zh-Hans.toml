@@ -609,14 +609,14 @@ status = "draft"
 "The game ran, but Anvil did not load." = "游戏已运行，但 Anvil 没有加载。"
 "The game restarts." = "游戏正在重新启动。"
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "已安装的 Anvil 更新：安装这个会退回到 {0}。请改用更新版本的管理器。"
-"The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "最近 {0} 次启动失败了，所以这次启动只加载 Anvil 的标准插件。下次启动会再次加载所有插件。"
+"The last {0} starts crashed or were ended before the main menu, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "最近 {0} 次启动崩溃了，或在主菜单之前就结束了，所以这次启动只加载 Anvil 的标准插件。下次启动会再次加载所有插件。", status = "draft" }
 "{0} isn't offered again until a newer version is out." = "在更新的版本发布之前，不会再提供 {0}。"
 "{0} more change in the panel|{0} more changes in the panel" = { text = "面板中还有 {0} 项更改", status = "draft" }
 "{0} more in the Anvil panel|{0} more in the Anvil panel" = "Anvil 面板中还有 {0} 条"
 "{0} more plugin was updated|{0} more plugins were updated" = { text = "另有 {0} 个插件已更新", status = "draft" }
 "{0} of {1} MB" = "{0} / {1} MB"
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "启动失败后，有 {0} 个插件没有加载"
-"The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "最近 {0} 次启动失败了，而且崩溃发生在这些插件中，所以这次启动只不加载它们。其他插件照常加载，下次启动会再次加载所有插件。"
+"The last {0} starts crashed or were ended before the main menu, and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "最近 {0} 次启动崩溃了，或在主菜单之前就结束了，而且崩溃发生在这些插件中，所以这次启动只不加载它们。其他插件照常加载，下次启动会再次加载所有插件。", status = "draft" }
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "来自 GitHub 的列表未通过 Anvil 的签名检查，因此未被使用。"
 "The list from GitHub, read with the release check." = "来自 GitHub 的列表，在查询新版本时读取。"
 "The list from GitHub." = "来自 GitHub 的列表。"
@@ -1113,4 +1113,5 @@ status = "draft"
 "Anvil can't go back on its own here" = "Anvil 在这里无法自行退回"
 "Only an administrator can change this game folder, so if Anvil {0} fails to start twice, Anvil doesn't go back to {1} by itself." = "只有管理员可以更改此游戏文件夹，因此如果 Anvil {0} 两次启动失败，Anvil 不会自行退回到 {1}。"
 "To go back, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\"), with administrator rights." = "要退回，请退出游戏：之后 Anvil Manager 可以退回到 {0}（主页、安装、“退回到 {0}”），需要管理员权限。"
+"Only an administrator can change this folder, so while EU4 runs, Anvil can't write its log or crash reports and can't start without plugins after failed starts." = { text = "只有管理员可以更改此文件夹，所以 EU4 运行时，Anvil 无法写入日志和崩溃报告，也无法在启动失败后不加载插件启动。", status = "draft" }
 "Only an administrator can change this game folder, so Anvil doesn't go back to {0} by itself if {1} fails to start. Go back asks for administrator rights." = "只有管理员可以更改此游戏文件夹，因此如果 {1} 启动失败，Anvil 不会自行退回到 {0}。退回时会请求管理员权限。"

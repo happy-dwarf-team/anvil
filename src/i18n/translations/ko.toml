@@ -609,14 +609,14 @@ status = "draft"
 "The game ran, but Anvil did not load." = "게임은 실행되었지만 Anvil이 로드되지 않았습니다."
 "The game restarts." = "게임을 다시 시작합니다."
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "설치된 Anvil이 더 최신입니다. 이것을 설치하면 {0}(으)로 돌아갑니다. 최신 릴리스의 매니저를 사용하세요."
-"The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "최근 {0}번의 실행이 실패해서 이번 실행은 Anvil의 기본 플러그인만 로드합니다. 다음 실행에서는 모든 플러그인을 다시 로드합니다."
+"The last {0} starts crashed or were ended before the main menu, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "최근 {0}번의 실행이 충돌했거나 메인 메뉴 전에 종료되어서 이번 실행은 Anvil의 기본 플러그인만 로드합니다. 다음 실행에서는 모든 플러그인을 다시 로드합니다.", status = "draft" }
 "{0} isn't offered again until a newer version is out." = "더 새로운 버전이 나올 때까지 {0}은(는) 다시 제안되지 않습니다."
 "{0} more change in the panel|{0} more changes in the panel" = { text = "패널에 변경 사항 {0}개가 더 있습니다", status = "draft" }
 "{0} more in the Anvil panel|{0} more in the Anvil panel" = "Anvil 패널에 {0}개 더"
 "{0} more plugin was updated|{0} more plugins were updated" = { text = "플러그인 {0}개가 더 업데이트되었습니다", status = "draft" }
 "{0} of {1} MB" = "{1}MB 중 {0}MB"
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "실패한 실행 후 플러그인 {0}개를 제외했습니다"
-"The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "최근 {0}번의 실행이 실패했고 충돌이 이 플러그인들에서 일어나서 이번 실행은 이 플러그인들만 제외합니다. 다른 플러그인은 로드되며, 다음 실행에서는 모든 플러그인을 다시 로드합니다."
+"The last {0} starts crashed or were ended before the main menu, and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "최근 {0}번의 실행이 충돌했거나 메인 메뉴 전에 종료되었고 충돌이 이 플러그인들에서 일어나서 이번 실행은 이 플러그인들만 제외합니다. 다른 플러그인은 로드되며, 다음 실행에서는 모든 플러그인을 다시 로드합니다.", status = "draft" }
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "GitHub의 목록이 Anvil의 서명 검사를 통과하지 못해 사용하지 않았습니다."
 "The list from GitHub, read with the release check." = "릴리스 확인으로 읽은 GitHub의 목록입니다."
 "The list from GitHub." = "GitHub의 목록입니다."
@@ -1113,4 +1113,5 @@ status = "draft"
 "Anvil can't go back on its own here" = "여기서는 Anvil이 스스로 되돌아갈 수 없습니다"
 "Only an administrator can change this game folder, so if Anvil {0} fails to start twice, Anvil doesn't go back to {1} by itself." = "이 게임 폴더는 관리자만 바꿀 수 있어서, Anvil {0}이(가) 두 번 시작하지 못해도 Anvil이 스스로 {1}(으)로 되돌아가지 않습니다."
 "To go back, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\"), with administrator rights." = "되돌리려면 게임을 종료하세요. 그러면 Anvil Manager가 {0}(으)로 되돌릴 수 있습니다(개요, 설치, \"{0}(으)로 되돌리기\"). 관리자 권한이 필요합니다."
+"Only an administrator can change this folder, so while EU4 runs, Anvil can't write its log or crash reports and can't start without plugins after failed starts." = { text = "이 폴더는 관리자만 변경할 수 있습니다. 그래서 EU4가 실행되는 동안 Anvil은 로그와 충돌 보고서를 쓸 수 없고, 실행이 실패한 뒤 플러그인 없이 시작할 수도 없습니다.", status = "draft" }
 "Only an administrator can change this game folder, so Anvil doesn't go back to {0} by itself if {1} fails to start. Go back asks for administrator rights." = "이 게임 폴더는 관리자만 바꿀 수 있어서, {1}이(가) 시작하지 못해도 Anvil이 스스로 {0}(으)로 되돌아가지 않습니다. 되돌리기는 관리자 권한을 요청합니다."

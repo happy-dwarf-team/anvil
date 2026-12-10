@@ -609,14 +609,14 @@ status = "draft"
 "The game ran, but Anvil did not load." = "ゲームは実行されましたが、Anvil は読み込まれませんでした。"
 "The game restarts." = "ゲームを再起動します。"
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "インストール済みの Anvil の方が新しいため、これをインストールすると {0} に戻ります。新しいリリースのマネージャーを使ってください。"
-"The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "直近 {0} 回の起動が失敗したため、今回は Anvil の標準プラグインだけを読み込みます。次回の起動ではすべてのプラグインを再び読み込みます。"
+"The last {0} starts crashed or were ended before the main menu, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "直近 {0} 回の起動がクラッシュしたか、メインメニューの前に終了したため、今回は Anvil の標準プラグインだけを読み込みます。次回の起動ではすべてのプラグインを再び読み込みます。", status = "draft" }
 "{0} isn't offered again until a newer version is out." = "新しいバージョンが出るまで {0} は再び提示されません。"
 "{0} more change in the panel|{0} more changes in the panel" = { text = "ほかに {0} 件の変更がパネルにあります", status = "draft" }
 "{0} more in the Anvil panel|{0} more in the Anvil panel" = "Anvil パネルにあと {0} 件"
 "{0} more plugin was updated|{0} more plugins were updated" = { text = "ほかに {0} 個のプラグインが更新されました", status = "draft" }
 "{0} of {1} MB" = "{1} MB 中 {0} MB"
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "失敗した起動のあと {0} 個のプラグインを外しました"
-"The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "直近 {0} 回の起動が失敗し、クラッシュがこれらのプラグインで起きたため、今回はそれらだけを外します。ほかのプラグインは読み込まれ、次回の起動ではすべてのプラグインを再び読み込みます。"
+"The last {0} starts crashed or were ended before the main menu, and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "直近 {0} 回の起動がクラッシュしたか、メインメニューの前に終了し、クラッシュがこれらのプラグインで起きたため、今回はそれらだけを外します。ほかのプラグインは読み込まれ、次回の起動ではすべてのプラグインを再び読み込みます。", status = "draft" }
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "GitHub のリストは Anvil の署名チェックに通らなかったため、使用していません。"
 "The list from GitHub, read with the release check." = "GitHub のリストです（新しいリリースの確認時に読み込みました）。"
 "The list from GitHub." = "GitHub のリストです。"
@@ -1113,4 +1113,5 @@ status = "draft"
 "Anvil can't go back on its own here" = "ここでは Anvil は自動で元に戻せません"
 "Only an administrator can change this game folder, so if Anvil {0} fails to start twice, Anvil doesn't go back to {1} by itself." = "このゲームフォルダーは管理者しか変更できないため、Anvil {0} が 2 回起動に失敗しても、Anvil は自動で {1} に戻りません。"
 "To go back, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\"), with administrator rights." = "元に戻すには、ゲームを終了してください。そのあと Anvil Manager で {0} に戻せます（サマリー、インストール、「{0} に戻す」）。管理者権限が必要です。"
+"Only an administrator can change this folder, so while EU4 runs, Anvil can't write its log or crash reports and can't start without plugins after failed starts." = { text = "このフォルダーを変更できるのは管理者だけです。そのため EU4 の実行中、Anvil はログもクラッシュレポートも書き込めず、起動に失敗した後にプラグインなしで起動することもできません。", status = "draft" }
 "Only an administrator can change this game folder, so Anvil doesn't go back to {0} by itself if {1} fails to start. Go back asks for administrator rights." = "このゲームフォルダーは管理者しか変更できないため、{1} が起動に失敗しても Anvil は自動で {0} に戻りません。元に戻すときは管理者権限を求められます。"
