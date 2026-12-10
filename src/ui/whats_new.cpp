@@ -181,4 +181,8 @@ bool journal_has_earlier_start(std::string_view journal_text) {
     return false;
 }
 
+bool has_earlier_start(std::string_view journal_text, bool last_start_left) {
+    return last_start_left || journal_has_earlier_start(journal_text);
+}
+
 }  // namespace anvil::ui

@@ -157,3 +157,18 @@ TEST_CASE("the start journal shows an earlier start with two starts in it", "[ui
     CHECK(journal_has_earlier_start(std::string(header) + "start 11-01DA stage in_game end clean safe none\r\n"
                                                           "start 12-01DB stage menu end running safe none\n"));
 }
+
+TEST_CASE("an update from an Anvil without a start journal is news, a new install is not", "[ui_model_tests]") {
+    // The first start of 1.29.0: its own line in the journal, and no record of what the player was told.
+    const char* journal = "# Anvil's start journal\nstart 12-01DB stage started end running safe none\n";
+    // 1.28.0 ran before: it left last-start.txt and no journal.
+    CHECK(has_earlier_start(journal, true));
+    CHECK(has_earlier_start("", true));
+    CHECK(whats_new(std::nullopt, has_earlier_start(journal, true), "1.29.0", releases(), {}).anvil_notes ==
+          std::vector<std::string>{"Twenty-nine."});
+    // Nothing ran before.
+    CHECK_FALSE(has_earlier_start(journal, false));
+    CHECK(whats_new(std::nullopt, has_earlier_start(journal, false), "1.29.0", releases(), {}).empty());
+    // 1.29.0 ran before: the journal alone says so.
+    CHECK(has_earlier_start(std::string(journal) + "start 13-01DC stage menu end running safe none\n", false));
+}
