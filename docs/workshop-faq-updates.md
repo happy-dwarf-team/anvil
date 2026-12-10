@@ -20,18 +20,18 @@ Delete this file once the four plugins carry the entry.
 
 ```markdown
 ### How do I keep Anvil up to date?
-From Anvil 1.29 it does that itself, once you say how: Anvil asks the first time, and with **Only tell me** the game shows a new version with **Update now** and **Not now**. Nothing is downloaded until you choose. The version before stays on disk, and if a new one fails to start twice, Anvil goes back to it by itself; **Go back to…** on the Installation card of Anvil Manager does it by hand. On Anvil 1.28 or older, run the newest Anvil Manager once. A good dwarf keeps the old pick by the door.
+From Anvil 1.29 it does that itself, once you say how: Anvil asks the first time, and with **Only tell me** the game shows a new version with **Update now** and **Not now**. Nothing is downloaded until you choose. With **Update automatically**, Anvil downloads a release the Anvil team signed by itself and uses it from the next start. The version before stays on disk, and if a new one fails to start twice, Anvil goes back to it by itself; **Go back to…** on the Installation card of Anvil Manager does it by hand. On Anvil 1.28 or older, run the newest Anvil Manager once. A good dwarf keeps the old pick by the door.
 ```
 
 ## Why each sentence is there
 
 - "once you say how": the `updates` setting starts at `ask`, and the first question offers
-  Only tell me and Never check; Update automatically appears only once releases are signed
-  ([spec](spec/versioned-install-v1.md) §9, design §15).
+  Update automatically, Only tell me and Never check; Update automatically appears only in a build
+  that knows the team's signing key ([spec](spec/versioned-install-v1.md) §9, design §15).
 - "Nothing is downloaded until you choose": the check reads one pinned file
   (`catalog/anvil.json`); the package is fetched only after **Update now** (ADR 0026, design §19).
-  The entry says it for Only tell me; Automatic works the same only until releases are signed, so
-  the entry needs a new sentence in the release that ships signed releases (U5). The same
+  The entry says it for Only tell me. "With Update automatically": from 1.29.0 the build knows the
+  team's signing key, and `auto` stages a release whose signed pin verifies (ADR 0026 step U5). The same
   check reads the catalog's plugin pins (`catalog/plugins.json`), and a catalog plugin's zip is
   fetched only after **Update at the next start** in the game (ADR 0006's amendment).
 - "fails to start twice": the loader's rollback after two failed starts of a new version

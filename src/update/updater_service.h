@@ -44,9 +44,9 @@ extern "C" {
 #define ANVIL_UPDATE_EVENT_CHANGED "anvil-update.changed"
 
 /* The `updates` setting's modes that send anything (spec §9); `ask` is the
- * overlay's to resolve before it calls check(). Until automatic updates are
- * built (ADR 0026 step U5), AUTO checks as NOTIFY does and stages nothing
- * without update_now(). */
+ * overlay's to resolve before it calls check(). AUTO (ADR 0026 step U5) stages
+ * a newer version without update_now() when its pin is signed by a key this
+ * build knows (auto_available); otherwise it checks as NOTIFY does. */
 typedef enum AnvilUpdateMode {
     ANVIL_UPDATE_MODE_OFF = 0,
     ANVIL_UPDATE_MODE_NOTIFY = 1,

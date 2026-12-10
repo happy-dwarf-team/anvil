@@ -37,6 +37,7 @@ struct ManagerUpdateCheck : update::Outcome {
     bool newer = false;              // the pin is newer than the running Manager
     int64_t sequence = 0;            // the envelope's, for catalog-seen.toml; 0 unsigned
     std::string log;                 // the pin fetch's line, for the log
+    std::vector<std::string> withdrawn;  // the signed pin's `withdrawn` (ADR 0026 point 17)
 };
 
 // Reads the pin as the Manager's "Update Anvil" does (PinTrust::FromMain,

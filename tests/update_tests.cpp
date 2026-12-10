@@ -1912,6 +1912,76 @@ TEST_CASE("update: go_back makes the previous version current and keeps the one 
     }
 }
 
+TEST_CASE("update: the pin's withdrawn list (ADR 0026 point 17)", "[update][pin]") {
+    CHECK(parse_withdrawn("{\"schema\": 1, \"anvil\": null}").empty());
+    CHECK(parse_withdrawn("not json").empty());
+    CHECK(parse_withdrawn("{\"schema\": 1, \"anvil\": null, \"withdrawn\": \"1.29.1\"}").empty());
+    // Only stable SemVer versions, each once, in the file's order.
+    CHECK(parse_withdrawn("{\"schema\": 1, \"anvil\": null, \"withdrawn\": [\"1.29.1\", 7, \"1.30\", \"1.31.0-rc.1\", "
+                          "\"1.28.2\", \"1.29.1\"]}") == std::vector<std::string>{"1.29.1", "1.28.2"});
+    CHECK(is_withdrawn({"1.29.1"}, "1.29.1"));
+    CHECK_FALSE(is_withdrawn({"1.29.1"}, "1.29.10"));
+
+    const TestKey key;
+    const std::vector<trusted::PublicKey> keys{key.public_key()};
+    std::string json = pin_json("1.30.0", "zip");
+    json.insert(json.rfind('}'), ", \"withdrawn\": [\"1.29.1\"]");
+    SECTION("a plain file withdraws nothing") {
+        FakeNet net;
+        net.bodies[std::string(kCatalog) + "anvil.json"] = json;
+        const PinFetch got = fetch_pin(net.fetch(), PinTrust::FromMain, 0, {}, false);
+        REQUIRE(got.ok());
+        CHECK(got.withdrawn.empty());
+    }
+    SECTION("a verified envelope does") {
+        FakeNet net;
+        net.bodies[std::string(kCatalog) + "anvil.signed.json"] = envelope("anvil.json", 4, json, key);
+        const PinFetch got = fetch_pin(net.fetch(), PinTrust::Signed, 0, keys, true);
+        REQUIRE(got.ok());
+        CHECK(got.withdrawn == std::vector<std::string>{"1.29.1"});
+    }
+}
+
+TEST_CASE("update: drop_withdrawn drops a staged version only before its first start", "[update][facade]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.27.0");
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0", "1.27.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    std::string dropped = "x";
+    CHECK(drop_withdrawn(temp.dir, {"1.29.0"}, dropped).empty());  // nothing staged
+    CHECK(dropped.empty());
+    StageOptions options = stage_options();
+    options.expected_version = "1.29.0";
+    REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), options).ok());
+    REQUIRE(current_of(temp.anvil()).current == "1.29.0");
+
+    SECTION("another version is withdrawn") {
+        CHECK(drop_withdrawn(temp.dir, {"1.28.0", "1.29.1"}, dropped).empty());
+        CHECK(dropped.empty());
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+    }
+    SECTION("the staged one, not started") {
+        CHECK(drop_withdrawn(temp.dir, {"1.29.0"}, dropped).empty());
+        CHECK(dropped == "1.29.0");
+        const InstallState state = read_state(temp.dir);
+        CHECK(state.current == "1.28.0");
+        CHECK(state.previous == "1.27.0");
+        CHECK_FALSE(state.pending);
+        CHECK(state.update.staged.empty());
+        CHECK(state.update.declined == "1.29.0");
+    }
+    SECTION("the staged one, started already: it keeps running") {
+        versions::CurrentFile current = current_of(temp.anvil());
+        current.pending_starts = 1;
+        std::string error;
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), current, error));
+        CHECK(drop_withdrawn(temp.dir, {"1.29.0"}, dropped).empty());
+        CHECK(dropped.empty());
+        CHECK(current_of(temp.anvil()).current == "1.29.0");
+    }
+}
+
 TEST_CASE("update: unswitch keeps the old version before the new one starts", "[update][facade]") {
     Temp temp;
     install_version(temp.anvil(), "1.27.0");
@@ -2557,6 +2627,143 @@ TEST_CASE("anvil-update: the test source serves a folder by file name", "[update
     INFO(s.message);
     CHECK(s.phase == ANVIL_UPDATE_STAGED);
     CHECK(read(versions::version_dir(temp.anvil(), "1.29.0") / "big.bin") == spec.files["big.bin"]);
+}
+
+TEST_CASE("anvil-update: auto stages a signed pin without a click (ADR 0026 step U5)", "[update][updater]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    FakeNet net;
+    net.piece = 4096;
+    const std::string package = make_package({});
+    const std::string plain_url = std::string(kCatalog) + "anvil.json";
+    const std::string signed_url = std::string(kCatalog) + "anvil.signed.json";
+    const Artifact artifact = artifact_of("1.29.0", "anvil-windows-x64.zip", package);
+    const TestKey key;
+    net.bodies[plain_url] = pin_json("1.29.0", package);
+    net.bodies[signed_url] = envelope("anvil.json", 7, pin_json("1.29.0", package), key);
+    net.bodies[artifact.url] = package;
+    UpdaterRig rig;
+    anvil_update::UpdaterConfig config = rig.config(temp, net.fetch());
+    config.keys = std::vector<trusted::PublicKey>{key.public_key()};
+    config.auto_available = true;
+
+    SECTION("a signed pin: downloaded and staged for the next start") {
+        anvil_update::Updater u(std::move(config));
+        rig.updater = &u;
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        INFO(s.message);
+        CHECK(s.phase == ANVIL_UPDATE_STAGED);
+        CHECK(s.mode == ANVIL_UPDATE_MODE_AUTO);
+        CHECK(s.pin_signed == 1);
+        CHECK(s.by_player == 0);
+        CHECK(std::string(s.staged) == "1.29.0");
+        CHECK(net.count(plain_url) == 0);  // auto reads only the envelope
+        CHECK(net.count(artifact.url) == 1);
+        CHECK(rig.logged("update: automatic updates: Anvil 1.29.0 has a pin signed by the Anvil team"));
+        CHECK(fs::exists(versions::version_dir(temp.anvil(), "1.29.0") / "manifest.txt"));
+        // The overlay never saw an offer: the phases went from the check to the download.
+        CHECK(std::find(rig.phases.begin(), rig.phases.end(), static_cast<uint32_t>(ANVIL_UPDATE_NEWER)) == rig.phases.end());
+    }
+    SECTION("notify with the same signed pin only offers") {
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_NOTIFY, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK(status_of(u).auto_available == 1);
+        CHECK(net.count(artifact.url) == 0);
+    }
+    SECTION("an envelope that does not verify stages nothing") {
+        const TestKey other;
+        net.bodies[signed_url] = envelope("anvil.json", 7, pin_json("1.29.0", package), other);
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_FAILED);
+        CHECK(net.count(artifact.url) == 0);
+        CHECK_FALSE(fs::exists(versions::version_dir(temp.anvil(), "1.29.0")));
+    }
+    SECTION("a build that knows no key: auto stays an offer") {
+        config.keys = std::vector<trusted::PublicKey>{};
+        config.auto_available = false;
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_NEWER);
+        CHECK(net.count(artifact.url) == 0);
+        CHECK(rig.logged("update: automatic updates need a pin signed by a key this build knows; Anvil 1.29.0 is offered instead"));
+    }
+    SECTION("a benchmark start never stages") {
+        config.benchmark = true;
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_OFF);
+        CHECK(net.asked.empty());
+    }
+}
+
+TEST_CASE("anvil-update: a withdrawn version is never staged, and dropped while unused (ADR 0026 point 17)",
+          "[update][updater]") {
+    Temp temp;
+    install_version(temp.anvil(), "1.28.0");
+    set_current(temp.anvil(), "1.28.0");
+    write(temp.dir / "version.dll", "loader 1.28.0");
+    FakeNet net;
+    net.piece = 4096;
+    const std::string package = make_package({});
+    const std::string signed_url = std::string(kCatalog) + "anvil.signed.json";
+    const Artifact artifact = artifact_of("1.29.0", "anvil-windows-x64.zip", package);
+    const TestKey key;
+    const auto pin_with = [&](const std::string& version, const std::string& withdrawn, int64_t sequence) {
+        std::string json = pin_json(version, package);
+        json.insert(json.rfind('}'), ", \"withdrawn\": [\"" + withdrawn + "\"]");
+        return envelope("anvil.json", sequence, json, key);
+    };
+    net.bodies[artifact.url] = package;
+    UpdaterRig rig;
+    anvil_update::UpdaterConfig config = rig.config(temp, net.fetch());
+    config.keys = std::vector<trusted::PublicKey>{key.public_key()};
+    config.auto_available = true;
+
+    SECTION("auto does not stage a pinned version the list withdraws") {
+        net.bodies[signed_url] = pin_with("1.29.0", "1.29.0", 7);
+        anvil_update::Updater u(std::move(config));
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        CHECK(status_of(u).phase == ANVIL_UPDATE_UP_TO_DATE);
+        CHECK(net.count(artifact.url) == 0);
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+    }
+    SECTION("a staged, unused version is dropped at the next check") {
+        net.bodies[signed_url] = pin_with("1.29.0", "1.27.0", 7);
+        anvil_update::Updater u(std::move(config));
+        rig.updater = &u;
+        u.game_ready();
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 0) == ANVIL_OK);
+        u.wait_idle();
+        REQUIRE(status_of(u).phase == ANVIL_UPDATE_STAGED);
+        REQUIRE(current_of(temp.anvil()).current == "1.29.0");
+        // The team withdraws 1.29.0 and pins nothing newer yet; the player checks again in the same start.
+        net.bodies[signed_url] = pin_with("1.29.0", "1.29.0", 8);
+        CHECK(u.check(ANVIL_UPDATE_MODE_AUTO, 1) == ANVIL_OK);
+        u.wait_idle();
+        const AnvilUpdateStatus s = status_of(u);
+        CHECK(std::string(s.staged).empty());
+        CHECK(s.phase != ANVIL_UPDATE_NEWER);
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        CHECK(rig.logged("update: the Anvil team withdrew Anvil 1.29.0; it was staged and not started"));
+        CHECK(net.count(artifact.url) == 1);
+    }
 }
 
 TEST_CASE("anvil-update: a pending version in a folder that refuses current.toml's replace (anvil#865)", "[update][updater]") {

@@ -19,6 +19,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -1364,6 +1365,28 @@ TEST_CASE("updates: the rollback, its question, and the version tried again", "[
           retried->lines[0] == "If it stops twice again, Anvil goes back to 1.28.0."));
     // The version tried again has the rollback's notice, not the update's.
     CHECK(!update_notice(s, {}, false));
+}
+
+TEST_CASE("updates: the new-version notice offers automatic updates only while they can work", "[overlay_tests]") {
+    AnvilUpdateStatus s = update_status(ANVIL_UPDATE_NEWER);
+    std::snprintf(s.latest, sizeof s.latest, "%s", "1.29.0");
+    s.mode = ANVIL_UPDATE_MODE_NOTIFY;
+    const auto has_auto = [](const std::optional<Notice>& n) {
+        return n && std::any_of(n->actions.begin(), n->actions.end(), [](const NoticeAction& a) {
+                   return a.type == NoticeAction::Type::UpdatesAuto && a.label == "Update automatically from now on";
+               });
+    };
+    CHECK_FALSE(has_auto(update_notice(s, {}, false)));  // no key in the build, no signed pin
+    s.auto_available = 1;
+    CHECK_FALSE(has_auto(update_notice(s, {}, false)));  // a pin from main, not signed
+    s.pin_signed = 1;
+    const auto offered = update_notice(s, {}, false);
+    CHECK(has_auto(offered));
+    REQUIRE(offered->actions.size() == 3);
+    CHECK(offered->actions[0].type == NoticeAction::Type::UpdateNow);
+    CHECK(offered->actions[1].type == NoticeAction::Type::Close);
+    s.mode = ANVIL_UPDATE_MODE_AUTO;  // already automatic (an offer while the check ran in auto: no key matched)
+    CHECK_FALSE(has_auto(update_notice(s, {}, false)));
 }
 
 TEST_CASE("updates: a pending version that cannot go back on its own (anvil#865)", "[overlay_tests]") {

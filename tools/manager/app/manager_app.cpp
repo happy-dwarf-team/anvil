@@ -11,6 +11,7 @@
 #include "core/start_plan.hpp"
 #include "core/trusted_list.hpp"
 #include "core/withdrawn_kept.hpp"
+#include "update/update.hpp"
 #include "files.hpp"
 #include "i18n/cjk_font.hpp"
 #include "i18n/translate.hpp"
@@ -311,6 +312,7 @@ void ManagerApp::choose_game(const fs::path& dir) {
     running_elsewhere_.clear();
     anvil_missed_ = false;
     launcher_opened_ = false;
+    withdrawn_due_ = true;
     list_due_ = true;  // the team's list approves here once the folder is read (opt-in on)
     list_approved_.clear();
     holds_lifted_.clear();
@@ -358,6 +360,25 @@ void ManagerApp::refresh() {
     });
 }
 
+// ADR 0026 point 17: a withdrawn version staged in the folder and not started yet is dropped before the game
+// starts it. It waits for the folder to be read and for the first check of its game's processes, which the pin
+// often arrives before. Not while EU4 runs from the folder: its updater does the same at its next check.
+void ManagerApp::drop_withdrawn_due() {
+    if (!withdrawn_due_ || screenshot_ || game_.empty() || !pin_ || !pin_->ok()) return;
+    if (running_checked_ == std::chrono::steady_clock::time_point{} || running_ || read_only()) return;
+    withdrawn_due_ = false;
+    if (pin_->withdrawn.empty()) return;
+    std::string dropped;
+    const std::string why = update::drop_withdrawn(game_, pin_->withdrawn, dropped);
+    if (!why.empty()) {
+        log_to_folder(ANVIL_LOG_WARNING, "Manager: the Anvil team withdrew the staged version, but it cannot be dropped: " + why);
+    } else if (!dropped.empty()) {
+        log_to_folder(ANVIL_LOG_INFO, "Manager: the Anvil team withdrew Anvil " + dropped +
+                                          "; it was staged and not started, so the game keeps the version before it");
+        refresh();
+    }
+}
+
 void ManagerApp::poll() {
     using namespace std::chrono;
     if (pending_.valid() && pending_.wait_for(0s) == std::future_status::ready) {
@@ -380,6 +401,7 @@ void ManagerApp::poll() {
         if (!pin_->log.empty()) log_to_folder(pin_->ok() ? ANVIL_LOG_INFO : ANVIL_LOG_WARNING, "Manager: the Anvil pin: " + pin_->log);
         if (!pin_->ok()) log_to_folder(ANVIL_LOG_WARNING, "Manager: the Anvil pin was not read: " + pin_->message);
         if (pin_->ok() && pin_->sequence > 0) record_seen(trusted::CatalogFile::Anvil, pin_->sequence);
+        withdrawn_due_ = true;
     }
     if (catalog_pending_.valid() && catalog_pending_.wait_for(0s) == std::future_status::ready) {
         CatalogFetch fetch = catalog_pending_.get();
@@ -440,6 +462,7 @@ void ManagerApp::poll() {
     }
     if (benchmark_busy_ && !benchmark_.busy()) refresh();
     benchmark_busy_ = benchmark_.busy();
+    drop_withdrawn_due();
     holds_step();
     list_step();
     // The Manager's lines for anvil.log go into the folder only while no game of it runs (ADR 0013 point 6),

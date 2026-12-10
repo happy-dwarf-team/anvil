@@ -153,6 +153,11 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
   install on their own: a lower pin only stops offering the version above it.
 - **`published`** is the release's date, `YYYY-MM-DD`.
 - **`min_loader_abi`** equals the package manifest's `core_min_loader_abi` (§2).
+- **`withdrawn`** (optional, top level, beside `anvil`): released versions the team withdrew (ADR 0026 point 17), at
+  most 32 stable versions, each once, never the pinned version. Readers honour it only from a verified envelope: a
+  listed version is never offered or staged, and a staged one that has not started is dropped (§8). A started one
+  keeps running until a newer pin replaces it. `catalog/update.py --anvil-withdraw <version>` adds one, and
+  `--anvil-pin` carries the list over.
 - **Unknown keys** are ignored by readers; the catalog's CI refuses them, so the file stays as this section says.
 - **The signed envelope** is `catalog/anvil.signed.json`, as for the other catalog files (ADR 0021 point 1), with
   `"file": "anvil.json"`. Readers fetch it from `main` on `raw.githubusercontent.com`.
@@ -261,6 +266,10 @@ previous_before_switch = ""  # `previous` as it was before the last switch, for 
 - **`declined`** only stops `notify` and `auto` from offering that version again. A check the player starts (the
   Manager's card, the overlay's "Check now") still offers it, so declining never leaves the player without a way
   forward. A newer pin clears it.
+- **A withdrawn `staged`** (§5 `withdrawn`, from a verified envelope) that has not started is dropped as unswitch
+  does: current.toml goes back to its `previous`, `staged` is cleared and the version goes into `declined`. The
+  Manager does it when it reads the pin at its start (not while EU4 runs from the folder), and the game's updater at
+  its next check.
 - **"What's new" seen** is not here: the overlay keeps it in `anvil/data/anvil-overlay/whats-new-seen.json`, which only
   the overlay writes.
 - **Writes** go through a flushed temporary file and `MoveFileExW` with `REPLACE_EXISTING | WRITE_THROUGH`, as

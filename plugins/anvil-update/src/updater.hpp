@@ -121,6 +121,7 @@ private:
     anvil::update::Outcome failure_;
     bool newer_ = false;  // the last check found a newer version
     bool pin_signed_ = false;
+    bool automatic_job_ = false;  // the Update job was started by `auto`, not by update_now()
     int64_t sequence_ = 0;
     std::string latest_;
     std::string retried_;  // the version "Try again" switched back to

@@ -71,7 +71,9 @@ The core never shows a blocking dialog.
     version folder. Nothing is sent until `check` comes with `notify` or `auto`; the check waits for
     `anvil-game.ready` and runs once per start unless the player asks or a setting changes the mode (which checks again as a check the player did not start, so a declined or rolled-back version stays unoffered); a benchmark start never checks.
     `winhttp.dll` is delay-loaded and loaded from System32 before the first request, only when a check
-    runs. Until step U5 `auto` checks as `notify` does and stages nothing by itself.
+    runs. In `auto` (step U5) the check reads `anvil.signed.json` and, when a key the build knows verifies it, stages a
+    newer version without a click, effective at the next start; a pin that does not verify fails the check, and a
+    build without a key offers the version as `notify` does.
   - `ANVIL_UPDATE_TEST_SOURCE=<folder>` (for a test on a copy of the game): every request is answered from
     that folder by the URL's file name (`anvil.json` or `anvil.signed.json`, `anvil-windows-x64.zip`,
     `AnvilManager.exe`, `plugins.json` and a plugin's `<id>-<version>.zip`), never the network, and `anvil.log` warns that it is set. The Manager reads the same

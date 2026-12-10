@@ -59,6 +59,9 @@ struct CheckResult : Outcome {
     uint32_t min_loader_abi = 0;
     bool newer = false;              // latest is newer than current (and not `declined` unless by_player)
     std::string log;                 // the signature check's line, for anvil.log
+    // The signed pin's `withdrawn` (ADR 0026 point 17); empty for a plain file. A pinned version it lists is
+    // not newer.
+    std::vector<std::string> withdrawn;
 };
 
 // Reads the pin (no download) and records last_check, latest and error in
@@ -111,6 +114,13 @@ std::string retry_rolled_back(const std::filesystem::path& game_dir, std::string
 // why not (it started already, nothing is staged, the previous folder is
 // missing or fails the start's check).
 std::string unswitch(const std::filesystem::path& game_dir);
+
+// ADR 0026 point 17: when update-state.toml's `staged` is in `withdrawn` and has not started (current.toml names
+// it, pending, pending_starts 0), current goes back to its `previous` as unswitch() does, and the version is
+// recorded in `declined`. `dropped` is the version dropped, "" when nothing was. "" on success or when there
+// is nothing to drop, else why not. A version that started already keeps running: a newer pin is the way out.
+std::string drop_withdrawn(const std::filesystem::path& game_dir, const std::vector<std::string>& withdrawn,
+                           std::string& dropped);
 
 // The Manager's "Go back to <previous>" (ADR 0026 point 7, by the player): the
 // version current.toml keeps as `previous` passes the start's check and
