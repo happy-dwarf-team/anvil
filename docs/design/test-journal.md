@@ -58,6 +58,19 @@ Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md
   `staged` after the rollback, fixed in the same change. Not tried: the network (the test source stands in for it), a
   waiting loader, ironman, multiplayer.
 
+## 8. Changes
+
+### Pages and threads of a request
+
+Specification: [08-changes.md](08-changes.md#tried-pages-and-threads).
+
+- **Tried in the game** (lab run, 2026-12-10, Steam 1.37.5, single player, the build of anvil#887 with `main` of
+  Bellows, Hamweard, Mei and Tongs): the plugins made their changes at load, the save of 17 March 1719 loaded and
+  played to May 1719, and `anvil.log` had no warning and no error. The overlay, in Japanese from the first frame,
+  opened and closed its panel. Not tried: security software that hooks `VirtualProtect`, another hooker over Anvil's
+  jump, raw mouse packets and a Windows without Segoe UI (the tests stand in for them), a change of the overlay's
+  language in the session, GOG, multiplayer.
+
 ## 13.1 `anvil-game`
 
 ### Commands: game speed
