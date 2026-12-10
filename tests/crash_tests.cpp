@@ -1475,6 +1475,13 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         StartJournal j;
         const StartRecord first = j.begin(dir, kGone1);
         CHECK((first.unfinished == 0 && first.safe() == SafeStart::none && j.active()));
+        CHECK(j.write_error() == 0);
+        // A write Windows refuses keeps its error (anvil#817: a folder the game may not write), until one goes through.
+        const fs::path taken = file.wstring() + L".anvil-new";
+        fs::create_directories(taken / "x");
+        j.stage(StartStage::early_plugins);
+        CHECK(j.write_error() == ERROR_ACCESS_DENIED);
+        fs::remove_all(taken);
         CHECK(contains(read_file(file), "start " + std::string(kGone1) + " stage loader end running safe none\n"));
         j.stage(StartStage::early_plugins);
         j.stage(StartStage::main_plugins);

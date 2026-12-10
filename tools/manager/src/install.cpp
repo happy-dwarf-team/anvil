@@ -6,6 +6,7 @@
 #include "files.hpp"
 #include "game.hpp"
 #include "i18n/translate.hpp"
+#include "mods.hpp"
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -343,6 +344,16 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
         if (!backup.files.empty()) out.backup = std::move(backup);
     }
     out.anvil_folder = is_dir(game_dir / "anvil");
+    if (out.anvil_folder && out.dll == Installation::Dll::Anvil) {
+        // What the game writes at each start, and the folder of its crash reports. Only a refusal
+        // counts: a running game holds its log open.
+        const fs::path anvil = game_dir / "anvil";
+        fs::path refused;
+        for (const fs::path& file : {anvil / "anvil.log", anvil / "data" / "anvil" / "start-journal.txt",
+                                     anvil / "crashes" / "crash.txt"}) {
+            if (refused_write({file}, refused) == ERROR_ACCESS_DENIED) out.unwritable = true;
+        }
+    }
     if (const auto current = versions::read_current(versions::current_file(game_dir / "anvil"))) {
         out.current_version = current->current;
         out.previous_version = current->previous;

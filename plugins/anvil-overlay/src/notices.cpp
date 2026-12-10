@@ -192,8 +192,8 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
         n.id = "safe-mode";
         n.kind = NoticeKind::Error;
         n.title = tr("Anvil safe mode");
-        n.lines.push_back(trf("The last {0} starts failed, so this start loads only Anvil's standard plugins. "
-                              "The next start loads every plugin again.",
+        n.lines.push_back(trf("The last {0} starts crashed or were ended before the main menu, so this start loads only "
+                              "Anvil's standard plugins. The next start loads every plugin again.",
                               {std::to_string(facts.unfinished_starts)}));
         if (crash_before) n.lines.push_back(crash_sentence(*facts.crash));
         if (!facts.kept_version.empty()) {
@@ -209,8 +209,8 @@ std::vector<Notice> known_notices(const StartFacts& facts) {
         n.kind = NoticeKind::Warning;
         n.title = trn("{0} plugin left out after failed starts|{0} plugins left out after failed starts",
                       static_cast<long long>(left_out.size()));
-        n.lines.push_back(trf("The last {0} starts failed and a crash was in these plugins, so this start leaves out "
-                              "only them. The other plugins load, and the next start loads every plugin again.",
+        n.lines.push_back(trf("The last {0} starts crashed or were ended before the main menu, and a crash was in these "
+                              "plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again.",
                               {std::to_string(facts.unfinished_starts)}));
         std::string ids;
         for (const std::string& id : left_out) ids += (ids.empty() ? "" : ", ") + id;

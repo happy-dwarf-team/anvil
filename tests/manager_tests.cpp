@@ -508,6 +508,17 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
               after.manager_current));
         // Nothing to do: the same Manager again, or the Manager running from the folder.
         CHECK(plan_install(*package, after, game, manager, false).steps.empty());
+        // A folder the game may not write in (anvil#817): no log, crash report or start journal there.
+        CHECK(!after.unwritable);
+        const std::wstring anvil_folder = L"\"" + (game / "anvil").wstring() + L"\"";
+        CHECK(_wsystem((L"icacls " + anvil_folder + L" /deny *S-1-1-0:(W) >nul").c_str()) == 0);
+        const bool unwritable = inspect_installation(*package, game, manager).unwritable;
+        _wsystem((L"icacls " + anvil_folder + L" /remove:d *S-1-1-0 >nul").c_str());
+        if (under_wine()) {
+            wine_skip("an ACL that denies writing is enforced (Wine does not enforce ACLs)");
+        } else {
+            CHECK(unwritable);
+        }
         CHECK(plan_install(*package, inspect_installation(*package, game, game / "AnvilManager.exe"), game,
                            game / "AnvilManager.exe", false).steps.empty());
         // A newer Manager replaces the copy in the folder.

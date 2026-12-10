@@ -1463,6 +1463,15 @@ void ManagerApp::draw_overview_tab() {
         }
         ImGui::EndDisabled();
         fact(tr("Folder"), folder);
+        if (inst.unwritable) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ImGui::PushStyleColor(ImGuiCol_Text, ::anvil::ui::tone_color(Tone::Warn));
+            wrapped(tr("Only an administrator can change this folder, so while EU4 runs, Anvil can't write its log "
+                       "or crash reports and can't start without plugins after failed starts."));
+            ImGui::PopStyleColor();
+        }
         fact("Anvil", !installed                    ? std::string("-")
                       : inst.dll_version != version ? trf("{0} · this Manager carries {1}", {inst.dll_version, version})
                                                     : inst.dll_version);

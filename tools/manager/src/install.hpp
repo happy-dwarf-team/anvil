@@ -101,6 +101,9 @@ struct Installation {
     // `current` is pending and this process may not replace current.toml (a folder only an
     // administrator can write): Anvil does not go back on its own there (anvil#865).
     bool rollback_off = false;
+    // Anvil's folder is there and this process, with the player's rights as the game has them, may
+    // not write in it: no anvil.log, no crash reports, and no safe start (anvil#817).
+    bool unwritable = false;
     bool switch_needed = false;    // current.toml does not name the package's version
     // What the layout before ADR 0026 left that the version folder replaces:
     // anvil/plugins/<standard plugin>, anvil/anvil-crash.exe, anvil/docs.

@@ -609,14 +609,14 @@ status = "draft"
 "The game ran, but Anvil did not load." = "El juego se ejecutó, pero Anvil no se cargó."
 "The game restarts." = "El juego se reinicia."
 "The installed Anvil is newer: installing this one would go back to {0}. Use the Manager of the newer release instead." = "El Anvil instalado es más reciente: instalar este volvería a {0}. Usa en su lugar el Manager de la versión más reciente."
-"The last {0} starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = "Los últimos {0} inicios fallaron, así que este inicio solo carga los plugins estándar de Anvil. El próximo inicio vuelve a cargar todos los plugins."
+"The last {0} starts crashed or were ended before the main menu, so this start loads only Anvil's standard plugins. The next start loads every plugin again." = { text = "Los últimos {0} inicios fallaron o se cerraron antes del menú principal, así que este inicio solo carga los plugins estándar de Anvil. El próximo inicio vuelve a cargar todos los plugins.", status = "draft" }
 "{0} isn't offered again until a newer version is out." = "{0} no se vuelve a ofrecer hasta que salga una versión más nueva."
 "{0} more change in the panel|{0} more changes in the panel" = { text = "{0} cambio más en el panel|{0} cambios más en el panel", status = "draft" }
 "{0} more in the Anvil panel|{0} more in the Anvil panel" = "{0} más en el panel de Anvil|{0} más en el panel de Anvil"
 "{0} more plugin was updated|{0} more plugins were updated" = { text = "Se actualizó {0} plugin más|Se actualizaron {0} plugins más", status = "draft" }
 "{0} of {1} MB" = "{0} de {1} MB"
 "{0} plugin left out after failed starts|{0} plugins left out after failed starts" = "{0} plugin omitido tras inicios fallidos|{0} plugins omitidos tras inicios fallidos"
-"The last {0} starts failed and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = "Los últimos {0} inicios fallaron y el fallo estuvo en estos plugins, así que este inicio solo los omite a ellos. Los demás plugins se cargan, y el próximo inicio vuelve a cargar todos los plugins."
+"The last {0} starts crashed or were ended before the main menu, and a crash was in these plugins, so this start leaves out only them. The other plugins load, and the next start loads every plugin again." = { text = "Los últimos {0} inicios fallaron o se cerraron antes del menú principal y el fallo estuvo en estos plugins, así que este inicio solo los omite a ellos. Los demás plugins se cargan, y el próximo inicio vuelve a cargar todos los plugins.", status = "draft" }
 "The list from GitHub didn't pass Anvil's signature check, so it wasn't used." = "La lista de GitHub no superó la comprobación de firma de Anvil, así que no se usó."
 "The list from GitHub, read with the release check." = "La lista de GitHub, leída con la comprobación de versiones."
 "The list from GitHub." = "La lista de GitHub."
@@ -1113,4 +1113,5 @@ status = "draft"
 "Anvil can't go back on its own here" = "Anvil no puede volver atrás por sí solo aquí"
 "Only an administrator can change this game folder, so if Anvil {0} fails to start twice, Anvil doesn't go back to {1} by itself." = "Solo un administrador puede cambiar esta carpeta del juego, así que si Anvil {0} no arranca dos veces, Anvil no vuelve a {1} por sí solo."
 "To go back, quit the game: Anvil Manager can then go back to {0} (Overview, Installation, \"Go back to {0}\"), with administrator rights." = "Para volver, cierra el juego: Anvil Manager podrá volver a {0} (Resumen, Instalación, «Volver a {0}»), con permisos de administrador."
+"Only an administrator can change this folder, so while EU4 runs, Anvil can't write its log or crash reports and can't start without plugins after failed starts." = { text = "Solo un administrador puede cambiar esta carpeta, así que mientras EU4 está abierto Anvil no puede escribir su registro ni los informes de fallos, ni iniciar sin plugins tras inicios fallidos.", status = "draft" }
 "Only an administrator can change this game folder, so Anvil doesn't go back to {0} by itself if {1} fails to start. Go back asks for administrator rights." = "Solo un administrador puede cambiar esta carpeta del juego, así que Anvil no vuelve a {0} por sí solo si {1} no arranca. Volver pide permisos de administrador."

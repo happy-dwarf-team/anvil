@@ -646,7 +646,7 @@ TEST_CASE("notices: safe mode explains itself", "[overlay_tests]") {
     CHECK(find(start_notices(facts), "not-loaded") != nullptr);
     CHECK(find(start_notices(facts), "safe-start") == nullptr);
     CHECK(find(start_notices(facts), "safe-mode")->lines[0] ==
-          "The last 2 starts failed, so this start loads only Anvil's standard plugins. The next start loads every plugin again.");
+          "The last 2 starts crashed or were ended before the main menu, so this start loads only Anvil's standard plugins. The next start loads every plugin again.");
     // With a version kept (current.toml's previous), it names the Manager's way back:
     // the updater does not load in safe mode, so the game offers none.
     CHECK(find(start_notices(facts), "safe-mode")->lines.size() == 2);
@@ -678,7 +678,7 @@ TEST_CASE("notices: a safe start with plugins off names only the plugins it left
     if (n != nullptr) {
         CHECK((n->kind == NoticeKind::Warning && n->title == "2 plugins left out after failed starts"));
         CHECK((n->lines.size() == 2 && n->lines[1] == "tongs, sieges"));
-        CHECK(n->lines[0] == "The last 2 starts failed and a crash was in these plugins, so this start leaves out only them. "
+        CHECK(n->lines[0] == "The last 2 starts crashed or were ended before the main menu, and a crash was in these plugins, so this start leaves out only them. "
                              "The other plugins load, and the next start loads every plugin again.");
         CHECK((!n->actions.empty() && n->actions.back().type == NoticeAction::Type::OpenPanel));
     }
