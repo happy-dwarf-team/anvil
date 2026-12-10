@@ -27,6 +27,9 @@ catalog/trusted.json, the team's trusted list (ADR 0016, design §14.2).
     python catalog/update.py --anvil-withdraw <version>
         list a release in anvil.json's withdrawn: updaters drop it while it is staged
         and unused, and automatic updates never stage it (ADR 0026 point 17)
+    python catalog/update.py --release
+        whether a release may be built from this commit: keys.json lists a primary and a
+        recovery key, and every envelope verifies (release.yml, ADR 0021 "Order")
 
 The commands that write print the pull request's title and write its body
 (`--pr-body`, or a file in the temporary folder). A pull request that changes
@@ -2194,6 +2197,25 @@ def signed_paths(args: argparse.Namespace) -> dict[str, pathlib.Path]:
     return {"trusted.json": args.trusted, "plugins.json": args.catalog, "anvil.json": args.anvil}
 
 
+def release_ready(files: dict[str, pathlib.Path], keys_path: pathlib.Path) -> bool:
+    """`--release` (ADR 0021, "Order"): a release's readers require the envelopes, so its keys.json lists a
+    primary and a recovery key and the envelopes it builds in verify, with what --check requires of them."""
+    problems: list[str] = []
+    if keys_path.exists():
+        document = load_json(keys_path, "keys.json")
+        if not signing_keys_problems(document):
+            roles = {key["role"] for key in document["keys"]}
+            problems += [f"keys.json: no {role} key; the maintainer adds it (ADR 0021, \"The maintainer's steps\")"
+                         for role in ROLES if role not in roles]
+    ok = check_signatures(files, keys_path, None)
+    print(f"release: {'ok' if ok and not problems else 'FAIL'}")
+    for problem in problems:
+        print(f"  {problem}")
+    if not ok:
+        print("  the signatures above do not pass, so no release is built from this commit")
+    return ok and not problems
+
+
 def origin_main_sequence() -> int:
     """The highest sequence of the envelopes on origin/main, after fetching it; 0 when it has none."""
     root = pathlib.Path(__file__).resolve().parent
@@ -2447,6 +2469,8 @@ def main() -> int:
                              "the release's whats-new.json entry, else its CHANGELOG.md section)")
     parser.add_argument("--anvil-withdraw", metavar="VERSION",
                         help="list an Anvil release in catalog/anvil.json's withdrawn (ADR 0026 point 17)")
+    parser.add_argument("--release", action="store_true",
+                        help="whether a release may be built: both keys listed, every envelope verifies")
     parser.add_argument("--pr-body", type=pathlib.Path, help="where to write the pull request's body")
     parser.add_argument("--catalog", type=pathlib.Path, default=CATALOG, help=argparse.SUPPRESS)
     parser.add_argument("--trusted", type=pathlib.Path, default=TRUSTED, help=argparse.SUPPRESS)
@@ -2454,9 +2478,9 @@ def main() -> int:
     parser.add_argument("--anvil", type=pathlib.Path, default=ANVIL_PIN, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if sum(map(bool, (args.id, args.check, args.withdraw, args.block, args.clear, args.sign, args.add_key,
-                      args.anvil_pin, args.anvil_withdraw))) != 1:
+                      args.anvil_pin, args.anvil_withdraw, args.release))) != 1:
         parser.error("give one of: a plugin id, --check, --withdraw, --block, --clear, --sign, --add-key, "
-                     "--anvil-pin, --anvil-withdraw")
+                     "--anvil-pin, --anvil-withdraw, --release")
     if args.notes and not args.anvil_pin:
         parser.error("--notes goes with --anvil-pin")
     if (args.base or args.all or args.report or args.base_signed) and not args.check:
@@ -2481,8 +2505,14 @@ def main() -> int:
         parser.error("--workshop goes with --block and is a Workshop item id")
     if args.reason and not valid_reason(args.reason):
         parser.error(f"--reason is one line of 1 to {MAX_REASON} characters")
-    if args.pr_body and (args.check or args.sign):
+    if args.pr_body and (args.check or args.sign or args.release):
         parser.error("--pr-body goes with a plugin id, --withdraw, --block, --add-key or --anvil-pin")
+    if args.release:
+        try:
+            return 0 if release_ready(signed_paths(args), args.keys) else 1
+        except Problem as problem:
+            print(f"release: FAIL\n  {problem}")
+            return 1
     try:
         if args.sign:
             return sign(args)
