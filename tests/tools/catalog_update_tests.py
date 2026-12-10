@@ -1233,6 +1233,47 @@ class Signatures(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn(f"the key {self.primary['id']} signs the base's envelopes and cannot be removed", out)
 
+    def release(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = update.release_ready(update.signed_paths(self.args()), self.keys)
+        return ok, out.getvalue()
+
+    def test_a_release_needs_both_keys_and_verifying_envelopes(self):
+        # No key yet: --check passes, a release does not.
+        ok, out = self.release()
+        self.assertFalse(ok)
+        self.assertIn("keys.json: no primary key", out)
+        self.assertIn("keys.json: no recovery key", out)
+        # A primary key and its envelopes: still no recovery key.
+        self.assertEqual(self.add(self.primary, "primary"), 0)
+        self.assertEqual(self.sign(self.primary)[0], 0)
+        ok, out = self.release()
+        self.assertFalse(ok)
+        self.assertNotIn("no primary key", out)
+        self.assertIn("keys.json: no recovery key", out)
+        # Both keys, envelopes signed by the primary: a release may be built.
+        self.assertEqual(self.add(self.recovery, "recovery"), 0)
+        ok, out = self.release()
+        self.assertTrue(ok, out)
+        self.assertIn("release: ok", out)
+        # An envelope that does not verify, or a file changed after signing: refused.
+        envelope = self.envelope("plugins.json")
+        envelope["signatures"][0]["signature"] = envelope["signatures"][0]["signature"][::-1]
+        self.write_envelope("plugins.json", envelope)
+        ok, out = self.release()
+        self.assertFalse(ok)
+        self.assertIn("the signatures above do not pass", out)
+        self.assertEqual(self.sign(self.primary)[0], 0)
+        self.assertTrue(self.release()[0])
+        self.trusted.write_bytes(self.trusted.read_bytes() + b"\n")
+        ok, out = self.release()
+        self.assertFalse(ok)
+        self.assertIn("the payload is not trusted.json's bytes", out)
+        # A missing envelope.
+        (self.folder / update.envelope_name("trusted.json")).unlink()
+        self.assertFalse(self.release()[0])
+
     def test_a_changed_anvil_pin_needs_a_new_sequence_for_every_envelope(self):
         self.add(self.primary, "primary")
         self.base_sequence = 3
