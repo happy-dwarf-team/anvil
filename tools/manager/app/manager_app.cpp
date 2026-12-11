@@ -1201,7 +1201,9 @@ void ManagerApp::draw_overview_tab() {
         : installed ? trn("Anvil {1} is installed for {2}. {0} plugin loads at the next start.|"
                           "Anvil {1} is installed for {2}. {0} plugins load at the next start.",
                           static_cast<long long>(loads), {installed_version, game_words})
-                    : trf("{0} starts as usual (vanilla). Install Anvil to load plugins.", {game_words});
+        : inst.harmony
+            ? trf("{0} starts with Harmony. Install Anvil to load plugins.", {game_words})
+            : trf("{0} starts as usual (vanilla). Install Anvil to load plugins.", {game_words});
     {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 at = ImGui::GetCursorScreenPos();

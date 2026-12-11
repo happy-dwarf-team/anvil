@@ -211,6 +211,7 @@ status = "checked"
 "{0} in the game folder is not {1}'s. Move it elsewhere first." = { text = "{0} w folderze gry nie należy do {1}. Najpierw przenieś ten plik gdzie indziej.", status = "draft" }
 "{0} is known to be harmful" = { text = "{0} jest znana jako szkodliwa", status = "draft" }
 "{0} is known to be harmful. Anvil stops loading it at the next start." = { text = "Wiadomo, że {0} jest szkodliwa. Anvil przestanie ją ładować od następnego uruchomienia.", status = "draft" }
+"{0} starts with Harmony. Install Anvil to load plugins." = "{0} uruchamia się z Harmony. Zainstaluj Anvila, aby wczytywać wtyczki."
 "Anvil stopped loading it. It can't undo what the plugin did while it ran." = { text = "Anvil przestał ją ładować. Nie cofnie tego, co wtyczka zrobiła, gdy działała.", status = "draft" }
 "You chose to load it anyway on {0}." = { text = "{0} wybrano ładowanie jej mimo to.", status = "draft" }
 "Anvil on GitHub" = "Anvil na GitHubie"
