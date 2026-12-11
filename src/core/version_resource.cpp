@@ -122,11 +122,42 @@ VersionResource module_version_resource(HMODULE module) {
     return parse_version_resource(LockResource(loaded), SizeofResource(module, info));
 }
 
+namespace {
+
+// The version resource of the file on disk. LoadLibraryExW answers with the
+// module the process has loaded from the same path, also once the file there
+// is another one (version.dll renamed in a running game, design §2), so the
+// file is mapped as an image of its own.
+std::optional<VersionResource> file_version_resource(const std::filesystem::path& dll) {
+    std::optional<VersionResource> out;
+    const HANDLE file = CreateFileW(dll.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return out;
+    const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY | SEC_IMAGE_NO_EXECUTE, 0, 0, nullptr);
+    CloseHandle(file);
+    if (mapping == nullptr) {
+        // No image of its own (a Wine without SEC_IMAGE_NO_EXECUTE, not tried): the loader's.
+        if (const HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) {
+            out = module_version_resource(module);
+            FreeLibrary(module);
+        }
+        return out;
+    }
+    if (void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0); view != nullptr) {
+        // Bit 1 is how LoadLibraryExW marks an image mapped for its resources.
+        out = module_version_resource(reinterpret_cast<HMODULE>(reinterpret_cast<uintptr_t>(view) | 2));
+        UnmapViewOfFile(view);
+    }
+    CloseHandle(mapping);
+    return out;
+}
+
+}  // namespace
+
 std::optional<DllProduct> read_dll_product(const std::filesystem::path& dll) {
-    const HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-    if (module == nullptr) return std::nullopt;
-    const VersionResource resource = module_version_resource(module);
-    FreeLibrary(module);
+    const std::optional<VersionResource> read = file_version_resource(dll);
+    if (!read) return std::nullopt;
+    const VersionResource& resource = *read;
     const auto string_of = [&](const char* key) {
         const auto it = resource.strings.find(key);
         return it == resource.strings.end() ? std::string() : it->second;

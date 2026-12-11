@@ -1162,6 +1162,67 @@ TEST_CASE("update: the installed loader's ABI from its version resource", "[upda
     CHECK(installed_loader_abi(anvil_test::argv()[1]) == versions::kLoaderAbi);
 }
 
+TEST_CASE("update: no update path touches another loader's version.dll", "[update][stage]") {
+    // EU4 Harmony's, after the player's switch (design §2), and a DLL that names nobody.
+    for (const std::string& other : {read(ANVIL_FAKE_HARMONY), std::string("MZ some other mod's DLL")}) {
+        REQUIRE(other.starts_with("MZ"));
+        Temp temp;
+        install_version(temp.anvil(), "1.28.0");
+        set_current(temp.anvil(), "1.28.0");
+        write(temp.dir / "version.dll", other);
+        write(temp.dir / "version.dll.anvil", "loader 1.28.0");
+        const auto untouched = [&] {
+            CHECK(read(temp.dir / "version.dll") == other);
+            CHECK(read(temp.dir / "version.dll.anvil") == "loader 1.28.0");
+            for (const char* version : {"1.28.0", "1.29.0"}) {
+                CHECK_FALSE(on_disk(versions::version_dir(temp.anvil(), version) / "version.dll.retired"));
+            }
+        };
+        // The update: that DLL has no loader ABI, so nothing is switched to either.
+        StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options(0));
+        CHECK(r.error == Error::LoaderWaiting);
+        CHECK_FALSE(r.switched);
+        CHECK(current_of(temp.anvil()).current == "1.28.0");
+        untouched();
+        // Every later try.
+        CHECK(place_waiting_loader(temp.dir, stage_options(0)).loader == LoaderStep::Waiting);
+        untouched();
+        // Go back, and forward again.
+        install_version(temp.anvil(), "1.29.0");
+        set_current(temp.anvil(), "1.29.0", "1.28.0");
+        CHECK(go_back(temp.dir).empty());
+        untouched();
+        CHECK(go_back(temp.dir).empty());
+        untouched();
+        // A rolled-back version tried again.
+        versions::CurrentFile rolled;
+        rolled.current = "1.28.0";
+        rolled.rolled_back_from = "1.29.0";
+        std::string error;
+        REQUIRE(versions::write_current(versions::current_file(temp.anvil()), rolled, error));
+        CHECK(retry_rolled_back(temp.dir, "1.29.0").empty());
+        untouched();
+        // The team withdraws it.
+        std::string dropped;
+        CHECK(note_withdrawn(temp.dir, 7, {"1.29.0"}).empty());
+        CHECK(drop_withdrawn(temp.dir, {"1.29.0"}, dropped).empty());
+        untouched();
+        // The player switches back to Anvil: the waiting loader comes in.
+        fs::remove(temp.dir / "version.dll");
+        fs::rename(temp.dir / "version.dll.anvil", temp.dir / "version.dll");
+        set_current(temp.anvil(), "1.28.0");
+        CHECK(note_withdrawn(temp.dir, 8, {}).empty());
+        UpdateState state = read_update_state(temp.anvil());
+        state.declined.clear();
+        REQUIRE(write_update_state(temp.anvil(), state, error));
+        r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options(1));
+        INFO(r.message);
+        CHECK(r.ok());
+        CHECK(r.loader == LoaderStep::Replaced);
+        CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+    }
+}
+
 // ---- update-state.toml (§8) ------------------------------------------------
 
 TEST_CASE("update: update-state.toml round trip and a damaged file", "[update][state]") {

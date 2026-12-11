@@ -40,8 +40,8 @@ starts that core in the layout before, with the standard plugins in `anvil/plugi
 
 EU4 Harmony loads through a `version.dll` of its own, so one game folder runs one of the two at a time. Since 1.29:
 
-- **Neither takes the other's place without the player asking.** The in-game updater leaves a `version.dll` that names
-  another product where it is, and its new loader waits (spec §6 step 5).
+- **Neither takes the other's place without the player asking.** The in-game updater leaves a `version.dll` that is
+  not Anvil's where it is, and its new loader waits (spec §6 step 5).
 - **Set aside, not deleted.** The one that takes over renames the other's `version.dll`, in the game folder, to
   `version.dll.harmony` or `version.dll.anvil` (**set aside**), so the way back is a rename.
 - **Whose a file is** comes from `ProductName` in its version resource: `Anvil` or `Harmony` (Harmony since 1.3.5).

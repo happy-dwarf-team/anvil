@@ -834,6 +834,43 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK((read(active) == harmony && read(ours) == version_dll));
     });
 
+    co_yield "update: Anvil 1.28 that Harmony replaced, in a Steam and a GOG folder";
+    anvil_test::guarded([&] {
+        const auto package = make_package(version_dll);
+        if (!package) return;
+        const std::string harmony = read(ANVIL_FAKE_HARMONY);
+        for (const bool gog : {false, true}) {
+            for (const bool harmony_parks : {false, true}) {  // a Harmony that keeps Anvil's file, and one that does not
+                const TempDir temp("harmony_128");
+                const fs::path game = make_game(temp.dir / "game");
+                if (gog) write(game / "goggame-2057001589.info", "{}");
+                // 1.28's layout (before ADR 0026): the standard plugins in anvil/plugins, no version folder.
+                write(game / "version.dll", harmony);
+                if (harmony_parks) write(game / "version.dll.anvil", version_dll);
+                write(game / "anvil" / "anvil.toml", "# the player's\n");
+                write(game / "anvil" / "plugins" / "anvil-game" / "plugin.toml", plugin_toml("anvil-game"));
+                write(game / "anvil" / "plugins" / "bellows" / "plugin.toml", plugin_toml("bellows"));
+                write(game / "anvil" / "data" / "bellows" / "settings.toml", "a = 1\n");
+                Installation inst = inspect_installation(*package, game);
+                CHECK((inst.harmony && inst.anvil_parked == harmony_parks && !inst.installed()));
+                const Plan plan = plan_install(*package, inst, game, {}, true);
+                CHECK((plan.refused.empty() && apply_plan(*package, plan, game, {}).ok));
+                inst = inspect_installation(*package, game);
+                CHECK((inst.intact() && inst.harmony_parked && !inst.anvil_parked));
+                CHECK((read(game / "version.dll") == version_dll && read(game / "version.dll.harmony") == harmony));
+                CHECK(!fs::exists(game / "version.dll.anvil"));
+                CHECK((!fs::exists(game / "anvil" / "plugins" / "anvil-game") && fs::exists(std_plugins(game) / "anvil-game")));
+                CHECK((fs::exists(game / "anvil" / "plugins" / "bellows" / "plugin.toml") &&
+                       read(game / "anvil" / "anvil.toml") == "# the player's\n" &&
+                       read(game / "anvil" / "data" / "bellows" / "settings.toml") == "a = 1\n"));
+                // Without a switch, a repair with Harmony set aside leaves its file.
+                write(std_plugins(game) / "anvil-game" / "extra.txt", "x");
+                CHECK(apply_plan(*package, plan_install(*package, inspect_installation(*package, game), game, {}, true), game, {}).ok);
+                CHECK(read(game / "version.dll.harmony") == harmony);
+            }
+        }
+    });
+
     co_yield "pe_machine: x64, x86 and not a PE";
     anvil_test::guarded([&] {
         const TempDir temp("pe_machine");
@@ -2703,6 +2740,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "repair: a package file on disk in another case is the package's, not an extra one",
     "install: another mod's version.dll is replaced only on purpose",
     "install: Harmony is set aside, switched back to, and left by an uninstall",
+    "update: Anvil 1.28 that Harmony replaced, in a Steam and a GOG folder",
     "pe_machine: x64, x86 and not a PE",
     "legacy text patch: EU4DLL is named, moved to a backup and replaced in one plan",
     "legacy text patch: an interrupted replace is finished in its own backup (M2, #541)",
@@ -2763,6 +2801,7 @@ TEST_CASE("install: a switch over a pending version keeps the version before it 
 TEST_CASE("repair: a package file on disk in another case is the package's, not an extra one", "[manager_tests]") { main_steps.step("repair: a package file on disk in another case is the package's, not an extra one"); }
 TEST_CASE("install: another mod's version.dll is replaced only on purpose", "[manager_tests]") { main_steps.step("install: another mod's version.dll is replaced only on purpose"); }
 TEST_CASE("install: Harmony is set aside, switched back to, and left by an uninstall", "[manager_tests]") { main_steps.step("install: Harmony is set aside, switched back to, and left by an uninstall"); }
+TEST_CASE("update: Anvil 1.28 that Harmony replaced, in a Steam and a GOG folder", "[manager_tests]") { main_steps.step("update: Anvil 1.28 that Harmony replaced, in a Steam and a GOG folder"); }
 TEST_CASE("pe_machine: x64, x86 and not a PE", "[manager_tests]") { main_steps.step("pe_machine: x64, x86 and not a PE"); }
 TEST_CASE("legacy text patch: EU4DLL is named, moved to a backup and replaced in one plan", "[manager_tests]") { main_steps.step("legacy text patch: EU4DLL is named, moved to a backup and replaced in one plan"); }
 TEST_CASE("legacy text patch: an interrupted replace is finished in its own backup (M2, #541)", "[manager_tests]") { main_steps.step("legacy text patch: an interrupted replace is finished in its own backup (M2, #541)"); }
