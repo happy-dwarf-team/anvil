@@ -945,6 +945,20 @@ TEST_CASE("update: a loader that cannot be renamed waits, and its next try", "[u
         CHECK(current_of(temp.anvil()).previous == "1.28.0");
         CHECK(read_update_state(temp.anvil()).staged == "1.29.0");
     }
+    SECTION("another loader's version.dll stays: the player switched to Harmony (design §2)") {
+        const std::string harmony = read(ANVIL_FAKE_HARMONY);
+        write(temp.dir / "version.dll", harmony);
+        write(temp.dir / "version.dll.anvil", "loader 1.28.0");
+        const StageResult r = stage_package(temp.dir, package_file(temp, make_package({})), stage_options(1));
+        CHECK(r.loader == LoaderStep::Waiting);
+        CHECK(read(temp.dir / "version.dll") == harmony);
+        CHECK(read_update_state(temp.anvil()).loader_waiting == "1.29.0");
+        // Switched back: the next run puts the new loader in place.
+        write(temp.dir / "version.dll", "loader 1.28.0");
+        const StageResult again = place_waiting_loader(temp.dir, stage_options(1));
+        CHECK(again.loader == LoaderStep::Replaced);
+        CHECK(read(temp.dir / "version.dll") == "loader 1.29.0");
+    }
     SECTION("a held .next leaves the old loader where it is") {
         REQUIRE(stage_package(temp.dir, package_file(temp, make_package({})), stage_options()).ok());
         // A newer .next waits and is held: the old loader does not move aside for it (#858).

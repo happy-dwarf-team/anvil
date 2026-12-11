@@ -1,5 +1,6 @@
 #include "update/stage.hpp"
 
+#include "core/version_resource.hpp"
 #include "core/versions.hpp"
 #include "update/files.hpp"
 #include "update/state.hpp"
@@ -154,7 +155,9 @@ void mark_waiting(const fs::path& anvil_dir, const std::string& version, StageRe
 
 // Puts anvil/versions/<version>/version.dll.next in place of <EU4>/version.dll
 // (spec §6 step 5); the installed one goes to `retired_dir`/version.dll.retired.
-// A rename that fails puts the old loader back and keeps .next: Waiting.
+// A rename that fails puts the old loader back and keeps .next: Waiting. So
+// does a version.dll that names another product: EU4 Harmony's, after the
+// player switched to it in this game (design §2).
 LoaderStep place_loader(const fs::path& game_dir, const std::string& version, const fs::path& next,
                         const fs::path& retired_dir, const StageOptions& options, StageResult& r) {
     mark_waiting(game_dir / L"anvil", version, r);
@@ -166,6 +169,10 @@ LoaderStep place_loader(const fs::path& game_dir, const std::string& version, co
         r.log.push_back(detail::with_code("loader: " + what, code) + "; the new loader waits for the next try");
         return LoaderStep::Waiting;
     };
+    if (const std::optional<DllProduct> product = read_dll_product(installed); product && product->name != "Anvil") {
+        r.log.push_back("loader: version.dll is " + product->name + "'s; the new loader waits until Anvil is switched to");
+        return LoaderStep::Waiting;
+    }
     if (const DWORD code = wait_movable(next, options); code != 0) {
         return waiting("cannot move " + utf8(next) + " to version.dll", code);
     }

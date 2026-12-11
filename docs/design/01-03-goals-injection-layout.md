@@ -36,11 +36,32 @@ loader writes `anvil.log` itself and the game runs without Anvil. The developmen
 `anvil/versions` and `anvil_core.dll` next to `version.dll` (a build's `Release` folder as it is): the loader
 starts that core in the layout before, with the standard plugins in `anvil/plugins`. The Manager never installs it.
 
+### Anvil and EU4 Harmony
+
+EU4 Harmony loads through a `version.dll` of its own, so one game folder runs one of the two at a time. Since 1.29:
+
+- **Neither takes the other's place without the player asking.** The in-game updater leaves a `version.dll` that names
+  another product where it is, and its new loader waits (spec §6 step 5).
+- **Set aside, not deleted.** The one that takes over renames the other's `version.dll`, in the game folder, to
+  `version.dll.harmony` or `version.dll.anvil` (**set aside**), so the way back is a rename.
+- **Whose a file is** comes from `ProductName` in its version resource: `Anvil` or `Harmony` (Harmony since 1.3.5).
+  A file that names neither, an older Harmony's included, is another mod's, as before. A file set aside earlier by the
+  same loader is replaced; any other file at one of the two names is never touched, and the switch is refused.
+- **Both are installed** when the other's file is set aside under its name and says it is its own. Anvil tells the
+  player once, in the main menu, and keeps the switch in the panel and the Manager (§15).
+- **The switch** (`src/core/loader_files.hpp`, under the game folder's mutex, spec §6): `version.dll` to its set-aside
+  name, then the other's to `version.dll`; if the second fails, the first goes back. Windows lets a running game's
+  `version.dll` be renamed, so the game can do it and restart. In the game it is offered only in the main menu.
+- **Uninstalling** removes Anvil's own file, active or set aside, and leaves Harmony's.
+
+[Tried in the game](test-journal.md#anvil-and-eu4-harmony).
+
 ## 3. Folder layout
 
 ```
 <EU4>/eu4.exe
 <EU4>/version.dll                      the loader (§2, ADR 0026)
+<EU4>/version.dll.anvil, .harmony      the loader that is set aside, when EU4 Harmony is installed too (§2)
 <EU4>/AnvilManager.exe                 player tool, also the installer (§15)
 <EU4>/anvil/
     anvil.toml                         enabled, disabled_plugins, profile, log_level, allow_ironman/allow_multiplayer (§13)

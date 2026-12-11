@@ -24,11 +24,12 @@ struct NoticeAction {
     // again" and its Cancel; RollbackRetry: "Try at the next start"; OpenManager:
     // Anvil Manager, which writes where Windows asks for an administrator
     // (updates.hpp). StagePlugin: "Update at the next start" of the catalog
-    // plugin `plugin` (ADR 0026 point 10).
+    // plugin `plugin` (ADR 0026 point 10). SwitchLoader: the panel's confirmation
+    // of the switch to EU4 Harmony (design §2).
     enum class Type {
         OpenPanel, DisablePlugin, OpenLink, CopyLink, Close, Restart,
         UpdatesAuto, UpdatesNotify, UpdatesOff, UpdateNow, UpdateCancel, RollbackAsk, RollbackBack, RollbackRetry,
-        OpenManager, StagePlugin
+        OpenManager, StagePlugin, SwitchLoader
     };
     Type type = Type::OpenPanel;
     std::string plugin;  // DisablePlugin, StagePlugin; OpenPanel: the plugin the Plugins tab selects, "" for none
@@ -52,7 +53,7 @@ struct NoticeRow {
 struct Notice {
     // Stable: "safe-mode", "safe-start", "crash", "unknown-build", "waiting-for-build", "not-loaded", "plugins-look",
     // "plugins-look-quiet", "release" (release.hpp), "update-question", "update", "rollback",
-    // "plugin-update:<id>" (updates.hpp), "whats-new",
+    // "plugin-update:<id>" (updates.hpp), "whats-new", "other-loader",
     // "ironman", "multiplayer".
     std::string id;
     NoticeKind kind = NoticeKind::Info;
@@ -201,6 +202,10 @@ std::vector<Notice> session_notices(const SessionFacts& facts);
 inline constexpr size_t kWhatsNewLines = 4;
 inline constexpr size_t kWhatsNewPlugins = 3;
 Notice whats_new_notice(const anvil::ui::WhatsNew& change);
+// Once, in the first main menu that finds EU4 Harmony's version.dll parked in
+// the game folder (design §2): only one of the two runs, with [Switch to
+// Harmony...] and [Stay with Anvil].
+Notice other_loader_notice();
 // The release page of Anvil `version`, for a version without lines.
 std::string release_page(std::string_view version);
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "version_resource.hpp"
+
 #include <windows.h>
 
 #include <filesystem>
@@ -26,27 +28,6 @@ std::optional<WineInfo> detect_wine();
 
 // "Wine: 9.0 (build wine-9.0, host Linux 6.5.0)", or "Wine: not detected".
 std::string wine_log_line(const std::optional<WineInfo>& wine);
-
-// The strings of a version resource (VS_VERSIONINFO) and its fixed file
-// version ("10.0.17763.1"); empty when the resource is damaged. Only the first
-// string table is read.
-struct VersionResource {
-    std::map<std::string, std::string> strings;  // "CompanyName" -> "DXVK" (UTF-8)
-    std::string file_version;
-};
-VersionResource parse_version_resource(const void* data, size_t size);
-// The version resource of a loaded module (also one loaded as a data file).
-VersionResource module_version_resource(HMODULE module);
-
-// ProductName and ProductVersion of a DLL's version resource; nullopt when
-// it has none, names no product or cannot be read. Read as data: nothing in
-// it runs. The Manager tells Anvil's version.dll by it, and `anvil check
-// --game` takes the installed Anvil's version from it.
-struct DllProduct {
-    std::string name;
-    std::string version;
-};
-std::optional<DllProduct> read_dll_product(const std::filesystem::path& dll);
 
 // The DXVK version a DXVK build keeps next to its "DXVK: " log prefix
 // ("v2.7.1", "v2.7.1-498-ga6764047"); nullopt when the bytes hold none.

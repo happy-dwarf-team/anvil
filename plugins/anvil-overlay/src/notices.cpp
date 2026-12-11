@@ -608,4 +608,17 @@ Notice whats_new_notice(const anvil::ui::WhatsNew& change) {
     return n;
 }
 
+Notice other_loader_notice() {
+    Notice n;
+    n.id = "other-loader";
+    n.kind = NoticeKind::Info;
+    n.title = tr("Harmony is also installed");
+    n.lines.push_back(tr("Only one of the two can run at a time, and Anvil is the one running."));
+    n.lines.push_back(tr("Mods made for Harmony can lose the data they keep in a save when you save it without Harmony."));
+    n.actions.push_back({NoticeAction::Type::SwitchLoader, {}, tr("Switch to Harmony..."), {}});
+    n.actions.push_back({NoticeAction::Type::Close, {}, tr("Stay with Anvil"), {}});
+    n.until_closed = true;
+    return n;
+}
+
 }  // namespace overlay

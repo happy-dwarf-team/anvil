@@ -106,6 +106,10 @@ _Avoid_: store, marketplace, plugin registry
 The release a catalog entry names, with the zip's URL, size and SHA-256; the Manager installs a downloaded zip only when it matches the pin.
 _Avoid_: lock (taken by `symbols.lock`)
 
+**Set aside**:
+A loader's `version.dll` renamed to `version.dll.anvil` or `version.dll.harmony` in the game folder, because the player runs the other of Anvil and EU4 Harmony. It is not installed anew to switch back, only renamed.
+_Avoid_: disabled, backup (the Manager's `anvil-legacy-backup/`)
+
 **Legacy text patch**:
 EU4DLL or EU4 Unicode Patch: a `version.dll` loader with its files in the game folder, which Anvil replaces. The Manager recognizes one by its files, moves them to `anvil-legacy-backup/` and can put them back when Anvil is uninstalled.
 _Avoid_: old loader, foreign DLL (for a recognized one), EU4DLL (for both)

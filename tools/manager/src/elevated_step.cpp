@@ -117,9 +117,9 @@ fs::path set_manager_aside(const fs::path& exe) {
 ElevatedResult run_plan(const ElevatedStep& step, const Package& package, const fs::path& manager_exe,
                         ScheduleRemoval schedule_removal) {
     const Installation installation = inspect_installation(package, step.game, manager_exe);
-    const Plan plan = step.uninstall ? plan_uninstall(package, installation, step.everything,
-                                                      step.restore_backup && installation.backup.has_value())
-                                     : plan_install(package, installation, step.game, manager_exe, step.replace_foreign_dll);
+    const Plan plan = step.to_harmony  ? plan_switch_to_harmony(installation)
+                      : step.uninstall ? plan_uninstall(package, installation, step.everything, step.restore_backup)
+                                       : plan_install(package, installation, step.game, manager_exe, step.replace_foreign_dll);
     if (!plan.refused.empty()) return refused(plan.refused);
     const ApplyResult applied = apply_plan(package, plan, step.game, manager_exe);
     ElevatedResult result;
@@ -370,6 +370,7 @@ std::string write_step_request(const fs::path& folder, ElevatedStep step, const 
         table.insert("everything", step.everything);
         table.insert("restore_backup", step.restore_backup);
         table.insert("replace_foreign_dll", step.replace_foreign_dll);
+        table.insert("to_harmony", step.to_harmony);
         break;
     case ElevatedStep::Kind::PluginZip:
         table.insert("zip_sha256", step.zip_sha256);
@@ -456,6 +457,7 @@ std::optional<ElevatedStep> read_step_request(const fs::path& folder, std::strin
         step.everything = value_or(table, "everything", false);
         step.restore_backup = value_or(table, "restore_backup", false);
         step.replace_foreign_dll = value_or(table, "replace_foreign_dll", false);
+        step.to_harmony = value_or(table, "to_harmony", false);
         break;
     case ElevatedStep::Kind::PluginZip:
         step.zip_sha256 = value_or<std::string>(table, "zip_sha256", "");

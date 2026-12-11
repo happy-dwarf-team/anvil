@@ -189,7 +189,8 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
      `anvil/versions/<v>/version.dll.next`. Then rename the installed `version.dll` to
      `anvil/versions/<old>/version.dll.retired`, removing an older `.retired` first, and rename `.next` to
      `<EU4>/version.dll`. If either rename fails, put the old one back when it moved, keep `.next` for the next try,
-     and record `loader_waiting = "<v>"` in the update state (§8).
+     and record `loader_waiting = "<v>"` in the update state (§8). An installed `version.dll` whose version resource
+     names another product (EU4 Harmony's, after the player switched to it, design §2) stays too, and `.next` waits.
   6. **Switch** `current.toml` (§3), unless the package's `core_min_loader_abi` exceeds the loader ABI that is now
      installed.
   7. Write `anvil/anvil.toml` only when it is missing.

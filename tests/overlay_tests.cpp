@@ -966,6 +966,16 @@ TEST_CASE("notices: What's new is short, names the plugins that changed, and lea
           std::vector<std::string>{"Anvil was updated from 1.29.0 to 1.30.1; its changes are on the release page."});
 }
 
+TEST_CASE("notices: Harmony is also installed, with the switch and staying", "[overlay_tests]") {
+    const Notice n = other_loader_notice();
+    CHECK(n.id == "other-loader");
+    CHECK(n.kind == NoticeKind::Info);
+    CHECK(n.until_closed);  // asked once, so it waits for the answer
+    REQUIRE(n.actions.size() == 2);
+    CHECK(n.actions[0].type == NoticeAction::Type::SwitchLoader);
+    CHECK(n.actions[1].type == NoticeAction::Type::Close);
+}
+
 TEST_CASE("notices: the list's warnings from the overlay's model", "[overlay_tests]") {
     OverlayPlugins plugins;
     anvil::ui::PluginSnap crash;

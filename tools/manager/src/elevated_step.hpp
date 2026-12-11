@@ -30,6 +30,7 @@ struct ElevatedStep {
     bool everything = false;           // uninstall: anvil/ too
     bool restore_backup = false;       // uninstall: the newest backup's files go back
     bool replace_foreign_dll = false;  // install: another mod's version.dll may move aside
+    bool to_harmony = false;           // neither: the switch to EU4 Harmony (plan_switch_to_harmony)
 
     // PluginZip: <folder>/plugin.zip, the zip the player confirmed. It must
     // still have this SHA-256 and give this plugin id and folder hash.

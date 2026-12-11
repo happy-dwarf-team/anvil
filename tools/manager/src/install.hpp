@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/loader_files.hpp"
 #include "core/platform.hpp"
 #include "zip.hpp"
 
@@ -91,6 +92,12 @@ struct LegacyBackup {
 struct Installation {
     enum class Dll { Missing, Anvil, Foreign };
     Dll dll = Dll::Missing;
+    // EU4 Harmony beside Anvil (design §2): the foreign version.dll is Harmony's;
+    // either loader's file waits parked as version.dll.harmony or .anvil; and
+    // another mod's file has one of those names, which no plan touches.
+    bool harmony = false;
+    bool harmony_parked = false, anvil_parked = false;
+    bool harmony_name_taken = false, anvil_name_taken = false;
     // The installed Anvil: anvil/versions/current.toml's version (ADR 0026),
     // else, in the layout before it, Anvil's version.dll's ProductVersion.
     std::string dll_version;
@@ -187,7 +194,9 @@ struct Plan {
 // step; a <EU4>/plugins left empty goes. `date` ("2026-11-09") names the
 // folder; empty: today. The moves end with the folder's kBackupComplete. An
 // `unfinished` backup is finished instead of starting a new one: what is
-// left of the patch moves into it, then its marker (M2, #541).
+// left of the patch moves into it, then its marker (M2, #541). EU4 Harmony's
+// version.dll, also only with `replace_foreign_dll`, is parked as
+// version.dll.harmony instead (design §2); a parked Anvil goes.
 Plan plan_install(const Package& package, const Installation& installation, const std::filesystem::path& game_dir,
                   const std::filesystem::path& manager_exe, bool replace_foreign_dll, std::string date = {});
 
@@ -199,9 +208,16 @@ Plan plan_install(const Package& package, const Installation& installation, cons
 // goes. With `everything` the whole anvil/ folder goes too. With
 // `restore_backup` and a backup, its files go back last (version.dll the
 // very last), except those whose place is taken, and the emptied backup
-// folder goes.
+// folder goes. A parked Anvil goes too; a parked Harmony stays, or with
+// `restore_backup` becomes version.dll again, and then no backup goes back.
 Plan plan_uninstall(const Package& package, const Installation& installation, bool everything,
                     bool restore_backup = false);
+
+// The switch to EU4 Harmony (design §2): Anvil's version.dll is parked as
+// version.dll.anvil and Harmony's parked file takes its place. Refused when
+// Harmony is not parked or version.dll is another mod's. A switch that stopped
+// between the two renames (no version.dll) is finished.
+Plan plan_switch_to_harmony(const Installation& installation);
 
 struct ApplyResult {
     bool ok = true;

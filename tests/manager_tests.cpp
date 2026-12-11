@@ -759,6 +759,81 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         CHECK((apply_plan(*package, uninstall, game, {}).ok && fs::exists(game / "version.dll")));
     });
 
+    co_yield "install: Harmony is set aside, switched back to, and left by an uninstall";
+    anvil_test::guarded([&] {
+        const auto package = make_package(version_dll);
+        if (!package) return;
+        const std::string harmony = read(ANVIL_FAKE_HARMONY);
+        CHECK(!harmony.empty());
+        const TempDir temp("harmony");
+        const fs::path game = make_game(temp.dir / "game");
+        const fs::path active = game / "version.dll", parked = game / "version.dll.harmony", ours = game / "version.dll.anvil";
+        write(active, harmony);
+        write(parked, harmony);  // an older one of its own: replaced
+        Installation inst = inspect_installation(*package, game);
+        CHECK((inst.dll == Installation::Dll::Foreign && inst.harmony && inst.harmony_parked && !inst.harmony_name_taken));
+        CHECK(!plan_install(*package, inst, game, {}, false).refused.empty());  // only on purpose
+        CHECK(!plan_switch_to_harmony(inst).refused.empty());                   // it runs already
+        // Another mod's file at the parked name stays, and the install is refused.
+        write(parked, "another mod's");
+        inst = inspect_installation(*package, game);
+        CHECK((inst.harmony_name_taken && !inst.harmony_parked));
+        const Plan refused = plan_install(*package, inst, game, {}, true);
+        CHECK((contains(refused.refused, "version.dll.harmony") && refused.steps.empty()));
+        write(parked, harmony);
+        const Plan install = plan_install(*package, inspect_installation(*package, game), game, {}, true);
+        CHECK((install.refused.empty() && apply_plan(*package, install, game, {}).ok));
+        CHECK((read(active) == version_dll && read(parked) == harmony && !fs::exists(game / "anvil-legacy-backup")));
+        inst = inspect_installation(*package, game);
+        CHECK((inst.intact() && inst.harmony_parked && !inst.harmony));
+
+        // To Harmony and, by installing Anvil, back: the parked Anvil goes.
+        CHECK(apply_plan(*package, plan_switch_to_harmony(inst), game, {}).ok);
+        CHECK((read(active) == harmony && read(ours) == version_dll && !fs::exists(parked)));
+        inst = inspect_installation(*package, game);
+        CHECK((inst.harmony && inst.anvil_parked && !inst.installed()));
+        CHECK(apply_plan(*package, plan_install(*package, inst, game, {}, true), game, {}).ok);
+        CHECK((read(active) == version_dll && read(parked) == harmony && !fs::exists(ours)));
+
+        // A switch that stopped between its renames is finished.
+        fs::rename(active, ours);
+        CHECK(apply_plan(*package, plan_switch_to_harmony(inspect_installation(*package, game)), game, {}).ok);
+        CHECK((read(active) == harmony && read(ours) == version_dll));
+        // Another mod's file at version.dll.anvil is not replaced.
+        write(ours, "another mod's");
+        fs::rename(active, parked);
+        write(active, version_dll);
+        CHECK(contains(plan_switch_to_harmony(inspect_installation(*package, game)).refused, "version.dll.anvil"));
+        fs::remove(ours);
+
+        // Uninstalling leaves Harmony's file, or starts the game with it again.
+        ElevatedStep step;
+        step.game = game;
+        step.uninstall = true;
+        CHECK(run_step(step, temp.dir, *package, {}).ok);
+        CHECK((!fs::exists(active) && read(parked) == harmony));
+        write(active, version_dll);
+        step.restore_backup = true;
+        CHECK(run_step(step, temp.dir, *package, {}).ok);
+        CHECK((read(active) == harmony && !fs::exists(parked)));
+        // With Harmony running, only Anvil's parked file goes.
+        write(ours, version_dll);
+        CHECK(run_step(step, temp.dir, *package, {}).ok);
+        CHECK((read(active) == harmony && !fs::exists(ours)));
+        // The switch as the step Windows asked about.
+        write(active, version_dll);
+        write(parked, harmony);
+        step = ElevatedStep{};
+        step.game = game;
+        step.to_harmony = true;
+        std::string error;
+        const std::string sha = write_step_request(temp.dir / "step", step, nullptr, error);
+        const auto back = read_step_request(temp.dir / "step", sha, error);
+        CHECK((back && back->to_harmony));
+        if (back) CHECK(run_step(*back, temp.dir, *package, {}).ok);
+        CHECK((read(active) == harmony && read(ours) == version_dll));
+    });
+
     co_yield "pe_machine: x64, x86 and not a PE";
     anvil_test::guarded([&] {
         const TempDir temp("pe_machine");
@@ -2627,6 +2702,7 @@ ANVIL_SEQUENCE(main_steps, main_sequence(anvil_test::argc(), anvil_test::argv())
     "install: a switch over a pending version keeps the version before it as previous",
     "repair: a package file on disk in another case is the package's, not an extra one",
     "install: another mod's version.dll is replaced only on purpose",
+    "install: Harmony is set aside, switched back to, and left by an uninstall",
     "pe_machine: x64, x86 and not a PE",
     "legacy text patch: EU4DLL is named, moved to a backup and replaced in one plan",
     "legacy text patch: an interrupted replace is finished in its own backup (M2, #541)",
@@ -2686,6 +2762,7 @@ TEST_CASE("repair: a standard plugin's folder that is a junction: the link goes,
 TEST_CASE("install: a switch over a pending version keeps the version before it as previous", "[manager_tests]") { main_steps.step("install: a switch over a pending version keeps the version before it as previous"); }
 TEST_CASE("repair: a package file on disk in another case is the package's, not an extra one", "[manager_tests]") { main_steps.step("repair: a package file on disk in another case is the package's, not an extra one"); }
 TEST_CASE("install: another mod's version.dll is replaced only on purpose", "[manager_tests]") { main_steps.step("install: another mod's version.dll is replaced only on purpose"); }
+TEST_CASE("install: Harmony is set aside, switched back to, and left by an uninstall", "[manager_tests]") { main_steps.step("install: Harmony is set aside, switched back to, and left by an uninstall"); }
 TEST_CASE("pe_machine: x64, x86 and not a PE", "[manager_tests]") { main_steps.step("pe_machine: x64, x86 and not a PE"); }
 TEST_CASE("legacy text patch: EU4DLL is named, moved to a backup and replaced in one plan", "[manager_tests]") { main_steps.step("legacy text patch: EU4DLL is named, moved to a backup and replaced in one plan"); }
 TEST_CASE("legacy text patch: an interrupted replace is finished in its own backup (M2, #541)", "[manager_tests]") { main_steps.step("legacy text patch: an interrupted replace is finished in its own backup (M2, #541)"); }

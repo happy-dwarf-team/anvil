@@ -81,7 +81,7 @@ std::string installed_anvil(const std::optional<Installation>& installation) {
     case Installation::Dll::Anvil:
         return installation->dll_version.empty() ? "installed (version unknown)" : installation->dll_version;
     case Installation::Dll::Foreign:
-        return "another version.dll (not Anvil)";
+        return installation->harmony ? "Harmony's version.dll" : "another version.dll (not Anvil)";
     case Installation::Dll::Missing:
         break;
     }
