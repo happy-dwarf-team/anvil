@@ -54,7 +54,7 @@ EU4 Harmony loads through a `version.dll` of its own, so one game folder runs on
   `version.dll` be renamed, so the game can do it and restart. In the game it is offered only in the main menu.
 - **Uninstalling** removes Anvil's own file, active or set aside, and leaves Harmony's.
 
-[Tried in the game](test-journal.md#anvil-and-eu4-harmony).
+<a id="tried-anvil-and-eu4-harmony"></a>Tried in the game: see [Anvil and EU4 Harmony](test-journal.md#anvil-and-eu4-harmony) in the test journal.
 
 ## 3. Folder layout
 

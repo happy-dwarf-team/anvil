@@ -2,6 +2,14 @@
 
 Part of the [Anvil design](../design.md). What was tried for an item of the design, in the game or on its files: the date, the builds, what was seen and what was not tried. The specification (the other files of this folder) says what Anvil does and links the item's heading here; the heading links the place in the specification its entries stood at. [CONTRIBUTING.md](../../CONTRIBUTING.md#the-design-and-the-test-journal) says how an entry is added.
 
+## 2. Injection: proxy `version.dll` (unchanged)
+
+### Anvil and EU4 Harmony
+
+Specification: [01-03-goals-injection-layout.md](01-03-goals-injection-layout.md#tried-anvil-and-eu4-harmony).
+
+- **Tried in the game** (lab run, 2026-12-11, Steam 1.37.5, main menu): with a stand-in for Harmony (a DLL whose `ProductName` is `Harmony`, which writes that it was loaded and ends the process) waiting as `version.dll.harmony`, the notice showed; "Stay with Anvil" closed it and wrote `other-loader-seen.txt`; the panel kept its line, and "Switch to Harmony...", confirmed with "Switch and restart", renamed both files, restarted the game, and the new process loaded the stand-in. Not tried: EU4 Harmony's own file, the greyed switch in a session, a folder Windows protects, GOG in the game (the renames and the update paths run on a Steam and a GOG folder layout in the tests).
+
 ## 4. Core and standard plugins
 
 ### `anvil-map`
