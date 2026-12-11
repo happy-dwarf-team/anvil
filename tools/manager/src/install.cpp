@@ -292,8 +292,16 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
             out.dll_version = product->version;
         } else {
             out.dll = Installation::Dll::Foreign;
+            out.harmony = loaders::loader_of(dll) == loaders::Loader::Harmony;
         }
     }
+    const auto look = [&](loaders::Loader loader, bool& parked, bool& taken) {
+        const fs::path file = game_dir / loaders::parked_name(loader);
+        if (!present(file)) return;
+        (loaders::loader_of(file) == loader ? parked : taken) = true;
+    };
+    look(loaders::Loader::Harmony, out.harmony_parked, out.harmony_name_taken);
+    look(loaders::Loader::Anvil, out.anvil_parked, out.anvil_name_taken);
     {
         std::error_code ec;
         for (fs::directory_iterator it(game_dir / kLegacyBackup, ec), end; !ec && it != end; it.increment(ec)) {
@@ -308,7 +316,10 @@ Installation inspect_installation(const Package& package, const fs::path& game_d
         !present(game_dir / kLegacyBackup / widen(out.backup_folders.back()) / kBackupComplete)) {
         out.unfinished = out.backup_folders.back();
     }
-    if (out.dll == Installation::Dll::Foreign || !out.unfinished.empty()) out.legacy = find_legacy_patches(game_dir);
+    // A patch's files beside Harmony's version.dll are leftovers: nothing loads them.
+    if ((out.dll == Installation::Dll::Foreign && !out.harmony) || !out.unfinished.empty()) {
+        out.legacy = find_legacy_patches(game_dir);
+    }
     if (!out.legacy.empty() && is_dir(game_dir / "plugins")) {
         std::vector<fs::path> files;
         list_files(game_dir / "plugins", files);
@@ -436,7 +447,18 @@ Plan plan_install(const Package& package, const Installation& installation, cons
         return plan;
     }
     const bool finish = !foreign && !installation.unfinished.empty();
-    if (foreign || finish) {
+    const std::string harmony_file = loaders::parked_name(loaders::Loader::Harmony);
+    if (installation.harmony) {
+        if (installation.harmony_name_taken) {
+            plan.refused = i18n::trf("{0} in the game folder is not {1}'s. Move it elsewhere first.", {harmony_file, "Harmony"});
+            return plan;
+        }
+        if (installation.harmony_parked) plan.steps.push_back({Step::Kind::Remove, harmony_file});
+        plan.steps.push_back({Step::Kind::Move, "version.dll", harmony_file});
+        plan.notes.push_back(i18n::trf("Harmony is set aside as {0}. You can switch back to it in the Manager, or in "
+                                       "Anvil's panel in the game's main menu.",
+                                       {harmony_file}));
+    } else if (foreign || finish) {
         // Nothing foreign is overwritten (lab#104): it moves to a new backup folder first,
         // or into the one an interrupted replace left (M2, #541).
         std::string folder = installation.unfinished;
@@ -514,6 +536,7 @@ Plan plan_install(const Package& package, const Installation& installation, cons
         plan.steps.push_back({Step::Kind::CopyManager, kManagerExe});
     }
     if (dll) plan.steps.push_back({Step::Kind::Write, "version.dll"});
+    if (installation.anvil_parked) plan.steps.push_back({Step::Kind::Remove, loaders::parked_name(loaders::Loader::Anvil)});
     if (switch_to) plan.steps.push_back({Step::Kind::Switch, package.version});
     // What the layout before ADR 0026 left, once the loader that ignores it is in place.
     for (const std::string& path : installation.old_layout) {
@@ -529,6 +552,14 @@ Plan plan_uninstall(const Package& package, const Installation& installation, bo
         plan.steps.push_back({Step::Kind::Remove, "version.dll"});
     } else if (installation.dll == Installation::Dll::Foreign) {
         plan.notes.push_back(i18n::tr("version.dll is not Anvil's and stays."));
+    }
+    if (installation.anvil_parked) plan.steps.push_back({Step::Kind::Remove, loaders::parked_name(loaders::Loader::Anvil)});
+    const std::string harmony_file = loaders::parked_name(loaders::Loader::Harmony);
+    const bool harmony_back = restore_backup && installation.harmony_parked && installation.dll != Installation::Dll::Foreign;
+    if (harmony_back) {
+        plan.notes.push_back(i18n::tr("The game starts with Harmony again."));
+    } else if (installation.harmony_parked) {
+        plan.notes.push_back(i18n::trf("Harmony's file stays as {0}.", {harmony_file}));
     }
     if (everything) {
         if (installation.anvil_folder) plan.steps.push_back({Step::Kind::RemoveTree, "anvil"});
@@ -553,7 +584,9 @@ Plan plan_uninstall(const Package& package, const Installation& installation, bo
         plan.notes.push_back(i18n::tr("Your plugins, anvil/anvil.toml, anvil/data, anvil/crashes and the logs stay."));
     }
     if (installation.manager_copy) plan.steps.push_back({Step::Kind::RemoveManager, kManagerExe});
-    if (restore_backup && installation.backup) {
+    if (harmony_back) {
+        plan.steps.push_back({Step::Kind::Move, harmony_file, "version.dll"});
+    } else if (restore_backup && installation.backup) {
         const LegacyBackup& backup = *installation.backup;
         const auto taken = [&](const std::string& file) {
             return std::find(backup.taken.begin(), backup.taken.end(), file) != backup.taken.end();
@@ -593,6 +626,28 @@ Plan plan_uninstall(const Package& package, const Installation& installation, bo
             plan.notes.push_back(i18n::trf("{0} stays in the backup: the game folder has another file there.", {file}));
         }
     }
+    return plan;
+}
+
+Plan plan_switch_to_harmony(const Installation& installation) {
+    Plan plan;
+    const std::string anvil_file = loaders::parked_name(loaders::Loader::Anvil);
+    const std::string harmony_file = loaders::parked_name(loaders::Loader::Harmony);
+    if (!installation.harmony_parked || installation.dll == Installation::Dll::Foreign) {
+        plan.refused = i18n::tr("Harmony is not set aside in this game folder.");
+        return plan;
+    }
+    if (installation.dll == Installation::Dll::Anvil) {
+        if (installation.anvil_name_taken) {
+            plan.refused = i18n::trf("{0} in the game folder is not {1}'s. Move it elsewhere first.", {anvil_file, "Anvil"});
+            return plan;
+        }
+        if (installation.anvil_parked) plan.steps.push_back({Step::Kind::Remove, anvil_file});
+        plan.steps.push_back({Step::Kind::Move, "version.dll", anvil_file});
+    }
+    plan.steps.push_back({Step::Kind::Move, harmony_file, "version.dll"});
+    plan.notes.push_back(i18n::tr("The game starts with Harmony. Anvil and its plugins stay off until you switch back; "
+                                  "your plugins and settings stay."));
     return plan;
 }
 

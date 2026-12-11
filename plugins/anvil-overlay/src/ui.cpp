@@ -3,6 +3,7 @@
 // input, in the window procedure.
 #include <anvil/anvil.hpp>
 
+#include "core/loader_files.hpp"
 #include "core/semver.hpp"
 #include "core/versions.hpp"
 #include "core/withdrawn_kept.hpp"
@@ -161,6 +162,12 @@ struct Ui {
     std::vector<PluginRow> plugins;
     std::vector<ModRow> mods;
     bool confirm_restart = false;  // "Restart game..." was clicked; the confirmation is shown
+    // EU4 Harmony's version.dll waits parked in the game folder (design §2),
+    // read once per start; its one notice is up and not yet recorded; and
+    // "Switch to Harmony..." was clicked.
+    bool harmony_parked = false;
+    bool other_loader_unrecorded = false;
+    bool confirm_switch = false;
     std::vector<std::string> warnings;
     bool warnings_open = false;  // their banner shows the lines
     bool crash_loaded = false;
@@ -844,6 +851,47 @@ void build_whats_new() {
     u.start.push_back({whats_new_notice(u.whats_new), 0, false});
 }
 
+// ---- Anvil and EU4 Harmony (design §2) ---------------------------------------------------
+
+// That the player was told once, in anvil/data/anvil-overlay.
+std::filesystem::path other_loader_seen_file() {
+    const std::filesystem::path& dir = shared().data_dir;
+    return dir.empty() ? dir : dir / "other-loader-seen.txt";
+}
+
+// The folder of eu4.exe: <EU4>/anvil/data/anvil-overlay is the data folder.
+std::filesystem::path game_dir() {
+    const std::filesystem::path& dir = shared().data_dir;
+    return dir.empty() ? dir : dir.parent_path().parent_path().parent_path();
+}
+
+// Once per start, with the start's notices.
+void find_other_loader() {
+    Ui& u = ui();
+    if (shared().data_dir.empty()) return;
+    u.harmony_parked = anvil::loaders::parked(game_dir(), anvil::loaders::Loader::Harmony);
+    if (!u.harmony_parked) return;
+    log_info("Harmony is installed too: its file waits as version.dll.harmony");
+    std::error_code ec;
+    if (benchmark_start() || std::filesystem::exists(other_loader_seen_file(), ec)) return;
+    u.other_loader_unrecorded = true;
+    u.start.push_back({other_loader_notice(), 0, false});
+}
+
+// Each frame: once the player closed the notice, it does not come back.
+void settle_other_loader() {
+    Ui& u = ui();
+    if (!u.other_loader_unrecorded) return;
+    for (const ShownNotice& n : u.start) {
+        if (n.notice.id != "other-loader" || !n.closed) continue;
+        u.other_loader_unrecorded = false;
+        std::ofstream out(other_loader_seen_file(), std::ios::binary | std::ios::trunc);
+        out << "harmony\n";
+        out.flush();
+        if (!out) log_warning("cannot write other-loader-seen.txt; the notice about Harmony may show again at the next start");
+    }
+}
+
 bool notice_alive(const ShownNotice& n);
 
 }  // namespace
@@ -1209,6 +1257,7 @@ void build_start_notices() {
         const size_t before = u.start.size();
         for (Notice& n : known_notices(facts)) u.start.push_back({std::move(n), 0, false});
         build_whats_new();
+        find_other_loader();
         u.start_built = true;
         if (u.start.size() > before) {
             const std::string text = std::to_string(u.start.size() - before) + " notice(s) at the start";
@@ -1731,6 +1780,14 @@ void run_action(const Notice& notice, const NoticeAction& action) {
             if (shown.notice.id == notice.id) shown.closed = true;
         }
         ui().confirm_restart = true;
+        ui().confirm_switch = false;
+        break;
+    case NoticeAction::Type::SwitchLoader:
+        for (ShownNotice& shown : ui().start) {
+            if (shown.notice.id == notice.id) shown.closed = true;
+        }
+        ui().confirm_switch = true;
+        ui().confirm_restart = false;
         break;
     case NoticeAction::Type::OpenPanel: break;
     }
@@ -2217,7 +2274,10 @@ void draw_restart_button() {
     if (ImGui::GetContentRegionAvail().x < width + ImGui::GetStyle().ItemSpacing.x * 3) ImGui::NewLine();
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - width));
     ImGui::BeginDisabled(multiplayer || u.confirm_restart);
-    if (ImGui::Button(label)) u.confirm_restart = true;
+    if (ImGui::Button(label)) {
+        u.confirm_restart = true;
+        u.confirm_switch = false;
+    }
     ImGui::EndDisabled();
     if (multiplayer && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("%s", tr("Leave the multiplayer game first."));
@@ -2254,6 +2314,54 @@ void draw_restart() {
     }
 }
 
+// The switch to EU4 Harmony (design §2), only while its file waits parked: a
+// line with its button, then the confirmation. From the main menu only, since
+// the game restarts.
+void draw_other_loader() {
+    Ui& u = ui();
+    if (!u.harmony_parked) return;
+    const bool session = u.status.session != 0;
+    if (session) u.confirm_switch = false;
+    if (!u.confirm_switch) {
+        ImGui::AlignTextToFramePadding();
+        weak(tr("Harmony is also installed"));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(session);
+        if (anvil::ui::text_button(tr("Switch to Harmony..."))) {
+            u.confirm_switch = true;
+            u.confirm_restart = false;
+        }
+        ImGui::EndDisabled();
+        if (session && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("%s", tr("Go back to the main menu first."));
+        }
+        return;
+    }
+    anvil::ui::banner("switch-loader", Tone::Warn,
+                      tr("The game closes and starts again with Harmony. Anvil and its plugins stay off until you switch back."));
+    const anvil::ui::DialogAnswer answer = anvil::ui::dialog_row(tr("Cancel"), tr("Switch and restart"));
+    if (answer == anvil::ui::DialogAnswer::Cancel) u.confirm_switch = false;
+    if (answer != anvil::ui::DialogAnswer::Act) return;
+    u.confirm_switch = false;
+    const anvil::loaders::SwitchResult switched = anvil::loaders::switch_to(game_dir(), anvil::loaders::Loader::Harmony);
+    if (!switched.ok) {
+        log_warning(("the switch to Harmony failed: " + switched.error).c_str());
+        say(switched.denied ? std::string(tr("Windows doesn't let the game change its folder. Close the game and switch in "
+                                             "Anvil Manager."))
+                            : trf("Could not switch to Harmony: {0}", {switched.error}),
+            true);
+        return;
+    }
+    u.harmony_parked = false;
+    log_info("switched to Harmony: version.dll is now Harmony's, Anvil's waits as version.dll.anvil");
+    const AnvilGameService* game = restart_service();
+    if (game != nullptr && game->restart(anvil::Host{}.self(), 0) == ANVIL_OK) {
+        say(tr("The game restarts."), false);
+    } else {
+        say(tr("Harmony starts when you start the game again."), false);
+    }
+}
+
 // The lines above the list: one status line (Anvil, the game, the panels'
 // switches, the restart), then banners only for what the player should act on.
 void draw_status_lines() {
@@ -2267,6 +2375,7 @@ void draw_status_lines() {
     if (any_panel) draw_panel_switches();
     draw_restart_button();
     draw_restart();
+    draw_other_loader();
     const std::vector<std::string> left_out = s.safe_mode ? std::vector<std::string>{} : left_out_after_crash(u.plugins);
     if (s.safe_mode) {
         anvil::ui::banner("safe-mode", Tone::Bad, trf("Safe mode: the last {0} starts failed.", {std::to_string(s.unfinished_starts)}));
@@ -2621,6 +2730,7 @@ struct OverlayHost final : anvil::ui::ModsHost {
             ImGui::BeginDisabled(multiplayer || u.confirm_restart);
             if (anvil::ui::primary_button(tr("Restart game..."))) {
                 u.confirm_restart = true;
+                u.confirm_switch = false;
                 u.revoked_entry.clear();
             }
             ImGui::EndDisabled();
@@ -2836,6 +2946,7 @@ void ui_frame(IDirect3DDevice9* device) {
     if (!s.panel_open.load() && s.recording_key.exchange(false)) u.record_plugin.clear();
     update_visible();
     settle_whats_new();
+    settle_other_loader();
     // The badge is drawn over the menu itself, not over a loading screen that
     // a frame drawn from inside a save load shows (anvil-game says which).
     const MenuKind menu = badge_menu_now();

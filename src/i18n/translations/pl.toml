@@ -86,12 +86,20 @@ status = "checked"
 "Checking..." = { text = "Sprawdzanie...", status = "draft" }
 "Close this notice" = { text = "Zamknij to powiadomienie", status = "draft" }
 "Closes in {0} s. It stays in Notices." = { text = "Zamknie się za {0} s. Zostanie w Powiadomieniach.", status = "draft" }
+"Could not switch to Harmony: {0}" = { text = "Nie udało się przełączyć na Harmony: {0}", status = "draft" }
 "Downloading Anvil {0}" = { text = "Pobieranie Anvila {0}", status = "draft" }
 "Downloads {0} MB and checks it." = { text = "Pobiera {0} MB i je sprawdza.", status = "draft" }
 "Finishing. It can't be cancelled now." = { text = "Kończenie. Teraz nie da się już anulować.", status = "draft" }
 "Game" = { text = "Gra", status = "draft" }
 "Go back" = { text = "Wróć", status = "draft" }
+"Go back to the main menu first." = { text = "Najpierw wróć do menu głównego.", status = "draft" }
 "Go back to {0} at the next start?" = { text = "Wrócić do {0} od następnego uruchomienia?", status = "draft" }
+"Harmony is also installed" = { text = "Masz też zainstalowane Harmony", status = "draft" }
+"Harmony is installed in this game folder, and only one of the two can run at a time. Installing Anvil sets Harmony aside; you can switch back to it." = { text = "W tym folderze gry jest zainstalowane Harmony, a naraz może działać tylko jedno z nich. Instalacja Anvila odłoży Harmony na bok; możesz do niego wrócić.", status = "draft" }
+"Harmony is not set aside in this game folder." = { text = "W tym folderze gry nie ma odłożonego Harmony.", status = "draft" }
+"Harmony is set aside as {0}. You can switch back to it in the Manager, or in Anvil's panel in the game's main menu." = { text = "Harmony zostanie odłożone jako {0}. Wrócisz do niego w Managerze albo w panelu Anvila w menu głównym gry.", status = "draft" }
+"Harmony starts when you start the game again." = { text = "Harmony uruchomi się, gdy włączysz grę ponownie.", status = "draft" }
+"Harmony's file stays as {0}." = { text = "Plik Harmony zostaje jako {0}.", status = "draft" }
 "How should Anvil update?" = { text = "Jak Anvil ma się aktualizować?", status = "draft" }
 "If it stops twice again, Anvil goes back to {0}." = { text = "Jeśli znów dwa razy się zatrzyma, Anvil wróci do {0}.", status = "draft" }
 "If {0} fails to start twice, Anvil goes back to {1}." = { text = "Jeśli {0} dwa razy się nie uruchomi, Anvil wróci do {1}.", status = "draft" }
@@ -109,6 +117,7 @@ status = "checked"
 "Kept to go back to" = { text = "Zachowany do powrotu", status = "draft" }
 "Last check: {0}" = { text = "Ostatnie sprawdzenie: {0}", status = "draft" }
 "Loader" = { text = "Loader", status = "draft" }
+"Mods made for Harmony can lose the data they keep in a save when you save it without Harmony." = { text = "Mody zrobione dla Harmony mogą stracić dane trzymane w zapisie gry, gdy zapiszesz ją bez Harmony.", status = "draft" }
 "Needs a look" = { text = "Do sprawdzenia", status = "draft" }
 "Never check" = { text = "Nigdy nie sprawdzaj", status = "draft" }
 "New" = { text = "Nowe", status = "draft" }
@@ -123,6 +132,7 @@ status = "checked"
 "Nothing waits for you" = { text = "Nic na ciebie nie czeka", status = "draft" }
 "Notices" = { text = "Powiadomienia", status = "draft" }
 "One choice counts for the game and Anvil Manager." = { text = "Jeden wybór obowiązuje w grze i w Anvil Managerze.", status = "draft" }
+"Only one of the two can run at a time, and Anvil is the one running." = { text = "Naraz może działać tylko jedno z nich; teraz działa Anvil.", status = "draft" }
 "Only tell me" = { text = "Tylko daj znać", status = "draft" }
 "Open Anvil Manager" = { text = "Otwórz Anvil Managera", status = "draft" }
 "Open Plugins" = { text = "Otwórz Wtyczki", status = "draft" }
@@ -133,7 +143,13 @@ status = "checked"
 "Ready to play" = { text = "Gotowe do gry", status = "draft" }
 "Ready, with {0} thing to look at|Ready, with {0} things to look at" = { text = "Gotowe, {0} rzecz do sprawdzenia|Gotowe, {0} rzeczy do sprawdzenia|Gotowe, {0} rzeczy do sprawdzenia", status = "draft" }
 "Since last time" = { text = "Od ostatniego razu", status = "draft" }
+"Start the game with Harmony again" = { text = "Uruchamiaj grę znów z Harmony", status = "draft" }
+"Stay with Anvil" = { text = "Zostań przy Anvilu", status = "draft" }
 "Step {0} of {1}" = { text = "Krok {0} z {1}", status = "draft" }
+"Switch" = { text = "Przełącz", status = "draft" }
+"Switch and restart" = { text = "Przełącz i uruchom ponownie", status = "draft" }
+"Switch to Harmony" = { text = "Przełączenie na Harmony", status = "draft" }
+"Switch to Harmony..." = { text = "Przełącz na Harmony...", status = "draft" }
 "Switch to {0} for the next start" = { text = "Przełączenie na {0} od następnego uruchomienia", status = "draft" }
 "Team's list" = { text = "Lista zespołu", status = "draft" }
 "Tell me" = { text = "Tylko powiadom", status = "draft" }
@@ -144,8 +160,13 @@ status = "checked"
 "The Anvil team's release list can't be read" = { text = "Nie można odczytać listy wydań zespołu Anvila", status = "draft" }
 "The disk of the game folder is full." = { text = "Dysk folderu gry jest pełny.", status = "draft" }
 "The download didn't match" = { text = "Pobrany plik się nie zgadzał", status = "draft" }
+"The game closes and starts again with Harmony. Anvil and its plugins stay off until you switch back." = { text = "Gra zamknie się i uruchomi ponownie z Harmony. Anvil i jego wtyczki nie będą działać, dopóki nie przełączysz z powrotem.", status = "draft" }
 "The game is in a protected folder, such as Program Files." = { text = "Gra jest w chronionym folderze, np. Program Files.", status = "draft" }
+"The game starts with Harmony again." = { text = "Gra znów uruchomi się z Harmony.", status = "draft" }
+"The game starts with Harmony from now on." = { text = "Od teraz gra uruchamia się z Harmony.", status = "draft" }
+"The game starts with Harmony. Anvil and its plugins stay off until you switch back; your plugins and settings stay." = { text = "Gra będzie uruchamiać się z Harmony. Anvil i jego wtyczki nie będą działać, dopóki nie przełączysz z powrotem; twoje wtyczki i ustawienia zostają.", status = "draft" }
 "The game uses {0} from its next start." = { text = "Gra używa {0} od następnego uruchomienia.", status = "draft" }
+"The switch to Harmony did not finish" = { text = "Przełączenie na Harmony nie doszło do końca", status = "draft" }
 "The team's list approves listed versions from mods" = { text = "Lista zespołu zatwierdza wersje z listy pochodzące z modów", status = "draft" }
 "The team's list approves nothing for you (the switch is off)" = { text = "Lista zespołu niczego za ciebie nie zatwierdza (przełącznik jest wyłączony)", status = "draft" }
 "This Manager carries {0}." = { text = "Ten Manager zawiera {0}.", status = "draft" }
@@ -168,6 +189,7 @@ status = "checked"
 "What's new" = { text = "Co nowego", status = "draft" }
 "Windows asks you to confirm." = { text = "Windows poprosi o potwierdzenie.", status = "draft" }
 "Windows didn't let Anvil write to the game folder" = { text = "Windows nie pozwolił Anvilowi zapisać w folderze gry", status = "draft" }
+"Windows doesn't let the game change its folder. Close the game and switch in Anvil Manager." = { text = "Windows nie pozwala grze zmieniać jej folderu. Zamknij grę i przełącz w Anvil Managerze.", status = "draft" }
 "With either check, the Manager and the game also read plugin updates, and the Manager reads withdrawn versions when it starts." = { text = "Przy każdym z tych sprawdzeń Manager i gra czytają też aktualizacje wtyczek, a Manager przy starcie czyta wycofane wersje.", status = "draft" }
 "You can cancel until the switch. Nothing changes before it." = { text = "Możesz anulować aż do przełączenia. Wcześniej nic się nie zmienia.", status = "draft" }
 "You can change it later in the settings." = { text = "Możesz to później zmienić w ustawieniach.", status = "draft" }
@@ -179,13 +201,17 @@ status = "checked"
 "needs a look|need a look" = { text = "do sprawdzenia|do sprawdzenia|do sprawdzenia", status = "draft" }
 "no version.dll" = { text = "brak version.dll", status = "draft" }
 "plugin loads|plugins load" = { text = "wtyczka się wczyta|wtyczki się wczytają|wtyczek się wczyta", status = "draft" }
+"set aside" = { text = "odłożone", status = "draft" }
+"version.dll is Harmony's" = { text = "version.dll należy do Harmony", status = "draft" }
 "version.dll is in place" = { text = "version.dll jest na miejscu", status = "draft" }
 "version.dll is not Anvil's" = { text = "version.dll nie jest Anvila", status = "draft" }
 "{0} at the next start" = { text = "{0} od następnego uruchomienia", status = "draft" }
 "{0} changes the game: {1}|{0} change the game: {1}" = { text = "{0} zmienia grę: {1}|{0} zmieniają grę: {1}|{0} zmienia grę: {1}", status = "draft" }
 "{0} didn't load: the Anvil team's list marks this version as harmful." = { text = "{0} nie załadowała się: lista zespołu Anvila oznacza tę wersję jako szkodliwą.", status = "draft" }
+"{0} in the game folder is not {1}'s. Move it elsewhere first." = { text = "{0} w folderze gry nie należy do {1}. Najpierw przenieś ten plik gdzie indziej.", status = "draft" }
 "{0} is known to be harmful" = { text = "{0} jest znana jako szkodliwa", status = "draft" }
 "{0} is known to be harmful. Anvil stops loading it at the next start." = { text = "Wiadomo, że {0} jest szkodliwa. Anvil przestanie ją ładować od następnego uruchomienia.", status = "draft" }
+"{0} starts with Harmony. Install Anvil to load plugins." = "{0} uruchamia się z Harmony. Zainstaluj Anvila, aby wczytywać wtyczki."
 "Anvil stopped loading it. It can't undo what the plugin did while it ran." = { text = "Anvil przestał ją ładować. Nie cofnie tego, co wtyczka zrobiła, gdy działała.", status = "draft" }
 "You chose to load it anyway on {0}." = { text = "{0} wybrano ładowanie jej mimo to.", status = "draft" }
 "Anvil on GitHub" = "Anvil na GitHubie"

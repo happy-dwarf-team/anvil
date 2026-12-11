@@ -1201,7 +1201,9 @@ void ManagerApp::draw_overview_tab() {
         : installed ? trn("Anvil {1} is installed for {2}. {0} plugin loads at the next start.|"
                           "Anvil {1} is installed for {2}. {0} plugins load at the next start.",
                           static_cast<long long>(loads), {installed_version, game_words})
-                    : trf("{0} starts as usual (vanilla). Install Anvil to load plugins.", {game_words});
+        : inst.harmony
+            ? trf("{0} starts with Harmony. Install Anvil to load plugins.", {game_words})
+            : trf("{0} starts as usual (vanilla). Install Anvil to load plugins.", {game_words});
     {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -1509,7 +1511,21 @@ void ManagerApp::draw_overview_tab() {
         }
         fact(tr("Loader"), inst.dll == Installation::Dll::Anvil     ? tr("version.dll is in place")
                            : inst.dll == Installation::Dll::Missing ? tr("no version.dll")
+                           : inst.harmony                           ? tr("version.dll is Harmony's")
                                                                     : tr("version.dll is not Anvil's"));
+        if (inst.harmony_parked && installed) {
+            // EU4 Harmony, set aside for Anvil, and the way back to it (design §2).
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextColored(kTextWeak, "Harmony");
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(tr("set aside"));
+            ImGui::SameLine();
+            ImGui::BeginDisabled(read_only() || running_ || updating());
+            if (text_button(tr("Switch to Harmony..."))) start_switch_to_harmony();
+            ImGui::EndDisabled();
+        }
         if (report && report->cannot_check.empty()) {
             const ::anvil::ui::TeamListLine list = ::anvil::ui::team_list_line(list_requests_.state, shown_now(), ANVIL_VERSION);
             fact(tr("Team's list"), list.text + " · " +
@@ -1588,6 +1604,9 @@ void ManagerApp::draw_install_state() {
             state = trf("{0} is installed in this folder. Anvil replaces it: its files move to {1}, and "
                         "uninstalling Anvil can put them back.",
                         {inst.legacy_name(), kLegacyBackup});
+        } else if (inst.harmony) {
+            state = tr("Harmony is installed in this game folder, and only one of the two can run at a time. Installing "
+                       "Anvil sets Harmony aside; you can switch back to it.");
         } else {
             state = tr("version.dll in the game folder is not Anvil's. Another mod or tool may use it: "
                        "Anvil replaces it only if you say so.");
@@ -1645,7 +1664,7 @@ void ManagerApp::draw_install_state() {
                               : inst.dll != Installation::Dll::Anvil ? trf("Install Anvil {0}...", {version})
                               : inst.dll_version != version         ? trf("Install this Anvil {0}...", {version})
                                                                     : std::string(tr("Repair..."));
-    const bool unknown_dll = inst.dll == Installation::Dll::Foreign && inst.legacy.empty();
+    const bool unknown_dll = inst.dll == Installation::Dll::Foreign && inst.legacy.empty() && !inst.harmony;
     if (unknown_dll) checkbox(tr("Replace the other version.dll"), &replace_foreign_dll_);
     const bool nothing = inst.intact() && inst.dll_version == version && inst.manager_current;
     ImGui::BeginDisabled(nothing || (unknown_dll && !replace_foreign_dll_));
@@ -2229,20 +2248,42 @@ void ManagerApp::start_plan(bool uninstall) {
     const Installation& inst = *snapshot_->installation;
     PendingPlan pending;
     pending.uninstall = uninstall;
-    pending.plan = uninstall ? plan_uninstall(*package_, inst, remove_everything_, restore_backup_ && inst.backup)
-                             : plan_install(*package_, inst, game_, exe_, replace_foreign_dll_);
+    pending.plan = uninstall ? plan_uninstall(*package_, inst, remove_everything_, restore_backup_)
+                             : plan_install(*package_, inst, game_, exe_, may_replace_dll());
     plan_ = std::move(pending);
     open_plan_ = true;
+}
+
+void ManagerApp::start_switch_to_harmony() {
+    PendingPlan pending;
+    pending.to_harmony = true;
+    pending.plan = plan_switch_to_harmony(*snapshot_->installation);
+    plan_ = std::move(pending);
+    open_plan_ = true;
+}
+
+bool ManagerApp::may_replace_dll() const {
+    return replace_foreign_dll_ || (snapshot_ && snapshot_->installation && snapshot_->installation->harmony);
 }
 
 void ManagerApp::run_plan() {
     const PendingPlan pending = std::move(*plan_);
     plan_.reset();
     if (!may_write_now(tr("Nothing changed"))) return;
+    const bool replace_dll = may_replace_dll();  // of the folder the plan was made from
+    const auto done = [this, uninstall = pending.uninstall, to_harmony = pending.to_harmony](bool left, bool scheduled) {
+        if (to_harmony) {
+            show_message(tr("Done"), tr("The game starts with Harmony from now on."));
+        } else {
+            plan_done(uninstall, left, scheduled);
+        }
+    };
     const ApplyResult result = apply_plan(*package_, pending.plan, game_, exe_);
     refresh();
     if (!result.ok) {
-        const std::string what = pending.uninstall ? tr("Anvil was not fully uninstalled") : tr("Anvil was not fully installed");
+        const std::string what = pending.to_harmony  ? tr("The switch to Harmony did not finish")
+                                 : pending.uninstall ? tr("Anvil was not fully uninstalled")
+                                                     : tr("Anvil was not fully installed");
         std::optional<Elevation> retry;
         if (result.access_denied) {
             // The options the player chose; the elevated copy plans again from the folder as it is then.
@@ -2252,11 +2293,10 @@ void ManagerApp::run_plan() {
             e.step.uninstall = pending.uninstall;
             e.step.everything = remove_everything_;
             e.step.restore_backup = restore_backup_;
-            e.step.replace_foreign_dll = replace_foreign_dll_;
+            e.step.replace_foreign_dll = replace_dll;
+            e.step.to_harmony = pending.to_harmony;
             e.what = what;
-            e.done = [this, uninstall = pending.uninstall](const ElevatedResult& r) {
-                plan_done(uninstall, r.manager_left, r.manager_scheduled);
-            };
+            e.done = [done](const ElevatedResult& r) { done(r.manager_left, r.manager_scheduled); };
             retry = std::move(e);
         }
         failed(what,
@@ -2266,7 +2306,7 @@ void ManagerApp::run_plan() {
                std::move(retry));
         return;
     }
-    plan_done(pending.uninstall, result.manager_left, false);
+    done(result.manager_left, false);
 }
 
 void ManagerApp::plan_done(bool uninstall, bool manager_left, bool removed_at_restart) {
@@ -2501,6 +2541,7 @@ void ManagerApp::draw_plan_modal() {
     const bool shown = plan_ && package_ && snapshot_ && snapshot_->installation;
     const bool same = shown && snapshot_->installation->installed() && snapshot_->installation->dll_version == package_->version;
     const std::string title = !shown            ? std::string()
+                              : plan_->to_harmony ? std::string(tr("Switch to Harmony"))
                               : plan_->uninstall ? std::string(tr("Uninstall Anvil"))
                               : same             ? trf("Repair Anvil {0}", {package_->version})
                                                  : trf("Install Anvil {0}", {package_->version});
@@ -2521,13 +2562,15 @@ void ManagerApp::draw_plan_modal() {
                    tr("They are deleted, not moved to the Recycle Bin: this cannot be undone. Installing Anvil again starts "
                       "without them."));
         }
-        if (now.backup) {
+        if (now.harmony_parked && now.dll != Installation::Dll::Foreign) {
+            again |= checkbox(tr("Start the game with Harmony again"), &restore_backup_);
+        } else if (now.backup) {
             again |= checkbox(trf("Restore {0} from the backup", {now.backup->name}).c_str(), &restore_backup_);
             if (restore_backup_ && now.backup->name != "version.dll") {
                 weak_wrapped(trf("Saves made with Mei may show garbled text in {0}.", {now.backup->name}));
             }
         }
-        if (again) plan_->plan = plan_uninstall(*package_, now, remove_everything_, restore_backup_ && now.backup);
+        if (again) plan_->plan = plan_uninstall(*package_, now, remove_everything_, restore_backup_);
         ImGui::Spacing();
     }
     const Plan& plan = plan_->plan;
@@ -2546,7 +2589,7 @@ void ManagerApp::draw_plan_modal() {
     }
     const Installation& inst = *snapshot_->installation;
     const bool repair = inst.installed() && inst.dll_version == package_->version;
-    const char* go = plan_->uninstall ? tr("Uninstall") : repair ? tr("Repair") : tr("Install");
+    const char* go = plan_->to_harmony ? tr("Switch") : plan_->uninstall ? tr("Uninstall") : repair ? tr("Repair") : tr("Install");
     const DialogAnswer answer = dialog_row(tr("Cancel"), go, ActStyle::Primary, !plan.steps.empty() && plan.refused.empty() && !read_only());
     if (answer == DialogAnswer::Act) {
         ImGui::CloseCurrentPopup();

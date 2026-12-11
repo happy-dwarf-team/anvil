@@ -1,5 +1,6 @@
 #include "update/stage.hpp"
 
+#include "core/version_resource.hpp"
 #include "core/versions.hpp"
 #include "update/files.hpp"
 #include "update/state.hpp"
@@ -9,6 +10,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <optional>
 #include <set>
 #include <system_error>
@@ -152,9 +154,23 @@ void mark_waiting(const fs::path& anvil_dir, const std::string& version, StageRe
     if (!write_update_state(anvil_dir, state, error)) r.log.push_back("update state: " + error);
 }
 
+// Whose `version_dll` is when it is a DLL that is not Anvil's: EU4 Harmony's,
+// after the player switched to it in this game (design §2), or another mod's.
+// "" for Anvil's, for no file, and for a file that is no DLL at all.
+std::string other_owner(const fs::path& version_dll) {
+    if (const std::optional<DllProduct> product = read_dll_product(version_dll)) {
+        return product->name == "Anvil" ? std::string() : product->name;
+    }
+    std::ifstream in(version_dll, std::ios::binary);
+    char magic[2] = {};
+    in.read(magic, sizeof(magic));
+    return in && magic[0] == 'M' && magic[1] == 'Z' ? "another mod" : std::string();
+}
+
 // Puts anvil/versions/<version>/version.dll.next in place of <EU4>/version.dll
 // (spec §6 step 5); the installed one goes to `retired_dir`/version.dll.retired.
-// A rename that fails puts the old loader back and keeps .next: Waiting.
+// A rename that fails puts the old loader back and keeps .next: Waiting. So
+// does a version.dll that is not Anvil's.
 LoaderStep place_loader(const fs::path& game_dir, const std::string& version, const fs::path& next,
                         const fs::path& retired_dir, const StageOptions& options, StageResult& r) {
     mark_waiting(game_dir / L"anvil", version, r);
@@ -166,6 +182,10 @@ LoaderStep place_loader(const fs::path& game_dir, const std::string& version, co
         r.log.push_back(detail::with_code("loader: " + what, code) + "; the new loader waits for the next try");
         return LoaderStep::Waiting;
     };
+    if (const std::string owner = other_owner(installed); !owner.empty()) {
+        r.log.push_back("loader: version.dll is " + owner + "'s; the new loader waits until Anvil's is back");
+        return LoaderStep::Waiting;
+    }
     if (const DWORD code = wait_movable(next, options); code != 0) {
         return waiting("cannot move " + utf8(next) + " to version.dll", code);
     }

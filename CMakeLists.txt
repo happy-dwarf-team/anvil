@@ -96,6 +96,17 @@ if(MSVC)
     target_compile_options(anvil_semver PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
 
+# anvil_loader_files: the version resource of a DLL, and the version.dll files
+# that Anvil and EU4 Harmony keep in one game folder (design §2). Part of
+# anvil_core, and on its own for anvil-overlay and anvil_update.
+add_library(anvil_loader_files STATIC src/core/version_resource.cpp src/core/loader_files.cpp)
+target_include_directories(anvil_loader_files PUBLIC src)
+target_compile_definitions(anvil_loader_files PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(anvil_loader_files PUBLIC anvil_versions)
+if(MSVC)
+    target_compile_options(anvil_loader_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+endif()
+
 # anvil_ui_model: the view model of the Plugins tab that the Manager and
 # anvil-overlay share (ADR 0013, point 9): what loads, what waits, search,
 # filters, dependency chains and resets, and the one builder of its snapshot
@@ -206,7 +217,7 @@ add_library(anvil_core STATIC
     src/core/catalog_seen_write.cpp
     src/core/withdrawn_kept_write.cpp)
 target_include_directories(anvil_core PUBLIC include src)
-target_link_libraries(anvil_core PUBLIC anvil_messages anvil_semver anvil_trusted anvil_versions anvil_staged_plugins tomlplusplus::tomlplusplus Zydis bcrypt)
+target_link_libraries(anvil_core PUBLIC anvil_messages anvil_loader_files anvil_semver anvil_trusted anvil_versions anvil_staged_plugins tomlplusplus::tomlplusplus Zydis bcrypt)
 target_compile_definitions(anvil_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     ANVIL_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -421,7 +432,7 @@ endif()
 add_library(anvil_update STATIC src/update/fetch.cpp src/update/pin.cpp src/update/plugin_update.cpp src/update/update.cpp
     src/update/outcome.cpp src/update/setting.cpp src/update/stage.cpp)
 target_include_directories(anvil_update PUBLIC src)
-target_link_libraries(anvil_update PUBLIC anvil_catalog anvil_staged_plugins anvil_net anvil_trusted anvil_versions anvil_zip)
+target_link_libraries(anvil_update PUBLIC anvil_catalog anvil_loader_files anvil_staged_plugins anvil_net anvil_trusted anvil_versions anvil_zip)
 if(MSVC)
     target_compile_options(anvil_update PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
 endif()
@@ -532,6 +543,19 @@ if(ANVIL_BUILD_TESTS)
     target_link_libraries(anvil_versions_tests PRIVATE anvil_versions)
     add_test(NAME anvil_versions_tests COMMAND anvil_versions_tests)
     set_tests_properties(anvil_versions_tests PROPERTIES SKIP_RETURN_CODE 4)
+    # Anvil's and EU4 Harmony's version.dll in one game folder (design §2), with a
+    # DLL that has only Harmony's version resource.
+    add_library(anvil_fake_harmony MODULE tests/fixtures/fake_harmony.rc)
+    set_target_properties(anvil_fake_harmony PROPERTIES LINKER_LANGUAGE CXX)
+    target_link_options(anvil_fake_harmony PRIVATE /NOENTRY)
+    add_executable(anvil_loader_files_tests tests/loader_files_tests.cpp)
+    anvil_catch_test(anvil_loader_files_tests)
+    target_link_libraries(anvil_loader_files_tests PRIVATE anvil_loader_files)
+    target_compile_definitions(anvil_loader_files_tests PRIVATE ANVIL_VERSION_DLL="$<TARGET_FILE:version_dll>"
+        ANVIL_FAKE_HARMONY="$<TARGET_FILE:anvil_fake_harmony>")
+    add_dependencies(anvil_loader_files_tests version_dll anvil_fake_harmony)
+    add_test(NAME anvil_loader_files_tests COMMAND anvil_loader_files_tests)
+    set_tests_properties(anvil_loader_files_tests PROPERTIES SKIP_RETURN_CODE 4)
     # anvil_update (ADR 0026): the pin, the download, staging, the loader's renames,
     # the switch, the update state, staged plugins, the setting and the facade,
     # with zips made in the test and a fake fetch; version.dll's AnvilLoaderAbi.
@@ -540,7 +564,8 @@ if(ANVIL_BUILD_TESTS)
     target_link_libraries(anvil_update_tests PRIVATE anvil_update)
     # The updater of the anvil-update plugin, driven with the same fake network.
     target_include_directories(anvil_update_tests PRIVATE include plugins/anvil-update/src)
-    add_dependencies(anvil_update_tests version_dll)
+    target_compile_definitions(anvil_update_tests PRIVATE ANVIL_FAKE_HARMONY="$<TARGET_FILE:anvil_fake_harmony>")
+    add_dependencies(anvil_update_tests version_dll anvil_fake_harmony)
     add_test(NAME anvil_update_tests COMMAND anvil_update_tests $<TARGET_FILE:version_dll>)
     set_tests_properties(anvil_update_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The loader end to end: loader_probe.exe imports version.dll as eu4.exe does.
@@ -656,8 +681,9 @@ if(ANVIL_BUILD_TESTS)
     add_executable(anvil_manager_tests tests/manager_tests.cpp tests/manager_benchmark_tests.cpp tests/manager_report_tests.cpp)
     anvil_catch_test(anvil_manager_tests)
     target_link_libraries(anvil_manager_tests PRIVATE anvil_manager_core anvil_loader)
-    target_compile_definitions(anvil_manager_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    add_dependencies(anvil_manager_tests version_dll anvil_core_dll)
+    target_compile_definitions(anvil_manager_tests PRIVATE ANVIL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        ANVIL_FAKE_HARMONY="$<TARGET_FILE:anvil_fake_harmony>")
+    add_dependencies(anvil_manager_tests version_dll anvil_core_dll anvil_fake_harmony)
     add_test(NAME anvil_manager_tests COMMAND anvil_manager_tests $<TARGET_FILE:version_dll>)
     set_tests_properties(anvil_manager_tests PROPERTIES SKIP_RETURN_CODE 4)
     # The Manager's own update (ADR 0026 point 14).

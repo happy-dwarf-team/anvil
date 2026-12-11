@@ -12,7 +12,8 @@
         "Anvil Manager and the panel have a new look; the Manager's Anvil page is now Overview.",
         "The game tells you when a plugin from the catalog has a new version; with a click it comes in at the next start.",
         "The Anvil badge now also shows in the game's menu (Esc) during a campaign; a click opens the panel.",
-        "After an update, a short \"What's new\" notice shows the changes once; the panel's What's new tab keeps them."
+        "After an update, a short \"What's new\" notice shows the changes once; the panel's What's new tab keeps them.",
+        "If you also have EU4 Harmony, installing Anvil no longer replaces it. Switch to Harmony in the panel or in Anvil Manager; Anvil Manager also switches back."
       ],
       "translations": {
         "de": [
@@ -24,7 +25,8 @@
           "Anvil Manager und das Panel haben ein neues Aussehen; die Seite Anvil im Manager heißt jetzt Übersicht.",
           "Das Spiel meldet, wenn ein Plugin aus dem Katalog eine neue Version hat; mit einem Klick gilt sie ab dem nächsten Start.",
           "Das Anvil-Abzeichen erscheint jetzt auch im Menü des Spiels (Esc) während einer Partie; ein Klick öffnet das Panel.",
-          "Nach einem Update zeigt ein kurzer Hinweis „Neuigkeiten“ die Änderungen einmal an; der Reiter Neuigkeiten im Panel behält sie."
+          "Nach einem Update zeigt ein kurzer Hinweis „Neuigkeiten“ die Änderungen einmal an; der Reiter Neuigkeiten im Panel behält sie.",
+          "Wenn du auch EU4 Harmony hast, ersetzt die Installation von Anvil es nicht mehr. Zu Harmony wechselst du im Panel oder im Anvil Manager, zurück im Anvil Manager."
         ],
         "es": [
           "Anvil puede actualizarse solo: automáticamente, o con un clic cuando te avisa de una versión nueva. Si una versión nueva no arranca dos veces, Anvil vuelve a la anterior.",
@@ -35,7 +37,8 @@
           "Anvil Manager y el panel tienen un nuevo aspecto; la página Anvil del Manager es ahora Resumen.",
           "El juego te avisa cuando un plugin del catálogo tiene una versión nueva; con un clic se usa desde el próximo inicio.",
           "La insignia de Anvil ahora también aparece en el menú del juego (Esc) durante la partida; un clic abre el panel.",
-          "Tras una actualización, un breve aviso «Novedades» muestra los cambios una vez; la pestaña Novedades del panel los conserva."
+          "Tras una actualización, un breve aviso «Novedades» muestra los cambios una vez; la pestaña Novedades del panel los conserva.",
+          "Si también tienes EU4 Harmony, instalar Anvil ya no lo reemplaza. Cambia a Harmony en el panel o en Anvil Manager, que también permite volver a Anvil."
         ],
         "fr": [
           "Anvil peut se mettre à jour : automatiquement, ou d'un clic quand il vous signale une nouvelle version. Si une nouvelle version échoue deux fois au démarrage, Anvil revient à la précédente.",
@@ -46,7 +49,8 @@
           "Anvil Manager et le panneau ont une nouvelle apparence ; la page Anvil du Manager s'appelle maintenant Vue d'ensemble.",
           "Le jeu vous prévient quand un plugin du catalogue a une nouvelle version ; d'un clic, elle s'applique au prochain démarrage.",
           "Le badge d'Anvil apparaît aussi dans le menu du jeu (Échap) pendant une partie ; un clic ouvre le panneau.",
-          "Après une mise à jour, un court avis « Nouveautés » montre les changements une fois ; l'onglet Nouveautés du panneau les garde."
+          "Après une mise à jour, un court avis « Nouveautés » montre les changements une fois ; l'onglet Nouveautés du panneau les garde.",
+          "Si vous avez aussi EU4 Harmony, installer Anvil ne le remplace plus. Passez à Harmony dans le panneau ou dans Anvil Manager, qui permet aussi de revenir à Anvil."
         ],
         "pl": [
           "Anvil może aktualizować się sam: automatycznie albo jednym kliknięciem, gdy powie o nowej wersji. Jeśli nowa wersja dwa razy się nie uruchomi, Anvil wraca do poprzedniej.",
@@ -57,7 +61,8 @@
           "Anvil Manager i panel mają nowy wygląd; strona Anvil w Managerze to teraz Przegląd.",
           "Gra mówi, gdy wtyczka z katalogu ma nową wersję; po kliknięciu działa ona od następnego uruchomienia.",
           "Plakietka Anvila pokazuje się teraz także w menu gry (Esc) w trakcie rozgrywki; kliknięcie otwiera panel.",
-          "Po aktualizacji krótkie powiadomienie „Co nowego” raz pokazuje zmiany; zakładka Co nowego w panelu je przechowuje."
+          "Po aktualizacji krótkie powiadomienie „Co nowego” raz pokazuje zmiany; zakładka Co nowego w panelu je przechowuje.",
+          "Jeśli masz też EU4 Harmony, instalacja Anvila już go nie zastępuje. Na Harmony przełączysz w panelu albo w Anvil Managerze, a z powrotem w Anvil Managerze."
         ],
         "ja": [
           "Anvil が自分で更新できるようになりました。自動で更新するか、新しいバージョンの通知からクリックで更新します。新しいバージョンの起動に二回失敗すると、前のバージョンに戻ります。",
@@ -68,7 +73,8 @@
           "Anvil Manager とパネルの見た目が新しくなりました。Manager の Anvil ページは「サマリー」になりました。",
           "カタログのプラグインに新しいバージョンがあると、ゲーム内で知らせます。クリックすると次回の起動から使われます。",
           "ゲーム中のメニュー（Esc）にも Anvil のバッジが表示されるようになりました。クリックでパネルを開きます。",
-          "更新後、「更新情報」通知で変更内容を一度だけ表示します。パネルの「更新情報」タブでいつでも読み返せます。"
+          "更新後、「更新情報」通知で変更内容を一度だけ表示します。パネルの「更新情報」タブでいつでも読み返せます。",
+          "EU4 Harmony もある場合、Anvil をインストールしても Harmony は置き換えられません。Harmony へはパネルか Anvil Manager で、Anvil へは Anvil Manager で切り替えられます。"
         ],
         "ko": [
           "이제 Anvil이 스스로 업데이트할 수 있습니다. 자동으로 하거나, 새 버전 알림에서 클릭 한 번으로 합니다. 새 버전이 두 번 시작에 실패하면 이전 버전으로 돌아갑니다.",
@@ -79,7 +85,8 @@
           "Anvil Manager와 패널의 모습이 새로워졌습니다. Manager의 Anvil 페이지는 이제 개요입니다.",
           "카탈로그의 플러그인에 새 버전이 나오면 게임에서 알려 줍니다. 클릭하면 다음 시작부터 쓰입니다.",
           "이제 게임 중 메뉴(Esc)에도 Anvil 배지가 표시됩니다. 클릭하면 패널이 열립니다.",
-          "업데이트 후 \"새 소식\" 알림이 변경 사항을 한 번 보여 줍니다. 패널의 새 소식 탭에서 다시 볼 수 있습니다."
+          "업데이트 후 \"새 소식\" 알림이 변경 사항을 한 번 보여 줍니다. 패널의 새 소식 탭에서 다시 볼 수 있습니다.",
+          "EU4 Harmony도 있다면 Anvil을 설치해도 더 이상 Harmony를 대체하지 않습니다. 패널이나 Anvil Manager에서 Harmony로 전환하고, Anvil Manager에서 다시 돌아올 수 있습니다."
         ],
         "zh-Hans": [
           "Anvil 现在可以自行更新：自动更新，或在通知新版本时点击一次即可。如果新版本两次启动失败，Anvil 会退回之前的版本。",
@@ -90,7 +97,8 @@
           "Anvil Manager 和面板有了新外观；管理器的 Anvil 页面现在叫主页。",
           "目录中的插件有新版本时，游戏会通知你；点击后，新版本从下次启动时生效。",
           "Anvil 徽标现在也会显示在游戏中菜单（Esc）里；点击即可打开面板。",
-          "更新后，更新内容通知会显示一次更改；面板的更新内容标签页会保留它们。"
+          "更新后，更新内容通知会显示一次更改；面板的更新内容标签页会保留它们。",
+          "如果你也安装了 EU4 Harmony，安装 Anvil 不会再取代它。可以在面板或 Anvil Manager 中切换到 Harmony，并在 Anvil Manager 中切换回来。"
         ],
         "zh-Hant": [
           "Anvil 現在可以自行更新：自動更新，或在通知新版本時點擊一次即可。如果新版本兩次啟動失敗，Anvil 會退回之前的版本。",
@@ -101,7 +109,8 @@
           "Anvil Manager 和面板有了新外觀；管理器的 Anvil 頁面現在叫主頁。",
           "目錄中的插件有新版本時，遊戲會通知你；點擊後，新版本從下次啟動時生效。",
           "Anvil 徽章現在也會顯示在遊戲中選單（Esc）裡；點擊即可開啟面板。",
-          "更新後，「更新內容」通知會顯示一次變更；面板的「更新內容」分頁會保留它們。"
+          "更新後，「更新內容」通知會顯示一次變更；面板的「更新內容」分頁會保留它們。",
+          "如果你也安裝了 EU4 Harmony，安裝 Anvil 不會再取代它。可以在面板或 Anvil Manager 中切換到 Harmony，並在 Anvil Manager 中切換回來。"
         ]
       }
     }

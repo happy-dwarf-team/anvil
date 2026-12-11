@@ -3,7 +3,6 @@
 #include "log.hpp"
 
 #include <cstdint>
-#include <cstring>
 #include <cwchar>
 #include <vector>
 
@@ -11,73 +10,6 @@ namespace anvil {
 namespace {
 
 std::string text_or_empty(const char* text) { return text ? std::string(text) : std::string(); }
-
-// One block of a version resource: wLength, wValueLength, wType, a key, then
-// the value and the children, each aligned to 4 bytes from the start.
-struct Block {
-    size_t start = 0;
-    size_t end = 0;  // start + wLength
-    uint16_t value_length = 0;
-    uint16_t type = 0;  // 1: text, value_length in characters
-    std::wstring key;
-    size_t value = 0;     // offset of the value
-    size_t children = 0;  // offset of the first child
-};
-
-size_t align4(size_t offset) { return (offset + 3) & ~size_t{3}; }
-
-uint16_t read16(const uint8_t* data, size_t offset) {
-    uint16_t v;
-    std::memcpy(&v, data + offset, sizeof(v));
-    return v;
-}
-
-std::optional<Block> read_block(const uint8_t* data, size_t size, size_t start, size_t limit) {
-    if (start + 6 > limit) return std::nullopt;
-    Block b;
-    b.start = start;
-    const uint16_t length = read16(data, start);
-    if (length < 6 || start + length > limit || start + length > size) return std::nullopt;
-    b.end = start + length;
-    b.value_length = read16(data, start + 2);
-    b.type = read16(data, start + 4);
-    size_t p = start + 6;
-    for (;; p += 2) {
-        if (p + 2 > b.end) return std::nullopt;
-        const wchar_t c = static_cast<wchar_t>(read16(data, p));
-        if (c == 0) break;
-        b.key.push_back(c);
-    }
-    b.value = align4(p + 2);
-    const size_t value_bytes = b.type == 1 ? size_t{b.value_length} * 2 : b.value_length;
-    b.children = align4(b.value + value_bytes);
-    if (b.value > b.end) b.value = b.end;
-    if (b.children > b.end) b.children = b.end;
-    return b;
-}
-
-// The text value of a String block, up to its terminator or the block's end
-// (writers disagree on whether wValueLength counts characters or bytes).
-std::wstring block_text(const uint8_t* data, const Block& b) {
-    std::wstring text;
-    for (size_t p = b.value; p + 2 <= b.end; p += 2) {
-        const wchar_t c = static_cast<wchar_t>(read16(data, p));
-        if (c == 0) break;
-        text.push_back(c);
-    }
-    return text;
-}
-
-template <class F>
-void for_each_child(const uint8_t* data, size_t size, const Block& parent, F&& f) {
-    size_t p = parent.children;
-    while (p < parent.end) {
-        const auto child = read_block(data, size, p, parent.end);
-        if (!child) return;
-        f(*child);
-        p = align4(child->end);
-    }
-}
 
 bool same_folder(const std::filesystem::path& a, const std::filesystem::path& b) {
     const std::wstring x = a.lexically_normal().wstring();
@@ -155,58 +87,6 @@ std::string wine_log_line(const std::optional<WineInfo>& wine) {
     }
     if (!details.empty()) line += " (" + details + ")";
     return line;
-}
-
-VersionResource parse_version_resource(const void* data, size_t size) {
-    VersionResource out;
-    if (!data) return out;
-    const auto* bytes = static_cast<const uint8_t*>(data);
-    const auto root = read_block(bytes, size, 0, size);
-    if (!root || root->key != L"VS_VERSION_INFO") return out;
-    if (root->value_length >= sizeof(VS_FIXEDFILEINFO) && root->value + sizeof(VS_FIXEDFILEINFO) <= root->end) {
-        VS_FIXEDFILEINFO fixed;
-        std::memcpy(&fixed, bytes + root->value, sizeof(fixed));
-        if (fixed.dwSignature == 0xFEEF04BD) {
-            out.file_version = std::to_string(HIWORD(fixed.dwFileVersionMS)) + "." +
-                               std::to_string(LOWORD(fixed.dwFileVersionMS)) + "." +
-                               std::to_string(HIWORD(fixed.dwFileVersionLS)) + "." +
-                               std::to_string(LOWORD(fixed.dwFileVersionLS));
-        }
-    }
-    bool table_read = false;
-    for_each_child(bytes, size, *root, [&](const Block& info) {
-        if (info.key != L"StringFileInfo") return;
-        for_each_child(bytes, size, info, [&](const Block& table) {
-            if (table_read) return;
-            table_read = true;
-            for_each_child(bytes, size, table, [&](const Block& entry) {
-                out.strings[narrow(entry.key)] = narrow(block_text(bytes, entry));
-            });
-        });
-    });
-    return out;
-}
-
-VersionResource module_version_resource(HMODULE module) {
-    HRSRC info = FindResourceW(module, MAKEINTRESOURCEW(VS_VERSION_INFO), MAKEINTRESOURCEW(16) /* RT_VERSION */);
-    if (!info) return {};
-    HGLOBAL loaded = LoadResource(module, info);
-    if (!loaded) return {};
-    return parse_version_resource(LockResource(loaded), SizeofResource(module, info));
-}
-
-std::optional<DllProduct> read_dll_product(const std::filesystem::path& dll) {
-    const HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-    if (module == nullptr) return std::nullopt;
-    const VersionResource resource = module_version_resource(module);
-    FreeLibrary(module);
-    const auto string_of = [&](const char* key) {
-        const auto it = resource.strings.find(key);
-        return it == resource.strings.end() ? std::string() : it->second;
-    };
-    DllProduct product{string_of("ProductName"), string_of("ProductVersion")};
-    if (product.name.empty()) return std::nullopt;
-    return product;
 }
 
 std::optional<std::string> find_dxvk_version(std::string_view bytes) {

@@ -139,6 +139,7 @@ private:
     };
     struct PendingPlan {
         bool uninstall = false;
+        bool to_harmony = false;  // the switch to EU4 Harmony (design §2)
         Plan plan;
     };
 
@@ -194,6 +195,10 @@ private:
     void draw_approve_modal();
 
     void start_plan(bool uninstall);
+    void start_switch_to_harmony();
+    // Another mod's version.dll may move aside: the player ticked it, or it is
+    // Harmony's, which the install button names and only sets aside.
+    bool may_replace_dll() const;
     void run_plan();
 
     // The update card (docs/ui-design-system.md, "Update card"): under Overview's
