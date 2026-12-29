@@ -66,7 +66,7 @@ Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md
   `staged` after the rollback, fixed in the same change. Not tried: the network (the test source stands in for it), a
   waiting loader, ironman, multiplayer.
 
-## 5. Plugin package
+## 5. A plugin package
 
 ### `changes` in `symbols.toml`
 
