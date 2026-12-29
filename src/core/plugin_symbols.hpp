@@ -32,10 +32,16 @@ public:
 
     const PluginSymbol* get(uint32_t id) const { return id < symbols_.size() ? &symbols_[id] : nullptr; }
     // get(), but nullptr for a symbol absent on the running build too: what
-    // address_of, symbol_value and the changes may use (design §5.2).
+    // address_of and symbol_value may use (design §5.2).
     const PluginSymbol* present(uint32_t id) const {
         const PluginSymbol* s = get(id);
         return s != nullptr && !s->absent ? s : nullptr;
+    }
+    // present(), but nullptr for a symbol the file's `changes` leaves out too:
+    // what the changes may use.
+    const PluginSymbol* changeable(uint32_t id) const {
+        const PluginSymbol* s = present(id);
+        return s != nullptr && s->declaration.changed ? s : nullptr;
     }
     const PluginSymbol* find(std::string_view name) const;
     size_t size() const { return symbols_.size(); }
@@ -51,9 +57,9 @@ private:
 
 // Change requests on declared symbols (design §8.1): the expected bytes come
 // from the declaration and are compared with the original bytes again, the
-// symbol's kind must fit the change. Unknown ids, and symbols absent on the
-// running build, are NotDeclared. These are the
-// calls the host table (host.cpp) forwards to.
+// symbol's kind must fit the change. Unknown ids, symbols absent on the running
+// build and symbols the file's `changes` leaves out are NotDeclared. These are
+// the calls the host table (host.cpp) forwards to.
 // Hooks need at least the 5 declared bytes of the jump (UnsafeSite): `anvil
 // check` proves those are whole instructions (design §16).
 ChangeStatus hook_function(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t fn,

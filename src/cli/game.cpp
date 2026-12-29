@@ -45,7 +45,8 @@ bool ranges_overlap(const CodeRange& a, const CodeRange& b) {
 
 // Plugins that load together and declare overlapping code ranges (design §16).
 // Ranges that start at the same address are the normal case of a chain, not a
-// warning: their lengths only say how many bytes each plugin verifies. One
+// warning: their lengths only say how many bytes each plugin verifies. Nor is
+// a range one of the two only reads (`changes` in its symbols.toml). One
 // warning per pair of plugins, at the earlier plugin's symbol.
 std::vector<OverlapWarning> find_overlaps(const std::vector<const CheckReport*>& loaded) {
     std::vector<OverlapWarning> warnings;
@@ -58,7 +59,7 @@ std::vector<OverlapWarning> find_overlaps(const std::vector<const CheckReport*>&
             size_t hits = 0;
             for (const CodeRange& x : a.code_ranges) {
                 for (const CodeRange& y : b.code_ranges) {
-                    if (!ranges_overlap(x, y) || x.rva == y.rva) continue;
+                    if (!x.changed || !y.changed || !ranges_overlap(x, y) || x.rva == y.rva) continue;
                     if (hits++ == 0) {
                         first_a = &x;
                         first_b = &y;

@@ -67,21 +67,21 @@ ChangeStatus hookable(const PluginSymbol* s, bool function_only) {
 
 ChangeStatus hook_function(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t fn,
                            void* detour, void** next, ChangeId* out, bool innermost) {
-    const PluginSymbol* s = symbols.present(fn);
+    const PluginSymbol* s = symbols.changeable(fn);
     if (const ChangeStatus status = hookable(s, true); status != ChangeStatus::Ok) return status;
     return registry.hook_function(owner, target_of(*s), detour, next, out, innermost);
 }
 
 ChangeStatus mid_hook(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t site,
                       AnvilCpuCallback callback, void* user, ChangeId* out) {
-    const PluginSymbol* s = symbols.present(site);
+    const PluginSymbol* s = symbols.changeable(site);
     if (const ChangeStatus status = hookable(s, false); status != ChangeStatus::Ok) return status;
     return registry.mid_hook(owner, target_of(*s), callback, user, out);
 }
 
 ChangeStatus replace_block(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t block,
                            AnvilCpuCallback callback, void* user, ChangeId* out) {
-    const PluginSymbol* s = symbols.present(block);
+    const PluginSymbol* s = symbols.changeable(block);
     if (const ChangeStatus status = hookable(s, false); status != ChangeStatus::Ok) return status;
     uintptr_t resume = 0;  // the block's end
     if (!s->declaration.resume.empty()) {
@@ -94,7 +94,7 @@ ChangeStatus replace_block(ChangeRegistry& registry, OwnerId owner, const Plugin
 
 ChangeStatus redirect_call(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t call_site,
                            void* target, void** next, ChangeId* out) {
-    const PluginSymbol* s = symbols.present(call_site);
+    const PluginSymbol* s = symbols.changeable(call_site);
     if (s == nullptr) return ChangeStatus::NotDeclared;
     if (s->declaration.kind != SymbolKind::Site) return ChangeStatus::WrongKind;
     return registry.redirect_call(owner, target_of(*s), 0, target, next, out);
@@ -102,7 +102,7 @@ ChangeStatus redirect_call(ChangeRegistry& registry, OwnerId owner, const Plugin
 
 ChangeStatus patch_bytes(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t site,
                          const void* bytes, size_t size, ChangeId* out) {
-    const PluginSymbol* s = symbols.present(site);
+    const PluginSymbol* s = symbols.changeable(site);
     if (s == nullptr) return ChangeStatus::NotDeclared;
     if (s->declaration.kind == SymbolKind::Slot) return ChangeStatus::WrongKind;  // swap_pointer
     if (size == 0 || size > s->declaration.bytes.size()) return ChangeStatus::InvalidArgument;
@@ -111,7 +111,7 @@ ChangeStatus patch_bytes(ChangeRegistry& registry, OwnerId owner, const PluginSy
 
 ChangeStatus swap_pointer(ChangeRegistry& registry, OwnerId owner, const PluginSymbols& symbols, uint32_t slot,
                           void* value, void** previous, ChangeId* out) {
-    const PluginSymbol* s = symbols.present(slot);
+    const PluginSymbol* s = symbols.changeable(slot);
     if (s == nullptr) return ChangeStatus::NotDeclared;
     if (s->declaration.kind != SymbolKind::Slot || !s->declaration.points_to) return ChangeStatus::WrongKind;
     const uintptr_t image_base = s->address - s->rva;

@@ -7,6 +7,9 @@
 # (anvil#160); GOG 1.37.5.0 has every symbol at the GOG 1.37.5.2 address,
 # with the same bytes (anvil port, anvil#187).
 builds = ["eu4-1.37.5-steam-win64", "eu4-1.37.5.2-gog-win64", "eu4-1.37.5.0-gog-win64"]
+# The functions it hooks. It only reads or calls every other symbol, so another
+# plugin's change there is no conflict (design §5.2).
+changes = ["frame", "set_session", "save_game", "load_game", "peace_execute"]
 
 # --- the main loop ---
 
