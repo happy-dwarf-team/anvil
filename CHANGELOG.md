@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.1](https://github.com/happy-dwarf-team/anvil/compare/v1.29.0...v1.29.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* no overlap warning for code a plugin only reads ([#899](https://github.com/happy-dwarf-team/anvil/issues/899)) ([780046f](https://github.com/happy-dwarf-team/anvil/commit/780046faea350ffb1bf58e9fe8e925fea52b0fc7))
+
 ## [1.29.0](https://github.com/happy-dwarf-team/anvil/compare/v1.28.0...v1.29.0) (2026-12-29)
 
 Anvil 1.29 can update itself, and goes back to the version before when a new one does not start. It has a new look, lets the team's list approve Workshop plugin updates for you (if you turn it on), keeps your own changes on top of a plugin's settings profile, and makes safe starts and crash reports more precise. Plugin authors get new game events, script calls and panel controls.
