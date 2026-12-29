@@ -10,6 +10,17 @@
       "workshop": "3823747170",
       "versions": [
         {
+          "version": "3.0.1",
+          "hash": "eea526df2b5a27a5be62a5324762e5095480232b7d621850d12486c26af34705",
+          "commit": "0549f334c2bc558e90978cc2de16fc75f8c58081",
+          "zip": {
+            "url": "https://github.com/happy-dwarf-team/bellows/releases/download/v3.0.1/bellows-windows-x64.zip",
+            "sha256": "68196c81aba1b41fc53b4f4ec857dc7845ead374daf74d87c5270d51e1984729"
+          },
+          "listed": "2026-12-29",
+          "basis": "reviewed"
+        },
+        {
           "version": "3.0.0",
           "hash": "cf2c929dfc67f746806d3813f01da7f520f69f9cac6976f966efc2e7d5c31945",
           "commit": "8462c72c2b0a86567f1ea74e22b8fa0dd812ed86",
