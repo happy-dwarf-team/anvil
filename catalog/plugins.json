@@ -34,8 +34,8 @@
       "repo": "https://github.com/happy-dwarf-team/bellows",
       "page": "https://anvil.happydwarf.dev/plugins/bellows/",
       "workshop": "https://steamcommunity.com/sharedfiles/filedetails/?id=3823747170",
-      "version": "2.2.0",
-      "anvil": ">=1.23.0",
+      "version": "3.0.0",
+      "anvil": ">=1.29.0",
       "affects_gameplay": false,
       "builds": [
         "eu4-1.37.5-steam-win64",
@@ -43,9 +43,9 @@
         "eu4-1.37.5.0-gog-win64"
       ],
       "zip": {
-        "url": "https://github.com/happy-dwarf-team/bellows/releases/download/v2.2.0/bellows-windows-x64.zip",
-        "size": 1410324,
-        "sha256": "b1f4ce61ed079983f7f5f0fa043967b5afdb329b12e589f220e11d0c96741a30"
+        "url": "https://github.com/happy-dwarf-team/bellows/releases/download/v3.0.0/bellows-windows-x64.zip",
+        "size": 2078747,
+        "sha256": "4179d6fb8a63b797ac0e673f930ed6e602d42395a058dc53dd39b3724450dc8b"
       }
     },
     {
