@@ -174,7 +174,8 @@ int __cdecl anvil_core_start(const anvil_loader_info* info);
   - `version.dll`;
   - `anvil/versions/<v>/…` with `manifest.txt`;
   - `anvil/anvil.toml`, the defaults, installed only when missing;
-  - `anvil/plugins/README.txt`.
+  - `anvil/plugins/README.txt`;
+  - `AnvilManager.exe` and `SHA256SUMS.txt`, for a player who unpacks it by hand: staging leaves them out.
 
   The Manager's `ANVIL_PACKAGE` is the same zip.
 - **Staging** (`anvil_update`, also the Manager's install plan):

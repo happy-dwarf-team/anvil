@@ -1577,7 +1577,8 @@ class AnvilPin(unittest.TestCase):
                 top={"version.dll": b"x", f"anvil/versions/{ANVIL_VERSION}/ANVIL_CORE.DLL": b"core"}),
             "manifest.txt: ANVIL_CORE.DLL is listed twice (or in two cases)": anvil_package(manifest=anvil_manifest(
                 files, order=sorted(files)) + f"file {hashlib.sha256(b'core').hexdigest()} 4 ANVIL_CORE.DLL\n"),
-            # Only version.dll, the version folder, anvil/anvil.toml and anvil/plugins/README.txt (spec §6).
+            # Only version.dll, the version folder, anvil/anvil.toml, anvil/plugins/README.txt, AnvilManager.exe and
+            # SHA256SUMS.txt (spec §6).
             "the package holds anvil/versions/9.9.9/anvil_core.dll, outside": anvil_package(
                 top={"version.dll": b"x", "anvil/versions/9.9.9/anvil_core.dll": b"core"}),
             "the package holds anvil/versions/current.toml, outside": anvil_package(
@@ -1594,7 +1595,9 @@ class AnvilPin(unittest.TestCase):
         self.assertEqual(update.package_problems(anvil_package(
             files=mixed, manifest=anvil_manifest(files),
             top={"Version.dll": b"x", "anvil/": b"", "anvil/versions/": b"", "anvil/plugins/": b"",
-                 "Anvil/Plugins/ReadMe.txt": b"", "anvil/anvil.toml": b""}), ANVIL_VERSION), ([], 1))
+                 "Anvil/Plugins/ReadMe.txt": b"", "anvil/anvil.toml": b"",
+                 # The release's own zip holds these two as well (v1.29.0).
+                 "AnvilManager.exe": b"x", "SHA256SUMS.txt": b""}), ANVIL_VERSION), ([], 1))
 
     def test_notes_from_the_changelog(self):
         text = ("# Changelog\n\n## [1.29.0](https://github.com/happy-dwarf-team/anvil/compare/v1.28.0...v1.29.0) "
@@ -1614,7 +1617,7 @@ class AnvilPin(unittest.TestCase):
         out = io.StringIO()
         anvil = self.folder / "anvil.json"
         if not anvil.exists():
-            anvil.write_bytes(ANVIL_JSON.read_bytes())
+            update.write_json(anvil, {"schema": 1, "anvil": None})  # whatever the committed file pins by now
         release = release or {
             "tagName": f"v{ANVIL_VERSION}",
             "url": f"https://github.com/happy-dwarf-team/anvil/releases/tag/v{ANVIL_VERSION}",

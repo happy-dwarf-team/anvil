@@ -1417,7 +1417,8 @@ MAX_NOTE = 300
 MAX_PACKAGE_ENTRIES = 4096  # the zip check of the spec's §6
 MANIFEST_FILE = re.compile(r"file ([0-9a-f]{64}) (0|[1-9][0-9]*) (.+)")
 # What a package holds besides its version folder (spec §6), in lower case, and the folder entries around them.
-PACKAGE_OUTSIDE = {"version.dll", "anvil/anvil.toml", "anvil/plugins/readme.txt"}
+# AnvilManager.exe and SHA256SUMS.txt are for a player who unpacks the zip by hand; the updater leaves them out.
+PACKAGE_OUTSIDE = {"version.dll", "anvil/anvil.toml", "anvil/plugins/readme.txt", "anvilmanager.exe", "sha256sums.txt"}
 PACKAGE_FOLDERS = {"anvil/", "anvil/versions/", "anvil/plugins/"}
 
 
@@ -1617,7 +1618,8 @@ def package_problems(data: bytes, version: str) -> tuple[list[str], int | None]:
                     return [f"cannot read the package's {info.filename}: {error}"], None
             elif lower not in PACKAGE_OUTSIDE and lower not in PACKAGE_FOLDERS:
                 problems.append(f"the package holds {info.filename}, outside version.dll, {folder}, "
-                                "anvil/anvil.toml and anvil/plugins/README.txt (spec §6)")
+                                "anvil/anvil.toml, anvil/plugins/README.txt, AnvilManager.exe and SHA256SUMS.txt "
+                                "(spec §6)")
     if "version.dll" not in names:
         problems.append("the package has no version.dll (the loader) at its top level")
     if "manifest.txt" not in files:
