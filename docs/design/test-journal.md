@@ -66,6 +66,14 @@ Specification: [04-core-and-standard-plugins.md](04-core-and-standard-plugins.md
   `staged` after the rollback, fixed in the same change. Not tried: the network (the test source stands in for it), a
   waiting loader, ironman, multiplayer.
 
+## 5. Plugin package
+
+### `changes` in `symbols.toml`
+
+Specification: [05-plugin-package.md](05-plugin-package.md#tried-changes).
+
+- Tried in the game (lab run, 2026-12-29, Steam 1.37.5, single player, a hidden window): this change's CI package with `anvil-game`, `anvil-map`, `anvil-script` and `anvil-log-throttle`, Bellows 3.0.1 and Tongs 0.39.0. `anvil-game`, which lists five symbols, loaded with its 5 changes; a save loaded, ran 48 days, was loaded again in the same process and ran the same days; `anvil.log` had no refused change and no error. On files, `anvil check --game` with Bellows 3.0.1 gave no overlap warning. Not tried: GOG in the game, a refused change in the game (unit tests cover it), the Manager's window, multiplayer.
+
 ## 8. Changes
 
 ### Pages and threads of a request
