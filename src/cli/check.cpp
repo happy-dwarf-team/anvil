@@ -167,7 +167,7 @@ void exe_checks(const CheckOptions& options, const SymbolFile& file, const Plugi
     for (const auto& s : file.symbols) {
         if (failed.contains(s.id) || s.memory != MemoryKind::Code || s.bytes.empty()) continue;
         report.code_ranges.push_back(
-            {s.name, line_in_build(s), verification.symbols[s.id].rva, static_cast<uint32_t>(s.bytes.size())});
+            {s.name, line_in_build(s), verification.symbols[s.id].rva, static_cast<uint32_t>(s.bytes.size()), s.changed});
     }
     for (const auto& s : file.symbols) {
         if (s.absent) report.absent.push_back(s.name);

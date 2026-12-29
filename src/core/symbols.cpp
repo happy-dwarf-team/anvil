@@ -20,7 +20,7 @@ namespace {
 
 constexpr size_t kMaxSymbolBytes = 65536;
 
-const std::set<std::string_view> kTopKeys = {"build", "builds", "symbol"};
+const std::set<std::string_view> kTopKeys = {"build", "builds", "changes", "symbol"};
 const std::set<std::string_view> kSymbolKeys = {"rva",  "export",    "bytes",  "sha256", "size",  "any",    "memory",
                                                 "points_to", "type", "signature", "resume", "values", "note", "build",
                                                 "absent"};
@@ -385,6 +385,20 @@ void check_placement(Symbol& s, const SymbolPlacement& p, const SymbolPlacement*
     }
 }
 
+// `changes`: the symbols the plugin changes. The others are only read or called.
+void parse_changes(SymbolFile& file, const toml::node& node) {
+    const auto* list = node.as_array();
+    if (list == nullptr) throw Fail{"changes must be a list of symbol names such as [\"frame\"], or [] for none"};
+    for (auto& s : file.symbols) s.changed = false;
+    for (const auto& item : *list) {
+        const std::string name = get_string(item, "changes[]");
+        const auto at = std::find_if(file.symbols.begin(), file.symbols.end(), [&](const Symbol& s) { return s.name == name; });
+        if (at == file.symbols.end()) throw Fail{"changes names '" + name + "', which is not declared"};
+        if (at->changed) throw Fail{"changes lists " + name + " twice"};
+        at->changed = true;
+    }
+}
+
 // `builds`: the builds the file declares; `per_build`: it lists them in `builds`,
 // so the symbol may have build."<id>" tables.
 Symbol parse_symbol(const std::string& name, const toml::node& node, const std::vector<std::string>& builds,
@@ -563,6 +577,10 @@ SymbolFileResult parse_symbols_text(std::string_view text) {
                 s.line = line;
                 file.symbols.push_back(std::move(s));
             }
+        }
+        where.clear();
+        if (const auto* changes = table.get("changes")) {
+            at_line(line_of(changes->source()), [&] { parse_changes(file, *changes); });
         }
         for (const auto& s : file.symbols) {
             where = "symbol " + s.name + ": ";

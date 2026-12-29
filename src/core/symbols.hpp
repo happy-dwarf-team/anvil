@@ -64,6 +64,9 @@ struct Symbol {
     std::string resume;     // another symbol; empty = the end of the block
     std::vector<SymbolValue> values;
     std::string note;
+    // False: the file's `changes` leaves it out, so the plugin only reads or
+    // calls it and a change on it is refused. True in a file without `changes`.
+    bool changed = true;
     std::vector<SymbolPlacement> placements;  // one per SymbolFile::builds, in that order
 };
 

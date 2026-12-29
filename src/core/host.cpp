@@ -67,13 +67,19 @@ AnvilResult finish(AnvilPlugin* self, const char* call, const std::string& what,
 // A change request on a symbol. One that symbols.toml declares `absent` on the
 // running build is refused (NOT_DECLARED) as its plugin declared on purpose,
 // so the line says so and is info, not a warning about a missing declaration.
+// One that its `changes` leaves out is the author's mistake: a warning that names the list.
 AnvilResult finish_on(AnvilPlugin* self, const char* call, AnvilSymbol symbol, ChangeStatus status, ChangeId id,
                       AnvilChange** out) {
     const PluginSymbol* s = data_of(self).symbols().get(symbol);
-    if (s == nullptr || !s->absent || status != ChangeStatus::NotDeclared) {
+    if (s == nullptr || (!s->absent && s->declaration.changed) || status != ChangeStatus::NotDeclared) {
         return finish(self, call, symbol_label(self, symbol), status, id, out);
     }
     if (out != nullptr) *out = nullptr;
+    if (!s->declaration.changed) {
+        write_log(*self, ANVIL_LOG_WARNING,
+                  std::string(call) + " " + s->declaration.name + " refused: 'changes' in symbols.toml does not list it");
+        return ANVIL_ERROR_NOT_DECLARED;
+    }
     write_log(*self, ANVIL_LOG_INFO, std::string(call) + " " + s->declaration.name + " refused: absent on this game build");
     return ANVIL_ERROR_NOT_DECLARED;
 }

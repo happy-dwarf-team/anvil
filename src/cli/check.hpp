@@ -67,6 +67,7 @@ struct CodeRange {
     uint32_t line = 0;  // of the symbol in symbols.toml
     uint32_t rva = 0;
     uint32_t size = 0;
+    bool changed = true;  // false: `changes` in symbols.toml leaves the symbol out
 };
 
 struct CheckReport {

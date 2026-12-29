@@ -423,6 +423,17 @@ anvil_test::Sequence main_sequence(int argc, char** argv) {
         alone.plugin("e-self", "", "build = \"test-build\"\n\n[symbol.one]\nrva = 0x1000\nbytes = \"4A 8B 81 18\"\nmemory = \"code\"\n"
                                   "\n[symbol.two]\nrva = 0x1002\nbytes = \"81 18 04 00\"\nmemory = \"code\"\n");
         CHECK((alone.check().warnings.empty() && alone.check().exit_code == kExitOk));
+
+        // Code one of the two only reads, by its `changes`, is no conflict; code both may change still is.
+        const auto reads = [](const std::string& text) { return "changes = []\n" + text; };
+        const Game reader;
+        reader.plugin("a-reads", "", reads(symbols("test-build")));
+        reader.plugin("c-inside", "", symbols("test-build", "tail", 0x1005, "00 00 C3"));
+        CHECK((loaded(reader.check()) == "a-reads,c-inside" && reader.check().warnings.empty()));
+        reader.plugin("a-reads", "", "changes = [\"speed_object\"]\n" + symbols("test-build"));
+        CHECK(reader.check().warnings.size() == 1);
+        reader.plugin("c-inside", "", reads(symbols("test-build", "tail", 0x1005, "00 00 C3")));
+        CHECK((reader.check().exit_code == kExitOk && reader.check().warnings.empty()));
     });
 
     co_yield "plugins in mods: approved, pending, conflicting, shadowed and invalid ones with their reasons";

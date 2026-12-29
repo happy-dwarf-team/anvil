@@ -371,6 +371,24 @@ signature = "const char* ()"
         CHECK(contains(parse_error(with_symbol(load + "values.x = 4\n")), "values.x must be a table"));
     });
 
+    co_yield "symbols: `changes` lists the symbols the plugin changes";
+    anvil_test::guarded([] {
+        const std::string two = "build = \"b\"\nchanges = %\n"
+                                "[symbol.one]\nrva = 0x1000\nbytes = \"48 8B\"\nmemory = \"code\"\n"
+                                "[symbol.two]\nrva = 0x1010\nbytes = \"48 8B\"\nmemory = \"code\"\n";
+        const auto with = [&](const std::string& list) { return std::string(two).replace(two.find('%'), 1, list); };
+        const SymbolFile file = symbols(with("[\"two\"]"));
+        CHECK((file.symbols.size() == 2 && !file.symbols[0].changed && file.symbols[1].changed));
+        const SymbolFile none = symbols(with("[]"));
+        CHECK((none.symbols.size() == 2 && !none.symbols[0].changed && !none.symbols[1].changed));
+        for (const Symbol& s : symbols(kGoodSymbols).symbols) CHECK(s.changed);  // without the list: any of them
+        CHECK(contains(parse_error(with("\"two\"")), "changes must be a list"));
+        CHECK(contains(parse_error(with("[2]")), "changes[] must be a string"));
+        CHECK(contains(parse_error(with("[\"three\"]")), "changes names 'three', which is not declared"));
+        CHECK(contains(parse_error(with("[\"two\", \"two\"]")), "changes lists two twice"));
+        CHECK(parse_symbols_text(with("[\"three\"]")).line == 2);
+    });
+
     co_yield "symbols: several builds share a declaration, rva, bytes and points_to per build";
     anvil_test::guarded([] {
         const std::string text = "builds = [\"build-a\", \"build-b\"]\n"
@@ -808,6 +826,44 @@ signature = "const char* ()"
         CHECK(reinterpret_cast<Speed>(next)(&session) == &session);  // the original through the chain
         CHECK(reinterpret_cast<Speed>(mapped.base + 0x1000)(&session) == nullptr);
         CHECK((changes.rollback(owner) == 2 && mapped.base[0x1000] == 0x4A && mapped.base[0x1010] == 0x48));
+    });
+
+    co_yield "loader: a change on a symbol that `changes` leaves out is refused";
+    anvil_test::guarded([&] {
+        MappedImage mapped(test_image);
+        DWORD old = 0;
+        CHECK(VirtualProtect(mapped.base + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &old));
+        ChangeRegistry changes(mapped.address(), TestImage::kSize);
+        const OwnerId owner = changes.add_owner("p");
+        const OriginalImageReader reader(changes, mapped.address());
+        std::string error;
+        const auto image = PeImage::parse(reader, error);
+        CHECK(image.has_value());
+        if (!image) return;
+        const SymbolFile file = symbols("changes = []\n" + std::string(kGoodSymbols));
+        const SymbolVerification verified = verify_symbols(file, *image);
+        CHECK(verified.ok());
+        if (!verified.ok()) return;
+        const PluginSymbols syms(file, verified, mapped.address());
+        void* next = nullptr;
+        auto* detour = reinterpret_cast<void*>(+[](void*) -> void* { return nullptr; });
+        const auto callback = +[](AnvilCpuContext*, void*) {};
+        const uint8_t nops[2] = {0x90, 0x90};
+        CHECK(hook_function(changes, owner, syms, 0, detour, &next) == ChangeStatus::NotDeclared);
+        CHECK(mid_hook(changes, owner, syms, 1, callback, nullptr) == ChangeStatus::NotDeclared);
+        CHECK(replace_block(changes, owner, syms, 1, callback, nullptr) == ChangeStatus::NotDeclared);
+        CHECK(redirect_call(changes, owner, syms, 1, detour, &next) == ChangeStatus::NotDeclared);
+        CHECK(patch_bytes(changes, owner, syms, 1, nops, 2) == ChangeStatus::NotDeclared);
+        CHECK(swap_pointer(changes, owner, syms, 2, detour, &next) == ChangeStatus::NotDeclared);
+        CHECK((mapped.base[0x1000] == 0x4A && mapped.base[0x1010] == 0x48 && changes.rollback(owner) == 0));
+        // Reading stays: the address and the values.
+        CHECK((syms.address_of(0) == mapped.base + 0x1000 && syms.value(1, "date_offset") == 0x1DD0u));
+        // The listed one is changed as in a file without the list.
+        const SymbolFile listed = symbols("changes = [\"speed_object\"]\n" + std::string(kGoodSymbols));
+        const PluginSymbols some(listed, verified, mapped.address());
+        CHECK(patch_bytes(changes, owner, some, 1, nops, 2) == ChangeStatus::NotDeclared);
+        CHECK(hook_function(changes, owner, some, 0, detour, &next) == ChangeStatus::Ok);
+        CHECK(changes.rollback(owner) == 1);
     });
 
     co_yield "loader: a hook needs code even when an export declares no memory";
